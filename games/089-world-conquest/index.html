@@ -26,7 +26,7 @@
     <div id="wc-banner" class="war">⚔️ TYPE YOUR COUNTRY TO LAND YOUR ARMY!</div>
     <canvas id="wc-canvas" width="1032" height="945"></canvas>
     <div id="wc-legacy"><div id="wc-map-grid"></div></div>
-    <div id="wc-dice" class="hidden">
+    <div id="wc-dice" data-tl-card="2" class="hidden">
       <div id="wc-dice-title">🎲 DICE BATTLE 🎲</div>
       <div id="wc-dice-vs"></div>
       <div id="wc-dice-row">
@@ -36,7 +36,7 @@
       </div>
       <div id="wc-dice-result"></div>
     </div>
-    <div id="wc-moment">🌍 Type your country (e.g. CANADA) or ME and your army lands on the map!</div>
+    <div id="wc-moment" class="wc-moment">🌍 Type your country (e.g. CANADA) or ME and your army lands on the map!</div>
     <div id="wc-ceremony" class="hidden">
      <div id="wc-ceremony-card">
       <div id="wc-ceremony-emoji">👑🌍🎉</div>
@@ -63,5 +63,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'fox',body:'#c2410c',belly:'#ffedd5',accent:'#fbbf24',hat:'crown',prop:'flag',side:'left',size:0.44,bottom:-0.4};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

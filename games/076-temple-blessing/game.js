@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Temple Blessing — a calm temple hall. Joining is automatic: any
    gift, like or comment seats a kneeling figure with name + photo.
    Gifts become offerings (incense / lotus+lamp / great bell with a
@@ -29,7 +36,7 @@
     maxFigures: 24,               // visible kneeling figures (pooled)
     ambientWorshippers: ['Elder Lin 🤖', 'Sister May 🤖', 'Brother Tao 🤖'],
     idleBellMs: 60000,            // slow bell in an empty hall
-    spokenBlessings: false,       // host/TTS reads blessings (setting)
+    spokenBlessings: false,       // engine TTS reads blessings (setting)
     blessingTemplates: [
       'May {name} walk in peace and good health. 🙏',
       'Blessings upon {name} — may your kindness return to you. 🪷',
@@ -38,6 +45,13 @@
     ],
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.blessingRoundMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.blessingRoundMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = freshState();
@@ -48,7 +62,7 @@
       devotion: 0, offerings: 0, sessionOfferings: 0,
       incense: 0, lotus: 0, lamps: 0, bells: 0, lanterns: 0,
       milestonesHit: [], ceremonies: 0, grandCeremonies: 0,
-      round: 1, roundEndsAt: Date.now() + SETTINGS.blessingRoundMs,
+      round: 1, roundEndsAt: Date.now() + armRoundMs(),
       roundGifts: {},             // name -> coins this round
       patrons: [],                // crowned Temple Patron names (tie: both)
       lastBlessing: null,
@@ -103,13 +117,10 @@
   }
   function speak(text) {
     if (!SETTINGS.spokenBlessings) return;
-    try {
-      if (window.speechSynthesis) {
-        var u = new SpeechSynthesisUtterance(text.replace(/[^\w\s.,!?'’-]/g, ''));
-        u.rate = 0.92;
-        window.speechSynthesis.speak(u);
-      }
-    } catch (e) { /* TTS must never break the temple */ }
+    // Engine TTS bus (pass-12): enabling here preserves the opt-in
+    // spokenBlessings setting; filtering/cooldown/mute are engine-owned.
+    TikLive.tts.setEnabled(true);
+    TikLive.audio.say(text, { rate: 0.92 });
   }
 
   // ------------------------------------------------------------ figures
@@ -203,7 +214,7 @@
     state.patrons = winners; // tie: both patrons shown
     state.round++;
     state.roundGifts = {};
-    state.roundEndsAt = Date.now() + SETTINGS.blessingRoundMs;
+    state.roundEndsAt = Date.now() + armRoundMs();
     if (winners.length) {
       showCeremony('👑 TEMPLE PATRON' + (winners.length > 1 ? 'S' : ''),
         winners.join(' & ') + ' — top gifter' + (winners.length > 1 ? 's' : '') +
@@ -476,7 +487,7 @@
   function tbCirc(x,y,r,c){tbX.fillStyle=c;tbX.beginPath();tbX.arc(x,y,r,0,7);tbX.fill();}
   function tbEll(x,y,rx,ry,c){tbX.fillStyle=c;tbX.beginPath();tbX.ellipse(x,y,rx,ry,0,0,7);tbX.fill();}
   function tbLine(x1,y1,x2,y2,c,w){tbX.strokeStyle=c;tbX.lineWidth=w;tbX.lineCap='round';tbX.beginPath();tbX.moveTo(x1,y1);tbX.lineTo(x2,y2);tbX.stroke();}
-  function tbPill(x,y,text,bg,fg,size){tbX.font='900 '+(size||21)+'px system-ui,sans-serif';var w=tbX.measureText(text).width+28;tbX.fillStyle=bg;tbRR(x-w/2,y-(size||21)*0.85,w,(size||21)*1.7,(size||21)*0.85);tbX.fill();tbX.strokeStyle='rgba(253,230,138,.9)';tbX.lineWidth=2.5;tbX.stroke();tbX.fillStyle=fg;tbX.textAlign='center';tbX.textBaseline='middle';tbX.fillText(text,x,y+1);}
+  function tbPill(x,y,text,bg,fg,size,viewer){tbX.font='900 '+(size||21)+'px system-ui,sans-serif';var w=tbX.measureText(text).width+(viewer?80:28);tbX.fillStyle=bg;tbRR(x-w/2,y-(size||21)*0.85,w,(size||21)*1.7,(size||21)*0.85);tbX.fill();tbX.strokeStyle='rgba(253,230,138,.9)';tbX.lineWidth=2.5;tbX.stroke();tbX.fillStyle=fg;tbX.textAlign='center';tbX.textBaseline='middle';tbX.fillText(text,x+(viewer?26:0),y+1);if(viewer)TikLive.drawAvatar(tbX,viewer,x-w/2+24,y,22);}
   function tbHash(s){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
   var TB_SKIN=['#f6c79b','#e8a97e','#c97e52','#8d5524','#ffdbb4'];
   var TB_ROBE=['#b45309','#7c2d12','#9d174d','#155e75','#365314','#6d28d9','#991b1b','#0f766e'];
@@ -687,7 +698,7 @@
     tbX.restore();
     if(bellSwing>0.05){tbX.strokeStyle='rgba(253,224,71,'+(bellSwing*0.85)+')';tbX.lineWidth=6;
       for(i=1;i<4;i++){tbX.beginPath();tbX.arc(890,330,70+i*44*(1.2-bellSwing*0.4),-0.8,0.8);tbX.stroke();}}
-    tbPill(890,428,'GREAT BELL ×'+state.bells,'rgba(69,26,3,.9)','#fde68a',19);
+    tbPill(806,428,'GREAT BELL ×'+state.bells, /* PASS-10: clear of mascot */'rgba(69,26,3,.9)','#fde68a',19);
     // ---- altar table: candles, incense, fruit, flowers
     tbX.fillStyle='#451a03';tbRR(196,566,640,30,10);tbX.fill();
     tbX.fillStyle='#7c2d12';tbRR(216,596,600,54,10);tbX.fill();
@@ -739,7 +750,7 @@
     names.forEach(function(n){
       var f=state.figures[n];
       var label=n.replace(' 🤖','')+(f.devotion?' • 🙏'+f.devotion:'');
-      tbPill(f._pillX,f._pillY,label,f._patron?'rgba(146,64,14,.96)':'rgba(41,16,4,.9)','#fff7ed',19);
+      tbPill(f._pillX,f._pillY,label,f._patron?'rgba(146,64,14,.96)':'rgba(41,16,4,.9)','#fff7ed',19,{name:n,photoUrl:f.photoUrl});
     });
     // ---- lotus pond strip (foreground corners + blooms count)
     var pondG=tbX.createRadialGradient(516,968,80,516,968,560);pondG.addColorStop(0,'rgba(45,212,191,.5)');pondG.addColorStop(1,'rgba(13,84,84,.12)');
@@ -942,9 +953,15 @@
         rot: rnd(0, 6.3), vr: rnd(-0.3, 0.3), col: CFG.palette[(Math.random() * CFG.palette.length) | 0],
         glyph: Math.random() < 0.22 ? CFG.glyphs[(Math.random() * CFG.glyphs.length) | 0] : null, shape: CFG.shape });
     }
-    function floatText(x, y, text, size, col) {
-      floats.push({ x: x, y: y, text: text, size: size || 44, col: col || '#fff', t: 0 });
-      if (floats.length > 4) floats.shift();
+    function floatText(x, y, text, size, col) { /* PASS-9 registry claim, lane stack */
+      if (__tlF9.recap()) return;
+      for (var i = 0; i < floats.length; i++) if (floats[i].text === text) { floats[i].t = 0; return; }
+      if (floats.length >= 4) { var old = floats.shift(); if (old) __tlF9.release(old.tlId); }
+      var used = {}, lane = 0; floats.forEach(function (f) { used[f.lane] = 1; }); while (used[lane]) lane++;
+      var fy0 = H * 0.44 - lane * 78, fsz = size || 44;
+      var cl = __tlF9.claim(fx, W, H, W / 2, fy0, Math.max(180, text.length * fsz * 0.62), fsz * 0.85, 'juice',text);
+      if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.text=text+' \u00d7'+cl.count;return;}
+      floats.push({ x: W / 2 + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), lane: lane, text: text, size: fsz, col: col || '#fff', t: 0, tlId: cl && cl.id });
     }
     function ring(x, y, col, max) { rings.push({ x: x, y: y, r: 12, max: max || 260, col: col || CFG.accent2, a: 0.9 }); }
     // ambient parallax: far layer small/slow, near layer big/fast
@@ -991,13 +1008,14 @@
       });
       ctx.globalAlpha = 1;
       // floating score text: pop-in overshoot, rise, fade (tween, no teleport)
-      floats = floats.filter(function (f) { return f.t < 1; });
+      floats = floats.filter(function (f) { var k = f.t < 1; if (!k) __tlF9.release(f.tlId); return k; });
       floats.forEach(function (f) {
         f.t += 0.02 * dt;
+        __tlF9.update(f.tlId, fx, W, H, f.x, f.y - f.t * 90, Math.max(180, f.text.length * f.size * 0.62), f.size * 0.85);
         var pop = f.t < 0.16 ? (0.4 + (f.t / 0.16) * 0.85) : 1.25 - Math.min(0.25, (f.t - 0.16) * 0.5);
-        var y = f.y - f.t * 150;
+        var y = f.y - f.t * 90;
         ctx.save(); ctx.translate(f.x, y); ctx.scale(pop, pop);
-        ctx.globalAlpha = f.t > 0.72 ? Math.max(0, 1 - (f.t - 0.72) / 0.28) : 1;
+        ctx.globalAlpha = (f.t > 0.72 ? Math.max(0, 1 - (f.t - 0.72) / 0.28) : 1) * __tlF9.fade();
         ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeText(f.text, 0, 0);
         ctx.fillStyle = f.col; ctx.fillText(f.text, 0, 0); ctx.restore();
@@ -1127,7 +1145,7 @@
           burst(pt[0], pt[1], 38, 9, 0.45); ring(pt[0], pt[1], CFG.accent2, 280); shake(4);
           floatText(pt[0], pt[1] - 50, CFG.labels.medium.replace('{n}', name), 40, '#fff'); sfx('medium');
         } else { // large: anticipation charge, then follow-through explosion
-          floatText(pt[0], pt[1] - 90, '⚡ ' + name + ' ⚡', 40, CFG.accent2);
+          /* PASS-6: anticipation ring only, no name float */
           ring(pt[0], pt[1], '#fff', 120); squash(prompt, 0.9, 1.14, 'translateX(-50%)');
           setTimeout(function () {
             burst(pt[0], pt[1], 85, 13, 0.5); ring(pt[0], pt[1], CFG.accent2, 430);

@@ -7,6 +7,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '120-myas-driving-school',
@@ -214,13 +263,10 @@
     else if (kind === 'whoosh') { tone(300, 320, 'sine', 0.05, 0, 900); }
   }
   function speak(text) {
-    if (!state.voiceOn || !window.speechSynthesis) return;
-    try {
-      window.speechSynthesis.cancel();
-      var u = new SpeechSynthesisUtterance(text);
-      u.rate = 1.02; u.pitch = 1.25;
-      window.speechSynthesis.speak(u);
-    } catch (e) { /* TTS is optional */ }
+    if (!state.voiceOn) return;
+    // Engine TTS bus (pass-12): priority 2 = interrupt, matching the
+    // old cancel-before-speak; filtering/cooldown/mute engine-owned.
+    TikLive.audio.say(text, { rate: 1.02, pitch: 1.25, priority: 2 });
   }
 
   // ------------------------------------------------------------ DOM helpers
@@ -608,10 +654,11 @@
   var shakeUntil = 0, shakeAmp = 0, canvasFloats = [];
   var verdictStreak = { tier: null, n: 0 }, prevQueueOrder = [];
   function addShake(amp, ms) { shakeAmp = Math.max(shakeAmp, amp); shakeUntil = now() + ms; }
-  function canvasFloat(text, x, y, color, size) {
+  function canvasFloat(text, x, y, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/
+    canvasFloats = canvasFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ y -= (canvasFloats.length % 3) * 54; // PASS6
     canvasFloats.push({ text: text, x: Math.max(210, Math.min(822, x)), y: y,
-      vy: -140, born: now(), life: 1700, color: color || '#fff', size: size || 52 });
-    if (canvasFloats.length > 16) canvasFloats.shift();
+      vy: -140, born: now(), life: 1700, color: color || '#fff', size: size || 52 }); tl9Claim(canvasFloats[canvasFloats.length - 1]); /*PASS9 claim*/
+    while (canvasFloats.length > 3) tl9Release(canvasFloats.shift()); /*PASS9*/
   }
   var W = canvas.width, H = canvas.height;
   var themeFade = 0;
@@ -1049,6 +1096,14 @@
     drawTurtle(t);
     drawFox(t);
     drawMya(t);
+    // pass13: current driver avatar disc r30 by student turtle
+    if (state.current && state.current.viewer) {
+      circ(292, 640, 34, '#facc15');
+      TikLive.drawAvatar(ctx, state.current.viewer, 292, 640, 30);
+    } else if (state.topDonator) {
+      circ(292, 640, 34, '#facc15');
+      TikLive.drawAvatar(ctx, { name: state.topDonator.name }, 292, 640, 30);
+    }
     drawDesk(t);
     drawParticles(t);
     if (themeFade > 0.01) { // crossfade wash on location change
@@ -1056,13 +1111,14 @@
       ctx.fillRect(0, 0, W, H);
       themeFade *= 0.92;
     }
-    canvasFloats = canvasFloats.filter(function (f) { return t - f.born < f.life; });
+    canvasFloats = canvasFloats.filter(function (f) { if (now() - f.born >= f.life) /*PASS9 time-base: rAF t vs Date.now born*/ { tl9Release(f); return false; } return true; }); /*PASS9*/
     canvasFloats.forEach(function (f) {
-      var age = (t - f.born) / 1000;
+      var age = (now() - f.born) / 1000; /*PASS9 time-base*/
       var fy = f.y + f.vy * age + 130 * age * age;
+      tl9Update(f, fy); /*PASS10 fade*/
       var pop = age < 0.14 ? 0.5 + (age / 0.14) * 0.65 : 1.15 - Math.min(0.15, (age - 0.14) * 0.24);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2));
+      ctx.globalAlpha = (Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2))) * tl9Fade(); /*PASS10*/
       ctx.translate(f.x, fy); ctx.scale(pop, pop);
       ctx.font = '900 ' + f.size + 'px system-ui';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1125,8 +1181,8 @@
   $('ds-btn-voice').addEventListener('click', function () {
     state.voiceOn = !state.voiceOn;
     this.textContent = state.voiceOn ? '🗣 Voice on' : '🗣 Voice off';
+    TikLive.tts.setEnabled(state.voiceOn); // off also cancels current line
     if (state.voiceOn) speak('Mya the driving instructor, at your service. Comment your driving confession!');
-    else if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (e) {} }
   });
   $('ds-btn-session').addEventListener('click', function () { $('ds-session').style.display = 'none'; });
   $('ds-btn-reset').addEventListener('click', function () { resetGame(); });

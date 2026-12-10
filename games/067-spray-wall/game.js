@@ -439,7 +439,7 @@
     });
     for (var dr = 0; dr < 4; dr++) {
       var dxp = x0 + 24 + ((hueOf(entry.viewer.name) * (dr + 3)) % Math.max(40, size - 48));
-      var dlen = 16 + ((hueOf(entry.viewer.name) >> dr) % 26);
+      var dlen = 16 + ((hueOf(entry.viewer.name) >>> dr) % 26);
       ctx.strokeStyle = 'hsl(' + ((hueOf(entry.viewer.name) + dr * 47) % 360) + ',88%,60%)';
       ctx.lineWidth = 5; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(dxp, y0 + size + 10); ctx.lineTo(dxp, y0 + size + 10 + dlen); ctx.stroke();
@@ -899,15 +899,16 @@
     var hy = ty - 68 * s;
     // hair cap / bun by seed
     swFace(x, hy, 21 * s, seed, 'smile');
-    ctx.fillStyle = SWHAIR[(seed >> 3) % SWHAIR.length];
+    ctx.fillStyle = SWHAIR[(seed >>> 3) % SWHAIR.length];
     ctx.beginPath(); ctx.arc(x, hy - 5 * s, 22 * s, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
-    if (seed % 2) swEll(x, hy - 27 * s, 9 * s, 8 * s, SWHAIR[(seed >> 3) % SWHAIR.length]);
+    if (seed % 2) swEll(x, hy - 27 * s, 9 * s, 8 * s, SWHAIR[(seed >>> 3) % SWHAIR.length]);
     // name pill
     ctx.font = '800 ' + Math.round(17 * s) + 'px system-ui';
-    var w = ctx.measureText(name).width + 22 * s;
+    var w = ctx.measureText(name).width + 50 * s; // pass12: avatar disc
     ctx.fillStyle = 'rgba(15,10,35,.88)'; swRR(x - w / 2, y + 8 * s, w, 24 * s, 12 * s); ctx.fill();
     ctx.strokeStyle = 'hsl(' + hue + ',85%,68%)'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.fillText(name, x, y + 20 * s);
+    TikLive.drawAvatar(ctx, { name: name }, x - w / 2 + 15 * s, y + 20 * s, 10 * s);
+    ctx.fillStyle = '#fff'; ctx.fillText(name, x + 14 * s, y + 20 * s);
   }
   // The painter: hoodie, backwards cap, mask round neck, spray can aimed
   // at the active dot, standing on a rolling scaffold.
@@ -1283,8 +1284,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

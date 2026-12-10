@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Rooftop Evac — a cartoon zombie escape: the rescuer climbs burning towers
    floor by floor to the rescue helicopter on the roof, while the chat votes
    upgrades and sends help — or zombies.
@@ -54,6 +79,7 @@
       { name: 'Nightmare', emoji: '👁️', speed: 60, health: 100 }
     ]
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.buildingsPerCampaign = TikLive.goalTarget(5); // pass14: host goal target (config 0 = default buildingsPerCampaign)
 
   // ?floors=N / ?buildings=N overrides at boot — for testing.
   var params = new URLSearchParams(window.location.search);
@@ -162,7 +188,7 @@
   function reSyncMute() { if (reMuteEl) reMuteEl.textContent = TikLive.audio.isMuted() ? '🔇' : '🔊'; }
   if (reMuteEl) reMuteEl.addEventListener('click', function () { TikLive.audio.setMuted(!TikLive.audio.isMuted()); reSyncMute(); });
   reSyncMute();
-  function reFloater(x, y, text, color, size) { reJuice.floaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 42 }); }
+  function reFloater(x, y, text, color, size) { for (var di=0;di<reJuice.floaters.length;di++) if ((reJuice.floaters[di]._tlBase||reJuice.floaters[di].text)===text){window._tlBumpFloat(reJuice.floaters[di],text);return;} reJuice.floaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<reJuice.floaters.length;li++){var f=reJuice.floaters[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 42 }); if(!window._tlClaimFloat(reJuice.floaters[reJuice.floaters.length-1],'#re-canvas',1500,110)){reJuice.floaters.pop();return;} if (reJuice.floaters.length > 3) window._tlReleaseFloat(reJuice.floaters.shift()); } // pass8 dedupe/lane/cap
   function reBurst(x, y, colors, n) { reJuice.bursts.push({ x: x, y: y, colors: colors, n: n || 24 }); }
   function reShake(mag, ms) { reJuice.shakeMag = Math.max(reJuice.shakeMag, mag); reJuice.shakeUntil = Math.max(reJuice.shakeUntil, Date.now() + ms); }
   var reCalloutTimer = null;
@@ -207,7 +233,7 @@
     if (state.phase === 'campaignWon') cta = '🏆 Campaign complete — ' + state.kills + ' zombies beaten, best streak x' + Math.max(1, reBestCombo);
     else if (state.phase === 'roof') cta = '🚁 Escaped! Next tower coming — ❤️ likes will speed the climb';
     else if (state.phase === 'dead') cta = '💀 Restarting this building — follow = +15 HP when back in';
-    else if (state.vote) cta = '🗳️ VOTE NOW: comment 1, 2 or 3 — ' + Math.max(0, Math.ceil((state.vote.endsAt - now) / 1000)) + 's left!';
+    else if (state.vote) cta = '🗳️ VOTE NOW: comment 1, 2 or 3!'; // pass7: countdown = vote panel + callout
     else if (state.health <= state.maxHealth * .3) cta = '🩹 LOW HP! ' + reNextJobs() + ' • follow = +15 HP';
     else if (state.floor >= SETTINGS.floorsPerBuilding - 1) cta = '🚁 ROOF IS CLOSE! ❤️ Likes = climb boost • share = +climb';
     else cta = '🧗 Floor ' + state.floor + '/' + SETTINGS.floorsPerBuilding + ' • ' + reNextJobs() + ' • ❤️ likes = faster';
@@ -223,8 +249,7 @@
         Object.keys(state.vote.votes).forEach(function (n) { counts[state.vote.votes[n].choice]++; });
         var sorted = counts.slice().sort(function (a, b) { return b - a; });
         var left = Math.ceil((state.vote.endsAt - now) / 1000);
-        if (left <= 5) { key = 'voteend'; msg = '🗳️ VOTE ENDS IN ' + left + 's!'; bad = true; }
-        else if (sorted[0] >= 2 && sorted[0] - sorted[1] <= 1) { key = 'voteclose' + counts.join('-'); msg = '🗳️ VOTE TOO CLOSE — ONE COMMENT DECIDES!'; }
+        if (sorted[0] >= 2 && sorted[0] - sorted[1] <= 1) { key = 'voteclose' + counts.join('-'); msg = '🗳️ VOTE TOO CLOSE — ONE COMMENT DECIDES!'; }
       }
       else if (state.floor >= SETTINGS.floorsPerBuilding - 1) { key = 'roof'; msg = '🚁 ONE FLOOR FROM THE HELICOPTER!'; }
       else if (state.zombies.length >= 6) { key = 'horde' + state.zombies.length; msg = '🧟 HORDE x' + state.zombies.length + ' — HOLD THE STAIRS!'; bad = true; }
@@ -259,7 +284,7 @@
     if (state.climbProgress < reClimbShown - .5) reClimbShown = state.climbProgress;
     reClimbShown += (state.climbProgress - reClimbShown) * .3;
     climbBar.set(Math.round(reClimbShown * 100), 100);
-    climbBar.setLabel('🧗 CLIMB — floor ' + state.floor + ' of ' + SETTINGS.floorsPerBuilding +
+    climbBar.setLabel('🧗 CLIMB' + // pass7: floor lives in the chip
       (Date.now() < state.likeBoostUntil ? '  ❤️ likes boost x' + (1 + state.likeBoost).toFixed(1) : ''));
     buildingEl.textContent = 'BUILDING ' + state.building + '/' + SETTINGS.buildingsPerCampaign;
     floorEl.textContent = 'FLOOR ' + Math.min(state.floor, SETTINGS.floorsPerBuilding) + '/' + SETTINGS.floorsPerBuilding;
@@ -766,6 +791,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.buildingsPerCampaign = TikLive.goalTarget(SETTINGS.buildingsPerCampaign); // pass14: host goal target (config 0 = default buildingsPerCampaign)
       state.phase = 'climbing';
       state.building = 1;
       state.floor = 1;
@@ -876,8 +902,10 @@
     if (parts.length > 420) parts.splice(0, parts.length - 420);
   }
   function floater(x, y, s, color, size) {
-    floats.push({ x: x, y: y, s: s, color: color, size: size || 34, life: 0 });
-    if (floats.length > 4) floats.splice(0, floats.length - 4);
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].s) === s) { floats[di].life = 0; window._tlBumpFloat(floats[di],s); return; } // pass6 dedupe
+    floats.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y-f.life*0.09;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, s: s, color: color, size: size || 34, life: 0 });
+    if(!window._tlClaimFloat(floats[floats.length-1],'#re-canvas',1400,110)){floats.pop();return;}
+    if (floats.length > 3) floats.splice(0,floats.length-3).forEach(window._tlReleaseFloat); // pass8 cap3
   }
   function drawParts(dt) {
     for (var i = parts.length - 1; i >= 0; i--) {
@@ -910,7 +938,7 @@
     for (var j = floats.length - 1; j >= 0; j--) {
       var f = floats[j]; f.life += dt; f.y -= 62 * dt;
       if (f.life > 1.15) { floats.splice(j, 1); continue; }
-      ctx.save(); ctx.globalAlpha = clamp(1.3 - f.life, 0, 1);
+      ctx.save(); ctx.globalAlpha = (clamp(1.3 - f.life, 0, 1))*window._tlFade();
       ctx.font = '900 ' + f.size + 'px system-ui, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(20,8,4,.85)';
@@ -1689,15 +1717,17 @@
     ctx.restore();
   }
   function drawPlate(z, x, y, t) {
+    if (z.rank < 2 && (window.__p14Plates = (window.__p14Plates || 0) + 1) > 10) return; // pass14: cap plates/discs, alpha exempt
     var name = z.name.length > 14 ? z.name.slice(0, 13) + '…' : z.name;
     ctx.font = '800 25px system-ui, sans-serif';
-    var w = Math.max(86, ctx.measureText(name).width + 34);
+    var w = Math.max(140, ctx.measureText(name).width + 84); // pass13: bigger disc
     var px = clamp(x - w / 2, 6, W - w - 6);
     var colors = ['#3f6212', '#9a3412', '#7a1e63'];
-    ctx.fillStyle = 'rgba(14,8,12,.78)'; rr(px, y, w, 40, 20); ctx.fill();
-    ctx.strokeStyle = colors[z.rank] || colors[0]; ctx.lineWidth = 3; rr(px, y, w, 40, 20); ctx.stroke();
-    circ(px + 20, y + 20, 8, z.rank === 2 ? '#f0abfc' : (z.rank === 1 ? '#fdba74' : '#a3e635'));
-    txt(name, px + w / 2 + 9, y + 21, 25, '#fff1f2');
+    ctx.fillStyle = 'rgba(14,8,12,.78)'; rr(px, y - 6, w, 52, 26); ctx.fill();
+    ctx.strokeStyle = colors[z.rank] || colors[0]; ctx.lineWidth = 3; rr(px, y - 6, w, 52, 26); ctx.stroke();
+    TikLive.drawAvatar(ctx, { name: z.name }, px + 28, y + 20, 22,
+      { fallbackBg: z.rank === 2 ? '#a21caf' : (z.rank === 1 ? '#c2410c' : '#4d7c0f') });
+    txt(name, px + w / 2 + 26, y + 21, 25, '#fff1f2');
     // hp bar
     var bw = w - 16;
     ctx.fillStyle = 'rgba(0,0,0,.65)'; rr(px + 8, y + 46, bw, 13, 7); ctx.fill();
@@ -1803,7 +1833,7 @@
     ctx.save();
     if (Date.now() < J.shakeUntil && !reduced) ctx.translate((Math.random() - .5) * J.shakeMag * 2, (Math.random() - .5) * J.shakeMag * 2);
     else J.shakeMag = 0;
-    drawScene(t, s, groundY);
+    window.__p14Plates = 0; drawScene(t, s, groundY); // pass14 disc cap reset
     // passing heli silhouette in the window sky (idle life) / rescue heli on roof
     if (s.roof || s.overlay.indexOf('ESCAPED') === 0 || s.overlay.indexOf('CAMPAIGN') === 0) {
       drawHeli(W * 0.66, 168, 1.25, t, true);

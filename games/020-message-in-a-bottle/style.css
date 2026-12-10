@@ -267,3 +267,18 @@ button.mb-bottle:focus-visible { outline: 3px solid #294e60; outline-offset: 5px
 #mb-goal-emoji{animation:mb2-bounce .7s ease-in-out infinite alternate}
 @keyframes mb2-bounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.07)}}
 @media (prefers-reduced-motion:reduce){#mb-cta.mb2-attract,#mb-next-btn.mb2-ready,#mb-goal-emoji{animation:none}}
+
+/* PASS-5: status duplicates CTA, feed strip out; prompt clear of bottom UI */
+#mb-status,#mb-feed{display:none!important}
+#mb-bottom{padding-bottom:120px}
+#mb-next-btn{display:none!important} /* PASS-5: streamer button out */
+#mb-cta{white-space:normal!important;text-align:center} /* PASS-5: CTA wraps, no truncation */
+
+/* PASS-6: bottles were small in a big empty sand strip */
+.mb-bottle{width:196px}
+#mb-queue{min-height:264px}
+.mb-bottle-body{min-height:196px}
+
+
+/* PASS-14: footer/stat clearance */
+#mb-sand{translate:0 -412px;position:relative;z-index:3} /* PASS-14: bottle queue above chat zone */

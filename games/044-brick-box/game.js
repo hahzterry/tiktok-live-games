@@ -409,7 +409,8 @@
       limb(-52, 60, -58, 150, 10, '#92400e'); limb(52, 60, 58, 150, 10, '#92400e');
       rr(-88, -66, 176, 132, 14); ctx.fillStyle = '#fff7ed'; ctx.fill(); ctx.strokeStyle = '#92400e'; ctx.lineWidth = 7; rr(-88, -66, 176, 132, 14); ctx.stroke();
       ctx.fillStyle = '#dc2626'; ctx.font = '900 30px system-ui'; ctx.textAlign = 'center'; ctx.fillText('BUILD', 0, -26); ctx.fillText('SITE', 0, 8);
-      ctx.fillStyle = '#1e3a8a'; ctx.font = '900 27px system-ui'; ctx.fillText(Math.round(state.fill) + '% FULL', 0, 48);
+      /* PASS-6: sign no longer duplicates HUD/hero fill % — hard-hat mark */
+      ctx.font = '44px system-ui'; ctx.fillText('⛑️', 0, 52);
       ctx.restore();
       // speech bubble for hero
       var say = mood === 'celebrate' ? ['BOX', 'DONE! 🎉'] : Date.now() < art.boostUntil ? ['BOOST!', '🔨💨'] : craneOn ? ['Crane', 'drop! 🏗️'] : mood === 'happy' ? ['Nice', 'block!'] : mood === 'wave' ? ['Comment', '= block!'] : ['Fill it', 'to TOP!'];
@@ -460,6 +461,7 @@
     el.innerHTML = '<span class="bb-block-av">' + TikLive.avatarHTML(spec.viewer, big ? 44 : 36) + '</span>' +
       '<span class="bb-block-name">' + TikLive.escapeHtml(spec.viewer.name) + '</span>';
     fallingEl.appendChild(el);
+    if (falling.length >= 12) { var p14old = falling[falling.length - 12].el.querySelector('.bb-block-av'); if (p14old) p14old.style.display = 'none'; } // pass14: cap falling-block discs to newest 12
     falling.push({
       spec: spec, el: el, w: w, h: h,
       x: 8 + Math.random() * Math.max(1, maxX),

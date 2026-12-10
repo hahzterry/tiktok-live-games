@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Message in a Bottle — a calm comment-reading game on a sunset beach. */
 (function () {
   'use strict';
@@ -20,6 +45,7 @@
     queueOverflow: 'count',       // queue past the visible cap: 'count' (show "+N more") — never drops bottles
     goalCelebrationMs: 6000       // goal celebration overlay length
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.sessionGoal = TikLive.goalTarget(50); // pass14: host goal target (config 0 = default sessionGoal)
 
   // ------------------------------------------------------------ state
   var state = {
@@ -77,7 +103,7 @@
   function mbSyncMute() { if (mbMuteEl) mbMuteEl.textContent = TikLive.audio.isMuted() ? '🔇' : '🔊'; }
   if (mbMuteEl) mbMuteEl.addEventListener('click', function () { TikLive.audio.setMuted(!TikLive.audio.isMuted()); mbSyncMute(); });
   mbSyncMute();
-  function mbFloater(x, y, text, color, size) { mbJuice.floaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 40 }); }
+  function mbFloater(x, y, text, color, size) { for (var di=0;di<mbJuice.floaters.length;di++) if ((mbJuice.floaters[di]._tlBase||mbJuice.floaters[di].text)===text){window._tlBumpFloat(mbJuice.floaters[di],text);return;} mbJuice.floaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<mbJuice.floaters.length;li++){var f=mbJuice.floaters[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 40 }); if(!window._tlClaimFloat(mbJuice.floaters[mbJuice.floaters.length-1],'#mb-canvas',1500,110)){mbJuice.floaters.pop();return;} if (mbJuice.floaters.length > 3) window._tlReleaseFloat(mbJuice.floaters.shift()); } // pass8 dedupe/lane/cap
   function mbBurst(x, y, colors, n, shape) { mbJuice.bursts.push({ x: x, y: y, colors: colors, n: n || 24, shape: shape || 'star' }); }
   function mbShake(mag, ms) { mbJuice.shakeMag = Math.max(mbJuice.shakeMag, mag); mbJuice.shakeUntil = Math.max(mbJuice.shakeUntil, Date.now() + ms); }
   var mbCalloutTimer = null;
@@ -119,7 +145,7 @@
     if (!state.queue.length && !state.current) cta = '💬 Comment anything = your bottle washes up • 🎁 gift = GOLDEN bottle jumps the queue';
     else if (SETTINGS.sessionGoal > 0 && state.readCount >= SETTINGS.sessionGoal - 5 && !state.goalReached)
       cta = '🎯 ' + (SETTINGS.sessionGoal - state.readCount) + ' bottles from the goal — comment or gift to push it over!';
-    else if (state.queue.length >= 8) cta = '🌊 ' + state.queue.length + ' bottles waiting! 🎁 A gift sends a GOLDEN bottle to the front';
+    else if (state.queue.length >= 8) cta = '🎁 A gift sends a GOLDEN bottle to the front'; // pass7: waiting count = header chip
     else if (golden) cta = '⭐ Golden bottle in the queue — it opens before regular mail!';
     else if (state.queue.length) cta = '🍾 Next up: ' + state.queue[0].viewer.name + ' • 💬 comment to join the tide • ❤️ likes make it sparkle';
     else cta = '📖 Reading now — 💬 comment for the next bottle • 🎁 gift = golden queue-jump';
@@ -192,7 +218,7 @@
   }
   function renderReadPile() {
     readPileEl.innerHTML = state.readPile.slice(0, 8).map(function (b) {
-      return '<span class="mb-read-chip">' + TikLive.avatarHTML(b.viewer, 30) + ' ' + TikLive.escapeHtml(b.viewer.name) + '</span>';
+      return '<span class="mb-read-chip">' + TikLive.avatarHTML(b.viewer, 44)+ ' ' + TikLive.escapeHtml(b.viewer.name) + '</span>';
     }).join('') + (state.readPile.length > 8 ? '<span class="mb-read-more">+' + (state.readPile.length - 8) + ' read</span>' : '');
   }
   function renderHud() {
@@ -468,6 +494,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.sessionGoal = TikLive.goalTarget(50); // pass14: host goal target (config 0 = default sessionGoal)
       state.queue = [];
       state.readPile = [];
       state.current = null;
@@ -573,8 +600,10 @@
     if (parts.length > 380) parts.splice(0, parts.length - 380);
   }
   function floater(x, y, s, color, size) {
-    floats.push({ x: x, y: y, s: s, color: color, size: size || 32, life: 0 });
-    if (floats.length > 4) floats.splice(0, floats.length - 4);
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].s) === s) { floats[di].life = 0; window._tlBumpFloat(floats[di],s); return; } // pass6 dedupe
+    floats.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y-f.life*0.09;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, s: s, color: color, size: size || 32, life: 0 });
+    if(!window._tlClaimFloat(floats[floats.length-1],'#mb-canvas',1400,110)){floats.pop();return;}
+    if (floats.length > 3) floats.splice(0,floats.length-3).forEach(window._tlReleaseFloat); // pass8 cap3
   }
   function drawParts(dt) {
     for (var i = parts.length - 1; i >= 0; i--) {
@@ -605,7 +634,7 @@
     for (var j = floats.length - 1; j >= 0; j--) {
       var f = floats[j]; f.life += dt; f.y -= 56 * dt;
       if (f.life > 1.2) { floats.splice(j, 1); continue; }
-      ctx.save(); ctx.globalAlpha = clamp(1.35 - f.life, 0, 1);
+      ctx.save(); ctx.globalAlpha = (clamp(1.35 - f.life, 0, 1))*window._tlFade();
       ctx.font = '900 ' + f.size + 'px system-ui, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(60,30,10,.8)';

@@ -25,7 +25,7 @@
     <div id="rc-banner">🌍 Type your country to join! 🇧🇷 Brazil · 🇮🇳 India · 🇺🇸 USA</div>
     <canvas id="rc-canvas" width="1028" height="1056"></canvas>
     <div id="rc-track"></div>
-    <div id="rc-status">🏟️ Lobby open — waiting for countries…</div>
+    <div id="rc-status" class="rc-status">🏟️ Lobby open — waiting for countries…</div>
     <div id="rc-ceremony" class="hidden">
       <div id="rc-ceremony-emoji">🏆🎉🏁</div>
       <div id="rc-ceremony-title">WINNER</div>
@@ -51,5 +51,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'penguin',body:'#334155',belly:'#ffffff',accent:'#22c55e',hat:'cap',prop:'flag',side:'right',size:0.34,bottom:-0.18};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

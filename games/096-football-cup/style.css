@@ -165,3 +165,27 @@
 #fc-bottom{padding-top:7px}
 #fc-cta{font-size:21px;padding:9px 12px}
 #fc-moment{visibility:hidden}
+
+/* PASS5 declutter */
+.p2-hero{transform:translateX(-50%) scale(.86)!important;transform-origin:top center}
+#fc-cta{display:none!important}
+
+/* PASS6 mid-game: prompt/mascot footer fills fixed-aspect gap; floats capped in JS */
+#stage>[id$="-mid"]{margin-top:auto!important}
+#stage>[id$="-bottom"]{padding-bottom:36px!important}
+.p2-float{max-width:88%!important;white-space:normal!important;text-align:center}
+
+/* PASS7 (worker C): one source per fact, cards clear of prompt/mascot, pill wrap */
+#stage [id$="-banner"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage:has([id$="-ceremony"]:not(.hidden)) :is(.p2-prompt,.p2-callout,.p2-tension,.p2-recap,.p2-combo,.p2-teach,[id$="-banner"],[id$="-moment"],[id$="-status"],[id$="-tension"]){opacity:0!important;pointer-events:none!important}
+#stage [id$="-last"]{display:none!important}
+#stage .p2-recap{max-width:78%!important;white-space:normal!important;left:57%}
+#stage .p2-callout,#stage .p2-tension{max-width:88%!important;white-space:normal!important;text-align:center}
+#stage .p2-combo{left:57%}
+#stage .p2-hero{display:none!important}
+#stage .p2-prompt{left:57%;max-width:74%!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage [class*="-hud-v"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
+#stage .p2-prompt{font-size:28px!important;bottom:118px;padding:10px 24px!important}
+
+/* PASS13: footer prompt cluster lifted clear of chat zone (bottom<=1400) + action rail (right<=910) */
+#stage>[id$="-bottom"]{translate:0 -470px;width:76%;margin-right:auto;position:relative;z-index:30;pointer-events:none}

@@ -54,7 +54,7 @@
     <div id="sh-feed"></div>
   </div>
   <div id="sh-bottom">
-    <div id="sh-cta">💬 Comment = join the line (your comment is your wish) &nbsp;•&nbsp; 🎁 Gift (100+ coins) = skip to the front &nbsp;•&nbsp; 🎁 Gift (500+ coins) = reindeer sleigh ride &nbsp;•&nbsp; ❤️ Like = join the Nice List &nbsp;•&nbsp; ➕ Follow = join with a new-follower badge</div>
+    <div id="sh-cta">🎁 Gift (100+ coins) = skip to the front &nbsp;•&nbsp; 🎁 Gift (500+ coins) = reindeer sleigh ride &nbsp;•&nbsp; ❤️ Like = join the Nice List &nbsp;•&nbsp; ➕ Follow = join with a new-follower badge</div>
   </div>
   <div id="sh-sleigh" class="hidden">
     <canvas id="sh-sleigh-canvas" width="1080" height="1920"></canvas>
@@ -66,7 +66,7 @@
     </div>
   </div>
   <div id="sh-goal-overlay" class="hidden">
-    <div id="sh-goal-card">
+    <div id="sh-goal-card" data-tl-card="3">
       <div id="sh-goal-emoji">🎄</div>
       <div id="sh-goal-title">SESSION GOAL REACHED!</div>
       <div id="sh-goal-sub"></div>
@@ -78,5 +78,7 @@
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
 <script src="pass2.js"></script>
+<script>window.Mascot3DConfig={species:'bear',body:'#a85f36',belly:'#ffe9d2',accent:'#d7263d',hat:'cap',prop:'coin',side:'left',size:0.36,bottom:.10};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

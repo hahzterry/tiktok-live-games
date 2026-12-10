@@ -134,3 +134,8 @@
 #ds-overlay-emoji{animation:ds-monsterbounce .7s ease-in-out infinite alternate}
 @keyframes ds-monsterbounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.07)}}
 @media (prefers-reduced-motion:reduce){#ds-cta.ds-attract,#ds-overlay-emoji{animation:none}}
+
+/* PASS-5: top-pullers/crew-feed strips out; prompt clear of bottom UI */
+#ds-feed-col,#ds-feed{display:none!important}
+#ds-bottom{padding-bottom:120px}
+#ds-mid{display:none!important} /* PASS-5: top-pullers strip out */

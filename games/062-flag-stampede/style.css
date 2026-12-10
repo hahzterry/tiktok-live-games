@@ -65,3 +65,30 @@
 #fs-leaderboard .tl-lb-row:first-child{box-shadow:inset 0 0 0 2px #4ade80}
 #fs-cta{box-shadow:0 0 18px rgba(255,255,255,.25)}
 @keyframes p2cta{from{filter:brightness(1)}to{filter:brightness(1.22)}}
+
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#fs-mid{display:none!important}
+#fs-bottom{margin-top:0!important;padding:10px 24px 16px}
+#fs-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+
+/* PASS-7 (flood-peak audit): Canada-wins x4: moment+next+subtitle removed, banner(detail)+hero(result) kept.
+   Stack: combo moved top-right under mute (was bottom-left over
+   mascot/hero), hero pill wraps within 92% (no truncation). */
+.p2-combo{left:auto!important;right:18px!important;bottom:auto!important;top:118px!important}
+.p2-hero{max-width:92%!important;flex-wrap:wrap;justify-content:center}
+.p2-hero-main,.p2-hero-sub{white-space:normal!important}
+#fs-subtitle{display:none!important}#fs-next{display:none!important}#fs-moment{display:none!important}
+
+/* PASS-10: hero sub text clear of mascot foot (right) */
+.p2-hero{padding-right:150px!important}
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#fs-cta{max-width:874px!important}

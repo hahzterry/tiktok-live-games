@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Counter Rush — cartoon food-shop counter. Viewers queue, gifts become
    food orders, cooks make each order live. */
 (function () {
@@ -66,6 +91,7 @@
   var THEME_ORDER = ['chippy', 'tea', 'doner'];
 
   // ------------------------------------------------------------ state
+  SETTINGS.shiftLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s)
   var state = {
     shift: 1,
     shiftEndsAt: Date.now() + SETTINGS.shiftLengthMs,
@@ -283,6 +309,7 @@
       var idx = THEME_ORDER.indexOf(SETTINGS.theme);
       SETTINGS.theme = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
     }
+    SETTINGS.shiftLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s)
     state.shiftEndsAt = Date.now() + SETTINGS.shiftLengthMs;
     state.shiftActive = true;
     state.rushUntil = 0;
@@ -360,9 +387,11 @@
     }
     if (fx.length > 260) fx.splice(0, fx.length - 260);
   }
-  function fxText(x, y, text, color, size) {
+  function fxText(x, y, text, color, size) { // pass10: claim registry, same-text merge bump
+    for (var di = 0; di < fx.length; di++) if (fx[di].kind === 'text' && (fx[di]._tlBase || fx[di].text) === text) { fx[di].born = Date.now(); window._tlBumpFloat(fx[di], text); return; }
     fx.push({ x: x, y: y, vx: 0, vy: -62, born: Date.now(), life: 1500, size: size || 34,
       color: color || '#fff', kind: 'text', text: text, rot: 0 });
+    if (!window._tlClaimFloat(fx[fx.length - 1], '#cr-canvas', 1500, 95)) fx.pop();
   }
   function hashOf(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
   function queuePos(i) {
@@ -545,9 +574,9 @@
   // Full customer body. feet = ground line, s = scale (~200px tall at s=1).
   function drawCustomer(c, x, feet, s, now, idx, mood) {
     var h = hashOf(c.name);
-    var skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
-    var hairStyle = (h >> 5) % 6, glasses = (h >> 8) % 4 === 0;
-    var pants = ['#334155', '#7c2d12', '#365314', '#581c87', '#0f766e'][(h >> 10) % 5];
+    var skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
+    var hairStyle = (h >>> 5) % 6, glasses = (h >>> 8) % 4 === 0;
+    var pants = ['#334155', '#7c2d12', '#365314', '#581c87', '#0f766e'][(h >>> 10) % 5];
     var bob = Math.abs(Math.sin(now / 420 + idx * 1.3)) * (5 + (window.__p2look ? window.__p2look.excite * 9 : 0)) * s; // pass-2 idle bounce grows with excitement
     var tap = mood === 'impatient' ? Math.abs(Math.sin(now / 130 + idx)) * 7 * s : 0;
     ell(x, feet + 4 * s, 46 * s, 10 * s, 'rgba(0,0,0,.28)');
@@ -588,8 +617,7 @@
     ell(x - headR, headY, 7 * s, 10 * s, skin); ell(x + headR, headY, 7 * s, 10 * s, skin);
     var img = avatarImg(c);
     if (img) {
-      ctx.save(); ctx.beginPath(); ctx.arc(x, headY, headR, 0, Math.PI * 2); ctx.clip();
-      ctx.drawImage(img, x - headR, headY - headR, headR * 2, headR * 2); ctx.restore();
+      TikLive.drawAvatar(ctx, { name: c.name, photoUrl: c.photoUrl }, x, headY, headR); // pass13: own-PFP -> engine
       ctx.strokeStyle = c.color; ctx.lineWidth = 4 * s;
       ctx.beginPath(); ctx.arc(x, headY, headR, 0, Math.PI * 2); ctx.stroke();
     } else {
@@ -981,7 +1009,7 @@
     fx.forEach(function (p) {
       var age = (tNow - p.born) / 1000, k = 1 - (tNow - p.born) / p.life;
       var px = p.x + p.vx * age, py = p.y + p.vy * age + (p.kind === 'text' ? 0 : 190 * age * age);
-      ctx.globalAlpha = Math.max(0, Math.min(1, k * 1.6));
+      ctx.globalAlpha = (Math.max(0, Math.min(1, k * 1.6)))*window._tlFade();
       if (p.kind === 'text') {
         ctx.font = '900 ' + p.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(28,10,2,.85)'; ctx.strokeText(p.text, px, py);
@@ -1198,6 +1226,7 @@
     },
     reset: function () {
       state.shift = 1;
+      SETTINGS.shiftLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s)
       state.shiftEndsAt = Date.now() + SETTINGS.shiftLengthMs;
       state.shiftActive = true;
       state.rushUntil = 0;
@@ -1248,8 +1277,7 @@
   focal: function (ev) { return ev.type === 'gift' ? [0.5, 0.4] : [0.5, 0.68]; },
   commentLabel: function (ev) { return '🧍 IN THE QUEUE'; },
   hero: function (s) { return { v: s.coins, danger: s.queue >= 9,
-    sub: s.rushActive ? '🔥 RUSH MODE — cooks at 2x!' :
-      '⭐ ' + s.stars + ' stars · ' + s.ordersCompleted + ' served · ' + s.queue + ' in queue' }; },
+    sub: 'Serve the queue before the shift ends!' }; }, // pass7
   leader: function (s) { return s.topCustomer ? '@' + s.topCustomer : null; },
   tension: function (s) {
     if (s.rushActive) return '🔥 RUSH MODE — orders flying!';
@@ -1321,10 +1349,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1412,7 +1442,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';

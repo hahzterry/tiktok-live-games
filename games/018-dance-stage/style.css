@@ -125,3 +125,12 @@
   #ds-flash { transition: none; }
   #ds-cta.dg-attract { animation: none; }
 }
+
+/* PASS-5: status+feed duplicate CTA (triple prompt); one prompt left */
+#ds-status,#ds-feed{display:none!important}
+#ds-bottom{padding-bottom:120px}
+#ds-mid{display:none!important} /* PASS-5: duplicate waiting prompt out */
+
+
+/* PASS-14: footer/stat clearance */
+#ds-banner{translate:0 -382px;position:relative;z-index:6} /* PASS-14: banner above chat zone, overlays stage foot */

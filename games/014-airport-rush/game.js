@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Airport Rush — chat queues, clears security, boards the plane and flies
    to the city the chat votes for. Likes fill the tank, gifts buy the upgrades.
    Gift mapping (decided, see README): low tier = fast-track/priority — the
@@ -129,8 +154,10 @@
   var apCtaEl = document.getElementById('ap-cta');
   var apCalloutTimer = null;
   function apFloater(x, y, text, color, size) {
-    apFloaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 44, at: Date.now() });
-    if (apFloaters.length > 12) apFloaters.shift();
+    for (var di = 0; di < apFloaters.length; di++) if ((apFloaters[di]._tlBase||apFloaters[di].text) === text) { apFloaters[di].at = Date.now(); window._tlBumpFloat(apFloaters[di],text); return; } // pass8 dedupe
+    apFloaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<apFloaters.length;li++){var f=apFloaters[li];var fy=f.y-Math.min(1,(Date.now()-(f.at||f.born||Date.now()))/1500)*104;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 44, at: Date.now() });
+    if(!window._tlClaimFloat(apFloaters[apFloaters.length-1],'#ap-canvas',1500,118)){apFloaters.pop();return;}
+    if (apFloaters.length > 3) window._tlReleaseFloat(apFloaters.shift()); // pass8 cap3 // pass7 cap
   }
   function apShake(mag, ms) { apShakeMag = mag; apShakeUntil = Date.now() + ms; }
   function apCallout(text, good, ms) {
@@ -228,7 +255,7 @@
         return '<span class="ap-vote-chip' + (i === 0 ? ' ap-vote-lead' : '') + apRankCls + '">' + (i === 1 ? '🥈 ' : i === 0 ? '🥇 ' : '🥉 ') + (i + 1) + '. ' +
           cityByName[v.name].flag + ' ' + TikLive.escapeHtml(v.name) + ' — ' + v.count + ' vote' + (v.count > 1 ? 's' : '') + '</span>';
       }).join('')
-      : '<span class="ap-vote-none">No votes yet — comment a city name to vote!</span>';
+      : '<span class="ap-vote-none">No votes yet</span>';
     apPrevVoteOrder = apVoteOrder;
     // persistent prompt = the one action that matters right now
     var apLead = top[0], apSecond = top[1];
@@ -314,6 +341,7 @@
     var dest = leadingCity();
     var destName = dest ? dest.name : SETTINGS.defaultDestination;
     state.phase = 'flying';
+    SETTINGS.flightSeconds = TikLive.roundSeconds(10); // pass13: host round length (0=config default 10s)
     state.phaseEndsAt = Date.now() + SETTINGS.flightSeconds * 1000;
     // frequent-flyer ranks: every boarded passenger banks one flight
     state.boarded.forEach(function (t) { state.ranks[t.name] = (state.ranks[t.name] || 0) + 1; });
@@ -577,14 +605,14 @@
     var h = apHash(name);
     return {
       skin: AP_SKINS[h % AP_SKINS.length],
-      hair: AP_HAIRS[(h >> 3) % AP_HAIRS.length],
-      outfit: AP_OUTFITS[(h >> 5) % AP_OUTFITS.length],
-      pants: ['#334155', '#1e3a5f', '#5b3a29', '#374151', '#7f1d2d'][(h >> 7) % 5],
-      hairStyle: (h >> 9) % 5,        // 0 spiky 1 bun 2 long 3 curly 4 cap
-      pattern: (h >> 11) % 3,         // 0 plain 1 stripes 2 dots
-      accessory: (h >> 13) % 4,       // 0 none 1 glasses 2 headphones 3 scarf
-      bag: AP_OUTFITS[(h >> 15) % AP_OUTFITS.length],
-      mood: (h >> 17) % 3
+      hair: AP_HAIRS[(h >>> 3) % AP_HAIRS.length],
+      outfit: AP_OUTFITS[(h >>> 5) % AP_OUTFITS.length],
+      pants: ['#334155', '#1e3a5f', '#5b3a29', '#374151', '#7f1d2d'][(h >>> 7) % 5],
+      hairStyle: (h >>> 9) % 5,        // 0 spiky 1 bun 2 long 3 curly 4 cap
+      pattern: (h >>> 11) % 3,         // 0 plain 1 stripes 2 dots
+      accessory: (h >>> 13) % 4,       // 0 none 1 glasses 2 headphones 3 scarf
+      bag: AP_OUTFITS[(h >>> 15) % AP_OUTFITS.length],
+      mood: (h >>> 17) % 3
     };
   }
   function apFace(hx, hy, r, look, t, seed, mood) {
@@ -711,13 +739,12 @@
   function apNameTag(cx, y, trav, pos) {
     var label = (pos != null ? pos + ' · ' : '') + trav.name;
     ax.font = '900 27px system-ui, sans-serif';
-    var w = Math.min(250, ax.measureText(label).width + 34);
-    aRR(cx - w / 2, y - 21, w, 42, 21);
+    var w = Math.min(290, ax.measureText(label).width + 90); // pass13: avatar disc slot
+    aRR(cx - w / 2, y - 27, w, 54, 27);
     ax.fillStyle = trav.firstClass ? 'rgba(254,243,199,.96)' : 'rgba(255,255,255,.94)'; ax.fill();
     ax.lineWidth = 3; ax.strokeStyle = trav.firstClass ? '#f59e0b' : 'rgba(3,105,161,.55)'; ax.stroke();
-    aCirc(cx - w / 2 + 22, y, 13, trav.color || '#0284c7');
-    aText(String(trav.name).charAt(0).toUpperCase(), cx - w / 2 + 22, y + 1, 19, '#fff');
-    aText(label, cx + 14, y + 1, 27, '#0c4a6e');
+    TikLive.drawAvatar(ax, trav, cx - w / 2 + 29, y, 22, { fallbackBg: trav.color || '#0284c7' }); // pass13
+    aText(label, cx + 26, y + 1, 27, '#0c4a6e');
     var badges = [];
     if (trav.newFlyer) badges.push(['NEW FLYER', '#0284c7']);
     if (trav.firstClass) badges.push(['FIRST CLASS', '#d97706']);
@@ -1115,8 +1142,8 @@
       aText(state.boarded.length ? '✈ All aboard — likes fill the tank!' : '💬 Comment to board the plane!', 540, 904, 31, '#9a3412');
     }
     if (flying) {
-      aRR(290, 872, 500, 62, 31); ax.fillStyle = 'rgba(8,47,73,.9)'; ax.fill();
-      aText('✈ In flight — comment to queue next!', 540, 904, 30, '#e0f2fe');
+      aRR(420, 872, 560, 62, 31); ax.fillStyle = 'rgba(8,47,73,.9)'; ax.fill(); // pass10: clear of mascot
+      aText('✈ In flight — comment to queue next!', 700, 904, 27, '#e0f2fe');
     }
     // boarding walk-up animation (last boarded climbs stairs)
     if (apBoardAnim && !flying) {
@@ -1193,7 +1220,7 @@
       var age = (apWallNow - f.at) / 1550;
       var pop = age < 0.16 ? 0.6 + age / 0.16 * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       ax.save(); ax.translate(f.x, f.y - age * 108); ax.scale(pop, pop);
-      ax.globalAlpha = age > 0.72 ? 1 - (age - 0.72) / 0.28 : 1;
+      ax.globalAlpha = (age > 0.72 ? 1 - (age - 0.72) / 0.28 : 1)*window._tlFade();
       ax.font = '900 ' + f.size + 'px system-ui, sans-serif'; ax.textAlign = 'center';
       ax.lineWidth = 9; ax.strokeStyle = 'rgba(8,47,73,.88)'; ax.strokeText(f.text, 0, 0);
       ax.fillStyle = f.color; ax.fillText(f.text, 0, 0); ax.restore();

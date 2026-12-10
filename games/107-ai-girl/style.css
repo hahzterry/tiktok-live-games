@@ -166,3 +166,31 @@
 #ag-mid{padding-top:8px}
 #ag-subtitle{opacity:.82}
 
+
+/* PASS5 declutter */
+.p2-prompt{font-size:30px!important;border-radius:26px!important;max-width:370px;line-height:1.25}
+.p2-teach{bottom:118px;width:84%;padding:12px 22px 8px;background:rgba(3,7,18,.82)}
+.p2-teach-line{font-size:32px;min-height:0}
+#ag-cta{display:none!important}
+
+.p2-teach{width:76%;left:44%}
+.p2-teach-line{font-size:29px}
+
+/* PASS6 mid-game: prompt/mascot footer fills fixed-aspect gap; floats capped in JS */
+#stage>[id$="-mid"]{margin-top:auto!important}
+#stage>[id$="-bottom"]{padding-bottom:36px!important}
+.p2-float{max-width:88%!important;white-space:normal!important;text-align:center}
+
+/* PASS7 (worker C): one source per fact, cards clear of prompt/mascot, pill wrap */
+#stage [id$="-banner"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage:has([id$="-ceremony"]:not(.hidden)) :is(.p2-prompt,.p2-callout,.p2-tension,.p2-recap,.p2-combo,.p2-teach,[id$="-banner"],[id$="-moment"],[id$="-status"],[id$="-tension"]){opacity:0!important;pointer-events:none!important}
+#stage [id$="-last"]{display:none!important}
+#stage .p2-recap{max-width:78%!important;white-space:normal!important;left:57%}
+#stage .p2-callout,#stage .p2-tension{max-width:88%!important;white-space:normal!important;text-align:center}
+#stage .p2-hero{display:none!important}
+#stage .p2-prompt{top:88px;max-width:440px!important;width:auto;font-size:26px!important;line-height:1.25;padding:12px 22px!important;border-radius:26px!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:break-word}
+#stage .p2-tension{top:300px}
+#stage [class*="-hud-v"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
+
+/* PASS13: caption card lifted clear of chat zone + action rail */
+#stage #ag-caption-card{translate:0 -260px;max-width:72%;position:relative;z-index:30}

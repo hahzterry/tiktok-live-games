@@ -29,8 +29,8 @@
     <canvas id="aq-canvas" width="1032" height="1020"></canvas>
     <div id="aq-tension" style="display:none"></div>
     <div id="aq-attract" style="display:none"><div id="aq-attract-emoji">🐠</div><div id="aq-attract-big">Comment “fish”</div><div id="aq-attract-small">your own named fish swims in</div></div>
-    <div id="aq-status">🐠 A calm blue tank. Your first comment, gift, like or join spawns your fish.</div>
-    <div id="aq-moment">🎁 small = grow · medium = grow more · large = jump a stage · 🦈 sharks hunt!</div>
+    <div id="aq-status" class="aq-status">🐠 A calm blue tank. Your first comment, gift, like or join spawns your fish.</div>
+    <div id="aq-moment" class="aq-moment">🎁 small = grow · medium = grow more · large = jump a stage · 🦈 sharks hunt!</div>
     <div id="aq-ceremony" class="hidden">
       <div id="aq-ceremony-emoji">👑🦈🎉</div>
       <div id="aq-ceremony-title">BIGGEST FISH!</div>
@@ -57,5 +57,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'penguin',body:'#38bdf8',belly:'#f0f9ff',accent:'#facc15',hat:'none',prop:'gem',side:'right',size:0.36,bottom:-0.14};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

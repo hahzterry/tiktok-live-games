@@ -219,3 +219,14 @@
   42% { transform: translate(14px,-7px) rotate(.7deg); } 66% { transform: translate(-9px,4px) rotate(-.4deg); }
   86% { transform: translate(5px,-2px); } }
 
+
+/* PASS-5: streamer start/pause/reset + top/feed cols out; prompt clear of bottom UI */
+#es-controls,#es-cols,#es-latest{display:none!important}
+#es-bottom{padding-bottom:120px}
+
+/* PASS-6: hero ribbon dup DOM OPEN/score/round chips */
+.p2-hero{display:none!important}
+
+
+/* PASS-14: footer/stat clearance */
+#es-desktop{margin-bottom:392px} /* PASS-14: taskbar+windows above chat zone */

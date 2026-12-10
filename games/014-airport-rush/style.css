@@ -74,3 +74,7 @@
 #ap-overlay:not(.hidden) #ap-overlay-stamp{animation:ap-stampslam .5s .25s cubic-bezier(.2,2,.4,1) both}
 @keyframes ap-stampslam{0%{transform:rotate(-18deg) scale(2.6);opacity:0}100%{transform:rotate(-4deg) scale(1);opacity:1}}
 @media (prefers-reduced-motion:reduce){#ap-cta.ap-attract{animation:none}}
+
+/* PASS-5: status duplicates CTA, feed strip out; prompt clear of bottom UI */
+#ap-status,#ap-feed{display:none!important}
+#ap-bottom{padding-bottom:120px}

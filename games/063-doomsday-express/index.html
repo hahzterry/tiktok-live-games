@@ -24,13 +24,13 @@
   </div>
   <div id="de-scene">
     <canvas id="de-canvas" width="1032" height="880"></canvas>
-    <div id="de-moment">🚉 The express idles at the station — comment PROTECT or SABOTAGE!</div>
+    <div id="de-moment" class="de-moment">🚉 The express idles at the station — comment PROTECT or SABOTAGE!</div>
     <div id="de-crisis" class="hidden">
       <div id="de-crisis-title">⚠️ CRISIS</div>
       <div id="de-crisis-options"></div>
       <div id="de-crisis-tally"></div>
     </div>
-    <div id="de-flash" class="hidden"></div>
+    <div id="de-flash" data-tl-card="2" class="hidden"></div>
     <div id="de-results" class="hidden">
       <div id="de-results-card">
         <div id="de-results-emoji">🏁</div>
@@ -70,5 +70,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'penguin',body:'#3d5a80',belly:'#eaf6ff',accent:'#ff9f1c',hat:'cap',prop:'star',side:'left',size:0.36,bottom:0.08};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

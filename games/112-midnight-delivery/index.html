@@ -34,8 +34,8 @@
     <canvas id="md-canvas" width="1032" height="940"></canvas>
     <div id="md-tension" style="display:none"></div>
     <div id="md-attract" style="display:none"><div id="md-attract-emoji">🛵</div><div id="md-attract-big">One rider. 400 m.</div><div id="md-attract-small">deliver the package before the ghosts drain his nerve</div></div>
-    <div id="md-status">🛵 The rider waits under a flickering streetlight. Whose side are you on?</div>
-    <div id="md-moment">👻 HAUNT = send a ghost · 🛡️ PROTECT = shield + speed · 🎁 gifts help YOUR side</div>
+    <div id="md-status" class="md-status">🛵 The rider waits under a flickering streetlight. Whose side are you on?</div>
+    <div id="md-moment" class="md-moment">👻 HAUNT = send a ghost · 🛡️ PROTECT = shield + speed · 🎁 gifts help YOUR side</div>
     <div id="md-ceremony" class="hidden">
       <div id="md-ceremony-emoji">📦🎉</div>
       <div id="md-ceremony-title">DELIVERED!</div>
@@ -62,5 +62,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'owl',body:'#6366f1',belly:'#e0e7ff',accent:'#facc15',hat:'cap',prop:'star',side:'left',size:0.36,bottom:-0.1};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

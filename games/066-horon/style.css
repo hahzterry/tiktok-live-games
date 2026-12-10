@@ -61,3 +61,27 @@
 #ho-leaderboard .tl-lb-row:first-child{box-shadow:inset 0 0 0 2px #fbbf24}
 #ho-cta{box-shadow:0 0 18px rgba(255,255,255,.25)}
 @keyframes p2cta{from{filter:brightness(1)}to{filter:brightness(1.22)}}
+
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#ho-mid{display:none!important}
+#ho-bottom{margin-top:0!important;padding:10px 24px 16px}
+#ho-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+
+/* PASS-7 (flood-peak audit): ceremony x3: hero+next+subtitle removed, ceremony card kept shrunk; HUD dance name was truncated.
+   Stack: combo moved top-right under mute (was bottom-left over
+   mascot/hero), hero pill wraps within 92% (no truncation). */
+.p2-combo{left:auto!important;right:18px!important;bottom:auto!important;top:118px!important}
+.p2-hero{max-width:92%!important;flex-wrap:wrap;justify-content:center}
+.p2-hero-main,.p2-hero-sub{white-space:normal!important}
+.p2-hero{display:none!important}#ho-subtitle{display:none!important}#ho-next{display:none!important}#ho-ceremony{max-width:86%!important;margin-left:auto;margin-right:auto}#ho-dance{white-space:normal!important;font-size:25px!important;line-height:1.15}
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#ho-cta{max-width:874px!important}

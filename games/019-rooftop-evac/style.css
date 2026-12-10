@@ -193,3 +193,10 @@
 #re-overlay-emoji{animation:re2-bounce .7s ease-in-out infinite alternate}
 @keyframes re2-bounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.07)}}
 @media (prefers-reduced-motion:reduce){#re-cta.re2-attract,#re-overlay-emoji{animation:none}}
+
+/* PASS-5: feed strip out; prompt clear of bottom UI */
+#re-feed{display:none!important}
+#re-bottom{padding-bottom:120px}
+
+/* PASS-7: one source per fact */
+#re-status{display:none!important} /* vote panel + CTA carry it */

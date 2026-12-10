@@ -136,3 +136,8 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: feed/leaderboard bottom panel out (pass4 hid cols, panel shell remained) */
+#bottom-panel{display:none!important}
+#round-line{margin-bottom:8px}
+canvas#game{transform:scale(1.09);transform-origin:50% 30%} /* PASS-5: pit fills dead floor zone */

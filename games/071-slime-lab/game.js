@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Slime Lab — a cockroach chemist stirs a big bowl; every gift drops in
    a new ingredient with a funny pre-written comment. After 10 ingredients
    the slime is finished, named, showcased and saved to the gallery, and a
@@ -90,6 +97,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.ingredientsPerSlime;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.ingredientsPerSlime = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'mixing',            // mixing -> showcase -> mixing ...
@@ -117,6 +129,10 @@
   var feed = TikLive.feed(5);
   var board = TikLive.leaderboard(SETTINGS.leaderboardRows);
   var $ = function (id) { return document.getElementById(id); };
+  /* PASS-6: slime gallery restored — move live node out of hidden #sl-mid
+     into a clean strip between scene and CTA (render keeps updating it). */
+  (function(){ var wrap=$('sl-gallery-wrap'); wrap.id='sl-gallery-rail';
+    var bottom=$('sl-bottom'); bottom.parentNode.insertBefore(wrap,bottom); })();
   $('sl-feed').appendChild(feed.root);
   $('sl-leaderboard').appendChild(board.root);
 
@@ -262,6 +278,7 @@
     setTimeout(freshBowl, SETTINGS.showcaseMs);
   }
   function freshBowl() {
+    refreshGoal14(); /*pass14 goal*/
     if (state.phase !== 'showcase') return;
     state.phase = 'mixing';
     state.bowl++;
@@ -1072,9 +1089,15 @@
         rot: rnd(0, 6.3), vr: rnd(-0.3, 0.3), col: CFG.palette[(Math.random() * CFG.palette.length) | 0],
         glyph: Math.random() < 0.22 ? CFG.glyphs[(Math.random() * CFG.glyphs.length) | 0] : null, shape: CFG.shape });
     }
-    function floatText(x, y, text, size, col) {
-      floats.push({ x: x, y: y, text: text, size: size || 44, col: col || '#fff', t: 0 });
-      if (floats.length > 4) floats.shift();
+    function floatText(x, y, text, size, col) { /* PASS-9 registry claim, lane stack */
+      if (__tlF9.recap()) return;
+      for (var i = 0; i < floats.length; i++) if (floats[i].text === text) { floats[i].t = 0; return; }
+      if (floats.length >= 4) { var old = floats.shift(); if (old) __tlF9.release(old.tlId); }
+      var used = {}, lane = 0; floats.forEach(function (f) { used[f.lane] = 1; }); while (used[lane]) lane++;
+      var fy0 = H * 0.44 - lane * 78, fsz = size || 44;
+      var cl = __tlF9.claim(fx, W, H, W / 2, fy0, Math.max(180, text.length * fsz * 0.62), fsz * 0.85, 'juice',text);
+      if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.text=text+' \u00d7'+cl.count;return;}
+      floats.push({ x: W / 2 + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), lane: lane, text: text, size: fsz, col: col || '#fff', t: 0, tlId: cl && cl.id });
     }
     function ring(x, y, col, max) { rings.push({ x: x, y: y, r: 12, max: max || 260, col: col || CFG.accent2, a: 0.9 }); }
     // ambient parallax: far layer small/slow, near layer big/fast
@@ -1121,13 +1144,14 @@
       });
       ctx.globalAlpha = 1;
       // floating score text: pop-in overshoot, rise, fade (tween, no teleport)
-      floats = floats.filter(function (f) { return f.t < 1; });
+      floats = floats.filter(function (f) { var k = f.t < 1; if (!k) __tlF9.release(f.tlId); return k; });
       floats.forEach(function (f) {
         f.t += 0.02 * dt;
+        __tlF9.update(f.tlId, fx, W, H, f.x, f.y - f.t * 90, Math.max(180, f.text.length * f.size * 0.62), f.size * 0.85);
         var pop = f.t < 0.16 ? (0.4 + (f.t / 0.16) * 0.85) : 1.25 - Math.min(0.25, (f.t - 0.16) * 0.5);
-        var y = f.y - f.t * 150;
+        var y = f.y - f.t * 90;
         ctx.save(); ctx.translate(f.x, y); ctx.scale(pop, pop);
-        ctx.globalAlpha = f.t > 0.72 ? Math.max(0, 1 - (f.t - 0.72) / 0.28) : 1;
+        ctx.globalAlpha = (f.t > 0.72 ? Math.max(0, 1 - (f.t - 0.72) / 0.28) : 1) * __tlF9.fade();
         ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeText(f.text, 0, 0);
         ctx.fillStyle = f.col; ctx.fillText(f.text, 0, 0); ctx.restore();
@@ -1257,7 +1281,7 @@
           burst(pt[0], pt[1], 38, 9, 0.45); ring(pt[0], pt[1], CFG.accent2, 280); shake(4);
           floatText(pt[0], pt[1] - 50, CFG.labels.medium.replace('{n}', name), 40, '#fff'); sfx('medium');
         } else { // large: anticipation charge, then follow-through explosion
-          floatText(pt[0], pt[1] - 90, '⚡ ' + name + ' ⚡', 40, CFG.accent2);
+          /* PASS-6: anticipation ring only, no name float */
           ring(pt[0], pt[1], '#fff', 120); squash(prompt, 0.9, 1.14, 'translateX(-50%)');
           setTimeout(function () {
             burst(pt[0], pt[1], 85, 13, 0.5); ring(pt[0], pt[1], CFG.accent2, 430);

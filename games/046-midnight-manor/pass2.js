@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Pass-2 quality layer: juice, hero UI, tension, recap, attract, synth SFX.
    Presentation only — scoring, event mapping, persistence untouched.
    Hooks TikLive '*' events (game handlers run first) + polls getState(). */
@@ -137,10 +144,14 @@
         g: 420, life: 0, ttl: 2.2 + Math.random(), s: 8 + Math.random() * 13, r: Math.random() * 6.28, vr: (Math.random() - 0.5) * 12,
         c: CFG.colors[i % CFG.colors.length], shape: CFG.shapes[i % CFG.shapes.length] });
   }
-  function floatText(text, x, y, size, color) {
+  function floatText(text, x, y, size, color) { /* PASS-9 registry claim */
+    if (__tlF9.recap()) return;
     for (var i = 0; i < floats.length; i++) if (floats[i].text === text) return;
-    floats.push({ text: text, x: x + (Math.random() - 0.5) * 110, y: y, life: 0, ttl: 1.05, size: size || 46, color: color || '#fff' });
-    if (floats.length > 5) floats.shift();
+    var fx0 = x + (Math.random() - 0.5) * 110, fy0 = y - floats.length * 54, fsz = size || 46;
+    var cl = __tlF9.claim(canvas, W, H, fx0, fy0, Math.max(140, text.length * fsz * 0.62), fsz * 0.85, 'juice',text);
+    if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.text=text+' \u00d7'+cl.count;return;}
+    floats.push({ text: text, x: fx0 + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), life: 0, ttl: 1.05, size: fsz, color: color || '#fff', tlId: cl && cl.id });
+    if (floats.length > 4) { var old = floats.shift(); if (old) __tlF9.release(old.tlId); }
   }
   function drawShape(p) {
     cx.save(); cx.translate(p.x, p.y); cx.rotate(p.r); cx.fillStyle = p.c; cx.strokeStyle = p.c;
@@ -370,13 +381,14 @@
         p.life += dt; p.vy += p.g * dt; p.vx *= (1 - dt * 0.7); p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
         return p.life < p.ttl && p.y < H + 60;
       });
-      floats = floats.filter(function (f) { f.life += dt; f.y -= dt * 140; return f.life < f.ttl; });
+      floats = floats.filter(function (f) { f.life += dt; f.y -= dt * 140; var k = f.life < f.ttl; if (!k) __tlF9.release(f.tlId); return k; });
     }
     parts.forEach(function (p) { cx.globalAlpha = Math.max(0, 1 - p.life / p.ttl); drawShape(p); });
     cx.globalAlpha = 1;
     floats.forEach(function (f) {
+      __tlF9.update(f.tlId, canvas, W, H, f.x, f.y, Math.max(140, f.text.length * f.size * 0.62), f.size * 0.85);
       var k = f.life / f.ttl, pop = f.life < 0.16 ? 0.6 + (f.life / 0.16) * 0.55 : 1.15 - Math.min(0.15, (f.life - 0.16) * 0.4);
-      cx.save(); cx.globalAlpha = k > 0.65 ? 1 - (k - 0.65) / 0.35 : 1;
+      cx.save(); cx.globalAlpha = (k > 0.65 ? 1 - (k - 0.65) / 0.35 : 1) * __tlF9.fade();
       cx.font = '900 ' + Math.round(f.size * pop) + 'px system-ui'; cx.textAlign = 'center';
       cx.lineWidth = 9; cx.strokeStyle = 'rgba(10,10,25,.75)'; cx.strokeText(f.text, f.x, f.y);
       cx.fillStyle = f.color; cx.fillText(f.text, f.x, f.y); cx.restore();

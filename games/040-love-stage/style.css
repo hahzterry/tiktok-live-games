@@ -96,3 +96,15 @@
   42% { transform: translate(14px,-7px) rotate(.7deg); } 66% { transform: translate(-9px,4px) rotate(-.4deg); }
   86% { transform: translate(5px,-2px); } }
 
+
+/* PASS-5: next-up/audience/wall feed strips out; prompt clear of bottom UI */
+#ls-mid,#ls-feed,#ls-status{display:none!important}
+#ls-bottom{padding-bottom:120px}
+
+/* PASS-6: hero ribbon dup DOM match-meter chip */
+.p2-hero{display:none!important}
+
+
+/* PASS-14: footer/stat clearance */
+.ls-dater{bottom:27.5%} /* PASS-14: seat pills above chat zone (was 15.5%) */
+#ls-question{bottom:17.5%}

@@ -6,6 +6,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '114-blade-arena',
@@ -107,10 +156,11 @@
   var canvasFloats = [], prevBoardOrder = [], shownBoardVals = {};
   var koStreak = {}, attractStep = 0, lastAttractAt = 0;
   function addShake(amp, ms) { shakeAmp = Math.max(shakeAmp, amp); shakeUntil = now() + ms; }
-  function canvasFloat(text, x, y, color, size) {
+  function canvasFloat(text, x, y, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/
+    canvasFloats = canvasFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<canvasFloats.length;_j8++){if(Math.abs(canvasFloats[_j8].y-y)<56&&Math.abs(canvasFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ // PASS6
     canvasFloats.push({ text: text, x: Math.max(190, Math.min(842, x)), y: y, vy: -150, born: now(), life: 1600,
-      color: color || '#fff', size: size || 40 });
-    if (canvasFloats.length > 24) canvasFloats.shift();
+      color: color || '#fff', size: size || 40 }); tl9Claim(canvasFloats[canvasFloats.length - 1]); /*PASS9 claim*/
+    while (canvasFloats.length > 3) tl9Release(canvasFloats.shift()); /*PASS9*/
   }
   var ctx = canvas.getContext('2d');
 
@@ -164,10 +214,11 @@
   }
   function floatingCheer(name, glyph) {
     var el = document.createElement('div');
-    el.className = 'ba-cheer';
+    el.className = 'ba-cheer ba-float'; /*PASS9 float-alias*/
     el.textContent = glyph + ' ' + name;
     el.style.left = (20 + rng() * 60) + '%';
     el.style.top = (26 + rng() * 36) + '%';
+    var olds6 = document.querySelectorAll('.ba-cheer'); olds6.forEach(function (o) { if (o.textContent.slice(2) === name) o.remove(); }); olds6 = document.querySelectorAll('.ba-cheer'); for (var oi6 = 0; oi6 < olds6.length; oi6++) olds6[oi6].remove(); /*PASS8 dedupe+cap1*/
     $('ba-scene').appendChild(el);
     setTimeout(function () { el.remove(); }, 3100);
   }
@@ -333,7 +384,8 @@
     }
     state.phase = 'battle';
     state.battleStartedWith = aliveBlades().length;
-    state.phaseEndsAt = now() + SETTINGS.battleMs;
+    state.effBattleMs = TikLive.roundSeconds(SETTINGS.battleMs / 1000) * 1000; // pass13
+    state.phaseEndsAt = now() + state.effBattleMs;
     state.lastEvent = 'battle:round' + state.round;
     setBanner('⚔️ ROUND ' + state.round + ' — FIGHT! ⚔️', 'battle');
     setStatus('⚔️ ' + state.battleStartedWith +
@@ -1097,13 +1149,10 @@
       }
       // initial badge so identity still reads at phone size
       if (!demo) {
-        bCirc(0, hub * 1.0, hub * 0.29, '#17202c');
+        // pass12: shared avatar in the hub badge slot
+        TikLive.drawAvatar(ctx, b.viewer || { name: b.name }, 0, hub * 1.0, hub * 0.29, { fallbackBg: '#17202c' });
         ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(0, hub * 1.0, hub * 0.29, 0, 6.2832); ctx.stroke();
-        ctx.fillStyle = '#fff';
-        ctx.font = '900 ' + Math.round(hub * 0.44) + 'px system-ui';
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText((b.name.trim().charAt(0) || '?').toUpperCase(), 0, hub * 1.02);
         ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
       }
     }
@@ -1344,7 +1393,7 @@
       ctx.beginPath(); ctx.roundRect(ARENA.cx - 252, ARENA.cy + 118, 504, 76, 18); ctx.stroke();
       ctx.font = '900 40px system-ui'; ctx.textAlign = 'center';
       ctx.fillStyle = '#fff';
-      ctx.fillText('waiting for blades…', ARENA.cx, ARENA.cy + 168);
+      ctx.fillText('⚔️ ★ ⚔️', ARENA.cx, ARENA.cy + 168);
       ctx.textAlign = 'left';
     }
     alive.forEach(function (b) {
@@ -1418,13 +1467,14 @@
     var vg = ctx.createRadialGradient(ARENA.cx, ARENA.cy, 400, ARENA.cx, ARENA.cy, 840);
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.52)');
         ctx.fillStyle = vg; ctx.fillRect(0, 0, w, h);
-    canvasFloats = canvasFloats.filter(function (f) { return t - f.born < f.life; });
+    canvasFloats = canvasFloats.filter(function (f) { if (t - f.born >= f.life) { tl9Release(f); return false; } return true; }); /*PASS9*/
     canvasFloats.forEach(function (f) {
       var age = (t - f.born) / 1000;
       var fy = f.y + f.vy * age + 140 * age * age;
+      tl9Update(f, fy); /*PASS10 fade*/
       var pop = age < 0.15 ? 0.55 + (age / 0.15) * 0.6 : 1.15 - Math.min(0.15, (age - 0.15) * 0.22);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2));
+      ctx.globalAlpha = (Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2))) * tl9Fade(); /*PASS10*/
       ctx.translate(f.x, fy); ctx.scale(pop, pop);
       ctx.font = '900 ' + f.size + 'px system-ui';
       ctx.textAlign = 'center';
@@ -1449,7 +1499,7 @@
     $('ba-kos').textContent = state.totalKos;
     var leftMs = Math.max(0, state.phaseEndsAt - now());
     var totalMs = state.phase === 'lobby' ? SETTINGS.lobbyMs
-      : state.phase === 'battle' ? SETTINGS.battleMs : SETTINGS.ceremonyMs;
+      : state.phase === 'battle' ? (state.effBattleMs || SETTINGS.battleMs) : SETTINGS.ceremonyMs;
     $('ba-timer').textContent = phaseLabel() + ' ' +
       Math.ceil(leftMs / 1000) + 's';
     timerBar.set(Math.round(leftMs / 1000), Math.round(totalMs / 1000));

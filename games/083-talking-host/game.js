@@ -57,6 +57,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.hypeTarget;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.hypeTarget = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       queue: [],                // {viewer, text, kind, jump, at}
@@ -150,11 +155,11 @@
   // Keyword-aware scripted answers. Every answer names the commenter;
   // fallbacks quote a sanitized snippet of their comment.
   function pick(arr, seed) {
-    return arr[Math.abs(seed) % arr.length];
+    return arr[(seed >>> 0) % arr.length]; // unsigned: signed seed % len can go negative
   }
   function seedOf(s) {
     var h = 0;
-    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     return h;
   }
   function answerFor(item) {
@@ -484,7 +489,7 @@
     thX.save(); thX.textAlign = 'center';
     thX.font = '900 62px system-ui,sans-serif';
     thX.shadowColor = L.hair; thX.shadowBlur = 30 + 10 * Math.sin(t * 3);
-    thX.fillStyle = '#fff'; thX.fillText('NOVA', 218, 138);
+    thX.fillStyle = '#fff'; thX.fillText('ON AIR', 218, 138);
     thX.font = '800 24px system-ui,sans-serif'; thX.shadowBlur = 14;
     thX.fillStyle = L.accent; thX.fillText('★ LIVE STUDIO ★', 218, 172);
     thX.restore();
@@ -847,9 +852,7 @@
       thX.fillStyle = 'rgba(255,255,255,.94)'; thX.fill();
       thX.beginPath(); thX.moveTo(x + 34, y + 24); thX.lineTo(x + 62, y + 44);
       thX.lineTo(x + 12, y + 28); thX.closePath(); thX.fill();
-      circ(x - 36, y, 19, TikLive.colorFor(nm));
-      thX.fillStyle = '#fff'; thX.font = '900 21px system-ui,sans-serif';
-      thX.textAlign = 'center'; thX.fillText(nm.charAt(0).toUpperCase(), x - 36, y + 7);
+      TikLive.drawAvatar(thX, q.viewer || { name: nm }, x - 36, y, 22);
       thX.fillStyle = '#1f2937'; thX.font = '800 20px system-ui,sans-serif';
       thX.textAlign = 'left';
       thX.fillText(nm.slice(0, 7), x - 10, y - 2);
@@ -905,6 +908,7 @@
     state.hype += n;
     if (state.hype >= SETTINGS.hypeTarget) {
       state.hype = 0;
+    refreshGoal14(); /*pass14 goal*/
       state.performances++;
       feed.push({ viewer: ev ? ev.viewer : null,
         text: '🔥 HYPE METER FULL — special performance!' });
@@ -1256,9 +1260,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

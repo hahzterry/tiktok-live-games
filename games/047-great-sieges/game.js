@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Great Sieges — chat army batters a walled city until its walls fall. */
 (function () {
   'use strict';
@@ -24,6 +31,13 @@
     autoAdvance: true,         // advance to the next city after the results screen
     tieWinOnZero: true         // wall hitting 0 exactly as the timer expires = win
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.siegeTimerMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.siegeTimerMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = {
@@ -114,7 +128,7 @@
   function startTimerIfNeeded() {
     if (!state.timerStarted) {
       state.timerStarted = true;
-      state.timerEndsAt = Date.now() + SETTINGS.siegeTimerMs;
+      state.timerEndsAt = Date.now() + armRoundMs();
       statusEl.textContent = '⚔️ The siege of ' + state.city + ' is on! Bring the wall down before the timer runs out!';
     }
   }
@@ -387,12 +401,19 @@
     } else if (src === 'large') { art.ramSwing = 1; art.trebSwing = 1;
       setTimeout(function () { impact(520, 505, true); }, 260);
     } else { art.ramSwing = Math.max(art.ramSwing, 0.7); setTimeout(function () { impact(520, 515, false); }, 220); }
-    if (drop >= 1) art.floats.push({ x: 520 + (Math.random() * 520 - 260), y: 398 + Math.random() * 90, s: '-' + Math.round(drop) + '%', life: 1, c: drop >= 10 ? '#f87171' : '#fde68a' });
+    if (drop >= 1) { /* PASS-8: identical refresh, lane stack, cap 4 — flood piled -20% x3 */
+      var fs = '-' + Math.round(drop) + '%', dup = art.floats.filter(function (f) { return f.s === fs; })[0];
+      if (dup) { dup.life = 1; }
+      else if (!__tlF9.recap()) { if (art.floats.length >= 4) { var oldF = art.floats.shift(); if (oldF) __tlF9.release(oldF.tlId); }
+        var fy0 = 470 - art.floats.length * 72;
+        var cl = __tlF9.claim(cv, W, H, 520, fy0, 200, 68, 'native', fs);
+        if (cl && cl.merged) { var mf = art.floats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.s = fs + ' \u00d7' + cl.count; }
+        else art.floats.push({ x: 520 + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), s: fs, life: 1, c: drop >= 10 ? '#f87171' : '#fde68a', tlId: cl && cl.id }); } }
   }
 
   // ---- character: detailed soldier, feet at (x,y), scale s
   function soldier(x, y, s, name, officer, t, mode) {
-    var h = hash(name || 'Ally'), skin = SKINS[h % SKINS.length], tunic = officer ? '#92400e' : TUNICS[h % TUNICS.length], plume = PLUMES[(h >> 3) % PLUMES.length];
+    var h = hash(name || 'Ally'), skin = SKINS[h % SKINS.length], tunic = officer ? '#92400e' : TUNICS[h % TUNICS.length], plume = PLUMES[(h >>> 3) % PLUMES.length];
     var bob = Math.abs(Math.sin(t * 0.006 + h)) * 5 * s, cheer = mode === 'cheer';
     var jump = cheer ? Math.abs(Math.sin(t * 0.012 + h)) * 16 * s : 0;
     y = y - bob - jump;
@@ -415,7 +436,7 @@
     // shield arm (left) + shield with initial
     line(x - 20 * s, y - 96 * s, x - 38 * s, y - 74 * s, skin, 11 * s);
     cx.save(); cx.translate(x - 42 * s, y - 72 * s); cx.rotate(cheer ? -0.25 : 0.06);
-    rr(-24 * s, -34 * s, 48 * s, 68 * s, 14 * s); cx.fillStyle = officer ? '#b45309' : TUNICS[(h >> 5) % TUNICS.length]; cx.fill();
+    rr(-24 * s, -34 * s, 48 * s, 68 * s, 14 * s); cx.fillStyle = officer ? '#b45309' : TUNICS[(h >>> 5) % TUNICS.length]; cx.fill();
     cx.lineWidth = 5 * s; cx.strokeStyle = officer ? '#facc15' : '#e7e5e4'; cx.stroke();
     poly([[0, -26 * s], [13 * s, 0], [0, 26 * s], [-13 * s, 0]], 'rgba(255,255,255,.85)');
     txt((name || 'A').charAt(0).toUpperCase(), 0, 1 * s, 26 * s, '#7c2d12'); cx.restore();
@@ -437,7 +458,7 @@
       cx.strokeStyle = '#9a3412'; cx.lineWidth = 3 * s; cx.beginPath(); cx.arc(x, y - 117 * s, 8 * s, 0.35, 2.75); cx.stroke();
     }
     ell(x - 18 * s, y - 117 * s, 6 * s, 4 * s, 'rgba(244,114,182,.5)'); ell(x + 18 * s, y - 117 * s, 6 * s, 4 * s, 'rgba(244,114,182,.5)');
-    if (h % 3 === 0) { cx.fillStyle = ['#44403c', '#78350f', '#a8a29e'][h % 3 === 0 ? (h >> 2) % 3 : 0];
+    if (h % 3 === 0) { cx.fillStyle = ['#44403c', '#78350f', '#a8a29e'][h % 3 === 0 ? (h >>> 2) % 3 : 0];
       cx.beginPath(); cx.arc(x, y - 118 * s, 17 * s, 0.25, 2.9); cx.arc(x, y - 124 * s, 12 * s, 2.9, 0.25, true); cx.fill(); } // beard
     // helmet + plume
     cx.fillStyle = officer ? '#d97706' : '#9ca3af'; cx.beginPath(); cx.arc(x, y - 134 * s, 28 * s, Math.PI, 0); cx.fill();
@@ -454,10 +475,11 @@
     }
   }
   function nameTag(x, y, name, officer) {
-    cx.font = '800 21px system-ui,sans-serif'; var w = cx.measureText(name).width + 26;
+    cx.font = '800 21px system-ui,sans-serif'; var w = cx.measureText(name).width + 58; // pass12: avatar disc
     rr(x - w / 2, y - 15, w, 30, 15); cx.fillStyle = officer ? 'rgba(146,64,14,.92)' : 'rgba(0,0,0,.62)'; cx.fill();
     cx.lineWidth = 2; cx.strokeStyle = officer ? '#facc15' : 'rgba(255,255,255,.5)'; cx.stroke();
-    txt((officer ? '🎖 ' : '') + name, x, y + 1, 21, '#fff');
+    TikLive.drawAvatar(cx, { name: name }, x - w / 2 + 16, y, 11);
+    txt((officer ? '🎖 ' : '') + name, x + 16, y + 1, 21, '#fff');
   }
 
   function defender(x, y, s, i, t, scared) {
@@ -719,8 +741,8 @@
       else circ(0, 0, p.s * 0.5, p.c);
       cx.restore(); });
     // floating damage text
-    art.floats = art.floats.filter(function (f) { f.life -= dt / 1500; f.y -= dt * 0.055; return f.life > 0; });
-    art.floats.forEach(function (f) { cx.save(); cx.globalAlpha = Math.max(0, f.life);
+    art.floats = art.floats.filter(function (f) { f.life -= dt / 1500; f.y -= dt * 0.055; var k = f.life > 0; if (!k) __tlF9.release(f.tlId); return k; });
+    art.floats.forEach(function (f) { __tlF9.update(f.tlId, cv, W, H, f.x, f.y, 200, 68); cx.save(); cx.globalAlpha = Math.max(0, f.life) * __tlF9.fade();
       cx.font = '900 52px system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 8; cx.strokeStyle = 'rgba(0,0,0,.65)';
       cx.strokeText(f.s, f.x, f.y); txt(f.s, f.x, f.y, 52, f.c); cx.restore(); });
     // vignette

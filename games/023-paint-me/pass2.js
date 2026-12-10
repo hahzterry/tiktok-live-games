@@ -43,14 +43,14 @@ r:5+Math.random()*(6+power*2.5),col:COLS[i%COLS.length],rot:Math.random()*6.28,v
 if(parts.length>340)parts.splice(0,parts.length-340);}
 function drawShape(p){fx.save();fx.translate(p.x,p.y);fx.rotate(p.rot);fx.globalAlpha=Math.max(0,Math.min(1,p.life));
 fx.fillStyle=p.col;fx.strokeStyle=p.col;fx.beginPath();fx.ellipse(0,0,p.r*1.15,p.r*.78,.5,0,6.283);fx.fill();fx.beginPath();fx.arc(p.r*.85,-p.r*.5,p.r*.34,0,6.283);fx.fill();fx.beginPath();fx.arc(-p.r*.8,p.r*.45,p.r*.26,0,6.283);fx.fill(); fx.restore();fx.globalAlpha=1;}
-function floatText(text,power,kind){var d=document.createElement('div');d.className='p2-float'+(kind==='bad'?' bad':'');
-d.textContent=text;var olds=stage.querySelectorAll('.p2-float');if(olds.length>2)olds[0].remove();d.style.left=(330+Math.random()*420)+'px';d.style.top=(600+Math.random()*300)+'px';
+function floatText(text,power,kind){var exF=null;stage.querySelectorAll('.p2-float').forEach(function(o){if((o.dataset.tlBaseText||o.textContent)===text)exF=o;});if(exF){var nF=(parseInt(exF.dataset.tlCount||'1',10)||1)+1;exF.dataset.tlCount=nF;exF.dataset.tlBaseText=text;exF.textContent=text+' \u00d7'+nF;if(exF.getAnimations)exF.getAnimations().forEach(function(a){a.currentTime=0;});clearTimeout(exF._tlTimer);exF._tlTimer=setTimeout(function(){if(exF.parentNode)exF.parentNode.removeChild(exF);},1750);return;}/*pass10 merge-bump*/var d=document.createElement('div');d.className='p2-float'+(kind==='bad'?' bad':'');
+d.textContent=text;var olds=stage.querySelectorAll('.p2-float');if(olds.length>2)olds[0].remove();d.style.left='540px';var usedTops={};olds.forEach(function(o){usedTops[o.style.top]=1;});var laneTop=[450, 640, 830].filter(function(t){return !usedTops[t+'px'];})[0];d.style.top=(laneTop==null?450:laneTop)+'px';/*pass8 free lane, 190 spacing = rise*/
 d.style.fontSize=(34+power*11)+'px';stage.appendChild(d);
 if(d.animate)d.animate([{transform:'translate(-50%,26px) scale(.55) rotate(-3deg)',opacity:0},
 {transform:'translate(-50%,0) scale(1.16) rotate(1.5deg)',opacity:1,offset:.28},
 {transform:'translate(-50%,-34px) scale(1)',opacity:1,offset:.55},
 {transform:'translate(-50%,-190px) scale(.96)',opacity:0}],{duration:1650,easing:'cubic-bezier(.2,.9,.25,1)'});
-setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},1750);}
+d._tlTimer=setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},1750);}
 function shake(power,kind){var el=document.querySelector('#pm-scene');
 if(el&&el.animate){var m=(kind==='bad'?1.35:1)*(3+power*4);el.animate([{transform:'rotate(0deg)'},{transform:'rotate(-'+(m*.16)+'deg) translateX(-'+m+'px)',offset:.3},{transform:'rotate('+(m*.13)+'deg) translateX('+m+'px)',offset:.62},{transform:'rotate(0deg)'}],{duration:380+power*90,easing:'ease-out'});}
 if(hero.animate)hero.animate([{transform:'scale(1,1)'},{transform:'scale('+(1+power*.018)+','+(1-power*.03)+')',offset:.35},
@@ -59,8 +59,8 @@ function react(text,power,kind){power=power||1;burst(340+Math.random()*400,600+1
 if(text)floatText(text,power,kind);shake(power,kind);sfx(power,kind);
 faceMood=kind==='bad'?'danger':(power>=3?'wow':'joy');faceUntil=Date.now()+1250;}
 
-function heroOf(s){if(s.currentSitter&&s.currentSitter!=='preparing')return{key:'painting-'+s.currentSitter,label:'🎨 PAINTING '+String(s.currentSitter).toUpperCase(),num:Math.round((s.paintingProgress||0)*100),suffix:'%',sub:(s.queueLength||0)+' in line  •  '+(s.paintedCount||0)+'/'+(s.goal||20)+' portraits'+(s.currentGold?'  •  ✨ GOLD FRAME':''),pct:(s.paintingProgress||0)*100};
-return{key:'painted',label:'🎨 PORTRAITS DONE',num:s.paintedCount||0,suffix:' / '+(s.goal||20),sub:(s.queueLength||0)+' in line  •  comment to join!',pct:(s.paintedCount||0)/(s.goal||20)*100};}
+function heroOf(s){if(s.currentSitter&&s.currentSitter!=='preparing')return{key:'painting-'+s.currentSitter,label:'🎨 PAINTING '+String(s.currentSitter).toUpperCase(),num:Math.round((s.paintingProgress||0)*100),suffix:'%',sub:s.currentGold?'✨ GOLD FRAME portrait':'Stroke by stroke…',pct:(s.paintingProgress||0)*100};
+return{key:'painted',label:'🎨 PORTRAITS DONE',num:s.paintedCount||0,suffix:' / '+(s.goal||20),sub:'Next portrait starting soon!',pct:(s.paintedCount||0)/(s.goal||20)*100};}
 function tensionOf(s){if((s.paintingProgress||0)>=.85&&s.currentSitter)return'🖼️ REVEAL INCOMING — almost done!';if(s.currentGold)return'✨ GOLD FRAME portrait in progress!';if((s.goal||20)-(s.paintedCount||0)===1)return'🏆 ONE PORTRAIT FROM THE GOAL!';if((s.queueLength||0)>=8)return'⚡ TIMELAPSE LINE — '+s.queueLength+' waiting!';return null;}
 function promptOf(s){return'💬 Comment = join the line • 🎁 Gift = front + gold frame';}
 function eventFx(ev){if(ev.type==='gift')return ev.tier==='small'?{text:'🎁 FRONT OF LINE!',power:2}:{text:'✨ GOLD FRAME — FRONT!',power:3};if(ev.type==='comment')return{text:'🪑 IN LINE!',power:1};if(ev.type==='like')return{text:'👏 APPLAUSE — faster brush!',power:(ev.count||1)>=25?2:1};if(ev.type==='follow'||ev.type==='share')return{text:'🎀 IN LINE!',power:1};return null;}

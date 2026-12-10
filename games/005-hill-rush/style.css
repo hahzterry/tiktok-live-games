@@ -88,3 +88,13 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: donors/feed strips out; prompt lifted clear of bottom UI */
+#donors-wrap,#feed-wrap{display:none!important}
+#prompt{margin-bottom:130px}
+#prompt{top:1660px;white-space:normal;text-align:center;max-width:94%} /* PASS-5: prompt in dead zone, wraps */
+
+
+/* PASS-14: footer/stat clearance */
+#hud-mid{top:1176px;left:196px} /* PASS-14: stat boxes above chat zone, clear of mascot (was top:1448) */
+.stat{padding:8px 8px 9px}

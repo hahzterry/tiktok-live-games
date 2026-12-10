@@ -185,3 +185,13 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: arena fills stage (was ~25% dead bottom), prompt clear of TikTok bottom UI */
+#stage{display:flex;flex-direction:column}
+.tc-arena{flex:1;height:auto;min-height:0}
+.tc-bottom{padding-bottom:120px!important}
+.tc-morale{display:none}
+
+
+/* PASS-14: footer/stat clearance */
+.tc-momentum{bottom:392px} /* PASS-14: momentum stat above TikTok chat zone (was arena bottom ~1660) */

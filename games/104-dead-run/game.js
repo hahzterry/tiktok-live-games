@@ -56,6 +56,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.hitsToDeath;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.hitsToDeath = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'intro',             // intro -> running -> ceremony -> …
@@ -148,6 +153,7 @@
 
   // ------------------------------------------------------------ run flow
   function startRun() {
+    refreshGoal14(); /*pass14 goal*/
     state.phase = 'running';
     state.distance = Math.min(state.headStartBank, state.routeMeters - 10);
     if (state.headStartBank > 0) {
@@ -752,7 +758,7 @@
     dRR(-118, -40, 236, 80, 10, 'rgba(20,16,12,.72)');
     dctx.font = '900 44px system-ui, sans-serif'; dctx.textAlign = 'center';
     dctx.fillStyle = 'rgba(253,230,138,.88)';
-    dctx.fillText('DEAD RUN', 0, 4);
+    dctx.fillText('NO WAY BACK', 0, 4);
     dctx.font = '800 21px system-ui, sans-serif';
     dctx.fillStyle = 'rgba(254,215,170,.8)';
     dctx.fillText('SAFE ZONE →', 0, 32);
@@ -992,12 +998,15 @@
     dCirc(34 + lean, -252, 7, '#fbbf24');
     // Supporter badge on the chest.
     var top = topOf(state.supporters);
-    dCirc(2 + lean, -208, 21, top ? TikLive.colorFor(top) : '#f59e0b');
+    if (top) TikLive.drawAvatar(dctx, { name: top }, 2 + lean, -208, 24);
+    else dCirc(2 + lean, -208, 21, '#f59e0b');
     dctx.lineWidth = 4; dctx.strokeStyle = '#fde68a';
     dctx.beginPath(); dctx.arc(2 + lean, -208, 21, 0, 7); dctx.stroke();
-    dctx.font = '900 24px system-ui, sans-serif'; dctx.textAlign = 'center';
-    dctx.fillStyle = '#fff';
-    dctx.fillText(top ? top.charAt(0).toUpperCase() : '★', 2 + lean, -200);
+    if (!top) {
+      dctx.font = '900 24px system-ui, sans-serif'; dctx.textAlign = 'center';
+      dctx.fillStyle = '#fff';
+      dctx.fillText('★', 2 + lean, -200);
+    }
     // Arms: gun arm forward, back arm swinging / both up celebrating.
     var shX = 30 + lean, shY = -258;
     if (safe) {
@@ -1688,9 +1697,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

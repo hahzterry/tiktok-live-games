@@ -107,3 +107,47 @@
 .p2-rank-flash{animation:p2-rank .8s ease-out}
 @keyframes p2-rank{0%{background:var(--p2-accent);transform:translateX(-14px) scale(1.03)}100%{transform:none}}
 
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#sl-mid{display:none!important}
+#sl-bottom{margin-top:0!important;padding:10px 24px 16px}
+#sl-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+#sl-gallery-wrap{min-height:0}
+.sl-gal-empty{font-size:26px}
+
+/* PASS-6: restored gallery rail — clean strip between scene and CTA,
+   outside hidden #sl-mid; compact blobs, does not bury the scene. */
+#sl-gallery-rail{margin:10px 24px 0;padding:8px 16px 10px;background:rgba(2,44,34,.88);border:3px solid #059669;border-radius:20px}
+#sl-gallery-rail .sl-col-title{font-size:22px;margin:0 0 6px}
+#sl-gallery-rail #sl-gallery{min-height:0;padding:6px 12px;background:rgba(0,0,0,.35)}
+#sl-gallery-rail .sl-gallery-blob{width:56px;height:40px;font-size:18px}
+#sl-gallery-rail .sl-gallery-name{font-size:16px;max-width:110px}
+#sl-gallery-rail .sl-gallery-empty{font-size:21px}
+
+/* PASS-7 (flood-peak audit): subtitle dup prompt; sl-next dup ingredients HUD; sl-moment dup speech bubble+HUD colour; HUD colour name truncated.
+   Stack: tension own row below mood (was same top:98 row), card
+   raised+shrunk+offset from left mascot (was 46%/78% over
+   prompt+mascot), prompt offset from mascot corner + wraps. */
+.p2-tension{top:196px!important;max-width:88%!important;font-size:36px!important;line-height:1.15}
+.p2-card{top:36%!important;width:72%!important;left:56%!important;padding:22px 26px!important}
+.p2-prompt{left:56%!important;max-width:66%!important;white-space:normal!important;line-height:1.2}
+#sl-subtitle{display:none!important}#sl-next{display:none!important}#sl-moment{display:none!important}#sl-colour{white-space:normal!important;font-size:24px!important;line-height:1.15}
+/* PASS-7b: gallery name was ellipsis-truncated at full state */
+#sl-gallery-rail .sl-gallery-name{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;max-width:190px!important;text-align:center;line-height:1.15}
+
+/* PASS-8: showcase state — tension pill sat on showcase card edge,
+   p2-card duplicated showcase, prompt pill covered bowl/slime.
+   While showcase is up: tension+card yield, prompt drops to bench edge. */
+#sl-scene:has(#sl-showcase:not(.hidden)) .p2-tension{opacity:0!important;visibility:hidden!important}
+#sl-scene:has(#sl-showcase:not(.hidden)) .p2-card{opacity:0!important;visibility:hidden!important}
+#sl-scene:has(#sl-showcase:not(.hidden)) .p2-prompt{bottom:10px!important;max-width:62%!important;font-size:24px!important}
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#sl-cta{max-width:874px!important}

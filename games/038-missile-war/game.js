@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Missile War — two castles, two teams. Taps fire missiles, gifts launch
    bombs, super attacks and nuclear strikes until one castle falls. */
 (function () {
@@ -40,6 +65,7 @@
   };
 
   // ------------------------------------------------------------ state
+  SETTINGS.matchLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s) SETTINGS.suddenDeathMs = Math.round(SETTINGS.matchLengthMs / 2); // pass13: sudden death scales (was 30s of 60s)
   var state = {
     phase: 'battle',            // battle | sudden-death | over
     hp: { red: SETTINGS.castleHp, blue: SETTINGS.castleHp },
@@ -259,8 +285,10 @@
     if (state.particles.length > 460) state.particles.splice(0, state.particles.length - 460);
   }
   function addFloat(x, y, text, color) {
-    state.floats.push({ x: x, y: y, text: text, color: color || '#fff', at: Date.now() });
-    if (state.floats.length > 24) state.floats.shift();
+    for (var di = 0; di < state.floats.length; di++) if ((state.floats[di]._tlBase||state.floats[di].text) === text) { state.floats[di].at = Date.now(); window._tlBumpFloat(state.floats[di],text); return; } // pass8 dedupe
+    state.floats.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<state.floats.length;li++){var f=state.floats[li];var fy=f.y-Math.min(1,(Date.now()-f.at)/1600)*100;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', at: Date.now() });
+    if(!window._tlClaimFloat(state.floats[state.floats.length-1],'#mw-canvas',1600,100)){state.floats.pop();return;}
+    if (state.floats.length > 3) window._tlReleaseFloat(state.floats.shift()); // pass8 cap3
   }
   function nukeStrike(fromTeam, attackerName) {
     var now = Date.now();
@@ -346,6 +374,7 @@
     state.winner = null;
     state.draw = false;
     state.suddenDeath = false;
+    SETTINGS.matchLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s) SETTINGS.suddenDeathMs = Math.round(SETTINGS.matchLengthMs / 2); // pass13
     state.matchEndsAt = Date.now() + SETTINGS.matchLengthMs;
     state.rematchAt = 0;
     overlayEl.classList.add('hidden');
@@ -412,7 +441,7 @@
       var team = state.teams[name];
       var color = team ? SETTINGS.teams[team].color : '#94a3b8';
       return '<div class="mw-top-row"><span class="mw-top-rank">' + (i + 1) + '</span>' +
-        '<span class="mw-top-dot" style="background:' + color + '"></span>' +
+        '<span class="mw-top-dot" style="background:' + color + '"></span>' + TikLive.avatarHTML(TikLive.viewerFrom(name), 40) + // pass14: DOM avatar
         '<span class="mw-top-name">' + TikLive.escapeHtml(name) + '</span>' +
         '<span class="mw-top-val">' + TikLive.fmtNum(Math.round(state.contrib[name])) + ' dmg</span></div>';
     }).join('') : '<div class="mw-top-empty">No attacks yet — write RED or BLUE, then tap like!</div>';
@@ -1219,7 +1248,7 @@
       if (age > 1400) return;
       var rise = age / 15;
       var pop = age < 170 ? 0.65 + (age / 170) * 0.55 : 1.2 - Math.min(0.2, (age - 170) / 1000);
-      ctx.save(); ctx.globalAlpha = Math.max(0, 1 - age / 1400);
+      ctx.save(); ctx.globalAlpha = (Math.max(0, 1 - age / 1400))*window._tlFade();
       ctx.translate(f.x, f.y - rise); ctx.scale(pop, pop);
       ctx.font = '900 46px system-ui, sans-serif';
       ctx.strokeStyle = 'rgba(20,8,2,.85)'; ctx.lineWidth = 9; ctx.lineJoin = 'round';
@@ -1455,7 +1484,7 @@
     return (t === 'RED' || t === 'BLUE') ? '🏰 ' + t + ' ARMY!' : null; },
   hero: function (s) { var gap = Math.abs(s.hp.red - s.hp.blue);
     return { v: gap, danger: Math.min(s.hp.red, s.hp.blue) <= 180,
-      sub: '🔴 ' + s.hp.red + ' HP — ' + s.hp.blue + ' HP 🔵' + (s.suddenDeath ? ' · ⚡ SUDDEN DEATH' : '') }; },
+      sub: s.suddenDeath ? '⚡ SUDDEN DEATH' : 'First castle to fall loses!' }; }, // pass7
   leader: function (s) { return s.hp.red === s.hp.blue ? null : (s.hp.red > s.hp.blue ? '🔴 RED' : '🔵 BLUE'); },
   tension: function (s) {
     if (s.suddenDeath) return '⚡ SUDDEN DEATH — next big hit decides!';
@@ -1526,10 +1555,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1617,7 +1648,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';

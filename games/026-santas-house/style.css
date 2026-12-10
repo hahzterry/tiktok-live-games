@@ -103,3 +103,14 @@
 #sh-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #sh-granted{display:none!important;} #sh-queue{max-height:300px;overflow:hidden;} #sh-nice-list{max-height:150px;overflow:hidden;} #sh-status{display:none!important;}
 #sh-subtitle{display:none!important;}
+
+/* PASS-5: queue/nice-list panels + streamer buttons + feed out; scene+prompt hero */
+#sh-main,#sh-buttons,#sh-feed,#sh-status{display:none!important}
+#sh-bottom{padding-bottom:120px}
+#sh-bottom{padding-bottom:175px} /* PASS-5: CTA legend fully clear of bottom UI */
+#sh-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+
+/* PASS-14: footer/stat clearance */
+#sh-sleigh-scene{bottom:532px} /* PASS-14: sleigh card above chat zone */
+.p2-recap{transform:translateY(-362px);position:relative;z-index:6} /* PASS-14: recap above chat zone */

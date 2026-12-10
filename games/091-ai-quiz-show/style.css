@@ -108,3 +108,25 @@
 #q-cta{font-size:21px;padding:9px 12px}
 #q-moment{visibility:hidden}
 #q-host-line{visibility:hidden}
+
+/* PASS5 declutter */
+#q-cta{display:none!important}
+#q-last{font-size:27px}
+.p2-prompt{font-size:36px!important;border-radius:999px!important;max-width:92%}
+
+/* PASS6 mid-game: prompt/mascot footer fills fixed-aspect gap; floats capped in JS */
+#stage>[id$="-mid"]{margin-top:auto!important}
+#stage>[id$="-bottom"]{padding-bottom:36px!important}
+.p2-float{max-width:88%!important;white-space:normal!important;text-align:center}
+
+/* PASS7 (worker C): one source per fact, cards clear of prompt/mascot, pill wrap */
+#stage [id$="-banner"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage:has([id$="-ceremony"]:not(.hidden)) :is(.p2-prompt,.p2-callout,.p2-tension,.p2-recap,.p2-combo,.p2-teach,[id$="-banner"],[id$="-moment"],[id$="-status"],[id$="-tension"]){opacity:0!important;pointer-events:none!important}
+#stage [id$="-last"]{display:none!important}
+#stage .p2-recap{max-width:78%!important;white-space:normal!important;left:57%}
+#stage .p2-callout,#stage .p2-tension{max-width:88%!important;white-space:normal!important;text-align:center}
+#stage .p2-combo{left:57%}
+#stage .p2-hero{display:none!important}
+#stage .p2-prompt{left:57%;max-width:74%!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage [class*="-hud-v"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
+#stage .p2-prompt{font-size:28px!important;bottom:118px;padding:10px 24px!important}

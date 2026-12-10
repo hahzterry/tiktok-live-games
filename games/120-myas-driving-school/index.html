@@ -35,13 +35,13 @@
     </div>
 
     <div id="ds-bubble" class="hidden"></div>
-    <div id="ds-toast" class="hidden"></div>
+    <div id="ds-toast" data-tl-card="2" class="hidden"></div>
     <div id="ds-attract" class="hidden">
       <div id="ds-attract-cta">💬 Comment your driving confession!</div>
       <div id="ds-attract-example"></div>
     </div>
 
-    <div id="ds-card-wrap" class="hidden">
+    <div id="ds-card-wrap" class="hidden" data-tl-card="3">
       <div id="ds-card">
         <div id="ds-card-head">
           <span id="ds-card-crest">🐾</span>
@@ -96,5 +96,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'dog',body:'#d97706',belly:'#fef3c7',accent:'#2563eb',hat:'cap',prop:'coin',side:'left',size:0.3,bottom:-0.2};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Midnight Manor — haunted-manor survival. Survivors light the Great Lamps
    with likes and gifts and escape before the Night Warden catches them all. */
 (function () {
@@ -32,6 +39,13 @@
     survivorCap: 50,          // visible survivor chips; rest counted as "+N"
     leaderboardRows: 3        // top-3 lamp-lighters
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = {
@@ -256,7 +270,7 @@
   }
   function startRound() {
     state.phase = 'playing';
-    state.roundEndsAt = Date.now() + SETTINGS.roundMs;
+    state.roundEndsAt = Date.now() + armRoundMs();
     state.lastCatchAt = Date.now();
     statusEl.textContent = '🧛 Round #' + state.round + ' — light ' + state.lamps.length + ' Great Lamps and escape the Night Warden!';
     feed.push({ viewer: null, text: '🌙 Round #' + state.round + ' begins — the Warden is patrolling!' });
@@ -476,7 +490,15 @@
     }
     if (fx.parts.length > 420) fx.parts.splice(0, fx.parts.length - 420);
   }
-  function floatText(x, y, text, col) { fx.floats.push({ x: x, y: y, text: text, col: col || '#fff', life: 0 }); }
+  function floatText(x, y, text, col) { /* PASS-9 registry claim */
+    if (__tlF9.recap()) return;
+    var dup = fx.floats.filter(function (f) { return f.text === text; })[0];
+    if (dup) { dup.life = 0; return; }
+    if (fx.floats.length >= 4) { var old = fx.floats.shift(); if (old) __tlF9.release(old.tlId); }
+    var fy0 = y - fx.floats.length * 52;
+    var cl = __tlF9.claim(canvas, canvas.width, canvas.height, x, fy0, Math.max(140, text.length * 26), 54, 'native', text);
+    if (cl && cl.merged) { var mf = fx.floats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = text + ' \u00d7' + cl.count; return; }
+    fx.floats.push({ x: x + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), text: text, col: col || '#fff', life: 0, tlId: cl && cl.id }); }
   function drawStar(x, y, s, col, rot) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.fillStyle = col; ctx.beginPath();
     for (var i = 0; i < 10; i++) { var rad = i % 2 ? s * 0.45 : s, a = i * Math.PI / 5 - Math.PI / 2; ctx[i ? 'lineTo' : 'moveTo'](Math.cos(a) * rad, Math.sin(a) * rad); }
@@ -496,7 +518,7 @@
   // opts: {outfit, mood, pose:'wave|cheer|search|rest', walk(0..1 phase or -1), hat:'explorer', crown, face}
   function drawPerson(name, cx, cy, r, now, opts) {
     opts = opts || {};
-    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var outfit = opts.outfit || TikLive.colorFor(name), style = h % 6, mood = opts.mood || 'happy';
     var bob = opts.walk >= 0 ? Math.abs(Math.sin(opts.walk * Math.PI * 2)) * -r * 0.09 : Math.sin(now / 620 + (h % 7)) * r * 0.035;
     cy += bob;
@@ -614,10 +636,11 @@
   }
   function namePlate(x, y, name, accent) {
     ctx.font = '900 27px system-ui,sans-serif'; ctx.textAlign = 'center';
-    var w = Math.min(250, ctx.measureText(name).width + 36);
+    var w = Math.min(302, ctx.measureText(name).width + 88); // pass13: avatar disc slot
     ctx.fillStyle = 'rgba(8,47,73,.88)'; rr(x - w / 2, y, w, 40, 20); ctx.fill();
     ctx.strokeStyle = accent || '#f5c542'; ctx.lineWidth = 3; rr(x - w / 2, y, w, 40, 20); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.fillText(name, x, y + 29, w - 16);
+    TikLive.drawAvatar(ctx, { name: name }, x - w / 2 + 24, y + 20, 22);
+    ctx.fillStyle = '#fff'; ctx.fillText(name, x + 26, y + 29, w - 68);
   }
   function lampPos(i) { var n = state.lamps.length; return { x: n === 1 ? 540 : 215 + i * (650 / Math.max(1, n - 1)), y: 318 }; }
   function drawFlame(x, y, s, now, seed) {
@@ -1020,10 +1043,11 @@
       else drawStar(p.x, p.y, p.size, p.col, p.rot);
       ctx.globalAlpha = 1;
     });
-    fx.floats = fx.floats.filter(function (f) { return f.life < 95; });
+    fx.floats = fx.floats.filter(function (f) { var k = f.life < 95; if (!k) __tlF9.release(f.tlId); return k; });
     fx.floats.forEach(function (f) {
       f.life++; f.y -= 1.15;
-      ctx.globalAlpha = Math.max(0, 1 - f.life / 95);
+      __tlF9.update(f.tlId, canvas, canvas.width, canvas.height, f.x, f.y, Math.max(140, f.text.length * 26), 54);
+      ctx.globalAlpha = Math.max(0, 1 - f.life / 95) * __tlF9.fade();
       ctx.font = '900 40px system-ui,sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(10,8,40,.9)'; ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.col; ctx.fillText(f.text, f.x, f.y); ctx.globalAlpha = 1;

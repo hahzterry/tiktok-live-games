@@ -25,7 +25,7 @@ window.TikLiveSceneProfiles = {
     '023-paint-me': ['#pm-scene', 'paint', '#fd95b4', '#a7e0fb', 'comment'],
     '024-cliff-hauler': ['#ch-scene', 'mist', '#ffca86', '#b9edfa', 'like'],
     '025-big-top-climb': ['#bt-course', 'stage', '#ffc454', '#ff98bf', 'like'],
-    '026-santas-house': ['#sh-room', 'snow', '#ffd78a', '#d6f4ff', 'comment'],
+    '026-santas-house': ['#sh-scene', 'snow', '#ffd78a', '#d6f4ff', 'comment'],
     '027-christmas-snow-rush': ['#sr-street', 'snow', '#d2efff', '#fbb6a8', 'like'],
     '028-car-wash': ['#cw-canvas-wrap', 'water', '#82efff', '#c5ffdc', 'comment'],
     '029-sky-rope': ['#sr-canvas-wrap', 'clouds', '#ffbb93', '#cae5ff', 'like'],

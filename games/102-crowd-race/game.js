@@ -241,7 +241,7 @@
     if (state.phase !== 'countdown' && state.phase !== 'join') return;
     state.phase = 'race';
     state.raceStartedAt = now();
-    state.raceEndsAt = now() + SETTINGS.raceTimerMs;
+    state.raceEndsAt = now() + TikLive.roundSeconds(SETTINGS.raceTimerMs / 1000) * 1000 /*pass13 host round*/;
     var cd = $('cr-countdown');
     cd.textContent = 'GO!';
     setTimeout(function () { cd.classList.add('hidden'); }, 650);
@@ -585,10 +585,10 @@
         var seed = crHash('c' + r + '-' + i);
         var cx2 = x + 14 * s + i * 26 * s, cy2 = y + r * 30 * s + Math.abs(Math.sin(t * 5 + i * 0.7 + r)) * -4 * s;
         var col = KIT_COLORS[seed % KIT_COLORS.length];
-        if ((seed >> 4) % 3 === 0) { crLine(cx2 - 6 * s, cy2 + 8 * s, cx2 - 11 * s, cy2 - 8 * s, col, 4 * s); crLine(cx2 + 6 * s, cy2 + 8 * s, cx2 + 11 * s, cy2 - 8 * s, col, 4 * s); }
+        if ((seed >>> 4) % 3 === 0) { crLine(cx2 - 6 * s, cy2 + 8 * s, cx2 - 11 * s, cy2 - 8 * s, col, 4 * s); crLine(cx2 + 6 * s, cy2 + 8 * s, cx2 + 11 * s, cy2 - 8 * s, col, 4 * s); }
         crRR(cx2 - 8 * s, cy2 + 5 * s, 16 * s, 15 * s, 5 * s); ctx.fillStyle = col; ctx.fill();
         crCirc(cx2, cy2, 7.5 * s, CR_SKINS[seed % CR_SKINS.length]);
-        ctx.fillStyle = CR_HAIR[(seed >> 3) % CR_HAIR.length];
+        ctx.fillStyle = CR_HAIR[(seed >>> 3) % CR_HAIR.length];
         ctx.beginPath(); ctx.arc(cx2, cy2 - 2 * s, 7.5 * s, Math.PI, 0); ctx.closePath(); ctx.fill();
       }
     }
@@ -644,8 +644,8 @@
   // opts: number (bib), medal, kind (jetpack|rocket|kart rig), stride
   function crPerson(x, feetY, h, name, kit, pose, t, opts) {
     opts = opts || {};
-    var seed = crHash(name), skin = CR_SKINS[seed % CR_SKINS.length], hair = CR_HAIR[(seed >> 3) % CR_HAIR.length];
-    var kitD = crShade(kit, 0.55), shorts = ['#111827', '#1e3a5f', '#3b2f2f', '#134e4a'][(seed >> 7) % 4];
+    var seed = crHash(name), skin = CR_SKINS[seed % CR_SKINS.length], hair = CR_HAIR[(seed >>> 3) % CR_HAIR.length];
+    var kitD = crShade(kit, 0.55), shorts = ['#111827', '#1e3a5f', '#3b2f2f', '#134e4a'][(seed >>> 7) % 4];
     var phase = t * 11 + (opts.stride || seed);
     var bob = pose === 'run' ? Math.abs(Math.sin(phase)) * h * 0.05
       : pose === 'cheer' || pose === 'trophy' ? Math.abs(Math.sin(t * 7 + seed)) * h * 0.045
@@ -836,13 +836,17 @@
     if (state.lastEvent && state.lastEvent !== crPrevEvent) {
       crPrevEvent = state.lastEvent;
       var evKind = state.lastEvent.kind;
-      crFloat = {
-        text: (evKind === 'rocket' ? '🚀 ROCKET! ' : evKind === 'kart' ? '🏎️ KART! '
+      var _nf = {        text: (evKind === 'rocket' ? '🚀 ROCKET! ' : evKind === 'kart' ? '🏎️ KART! '
           : evKind === 'jetpack' ? '🎒 JETPACK! ' : evKind === 'boost' ? '💨 BOOST! ' : '❤️ LIKE BOOST! ')
           + state.lastEvent.name,
         color: evKind === 'rocket' ? '#fda4af' : evKind === 'kart' ? '#fdba74' : '#a5f3fc',
         t0: t
-      };
+      }; /*PASS10 merge+fade*/
+      var _spot = (window.TikLive && TikLive.floats) ? TikLive.floats.claim(378, 250, 520, 60, { ttl: 1700, source: 'canvas', text: _nf.text }) : null;
+      if (_spot && _spot.merged && crFloat && (crFloat._tl10base || crFloat.text) === _nf.text) {
+        if (!crFloat._tl10base) crFloat._tl10base = crFloat.text;
+        crFloat.text = crFloat._tl10base + ' \u00d7' + _spot.count; crFloat.t0 = t;
+      } else { crFloat = _nf; if (_spot) crFloat._tl10id = _spot.id; }
     }
     var trackL = 64, trackR = 692, finishY = 168, startY = 786;
     ctx.clearRect(0, 0, W, H);
@@ -950,7 +954,7 @@
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.stroke();
     crRR(716, 558, 300, 46, 16); ctx.fillStyle = '#7f1d1d'; ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = '900 25px system-ui, sans-serif';
-    ctx.fillText('📣 CROWD RACE', 866, 582);
+    ctx.fillText('📣 FAN STAND', 866, 582);
     crCrowd(730, 626, 272, 8, t, 0.92);
     crFlag(742, 930, 0.85, '#22c55e', t, 7); crFlag(990, 930, 0.85, '#f59e0b', t, 9);
     // Cones + officials.
@@ -1006,12 +1010,19 @@
           '800 20px system-ui, sans-serif',
           posIdx === 0 ? 'rgba(146,64,14,.92)' : 'rgba(3,7,18,.78)',
           r.isBot ? '#e5e7eb' : '#fde68a');
+        if (posIdx < 3) { // pass13: top-3 avatar disc r23 left of name pill
+          ctx.font = '800 20px system-ui, sans-serif';
+          var lw13 = ctx.measureText(label).width + 28;
+          TikLive.drawAvatar(ctx, state.viewers[r.name] || { name: r.name },
+            Math.max(26, x - lw13 / 2 - 26), Math.max(88, y - 92 - (lane % 3) * 27), 23,
+            { fallbackBg: r.color });
+        }
       }
     });
     crDrawParts();
     if (crFloat && t - crFloat.t0 < 1.6 && !ceremony) {
       var fa = 1 - (t - crFloat.t0) / 1.6;
-      ctx.save(); ctx.globalAlpha = Math.min(1, fa * 2);
+      ctx.save(); ctx.globalAlpha = Math.min(1, fa * 2) * ((window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1); /*PASS10*/
       ctx.font = '900 42px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(3,7,18,.94)';
       var fy = 250 - (t - crFloat.t0) * 32;
@@ -1430,9 +1441,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

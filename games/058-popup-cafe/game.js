@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Pop-Up Café — a cozy cat café where viewers walk in as customers,
    order by commenting menu items, help in aprons, and pet four café
    cats. Orders served grow the café from a kiosk to a big café. */
@@ -101,6 +108,13 @@
   var tablesEl = document.getElementById('pc-tables');
   var catsEl = document.getElementById('pc-cats');
   var menuEl = document.getElementById('pc-menu');
+  /* PASS-6: menu rail restored — move live nodes out of hidden #pc-mid into
+     a clean rail between scene and CTA (renderMenu keeps updating them). */
+  (function(){ var rail=document.createElement('div'); rail.id='pc-menu-rail';
+    rail.appendChild(document.getElementById('pc-menu-title'));
+    rail.appendChild(menuEl);
+    var bottom=document.getElementById('pc-bottom');
+    bottom.parentNode.insertBefore(rail,bottom); })();
   var ticketsEl = document.getElementById('pc-tickets');
   var bannerEl = document.getElementById('pc-banner');
   var fxEl = document.getElementById('pc-fx');
@@ -743,8 +757,7 @@
     pctx.fillStyle = skin; pctx.fillRect(-6.5, -106, 13, 16);
     var photo = pcPhoto(photoUrl);
     if (photo) {
-      pctx.save(); pctx.beginPath(); pctx.arc(0, -118, 25, 0, 6.29); pctx.clip();
-      pctx.drawImage(photo, -25, -143, 50, 50); pctx.restore();
+      TikLive.drawAvatar(pctx, { photoUrl: photoUrl }, 0, -118, 25); // pass13: engine avatar
       pctx.beginPath(); pctx.arc(0, -118, 25, 0, 6.29); pctx.lineWidth = 3; pctx.strokeStyle = '#f59e0b'; pctx.stroke();
       return;
     }
@@ -1190,18 +1203,17 @@
     pctx.lineWidth = 8; pctx.strokeStyle = '#92400e'; pctx.stroke();
     pctx.textAlign = 'center'; pctx.textBaseline = 'middle';
     pctx.font = '900 30px system-ui, sans-serif'; pctx.fillStyle = '#fde68a';
-    pctx.fillText('☕ MENU 🐾', 482, 86);
-    pctx.font = '800 20px system-ui, sans-serif';
-    SETTINGS.menu.forEach(function (m, mi) {
-      var col = mi < 4 ? 0 : 1, row = mi % 4;
-      var mx = 392 + col * 190, my = 122 + row * 27;
-      var unlocked = isUnlocked(m.key);
-      pctx.fillStyle = unlocked ? '#fff7ed' : 'rgba(255,247,237,.42)';
-      pctx.textAlign = 'left';
-      pctx.fillText((unlocked ? m.icon : '🔒') + ' ' + m.name, mx - 84, my);
-      pctx.textAlign = 'right';
-      pctx.fillText(unlocked ? '$' + m.price : '···', mx + 84, my);
-    });
+    /* PASS-6: board no longer duplicates the restored menu rail below the
+       scene — it is the cat-of-the-day board instead. */
+    pctx.fillText('🐱 CAT OF THE DAY 🐾', 482, 92);
+    var cod = SETTINGS.cats[Math.floor(t / 20) % SETTINGS.cats.length];
+    pctx.font = '900 64px system-ui, sans-serif';
+    pctx.fillText(cod.icon || '🐱', 400, 168);
+    pctx.textAlign = 'left'; pctx.fillStyle = '#fff7ed';
+    pctx.font = '900 40px system-ui, sans-serif';
+    pctx.fillText(cod.name, 452, 152);
+    pctx.font = '800 24px system-ui, sans-serif'; pctx.fillStyle = '#fde68a';
+    pctx.fillText('comment PET ' + cod.name + ' 💗', 452, 194);
     // shelves + clock + paw art + door
     [108, 178].forEach(function (sy, si) {
       pctx.fillStyle = '#92400e'; pctx.fillRect(724, sy + 44, 272, 11);
@@ -1593,8 +1605,14 @@ function burst(x,y,n,power){ for(var i=0;i<n;i++){var a=Math.random()*6.28,v=(0.
  rot:Math.random()*6.28,vr:(Math.random()-0.5)*0.25,life:1,decay:0.012+Math.random()*0.012,
  size:15+Math.random()*19,glyph:CFG.glyphs[(Math.random()*CFG.glyphs.length)|0]});}
  if(parts.length>150)parts.splice(0,parts.length-150); }
-function floatText(txt,x,y,big,color){ var est=txt.length*(big?24:17);x=Math.max(est/2+10,Math.min(W-est/2-10,x)); floats.push({txt:txt,x:x,y:y,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15});
- if(floats.length>6)floats.shift(); }
+function floatText(txt,x,y,big,color){ /* PASS-9 registry claim */
+ if(__tlF9.recap())return;
+ for(var i=0;i<floats.length;i++)if(floats[i].txt===txt){floats[i].life=1;return;}
+ if(floats.length>=4){var old=floats.shift();if(old)__tlF9.release(old.tlId);}
+ var used={},lane=0; floats.forEach(function(f){used[f.lane]=1;}); while(used[lane])lane++;
+ var fy0=H*0.42-lane*64,cl=__tlF9.claim(cv,W,H,W/2,fy0,Math.max(180,txt.length*(big?27:19)),big?44:34,'juice',txt);
+ if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.txt=txt+' \u00d7'+cl.count;return;}
+ floats.push({txt:txt,x:W/2+(cl?cl.dx:0),y:fy0+(cl?cl.dy:0),lane:lane,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15,tlId:cl&&cl.id}); }
 var gameCanvas=document.getElementById(CFG.canvas);
 function applyShake(){ if(!gameCanvas)return;
  var dx=(Math.random()-0.5)*shake,dy=(Math.random()-0.5)*shake;
@@ -1624,11 +1642,11 @@ function frame(now){ requestAnimationFrame(frame); var dt=Math.min(50,now-lastT)
   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);ctx.globalAlpha=Math.min(1,p.life*1.6);
   ctx.font=p.size+'px serif';ctx.textAlign='center';ctx.fillText(p.glyph,0,0);ctx.restore();});
  /* floating score text w/ squash-pop */
- floats=floats.filter(function(f){return f.life>0;});
- floats.forEach(function(f){f.y+=f.vy*dt;f.life-=0.017*dt;
+ floats=floats.filter(function(f){var k=f.life>0;if(!k)__tlF9.release(f.tlId);return k;});
+ floats.forEach(function(f){f.y+=f.vy*dt;f.life-=0.017*dt;__tlF9.update(f.tlId,cv,W,H,f.x,f.y,Math.max(180,f.txt.length*(f.big?27:19)),f.big?44:34);
   var age=1-f.life,pop=age<0.18?0.6+ (age/0.18)*0.55:1.15-Math.min(0.15,(age-0.18)*0.4);
   ctx.save();ctx.translate(f.x,f.y);ctx.scale(pop,2-pop>1.25?1.25:2-pop);
-  ctx.globalAlpha=Math.min(1,f.life*2);ctx.font='900 '+(f.big?42:28)+'px system-ui,sans-serif';
+  ctx.globalAlpha=Math.min(1,f.life*2)*__tlF9.fade();ctx.font='900 '+(f.big?42:28)+'px system-ui,sans-serif';
   ctx.textAlign='center';ctx.lineWidth=7;ctx.strokeStyle='rgba(0,0,0,0.65)';
   ctx.strokeText(f.txt,0,0);ctx.fillStyle=f.color;ctx.fillText(f.txt,0,0);ctx.restore();});
  if(flash>0){ctx.fillStyle='rgba(255,240,200,'+(flash*0.35)+')';ctx.fillRect(0,0,W,H);flash-=0.06*dt;}
@@ -1658,7 +1676,7 @@ TikLive.on('*',function(ev){ var now=Date.now(); interacted=true; idleSince=now;
    var face=tier==='large'?CFG.faces[2]:tier==='medium'?CFG.faces[1]:CFG.faces[0];
    var wind=tier==='large'?450:tier==='medium'?300:0;
    if(wind){rings.push({x:x,y:y,life:1,max:tier==='large'?190:120});
-     floatText(face+' '+name+'…',x,y-70,tier==='large',CFG.a);}
+     /* PASS-6: anticipation ring only — name float doubled the pile */}
    setTimeout(function(){ sfx('gift',tier,chain);
      burst(x,y,tier==='large'?22:tier==='medium'?13:7,tier==='large'?7.5:tier==='medium'?5:3.2);
      floatText(name+' '+label,x,y-40,tier!=='small',tier==='large'?CFG.a:'#fff');

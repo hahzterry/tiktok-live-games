@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Sunbreak Bay — cartoon beach crime-city sandbox. Viewers live as citizens
    with their photo and type what their citizen does. */
 (function () {
@@ -66,6 +91,7 @@
   }
 
   // ------------------------------------------------------------ state
+  SETTINGS.dayLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s)
   var state = {
     day: 1,
     dayEndsAt: Date.now() + SETTINGS.dayLengthMs,
@@ -336,6 +362,7 @@
   }
   function startDay() {
     state.day++;
+    SETTINGS.dayLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s)
     state.dayEndsAt = Date.now() + SETTINGS.dayLengthMs;
     state.dayActive = true;
     state.heistUntil = 0;
@@ -402,11 +429,13 @@
     var b = Math.min(255, Math.max(0, Math.round((n & 255) * f)));
     return 'rgb(' + r + ',' + g + ',' + b + ')';
   }
-  function pill(x, y, text, bg, fg, size) {
+  function pill(x, y, text, bg, fg, size, avatarName) { // pass12: optional avatar disc
     ctx.font = '800 ' + (size || 19) + 'px system-ui, sans-serif';
-    var w = ctx.measureText(text).width + 20;
-    ctx.fillStyle = bg; rr(x - w / 2, y, w, (size || 19) + 10, 13); ctx.fill();
-    ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(text, x, y + (size || 19) + 1);
+    var ph = avatarName ? Math.max((size || 19) + 10, 48) : (size || 19) + 10; // pass13: disc fits
+    var w = ctx.measureText(text).width + 20 + (avatarName ? 54 : 0);
+    ctx.fillStyle = bg; rr(x - w / 2, y, w, ph, 18); ctx.fill();
+    if (avatarName) TikLive.drawAvatar(ctx, { name: avatarName }, x - w / 2 + 27, y + ph / 2, 21); // pass13 (dense labels: 42px)
+    ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(text, x + (avatarName ? 27 : 0), y + ph / 2 + (size || 19) * 0.36);
     return w;
   }
   function drawPalm(x, y, s, now, seed) {
@@ -477,7 +506,7 @@
 
   // Detailed citizen: face, hair/hat, role outfit, walk swing, reactions.
   function drawCitizen(x, y, s, o, now) {
-    var h = hashS(o.name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hashS(o.name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var shirt = o.role === 'cop' ? '#2563eb' : o.role === 'robber' ? '#374151'
       : o.role === 'taxi' ? '#facc15' : o.role === 'worker' ? '#16a34a'
       : o.tourist ? '#fb7185' : SHIRTS[h % SHIRTS.length];
@@ -954,7 +983,7 @@
           ctx.beginPath(); ctx.moveTo(c.x - 58, c.y + 22); ctx.lineTo(c.x + 58, c.y + 22); ctx.stroke();
         }
         var label = c.name + (c.jailed ? ' 🔒' : c.getawayCar ? ' 🚗' : c.crew ? ' 👥' : '');
-        pill(c.x, c.y + 58, label, 'rgba(2,6,23,.82)', '#fff', 20);
+        pill(c.x, c.y + 58, label, 'rgba(2,6,23,.82)', '#fff', 20, c.name);
         if (c.cash > 0) pill(c.x, c.y + 90, '$' + c.cash, 'rgba(20,83,45,.9)', '#bbf7d0', 19);
         if (c.heat > 20 && !c.jailed) {
           ctx.font = '26px system-ui, sans-serif'; ctx.textAlign = 'center';
@@ -981,10 +1010,7 @@
       hb.addColorStop(0, '#991b1b'); hb.addColorStop(0.5, '#dc2626'); hb.addColorStop(1, '#991b1b');
       ctx.fillStyle = hb; ctx.fillRect(0, 284, W, 56);
       ctx.fillStyle = '#fbbf24'; ctx.fillRect(0, 284, W, 4); ctx.fillRect(0, 336, W, 4);
-      ctx.fillStyle = '#fff'; ctx.font = '900 31px system-ui, sans-serif'; ctx.textAlign = 'center';
-      ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
-      ctx.fillText('💰 HEIST! The bank vault is OPEN — robberies pay extra!', W / 2, 322);
-      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      // pass6: heist banner text removed — hero sub + floats announce it; red stripe stays
     }
 
     // Legend chips
@@ -1334,6 +1360,7 @@
     },
     reset: function () {
       state.day = 1;
+      SETTINGS.dayLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s)
       state.dayEndsAt = Date.now() + SETTINGS.dayLengthMs;
       state.dayActive = true;
       state.heistUntil = 0;
@@ -1387,8 +1414,7 @@
     if (t.indexOf('escape') !== -1) return '⛓️ BREAKOUT?';
     return null; },
   hero: function (s) { return { v: s.richest ? s.richest.cash : 0, danger: s.heistActive,
-    sub: s.heistActive ? '🚨 HEIST LIVE — vault open, rob NOW!' :
-      (s.richest ? '@' + s.richest.name + ' leads · ' + s.citizens + ' citizens · ' + s.jailed + ' in jail' : 'Move in — comment to spawn!') }; },
+    sub: s.richest ? '@' + s.richest.name + ' leads the bay' : 'Move in — comment to spawn!' }; }, // pass7
   leader: function (s) { return s.richest && s.richest.cash > 0 ? '@' + s.richest.name : null; },
   tension: function (s) {
     if (s.heistActive) return '🏦 VAULT OPEN — robberies pay extra!';
@@ -1458,10 +1484,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1549,7 +1577,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';

@@ -25,8 +25,8 @@
   <div id="sg-room">
     <canvas id="sg-canvas" width="1032" height="948"></canvas>
     <div id="sg-moment">☕ Welcome — comment to take a seat in the rows</div>
-    <div id="sg-solo" class="hidden"></div>
-    <div id="sg-closing" class="hidden">
+    <div id="sg-solo" data-tl-card="2" class="hidden"></div>
+    <div id="sg-closing" data-tl-card="3" class="hidden">
       <div id="sg-closing-card">
         <div id="sg-closing-emoji">🌙</div>
         <div id="sg-closing-title">İYİ GECELER!</div>
@@ -62,5 +62,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'bear',body:'#8a5a33',belly:'#f3e2c7',accent:'#dc2626',hat:'cap',prop:'mic',side:'right',size:0.36,bottom:-0.02};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

@@ -84,3 +84,10 @@
 #qr-win-emoji{animation:qr-flagbounce .7s ease-in-out infinite alternate;display:inline-block}
 @keyframes qr-flagbounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.07)}}
 @media (prefers-reduced-motion:reduce){#qr-cta.qr-attract,#qr-win-emoji{animation:none}}
+
+/* PASS-5: loudest-viewers feed strip out; prompt clear of bottom UI */
+#qr-feed{display:none!important}
+#qr-bottom{padding-bottom:120px}
+
+/* PASS-7: one source per fact */
+#qr-status{display:none!important} /* CTA + header carry it */

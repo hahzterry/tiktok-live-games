@@ -49,6 +49,7 @@
   };
 
   // ------------------------------------------------------------ state
+  SETTINGS.roundSeconds = TikLive.roundSeconds(90); // pass13: host round length (0=config default 90s)
   var state = {
     round: 1,
     wins: 0,
@@ -136,7 +137,7 @@
     return { x: (p.x - state.butterPos.x) / len, y: (p.y - state.butterPos.y) / len };
   }
   function showTag(emoji, name, label) {
-    var tag = TikLive.el('div', 'bs-tag', emoji + ' ' + TikLive.escapeHtml(name) + ' — ' + TikLive.escapeHtml(label));
+    var tag = TikLive.el('div', 'bs-tag', TikLive.avatarHTML(TikLive.viewerFrom(name), 40) + '<span>' + emoji + ' ' + TikLive.escapeHtml(name) + ' — ' + TikLive.escapeHtml(label) + '</span>'); // pass14: DOM avatar
     tagsEl.appendChild(tag);
     while (tagsEl.children.length > 4) tagsEl.removeChild(tagsEl.firstChild);
     setTimeout(function () { if (tag.parentNode) tag.parentNode.removeChild(tag); }, 4000);
@@ -196,6 +197,7 @@
   function resetPan() {
     state.butter = SETTINGS.butterStart;
     state.temp = 20;
+    SETTINGS.roundSeconds = TikLive.roundSeconds(90); // pass13: host round length (0=config default 90s)
     state.timeLeft = SETTINGS.roundSeconds;
     state.corners = [];
     for (var i = 0; i < SETTINGS.cornerCount; i++) state.corners.push({ progress: 0, coated: false });

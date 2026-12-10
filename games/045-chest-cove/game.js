@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Chest Cove — find-the-token game. Chests fall onto a beach; the hero opens
    them one by one. One chest secretly holds the Golden Token; whoever added
    that chest is the Token Finder and the round ends. */
@@ -422,7 +429,15 @@
     }
     if (fx.parts.length > 420) fx.parts.splice(0, fx.parts.length - 420);
   }
-  function floatText(x, y, text, col) { fx.floats.push({ x: x, y: y, text: text, col: col || '#fff', life: 0 }); }
+  function floatText(x, y, text, col) { /* PASS-9 registry claim */
+    if (__tlF9.recap()) return;
+    var dup = fx.floats.filter(function (f) { return f.text === text; })[0];
+    if (dup) { dup.life = 0; return; }
+    if (fx.floats.length >= 4) { var old = fx.floats.shift(); if (old) __tlF9.release(old.tlId); }
+    var fy0 = y - fx.floats.length * 52;
+    var cl = __tlF9.claim(canvas, canvas.width, canvas.height, x, fy0, Math.max(140, text.length * 26), 54, 'native', text);
+    if (cl && cl.merged) { var mf = fx.floats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = text + ' \u00d7' + cl.count; return; }
+    fx.floats.push({ x: x + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), text: text, col: col || '#fff', life: 0, tlId: cl && cl.id }); }
   function drawStar(x, y, s, col, rot) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.fillStyle = col; ctx.beginPath();
     for (var i = 0; i < 10; i++) { var rad = i % 2 ? s * 0.45 : s, a = i * Math.PI / 5 - Math.PI / 2; ctx[i ? 'lineTo' : 'moveTo'](Math.cos(a) * rad, Math.sin(a) * rad); }
@@ -442,7 +457,7 @@
   // opts: {outfit, mood, pose:'wave|cheer|search|rest', walk(0..1 phase or -1), hat:'explorer', crown, face}
   function drawPerson(name, cx, cy, r, now, opts) {
     opts = opts || {};
-    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var outfit = opts.outfit || TikLive.colorFor(name), style = h % 6, mood = opts.mood || 'happy';
     var bob = opts.walk >= 0 ? Math.abs(Math.sin(opts.walk * Math.PI * 2)) * -r * 0.09 : Math.sin(now / 620 + (h % 7)) * r * 0.035;
     cy += bob;
@@ -551,7 +566,7 @@
     ctx.strokeStyle = accent || '#f5c542'; ctx.lineWidth = 3; rr(x - w / 2, y, w, 40, 20); ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.fillText(name, x, y + 29, w - 16);
   }
-  function drawChest(x, y, s, chest, now, openAmt) {
+  function drawChest(x, y, s, chest, now, openAmt, showDisc) { // pass14: showDisc caps owner discs
     var gold = chest && chest.gold, w = 158 * s, bh = 92 * s;
     ell(x, y + bh * 0.62, w * 0.62, 16 * s, 'rgba(120,72,20,.3)');
     var shake = chest && fx.openingId === chest.id ? Math.sin(now / 42) * 4 * s : 0;
@@ -589,10 +604,7 @@
     if (chest && chest.owner) {
       // owner avatar badge + name + votes
       var ax = x - w * 0.52, ay = y - bh * 0.72, ar = 27 * s + 6;
-      circ(ax, ay, ar + 4, '#f59e0b');
-      var img = photoImg(chest.owner.photoUrl);
-      if (img) { ctx.save(); ctx.beginPath(); ctx.arc(ax, ay, ar, 0, Math.PI * 2); ctx.clip(); ctx.drawImage(img, ax - ar, ay - ar, ar * 2, ar * 2); ctx.restore(); }
-      else { circ(ax, ay, ar, TikLive.colorFor(chest.owner.name)); ctx.fillStyle = '#fff'; ctx.font = '900 ' + Math.round(ar * 1.05) + 'px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText((chest.owner.name || '?').charAt(0).toUpperCase(), ax, ay + ar * 0.38); }
+      if (showDisc !== false) { circ(ax, ay, ar + 4, '#f59e0b'); TikLive.drawAvatar(ctx, chest.owner, ax, ay, ar); } // pass14 cap
       namePlate(x, y + bh * 0.68, chest.owner.name.replace(/\s*🏝️\s*/g, ''), gold ? '#ffe58a' : '#f59e0b');
       if (chest.votes > 0) { drawHeart(x + w * 0.55, y - bh * 0.72, 17, '#e33e5a'); ctx.fillStyle = '#fff'; ctx.font = '900 24px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(String(chest.votes), x + w * 0.55, y - bh * 0.72 + 8); }
     }
@@ -721,10 +733,10 @@
     }
     // chests sorted by depth, with drop-in bounce
     var sorted = state.chests.slice().sort(function (a, b) { return a.y - b.y; });
-    sorted.forEach(function (c) {
+    sorted.forEach(function (c, ci14) {
       var p = chestPos(c), age = now - (c.born || now), dy = 0;
       if (age < 620) { var k = age / 620; dy = -330 * (1 - k) * (1 - k) + Math.sin(k * Math.PI) * 8; }
-      drawChest(p.x, p.y + dy, p.s, c, now, 0);
+      drawChest(p.x, p.y + dy, p.s, c, now, 0, ci14 >= sorted.length - 10); // pass14: discs front 10 only
       if (age > 560 && age < 760 && !c.landed) { c.landed = true; burst(p.x, p.y + 46, 9, 'puff', 0.7); }
     });
     // reveal chest (open, glowing) lingers after opening
@@ -780,10 +792,11 @@
       else drawStar(p.x, p.y, p.size, p.col, p.rot);
       ctx.globalAlpha = 1;
     });
-    fx.floats = fx.floats.filter(function (f) { return f.life < 95; });
+    fx.floats = fx.floats.filter(function (f) { var k = f.life < 95; if (!k) __tlF9.release(f.tlId); return k; });
     fx.floats.forEach(function (f) {
       f.life++; f.y -= 1.15;
-      ctx.globalAlpha = Math.max(0, 1 - f.life / 95);
+      __tlF9.update(f.tlId, canvas, canvas.width, canvas.height, f.x, f.y, Math.max(140, f.text.length * 26), 54);
+      ctx.globalAlpha = Math.max(0, 1 - f.life / 95) * __tlF9.fade();
       ctx.font = '900 40px system-ui,sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(8,47,73,.85)'; ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.col; ctx.fillText(f.text, f.x, f.y); ctx.globalAlpha = 1;

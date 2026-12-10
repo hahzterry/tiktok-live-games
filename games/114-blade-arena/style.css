@@ -88,3 +88,31 @@
 #ba-cta { animation: ba-cta-pulse 1.8s ease-in-out infinite alternate; }
 @keyframes ba-cta-pulse { from { filter: brightness(1); } to { filter: brightness(1.1); } }
 .ba-col:first-child .tl-lb-row:first-child { background: rgba(253,224,71,.3); border-radius: 10px; font-weight: 900; }
+
+/* PASS5 declutter */
+#ba-streamer{display:none!important}
+#ba-cta{font-size:28px!important;font-weight:900}
+
+/* PASS6 mid-game: prompt/mascot footer fills fixed-aspect gap; floats capped in JS */
+#stage>[id$="-mid"]{margin-top:auto!important}
+#stage>[id$="-bottom"]{padding-bottom:36px!important}
+.p2-float{max-width:88%!important;white-space:normal!important;text-align:center}
+
+/* PASS7 (worker C): one source per fact, cards clear of prompt/mascot, pill wrap */
+#stage [id$="-banner"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage:has([id$="-ceremony"]:not(.hidden)) :is(.p2-prompt,.p2-callout,.p2-tension,.p2-recap,.p2-combo,.p2-teach,[id$="-banner"],[id$="-moment"],[id$="-status"],[id$="-tension"]){opacity:0!important;pointer-events:none!important}
+#stage [id$="-last"]{display:none!important}
+#stage .p2-recap{max-width:78%!important;white-space:normal!important;left:57%}
+#stage .p2-callout,#stage .p2-tension{max-width:88%!important;white-space:normal!important;text-align:center}
+#stage .p2-combo{left:57%}
+#stage [id$="-status"],#stage [id$="-moment"]{width:74%!important;left:57%;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage [id$="-tension"]{width:88%!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage [id$="-cta"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:break-word}
+#stage [class*="-hud-v"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
+#stage #ba-ceremony-recap{grid-column:1/-1;width:100%;margin:14px auto 0;text-align:center;white-space:normal;overflow:visible}
+
+/* PASS-9 label shift */
+#stage #ba-moment{padding-left:210px} /*PASS9*/
+#stage #ba-status{padding-left:210px} /*PASS9 status shift*/
+
+

@@ -142,3 +142,24 @@ body.ic-clean #ic-streamer, body.ic-clean #ic-session { display: none !important
 .ic-near-level { color: #b91c1c !important; animation: ic-near-pulse .5s ease-in-out infinite alternate; }
 @keyframes ic-near-pulse { from { transform: scale(1); } to { transform: scale(1.06); } }
 #ic-top3-board .tl-lb-row:first-child { background: rgba(253,224,71,.4); border-radius: 10px; font-weight: 900; }
+
+/* PASS5 declutter */
+#ic-streamer,#ic-session{display:none!important}
+#ic-top3{opacity:.9}
+
+/* PASS6 mid-game: prompt/mascot footer fills fixed-aspect gap; floats capped in JS */
+#stage>[id$="-mid"]{margin-top:auto!important}
+#stage>[id$="-bottom"]{padding-bottom:36px!important}
+.p2-float{max-width:88%!important;white-space:normal!important;text-align:center}
+
+/* PASS7 (worker C): one source per fact, cards clear of prompt/mascot, pill wrap */
+#stage #ic-announce{width:72%!important;left:42%;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
+#stage:has(#ic-party:not(.hidden)) :is(#ic-announce,#ic-top3){opacity:0!important;pointer-events:none!important}
+#stage #ic-banner-main{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;text-align:center}
+#stage [class*="-hud-v"]{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
+
+/* PASS13: footer prompt banners lifted clear of TikTok chat zone (bottom<=1400 stage)
+   and narrowed clear of action rail (right<=910); mascot lowered to footer */
+#stage #ic-bottom{translate:0 -505px;width:76%;margin-right:auto;position:relative;z-index:30;pointer-events:none}
+#stage #ic-banner-main{font-size:32px;padding:8px 14px}
+#stage #ic-banner-free{font-size:26px;padding:6px 14px}

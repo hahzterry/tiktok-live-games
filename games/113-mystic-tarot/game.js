@@ -113,6 +113,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.energyGoal;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.energyGoal = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'idle',              // idle -> shuffle -> dealing -> verdict
@@ -219,10 +224,11 @@
   }
   function floatingStar(name, glyph) {
     var el = document.createElement('div');
-    el.className = 'mt-star';
+    el.className = 'mt-star mt-float'; /*PASS9 float-alias*/
     el.textContent = glyph + ' ' + name;
     el.style.left = (20 + rng() * 60) + '%';
     el.style.top = (30 + rng() * 34) + '%';
+    var olds6 = document.querySelectorAll('.mt-star'); olds6.forEach(function (o) { if (o.textContent.slice(2) === name) o.remove(); }); olds6 = document.querySelectorAll('.mt-star'); for (var oi6 = 0; oi6 < olds6.length - 2; oi6++) olds6[oi6].remove(); /*PASS8 dedupe+cap3*/
     $('mt-scene').appendChild(el);
     artBurst('star', 4, 200 + Math.random() * 632, 380 + Math.random() * 220);
     setTimeout(function () { el.remove(); }, 3500);
@@ -849,6 +855,10 @@
     aEll(bx - 28, by - 36, 20, 12, 'rgba(255,255,255,.75)', -0.6);
     actx.strokeStyle = 'rgba(253,230,138,.8)'; actx.lineWidth = 4;
     actx.beginPath(); actx.arc(bx, by, 72, 0, 6.2832); actx.stroke();
+    // pass13: asker avatar disc r40 inside crystal ball
+    if (state.current && state.current.viewer) {
+      TikLive.drawAvatar(actx, state.current.viewer, bx, by, 40);
+    }
     // teacup with steam curls
     var tx2 = 700, ty2 = 936;
     aEll(tx2, ty2 + 22, 52, 11, '#e9d5ff');
@@ -1089,6 +1099,7 @@
     state.energy += n;
     while (state.energy >= SETTINGS.energyGoal) {
       state.energy -= SETTINGS.energyGoal;
+    refreshGoal14(); /*pass14 goal*/
       state.candleFlares++;
       flareCandles();
       if (state.current && !state.current.heartStamped) {

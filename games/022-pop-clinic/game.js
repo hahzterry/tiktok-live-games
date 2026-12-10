@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Pop Clinic — a satisfying close-up clinic: pop every spot, say the name. */
 (function () {
   'use strict';
@@ -29,6 +54,7 @@
   };
 
   // ------------------------------------------------------------ state
+  SETTINGS.roundLengthMs = TikLive.roundSeconds(180) * 1000; // pass13: host round length (0=config default 180s) if (TikLive.config.get('roundSeconds') > 0) SETTINGS.timedMode = true; // pass13: setting round length enables timed rounds
   var state = {
     spots: [],            // {id, type, viewer, x, y, size, pressure, threshold, priority, createdAt}
     queue: [],            // pending spot specs {type, viewer, priority}
@@ -410,6 +436,7 @@
         state.activeId = null;
         state.round++;
         state.roundPopped = 0;
+        SETTINGS.roundLengthMs = TikLive.roundSeconds(180) * 1000; // pass13: host round length (0=config default 180s)
         state.timeLeftMs = SETTINGS.roundLengthMs;
         renderSpots();
         renderActive();
@@ -481,6 +508,7 @@
       state.tool = 'squeezer';
       state.poppedTonight = 0;
       state.round = 1;
+      SETTINGS.roundLengthMs = TikLive.roundSeconds(180) * 1000; // pass13: host round length (0=config default 180s)
       state.timeLeftMs = SETTINGS.roundLengthMs;
       state.roundPopped = 0;
       state.totalLikes = 0;
@@ -758,15 +786,15 @@
       // name chip
       var name = spot.viewer.name || '?';
       ctx.font = '800 27px system-ui';
-      var tw = Math.min(260, ctx.measureText(name).width + 82);
-      var chipY = Math.min(y + r + 34, skin.y + skin.h - 96);
-      rr(x - tw / 2, chipY - 24, tw, 48, 24);
+      var tw = Math.min(300, ctx.measureText(name).width + 102); // pass13: avatar disc slot
+      var chipY = Math.min(y + r + 38, skin.y + skin.h - 96);
+      rr(x - tw / 2, chipY - 28, tw, 56, 28);
       ctx.fillStyle = isActive ? 'rgba(19,78,74,.94)' : 'rgba(255,255,255,.92)'; ctx.fill();
       ctx.strokeStyle = isActive ? '#ffd166' : 'rgba(42,122,114,.45)'; ctx.lineWidth = 3; ctx.stroke();
-      circ(x - tw / 2 + 26, chipY, 14, TikLive.colorFor(name));
+      TikLive.drawAvatar(ctx, spot.viewer, x - tw / 2 + 30, chipY, 22); // pass13
       ctx.fillStyle = isActive ? '#ffffff' : '#134e4a'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      var label = name; while (ctx.measureText(label).width > tw - 70 && label.length > 2) label = label.slice(0, -1);
-      ctx.fillText(label, x - tw / 2 + 48, chipY + 1);
+      var label = name; while (ctx.measureText(label).width > tw - 86 && label.length > 2) label = label.slice(0, -1);
+      ctx.fillText(label, x - tw / 2 + 60, chipY + 1);
       return { x: x, y: y, r: r };
     }
 
@@ -883,7 +911,7 @@
           burst(px, py, SETTINGS.contentSafety ? 30 : 44,
             SETTINGS.contentSafety ? ['#ffd166', '#fff3b0', '#95d5b2', '#f497b6'] : ['#a3d65c', '#d9f99d', '#65a30d'],
             SETTINGS.contentSafety ? 6 : 8, 's');
-          floats.push({ x: px, y: py - 60, text: 'POP! ' + (p.viewer.name || ''), life: 1 });
+          var exPop=null;for(var pdi=0;pdi<floats.length;pdi++)if((floats[pdi]._tlBase||floats[pdi].text)==='POP! '+(p.viewer.name||''))exPop=floats[pdi]; if(exPop){exPop.life=1;window._tlBumpFloat(exPop,'POP! '+(p.viewer.name||''));} else { floats.push({ x: px, y: py - 60 - (floats.length%3)*95, text: 'POP! ' + (p.viewer.name || ''), life: 1 }); if(!window._tlClaimFloat(floats[floats.length-1],'#pc-canvas',1200,120))floats.pop(); if (floats.length>3) window._tlReleaseFloat(floats.shift()); } // pass8 dedupe/lane/cap
           cheerUntil = Date.now() + 1600;
           delete seen[id];
         }
@@ -928,7 +956,7 @@
       floats = floats.filter(function (f) { return f.life > 0; });
       floats.forEach(function (f) {
         f.y -= 1.7; f.life -= 0.014;
-        ctx.save(); ctx.globalAlpha = Math.min(1, f.life * 1.4);
+        ctx.save(); ctx.globalAlpha = (Math.min(1, f.life * 1.4))*window._tlFade();
         ctx.font = '900 46px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(19,78,74,.9)'; ctx.strokeText(f.text, f.x, f.y);
         ctx.fillStyle = '#ffe066'; ctx.fillText(f.text, f.x, f.y);

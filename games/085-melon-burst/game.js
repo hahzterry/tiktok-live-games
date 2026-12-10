@@ -40,6 +40,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.capacity;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.capacity = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'banding',           // banding -> pop (celebration) -> banding …
@@ -202,6 +207,7 @@
     renderAll(); save();
   }
   function nextMelon() {
+    refreshGoal14(); /*pass14 goal*/
     state.phase = 'banding';
     state.melonNumber++;
     state.bands = [];
@@ -260,6 +266,7 @@
   function tagsHTML() {
     // Name tags on the most recent bands, newest biggest.
     var recent = state.bands.slice(-5);
+    recent = recent.filter(function (b, i) { return recent.map(function (r) { return r.name; }).lastIndexOf(b.name) === i; }).slice(-4); /*PASS8 dedupe name tags*/
     return recent.map(function (band, i) {
       var idx = state.bands.length - recent.length + i;
       var angle = (idx * 67) % 360;
@@ -693,9 +700,9 @@
     mbX.fillStyle = '#78350f'; mbRR(-118, -52, 236, 104, 14); mbX.fill();
     mbX.fillStyle = '#14532d'; mbRR(-106, -40, 212, 80, 10); mbX.fill();
     mbX.fillStyle = '#fef9c3'; mbX.font = '900 30px system-ui,sans-serif'; mbX.textAlign = 'center';
-    mbX.fillText('BAND IT!', 0, -4);
+    mbX.fillText('🍉 MENU', 0, -4);
     mbX.font = '800 19px system-ui,sans-serif'; mbX.fillStyle = '#bbf7d0';
-    mbX.fillText('comment = 1 band', 0, 26);
+    mbX.fillText('melon · bands · pop!', 0, 26);
     mbX.restore();
     // hanging pans (left-mid) + utensils
     mbLine(70, 470, 250, 470, '#78350f', 8);
@@ -790,6 +797,7 @@
     });
     // recent name tags
     var recent = state.bands.slice(-5);
+    recent = recent.filter(function (b, i) { return recent.map(function (r) { return r.name; }).lastIndexOf(b.name) === i; }).slice(-4); /*PASS8 dedupe name tags*/
     recent.forEach(function (band, i) {
       var idx = state.bands.length - recent.length + i;
       var a = (idx * 67 % 360) * Math.PI / 180;
@@ -798,6 +806,12 @@
       var newest = i === recent.length - 1;
       mbX.globalAlpha = newest ? 1 : .82;
       mbPill(x, y, (band.gold ? '★ ' : '') + band.name, band.gold ? '#fef9c3' : '#fff7ed', '#7c2d12', newest ? 27 : 20);
+      if (newest) { // pass13: newest bander avatar disc r24 beside pill
+        mbX.font = '900 27px system-ui, sans-serif';
+        var pw13 = mbX.measureText((band.gold ? '★ ' : '') + band.name).width + 30;
+        TikLive.drawAvatar(mbX, { name: band.name, photoUrl: band.photoUrl },
+          Math.max(28, x - pw13 / 2 - 28), y, 24, { fallbackBg: band.color });
+      }
       mbX.globalAlpha = 1;
     });
   }
@@ -1037,9 +1051,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

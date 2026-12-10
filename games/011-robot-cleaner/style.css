@@ -101,3 +101,7 @@
 #rc-overlay-flag{animation:rc-flagbounce .7s ease-in-out infinite alternate}
 @keyframes rc-flagbounce{from{transform:translateY(0) scale(1)}to{transform:translateY(-14px) scale(1.06)}}
 @media (prefers-reduced-motion:reduce){#rc-cta.rc-attract,#rc-overlay-flag{animation:none}}
+
+/* PASS-5: status bar duplicates dirt hero; feed strip out; scene grows, prompt clear of bottom UI */
+#rc-status,#rc-feed{display:none!important}
+#rc-bottom{padding-bottom:120px}

@@ -225,6 +225,7 @@
     var c = state.queue.shift();
     c.present = SETTINGS.presents[Math.floor(Math.random() * SETTINGS.presents.length)];
     state.current = c;
+    SETTINGS.visitDurationMs = TikLive.roundSeconds(45) * 1000; // pass13: host round length (0=config default 45s) SETTINGS.quickWishesDurationMs = Math.round(SETTINGS.visitDurationMs * 20 / 45); // pass13: quick-wishes scales
     state.currentSince = Date.now();
     statusEl.textContent = c.viewer.name + ' is sitting on Santa’s lap…';
     feed.push({ viewer: c.viewer, text: '🎅 is now on Santa’s lap! Wish: “' + (c.wish || '…') + '”' });
@@ -381,7 +382,7 @@
     c.fillStyle = 'rgba(255,255,255,.28)'; c.fillRect(x - w / 2 + 5, y - h + 12, 7, h - 18);
   }
   function drawKidHead(c, x, y, r, h, t, happy) {
-    var skin = KID_SKINS[h % KID_SKINS.length], hair = KID_HAIR[(h >> 3) % KID_HAIR.length];
+    var skin = KID_SKINS[h % KID_SKINS.length], hair = KID_HAIR[(h >>> 3) % KID_HAIR.length];
     scirc(c, x, y, r, skin);
     var style = h % 3;
     c.fillStyle = hair;
@@ -771,21 +772,11 @@
     spoly(sx2, [[tdx + 4, tdy - 52], [tdx + 24, tdy - 62], [tdx + 22, tdy - 40]], '#dc2626');
     drawSantaSeated(t);
     drawLapChild(t);
-    if (!state.current) {
-      sx2.fillStyle = 'rgba(30,8,8,.82)'; srr(sx2, 618, 560, 252, 58, 18); sx2.fill();
-      sx2.strokeStyle = 'rgba(253,230,138,.85)'; sx2.lineWidth = 3; srr(sx2, 618, 560, 252, 58, 18); sx2.stroke();
-      sx2.fillStyle = '#fef3c7'; sx2.font = '900 24px system-ui'; sx2.textAlign = 'center';
-      sx2.fillText('💬 comment to sit here!', 744, 597);
-    }
+    // pass6: 'comment to sit here' canvas pill removed — DOM prompt says it
     // queue children foreground (first 4 drawn; rest counted in the panel)
     var shown = state.queue.slice(0, 4);
     for (var qi = shown.length - 1; qi >= 0; qi--) drawStandingKid(96 + qi * 108, 884, shown[qi].viewer.name, t, qi);
-    if (state.queue.length > 4) {
-      sx2.fillStyle = 'rgba(30,8,8,.88)'; srr(sx2, 452, 800, 150, 46, 23); sx2.fill();
-      sx2.strokeStyle = 'rgba(253,230,138,.85)'; sx2.lineWidth = 3; srr(sx2, 452, 800, 150, 46, 23); sx2.stroke();
-      sx2.fillStyle = '#fde68a'; sx2.font = '900 26px system-ui'; sx2.textAlign = 'center';
-      sx2.fillText('+' + (state.queue.length - 4) + ' in line', 527, 832);
-    }
+    // pass6: '+N in line' canvas pill removed — DOM header counts the line
     drawElf(946, 888, t);
     // warm vignette
     var vg2 = sx2.createRadialGradient(516, 430, 260, 516, 500, 820); vg2.addColorStop(0, 'rgba(255,200,110,.10)'); vg2.addColorStop(1, 'rgba(0,0,0,.42)');
@@ -1016,10 +1007,11 @@
     drawKidHead(c, rx, ry - 98, 38, rh, t, true);
     // rider name tag
     c.font = '900 30px system-ui'; var rlabel = String(riderName).slice(0, 14);
-    var rtw = Math.max(96, c.measureText(rlabel).width + 40);
-    c.fillStyle = 'rgba(255,251,235,.96)'; srr(c, rx - rtw / 2, ry - 206, rtw, 50, 25); c.fill();
+    var rtw = Math.max(170, c.measureText(rlabel).width + 104); // pass13: bigger disc
+    c.fillStyle = 'rgba(255,251,235,.96)'; srr(c, rx - rtw / 2, ry - 214, rtw, 60, 30); c.fill();
     spoly(c, [[rx - 12, ry - 158], [rx + 14, ry - 158], [rx, ry - 134]], 'rgba(255,251,235,.96)');
-    c.fillStyle = '#7c2d12'; c.textAlign = 'center'; c.fillText(rlabel, rx, ry - 171);
+    TikLive.drawAvatar(c, { name: riderName }, rx - rtw / 2 + 32, ry - 184, 24);
+    c.fillStyle = '#7c2d12'; c.textAlign = 'center'; c.fillText(rlabel, rx + 30, ry - 173);
     // falling snow foreground
     for (var sn3 = 0; sn3 < 130; sn3++) {
       var snx = ((sn3 * 149 + t * (36 + sn3 % 5 * 17)) % (W + 60)) - 30;

@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Throne Thief — "red light, green light" sneak game. Viewers join as
    hooded thieves for their country and creep up the red carpet with
    comments/gifts while the king's back is turned. Move while he is
@@ -63,6 +70,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.crownsToWinMatch;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.crownsToWinMatch = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'sneak',           // sneak -> looking -> sneak … / stunned /
@@ -262,6 +274,7 @@
     renderAll(); save();
   }
   function nextRound() {
+    refreshGoal14(); /*pass14 goal*/
     var matchWin = state.ceremony && state.ceremony.matchWin;
     var keep = {
       round: state.round + 1, roundsCompleted: state.roundsCompleted,
@@ -610,13 +623,13 @@
       ttX.restore(); }
     ttX.globalAlpha = 1;
   }
-  function ttFloat(x, y, text, color, size) { ttFloats.push({ x: x, y: y, text: text, color: color, size: size || 40, life: 1 }); }
+  function ttFloat(x, y, text, color, size) { if (__tlF9.recap()) return; var fsz = size || 40; var cl = __tlF9.claim(ttC, ttC.width, ttC.height, x, y, Math.max(140, text.length * fsz * 0.62), fsz * 0.85, 'native', text); if (cl && cl.merged) { var mf = ttFloats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = text + ' \u00d7' + cl.count; return; } ttFloats.push({ x: x + (cl ? cl.dx : 0), y: y + (cl ? cl.dy : 0), text: text, color: color, size: fsz, life: 1, tlId: cl && cl.id }); }
   function ttDrawFloats() {
     ttX.textAlign = 'center'; ttX.textBaseline = 'middle';
     for (var i = ttFloats.length - 1; i >= 0; i--) { var f = ttFloats[i];
       f.y -= 1.1; f.life -= 0.02;
-      if (f.life <= 0) { ttFloats.splice(i, 1); continue; }
-      ttX.save(); ttX.globalAlpha = Math.min(1, f.life * 1.8);
+      if (f.life <= 0) { __tlF9.release(f.tlId); ttFloats.splice(i, 1); continue; } __tlF9.update(f.tlId, ttC, ttC.width, ttC.height, f.x, f.y, Math.max(140, f.text.length * f.size * 0.62), f.size * 0.85);
+      ttX.save(); ttX.globalAlpha = Math.min(1, f.life * 1.8) * __tlF9.fade();
       ttX.font = '900 ' + f.size + 'px system-ui, sans-serif';
       ttX.lineWidth = 7; ttX.strokeStyle = 'rgba(30,10,60,.9)'; ttX.strokeText(f.text, f.x, f.y);
       ttX.fillStyle = f.color; ttX.fillText(f.text, f.x, f.y); ttX.restore(); }
@@ -780,13 +793,12 @@
     ttX.font = '900 23px system-ui, sans-serif';
     var w = Math.min(390, ttX.measureText(label).width + 58);
     x = Math.max(w / 2 + 6, Math.min(1032 - w / 2 - 6, x));
+    if (x < 430 && y > 600) x = 430; /* PASS-10: tag clear of mascot (left) */
     ttX.fillStyle = 'rgba(30,10,60,.94)'; ttRR(x - w / 2, y - 20, w, 40, 20); ttX.fill();
     ttX.strokeStyle = gold ? '#fde68a' : 'rgba(255,255,255,.7)'; ttX.lineWidth = gold ? 3.5 : 2.5;
     ttRR(x - w / 2, y - 20, w, 40, 20); ttX.stroke();
-    ttCirc(x - w / 2 + 22, y, 15, TikLive.colorFor(name));
-    ttX.fillStyle = '#fff'; ttX.font = '900 19px system-ui, sans-serif';
-    ttX.textAlign = 'center'; ttX.textBaseline = 'middle';
-    ttX.fillText((name.trim().charAt(0) || '?').toUpperCase(), x - w / 2 + 22, y + 1);
+    TikLive.drawAvatar(ttX, { name: name }, x - w / 2 + 22, y, 15);
+    ttX.fillStyle = '#fff'; ttX.textBaseline = 'middle';
     ttX.font = '900 23px system-ui, sans-serif'; ttX.textAlign = 'left';
     ttX.fillText(label, x - w / 2 + 44, y + 1);
     ttX.textAlign = 'center';
@@ -1489,9 +1501,15 @@
         rot: rnd(0, 6.3), vr: rnd(-0.3, 0.3), col: CFG.palette[(Math.random() * CFG.palette.length) | 0],
         glyph: Math.random() < 0.22 ? CFG.glyphs[(Math.random() * CFG.glyphs.length) | 0] : null, shape: CFG.shape });
     }
-    function floatText(x, y, text, size, col) {
-      floats.push({ x: x, y: y, text: text, size: size || 44, col: col || '#fff', t: 0 });
-      if (floats.length > 4) floats.shift();
+    function floatText(x, y, text, size, col) { /* PASS-9 registry claim, lane stack */
+      if (__tlF9.recap()) return;
+      for (var i = 0; i < floats.length; i++) if (floats[i].text === text) { floats[i].t = 0; return; }
+      if (floats.length >= 4) { var old = floats.shift(); if (old) __tlF9.release(old.tlId); }
+      var used = {}, lane = 0; floats.forEach(function (f) { used[f.lane] = 1; }); while (used[lane]) lane++;
+      var fy0 = H * 0.44 - lane * 78, fsz = size || 44;
+      var cl = __tlF9.claim(fx, W, H, W / 2, fy0, Math.max(180, text.length * fsz * 0.62), fsz * 0.85, 'juice',text);
+      if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.text=text+' \u00d7'+cl.count;return;}
+      floats.push({ x: W / 2 + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), lane: lane, text: text, size: fsz, col: col || '#fff', t: 0, tlId: cl && cl.id });
     }
     function ring(x, y, col, max) { rings.push({ x: x, y: y, r: 12, max: max || 260, col: col || CFG.accent2, a: 0.9 }); }
     // ambient parallax: far layer small/slow, near layer big/fast
@@ -1538,13 +1556,14 @@
       });
       ctx.globalAlpha = 1;
       // floating score text: pop-in overshoot, rise, fade (tween, no teleport)
-      floats = floats.filter(function (f) { return f.t < 1; });
+      floats = floats.filter(function (f) { var k = f.t < 1; if (!k) __tlF9.release(f.tlId); return k; });
       floats.forEach(function (f) {
         f.t += 0.02 * dt;
+        __tlF9.update(f.tlId, fx, W, H, f.x, f.y - f.t * 90, Math.max(180, f.text.length * f.size * 0.62), f.size * 0.85);
         var pop = f.t < 0.16 ? (0.4 + (f.t / 0.16) * 0.85) : 1.25 - Math.min(0.25, (f.t - 0.16) * 0.5);
-        var y = f.y - f.t * 150;
+        var y = f.y - f.t * 90;
         ctx.save(); ctx.translate(f.x, y); ctx.scale(pop, pop);
-        ctx.globalAlpha = f.t > 0.72 ? Math.max(0, 1 - (f.t - 0.72) / 0.28) : 1;
+        ctx.globalAlpha = (f.t > 0.72 ? Math.max(0, 1 - (f.t - 0.72) / 0.28) : 1) * __tlF9.fade();
         ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeText(f.text, 0, 0);
         ctx.fillStyle = f.col; ctx.fillText(f.text, 0, 0); ctx.restore();
@@ -1674,7 +1693,7 @@
           burst(pt[0], pt[1], 38, 9, 0.45); ring(pt[0], pt[1], CFG.accent2, 280); shake(4);
           floatText(pt[0], pt[1] - 50, CFG.labels.medium.replace('{n}', name), 40, '#fff'); sfx('medium');
         } else { // large: anticipation charge, then follow-through explosion
-          floatText(pt[0], pt[1] - 90, '⚡ ' + name + ' ⚡', 40, CFG.accent2);
+          /* PASS-6: anticipation ring only, no name float */
           ring(pt[0], pt[1], '#fff', 120); squash(prompt, 0.9, 1.14, 'translateX(-50%)');
           setTimeout(function () {
             burst(pt[0], pt[1], 85, 13, 0.5); ring(pt[0], pt[1], CFG.accent2, 430);

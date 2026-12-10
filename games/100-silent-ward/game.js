@@ -7,6 +7,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '100-silent-ward',
@@ -71,6 +120,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.huntEnergyNeeded;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.huntEnergyNeeded = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'intro',             // intro -> walk -> fork -> ceremony …
@@ -172,6 +226,7 @@
 
   // ------------------------------------------------------------ run flow
   function startRun() {
+    refreshGoal14(); /*pass14 goal*/
     state.room = 1;
     state.roomsCleared = 0;
     state.hits = SETTINGS.hitsToCatch;
@@ -880,13 +935,14 @@
       swX.restore(); }
     swX.globalAlpha = 1;
   }
-  function swFloat(x, y, text, color, size) { swFloats.length = 0; swFloats.push({ x: x, y: y, text: text, color: color, size: size || 46, life: 1 }); }
+  function swFloat(x, y, text, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/ swFloats = swFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<swFloats.length;_j8++){if(Math.abs(swFloats[_j8].y-y)<56&&Math.abs(swFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ /*PASS6*/ swFloats.forEach(tl9Release); swFloats.length = 0; swFloats.push({ x: x, y: y, text: text, color: color, size: size || 46, life: 1 }); tl9Claim(swFloats[swFloats.length - 1]); /*PASS9 claim*/ }
   function swDrawFloats() {
     swX.textAlign = 'center'; swX.textBaseline = 'middle';
     for (var i = swFloats.length - 1; i >= 0; i--) { var f = swFloats[i];
       f.y -= 1.1; f.life -= 0.021;
-      if (f.life <= 0) { swFloats.splice(i, 1); continue; }
-      swX.save(); swX.globalAlpha = Math.min(1, f.life * 1.8);
+      if (f.life <= 0) { tl9Release(f); swFloats.splice(i, 1); continue; } /*PASS9*/
+      tl9Update(f); /*PASS10 fade*/
+      swX.save(); swX.globalAlpha = (Math.min(1, f.life * 1.8)) * tl9Fade(); /*PASS10*/
       swX.font = '900 ' + f.size + 'px system-ui, sans-serif';
       swX.lineWidth = 9; swX.strokeStyle = 'rgba(3,7,18,.94)'; swX.strokeText(f.text, f.x, f.y);
       swX.fillStyle = f.color; swX.fillText(f.text, f.x, f.y); swX.restore(); }
@@ -964,9 +1020,9 @@
   // Survivor. pose: scared|walk|run|cheer|sad ; opts: lantern, leader
   function swPerson(x, feetY, h, name, pose, t, opts) {
     opts = opts || {};
-    var seed = swHash(name), skin = SW_SKINS[seed % SW_SKINS.length], hair = SW_HAIR[(seed >> 3) % SW_HAIR.length];
-    var coat = SW_OUTFIT[(seed >> 5) % SW_OUTFIT.length], coatD = swShade(coat, 0.58);
-    var pants = ['#1f2937', '#374151', '#3b2f2f', '#1e3a5f'][(seed >> 7) % 4];
+    var seed = swHash(name), skin = SW_SKINS[seed % SW_SKINS.length], hair = SW_HAIR[(seed >>> 3) % SW_HAIR.length];
+    var coat = SW_OUTFIT[(seed >>> 5) % SW_OUTFIT.length], coatD = swShade(coat, 0.58);
+    var pants = ['#1f2937', '#374151', '#3b2f2f', '#1e3a5f'][(seed >>> 7) % 4];
     var tremble = pose === 'scared' ? Math.sin(t * 26 + seed) * 1.6 : 0;
     var bob = pose === 'cheer' ? Math.abs(Math.sin(t * 7 + seed)) * h * 0.05
       : pose === 'run' ? Math.abs(Math.sin(t * 12 + seed)) * h * 0.035
@@ -1031,11 +1087,11 @@
     return { handX: x + h * 0.34, handY: feetY - bob + shY + h * 0.16 };
   }
   function swMedallion(x, y, r, name) {
-    var v = state.viewers[name], img = v ? swPhoto(v.photoUrl) : null;
-    swCirc(x, y, r + 4, '#fde68a'); swCirc(x, y, r, (v && v.color) || TikLive.colorFor(name || '?'));
-    if (img) { swX.save(); swX.beginPath(); swX.arc(x, y, r, 0, 7); swX.clip(); swX.drawImage(img, x - r, y - r, r * 2, r * 2); swX.restore(); }
-    else { swX.fillStyle = '#fff'; swX.font = '900 ' + r * 1.05 + 'px system-ui, sans-serif'; swX.textAlign = 'center'; swX.textBaseline = 'middle';
-      swX.fillText(String(name || '?').charAt(0).toUpperCase(), x, y + 1); }
+    var v = state.viewers[name];
+    swCirc(x, y, r + 4, '#fde68a');
+    // pass12: shared avatar in the medallion slot
+    TikLive.drawAvatar(swX, v || { name: name || '?' }, x, y, r,
+      { fallbackBg: (v && v.color) || TikLive.colorFor(name || '?') });
   }
   // Masked killer. pose: stalk|appear|lunge|hunt|silhouette
   function swKiller(x, feetY, h, pose, t, alpha) {
@@ -1128,7 +1184,7 @@
       }
     }
     swPrevLast = key;
-    if (state.phase === 'ceremony' && swPrevPhase !== 'ceremony') { swFloats.length = 0;
+    if (state.phase === 'ceremony' && swPrevPhase !== 'ceremony') { swFloats.forEach(tl9Release); swFloats.length = 0;
       if (state.outcome === 'escaped') swSpawn(516, 420, 110, ['#fde68a', '#4ade80', '#ffffff', '#fca5a5'], 640, 380, 15, 400);
       else { swShake = 12; swFlash = 0.6; swFlashC = '239,68,68'; }
     }
@@ -1456,6 +1512,55 @@
    parallax ambient motes. */
 (function () {
   'use strict';
+
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
   var CFG = {"scene": "sw-scene", "a": "#9ca3af", "b": "#fde047", "bg": "linear-gradient(180deg,rgba(24,24,27,.96),rgba(12,12,16,.96))", "skin": "#e7e5e4", "accessory": "lantern", "particle": "ash", "ambient": "cloud", "drift": 1, "cols": ["#d6d3d1", "#fde047", "#ef4444", "#6b7280"], "scale": [330, 440, 587], "comboName": "PANIC CHAIN", "leadText": "NEW ROOM!", "endPhases": ["ceremony"], "giftText": ["{name} whispers\u2026 lights flicker", "{name}: HE APPEARS BEHIND YOU", "{name}: HE ATTACKS!"], "welcome": "{name} joins the party\u2026", "commentFloat": null, "teach": ["\ud83d\udcac Type <b>ESCAPE</b> to join the party", "\ud83d\udcac Vote <b>LEFT</b> or <b>RIGHT</b> at every fork", "\ud83c\udf81 Gifts summon him: whisper \u2192 appear \u2192 attack \u2192 hunt"], "endMood": "happy"};
   var scene = document.getElementById(CFG.scene);
   if (!scene || !window.TikLive) return;
@@ -1514,15 +1619,16 @@
     }
     if (parts.length > 340) parts.splice(0, parts.length - 340);
   }
-  function floatText(text, x, y, size, col) {
+  function floatText(text, x, y, size, col) { if (tl9Recap()) return; /*PASS9 recap-yield*/
     size = size || 44;
     fxX.font = '900 ' + size + 'px system-ui, sans-serif';
     var tw = fxX.measureText(text).width;
     if (tw > W * 0.9) size = Math.max(26, Math.floor(size * W * 0.9 / tw));
-    y = (y == null ? H * 0.42 : y) - (floats.length % 3) * 56;
+    floats = floats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ // PASS6 dedupe
+    x = x == null ? W / 2 : x; y = (y == null ? H * 0.42 : y); for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<floats.length;_j8++){if(Math.abs(floats[_j8].y-y)<56&&Math.abs(floats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/
     floats.push({ text: text, x: x == null ? W / 2 : x, y: y,
-      vy: -3.1, life: 1, size: size, col: col || '#fff', t0: now() });
-    if (floats.length > 3) floats.shift();
+      vy: -3.1, life: 1, size: size, col: col || '#fff', t0: now() }); tl9Claim(floats[floats.length - 1]); /*PASS9 claim*/
+    while (floats.length > 1) tl9Release(floats.shift()); /*PASS9*/ /*PASS8 total-cap*/
   }
   function showCallout(text, moodName) {
     if (!text || (text === lastCallout && now() - lastCalloutAt < 9000)) return;
@@ -1664,12 +1770,13 @@
       fxX.save(); fxX.globalAlpha = Math.max(0, Math.min(1, p.life));
       fxX.translate(p.x, p.y); fxX.rotate(p.r); drawShape(fxX, CFG.particle, p.size, p.col); fxX.restore();
     });
-    floats = floats.filter(function (f) { return f.life > 0; });
+    floats = floats.filter(function (f) { if (f.life <= 0) { tl9Release(f); return false; } return true; }); /*PASS9*/
     floats.forEach(function (f) {
+      tl9Update(f); /*PASS10 fade*/
       var age = (now() - f.t0) / 1000;
       f.vy += 0.028 * dt * 3.2; f.y += f.vy * dt * 3.2; f.life -= 0.017 * dt * 3.2;
       var scale = age < 0.18 ? 0.6 + (age / 0.18) * 0.55 : 1.15 - Math.min(0.15, (age - 0.18) * 0.2);
-      fxX.save(); fxX.globalAlpha = Math.max(0, Math.min(1, f.life * 1.6));
+      fxX.save(); fxX.globalAlpha = (Math.max(0, Math.min(1, f.life * 1.6))) * tl9Fade(); /*PASS10*/
       fxX.translate(f.x, f.y); fxX.scale(scale, scale);
       fxX.font = '900 ' + f.size + 'px system-ui, sans-serif'; fxX.textAlign = 'center';
       fxX.lineWidth = 9; fxX.strokeStyle = 'rgba(0,0,0,.72)'; fxX.strokeText(f.text, 0, 0);

@@ -24,7 +24,7 @@
 .bs-wet-patch { display: none; }
 #bs-butter { position: absolute; left: 0; top: 0; width: 90px; height: 90px; background: transparent; box-shadow: none; pointer-events: none; }
 #bs-tags { position: absolute; left: 6px; top: 58px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; z-index: 6; }
-.bs-tag { font-size: 27px; font-weight: 800; background: rgba(60,32,10,.82); color: #fff7e0; border: 2px solid rgba(255,209,102,.65); border-radius: 999px; padding: 6px 18px; animation: bs-tag-in .3s ease; white-space: nowrap; }
+.bs-tag { display:flex; align-items:center; gap:10px; font-size: 27px; font-weight: 800; background: rgba(60,32,10,.82); color: #fff7e0; border: 2px solid rgba(255,209,102,.65); border-radius: 999px; padding: 6px 18px; animation: bs-tag-in .3s ease; white-space: nowrap; }
 @keyframes bs-tag-in { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 
 #bs-bars { margin: 0 34px; padding: 14px 26px 6px; background: rgba(255,248,230,.94); border: 3px solid rgba(255,209,102,.5); border-radius: 24px; box-shadow: 0 10px 30px rgba(0,0,0,.35); display: flex; gap: 34px; }
@@ -88,3 +88,11 @@
 #bs-sub{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #bs-wins,#bs-losses,#bs-ticker{display:none!important;} #bs-status{display:none!important;} #bs-pan{width:635px;height:635px;} #bs-stove{margin-bottom:14px;}
 #bs-sub{display:none!important;}
+
+/* PASS-5: kill duplicate corner chips + tiny gift legend; scene scaled up to fill dead lower third */
+#bs-corners,#bs-feed,#bs-ticker{display:none!important}
+#bs-canvas{transform:scale(1.14);transform-origin:50% 36%}
+#bs-stove{flex:1;align-items:center;margin-bottom:0}
+#bs-bottom{padding-bottom:120px}
+#bs-cta{font-size:32px!important;line-height:1.35} /* PASS-5: gift/direction legend was tiny */
+#bs-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */

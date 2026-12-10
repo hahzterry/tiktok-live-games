@@ -85,3 +85,30 @@
 #bc-leaderboard .tl-lb-row:first-child{box-shadow:inset 0 0 0 2px #f472b6}
 #bc-cta{box-shadow:0 0 18px rgba(255,255,255,.25)}
 @keyframes p2cta{from{filter:brightness(1)}to{filter:brightness(1.22)}}
+
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#bc-mid{display:none!important}
+#bc-bottom{margin-top:0!important;padding:10px 24px 16px}
+#bc-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+#bc-gallery-wrap{padding:8px 16px 10px}
+#bc-gallery{min-height:64px}
+.bc-gal-empty{font-size:26px}
+
+/* PASS-7 (flood-peak audit): hero %/queue/gallery dup HUD (stale); bc-next+subtitle dup; mascot shrunk off board (index config).
+   Stack: combo moved top-right under mute (was bottom-left over
+   mascot/hero), hero pill wraps within 92% (no truncation). */
+.p2-combo{left:auto!important;right:18px!important;bottom:auto!important;top:118px!important}
+.p2-hero{max-width:92%!important;flex-wrap:wrap;justify-content:center}
+.p2-hero-main,.p2-hero-sub{white-space:normal!important}
+.p2-hero{display:none!important}#bc-subtitle{display:none!important}#bc-next{display:none!important}
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#bc-cta{max-width:874px!important}

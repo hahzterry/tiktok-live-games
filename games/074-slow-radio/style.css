@@ -97,3 +97,33 @@
 .p2-rank-flash{animation:p2-rank .8s ease-out}
 @keyframes p2-rank{0%{background:var(--p2-accent);transform:translateX(-14px) scale(1.03)}100%{transform:none}}
 
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#sr-mid{display:none!important}
+#sr-bottom{margin-top:0!important;padding:10px 24px 16px}
+#sr-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+
+/* PASS-7 (flood-peak audit): subtitle dup prompt; sr-next dup moment+HUD queue; card was burying mascot.
+   Stack: tension own row below mood (was same top:98 row), card
+   raised+shrunk+offset from left mascot (was 46%/78% over
+   prompt+mascot), prompt offset from mascot corner + wraps. */
+.p2-tension{top:196px!important;max-width:88%!important;font-size:36px!important;line-height:1.15}
+.p2-card{top:36%!important;width:72%!important;left:56%!important;padding:22px 26px!important}
+.p2-prompt{left:56%!important;max-width:66%!important;white-space:normal!important;line-height:1.2}
+#sr-subtitle{display:none!important}#sr-next{display:none!important}
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#sr-cta{max-width:874px!important}
+
+/* PASS-13 footer: CTA sat at stage 1433 (chat zone). Streamer-only
+   controls out of OBS view + scene canvas trimmed so the footer
+   cluster lifts clear with margin. */
+#sr-controls{display:none!important}
+#sr-scene-canvas{height:900px!important}

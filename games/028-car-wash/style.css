@@ -16,7 +16,7 @@
 
 #cw-canvas-wrap { position: relative; flex: 1; min-height: 0; margin: 0 24px; border-radius: 24px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.5); border: 3px solid rgba(103,232,249,.45); }
 #cw-canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
-#cw-pressure { position: absolute; left: 18px; bottom: 16px; background: rgba(0,0,0,.55); border-radius: 999px; padding: 8px 18px; font-size: 25px; font-weight: 800; color: #7dd3fc; }
+#cw-pressure { position: absolute; left: 270px; /* pass9: clear of mascot */ bottom: 16px; background: rgba(0,0,0,.55); border-radius: 999px; padding: 8px 18px; font-size: 25px; font-weight: 800; color: #7dd3fc; }
 #cw-pressure-fill { display: inline-block; }
 #cw-done-overlay, #cw-round-overlay { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 20; }
 #cw-done-overlay.hidden, #cw-round-overlay.hidden { display: none; }
@@ -76,3 +76,13 @@
 #cw-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #cw-clean-dial,.cw-hud-box:has(#cw-washed){display:none!important;} #cw-status{display:none!important;}
 #cw-subtitle{display:none!important;}
+
+/* PASS-5: streamer hold/reset buttons + feed out; prompt clear of bottom UI */
+#cw-buttons,#cw-feed,#cw-status{display:none!important}
+#cw-bottom{padding-bottom:120px}
+#cw-bottom{padding-bottom:175px} /* PASS-5: CTA legend fully clear of bottom UI */
+#cw-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+
+/* PASS-14: footer/stat clearance */
+#cw-pressure{bottom:92px} /* PASS-14: pressure pill above chat zone */

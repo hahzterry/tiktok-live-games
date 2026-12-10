@@ -30,6 +30,13 @@
     giftPushCredit: { small: 10, medium: 20, large: 30 }, // leaderboard credit per gift
     autoBalance: true       // joiners without a team word go to the smaller team
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.roundLengthMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.roundLengthMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   // position: -100 (fully into B's side, B wins) .. 0 centre .. +100 (fully into A's side, A wins).
@@ -156,7 +163,7 @@
   function startRound() {
     state.position = 0;
     state.phase = 'clash';
-    state.roundEndsAt = Date.now() + SETTINGS.roundLengthMs;
+    state.roundEndsAt = Date.now() + armRoundMs();
     state.roundPushers = { A: {}, B: {} };
     // Rebuild vehicles: members keep theirs, empty teams get weak NPCs.
     ['A', 'B'].forEach(function (team) {
@@ -486,7 +493,7 @@
   function drawDriver(x, y, s, name, teamColor, mood, t, helmet) {
     var h = hashStr(name);
     var skin = SKIN[h % SKIN.length];
-    var hair = HAIR[(h >> 3) % HAIR.length];
+    var hair = HAIR[(h >>> 3) % HAIR.length];
     var style = h % 4;
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
     // torso / racing suit
@@ -699,9 +706,8 @@
     var py = deckY + 8;
     ctx.fillStyle = 'rgba(255,255,255,.95)'; rr(x - w / 2, py, w, 36, 18); ctx.fill();
     ctx.strokeStyle = col; ctx.lineWidth = 4; rr(x - w / 2, py, w, 36, 18); ctx.stroke();
-    circ(x - w / 2 + 19, py + 18, 12, TikLive.colorFor(v.name));
-    ctx.fillStyle = '#fff'; ctx.font = '900 16px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(v.name.charAt(0).toUpperCase(), x - w / 2 + 19, py + 19);
+    TikLive.drawAvatar(ctx, { name: v.name, photoUrl: v.photoUrl }, x - w / 2 + 19, py + 18, 12);
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = '#111827'; ctx.font = '900 24px system-ui, sans-serif'; ctx.textAlign = 'left';
     ctx.fillText(label, x - w / 2 + 38, py + 19, w - 46);
   }
@@ -755,7 +761,7 @@
     ctx.moveTo(13, 16); ctx.lineTo(27, -6 - wave); ctx.stroke();
     circ(-27, -8 + wave, 6, skin); circ(27, -8 - wave, 6, skin);
     circ(0, -8, 16, skin);
-    ctx.fillStyle = HAIR[(h >> 2) % HAIR.length];
+    ctx.fillStyle = HAIR[(h >>> 2) % HAIR.length];
     ctx.beginPath(); ctx.arc(0, -11, 16, Math.PI, 0); ctx.quadraticCurveTo(0, -17, -16, -11); ctx.fill();
     circ(-5.5, -8, 2.4, '#1f2937'); circ(5.5, -8, 2.4, '#1f2937');
     ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = 2.6;
@@ -1029,17 +1035,9 @@
     if ((state.phase === 'intermission' || state.phase === 'matchEnd') && state.lastRoundWinner) {
       var wTeam = state.phase === 'matchEnd' ? state.matchWinner : state.lastRoundWinner;
       var wCol = teamColor(wTeam);
+      /* PASS-7: canvas round card removed — p2-recap is the one
+         celebration source (was same title+score twice, stacked). */
       ctx.fillStyle = 'rgba(15,23,42,.38)'; ctx.fillRect(-20, -20, CW + 40, CH + 40);
-      ctx.save(); ctx.translate(540, 400);
-      ctx.fillStyle = 'rgba(255,251,235,.97)'; rr(-400, -104, 800, 208, 34); ctx.fill();
-      ctx.strokeStyle = wCol; ctx.lineWidth = 8; rr(-400, -104, 800, 208, 34); ctx.stroke();
-      ctx.font = '84px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('🏆', 0, -52);
-      ctx.fillStyle = wCol; ctx.font = '900 56px system-ui, sans-serif';
-      ctx.fillText(teamName(wTeam) + (state.phase === 'matchEnd' ? ' WINS THE MATCH!' : ' TAKES THE ROUND!'), 0, 28, 760);
-      ctx.fillStyle = '#374151'; ctx.font = '900 36px system-ui, sans-serif';
-      ctx.fillText('Score  ' + state.score.A + ' – ' + state.score.B, 0, 76);
-      ctx.restore();
       if (Math.random() < 0.1) spawnConfetti();
     }
     // particles

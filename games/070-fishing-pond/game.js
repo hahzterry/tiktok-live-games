@@ -40,6 +40,13 @@
     leaderboardRows: 5,
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = freshState();
@@ -149,7 +156,7 @@
     state.seatOrder.push(name);
     if (!state.roundStartedAt && state.phase === 'fishing') {
       state.roundStartedAt = Date.now();
-      state.phaseEndsAt = Date.now() + SETTINGS.roundMs;
+      state.phaseEndsAt = Date.now() + armRoundMs();
     }
     return a;
   }
@@ -337,7 +344,7 @@
     });
     if (state.seatOrder.length) { // round timer runs from the new round
       state.roundStartedAt = Date.now();
-      state.phaseEndsAt = Date.now() + SETTINGS.roundMs;
+      state.phaseEndsAt = Date.now() + armRoundMs();
     }
     setMoment('🎣 Round ' + state.round + ' — kilos reset, rods out!');
     feed.push({ viewer: null, text: '🎣 Round ' + state.round + ' begins — kilos reset!' });
@@ -635,9 +642,8 @@
     var w = Math.min(370, fpX.measureText(label).width + 60);
     fpX.fillStyle = 'rgba(8,47,73,.95)'; fpRR(x - w / 2, y - 20, w, 40, 20); fpX.fill();
     fpX.strokeStyle = crown ? '#fde68a' : 'rgba(255,255,255,.75)'; fpX.lineWidth = 2.5; fpRR(x - w / 2, y - 20, w, 40, 20); fpX.stroke();
-    fpCirc(x - w / 2 + 22, y, 15, TikLive.colorFor(name));
-    fpX.fillStyle = '#fff'; fpX.font = '900 19px system-ui, sans-serif'; fpX.textAlign = 'center'; fpX.textBaseline = 'middle';
-    fpX.fillText((name.trim().charAt(0) || '?').toUpperCase(), x - w / 2 + 22, y + 1);
+    TikLive.drawAvatar(fpX, { name: name }, x - w / 2 + 22, y, 15);
+    fpX.fillStyle = '#fff'; fpX.textBaseline = 'middle';
     fpX.font = '900 24px system-ui, sans-serif'; fpX.textAlign = 'left';
     fpX.fillText(label, x - w / 2 + 44, y + 1);
     fpX.textAlign = 'center';
@@ -1109,8 +1115,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

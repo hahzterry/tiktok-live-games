@@ -234,7 +234,7 @@
     if (state.phase !== 'grid') return;
     state.phase = 'race';
     state.raceStartedAt = now();
-    state.raceEndsAt = now() + SETTINGS.raceTimerMs;
+    state.raceEndsAt = now() + TikLive.roundSeconds(SETTINGS.raceTimerMs / 1000) * 1000 /*pass13 host round*/;
     var lights = $('gp-lights').children;
     for (var i = 0; i < lights.length; i++) {
       lights[i].className = 'go';
@@ -574,7 +574,7 @@
   // Driver in race suit. pose: cheer|clap|wave|idle|trophy
   function gpPerson(x, feetY, h, name, suit, pose, t, opts) {
     opts = opts || {};
-    var seed = gpHash(name), skin = GP_SKINS[seed % GP_SKINS.length], hair = GP_HAIR[(seed >> 3) % GP_HAIR.length];
+    var seed = gpHash(name), skin = GP_SKINS[seed % GP_SKINS.length], hair = GP_HAIR[(seed >>> 3) % GP_HAIR.length];
     var suitD = gpShade(suit, 0.55);
     var bob = pose === 'cheer' || pose === 'trophy' ? Math.abs(Math.sin(t * 7 + seed)) * h * 0.045
       : pose === 'clap' ? Math.abs(Math.sin(t * 9 + seed)) * h * 0.02
@@ -662,10 +662,10 @@
         var seed = gpHash('c' + r + '-' + i);
         var cx2 = x + 14 * s + i * 26 * s, cy2 = y + r * 30 * s + Math.abs(Math.sin(t * 5 + i * 0.7 + r)) * -4 * s;
         var col = CAR_COLORS[seed % CAR_COLORS.length];
-        if ((seed >> 4) % 3 === 0) { gpLine(cx2 - 6 * s, cy2 + 8 * s, cx2 - 11 * s, cy2 - 8 * s, col, 4 * s); gpLine(cx2 + 6 * s, cy2 + 8 * s, cx2 + 11 * s, cy2 - 8 * s, col, 4 * s); }
+        if ((seed >>> 4) % 3 === 0) { gpLine(cx2 - 6 * s, cy2 + 8 * s, cx2 - 11 * s, cy2 - 8 * s, col, 4 * s); gpLine(cx2 + 6 * s, cy2 + 8 * s, cx2 + 11 * s, cy2 - 8 * s, col, 4 * s); }
         gpRR(cx2 - 8 * s, cy2 + 5 * s, 16 * s, 15 * s, 5 * s); ctx.fillStyle = col; ctx.fill();
         gpCirc(cx2, cy2, 7.5 * s, GP_SKINS[seed % GP_SKINS.length]);
-        ctx.fillStyle = GP_HAIR[(seed >> 3) % GP_HAIR.length];
+        ctx.fillStyle = GP_HAIR[(seed >>> 3) % GP_HAIR.length];
         ctx.beginPath(); ctx.arc(cx2, cy2 - 2 * s, 7.5 * s, Math.PI, 0); ctx.closePath(); ctx.fill();
       }
     }
@@ -821,13 +821,17 @@
     if (state.lastEvent && state.lastEvent !== gpPrevEvent) {
       gpPrevEvent = state.lastEvent;
       var evKind = state.lastEvent.kind;
-      gpFloat = {
-        text: (evKind === 'rocket' ? '🚀 ROCKET! ' : evKind === 'nitro' ? '🔥 NITRO! '
+      var _nf = {        text: (evKind === 'rocket' ? '🚀 ROCKET! ' : evKind === 'nitro' ? '🔥 NITRO! '
           : evKind === 'drs' ? '🪽 DRS OPEN! ' : evKind === 'slipstream' ? '💨 SLIPSTREAM! ' : '❤️ LIKE BOOST! ')
           + state.lastEvent.name,
         color: evKind === 'rocket' ? '#fda4af' : evKind === 'nitro' ? '#fdba74' : '#a5f3fc',
         t0: t
-      };
+      }; /*PASS10 merge+fade*/
+      var _spot = (window.TikLive && TikLive.floats) ? TikLive.floats.claim(628, 196, 520, 60, { ttl: 1700, source: 'canvas', text: _nf.text }) : null;
+      if (_spot && _spot.merged && gpFloat && (gpFloat._tl10base || gpFloat.text) === _nf.text) {
+        if (!gpFloat._tl10base) gpFloat._tl10base = gpFloat.text;
+        gpFloat.text = gpFloat._tl10base + ' \u00d7' + _spot.count; gpFloat.t0 = t;
+      } else { gpFloat = _nf; if (_spot) gpFloat._tl10id = _spot.id; }
     }
     var cx = 628, cy = 462, rx = 292, ry = 308;
     ctx.clearRect(0, 0, W, H);
@@ -853,7 +857,7 @@
     gpPoly([[640, 102], [1028, 102], [1022, 90], [646, 90]], '#dc2626');
     ctx.fillStyle = '#fff'; ctx.font = '900 24px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('🏁 GRAND PRIX 🏁', 834, 89);
+    ctx.fillText('🏁 MAIN STAND 🏁', 834, 89);
     gpFlag(660, 190, 0.8, '#ef4444', t, 1); gpFlag(1006, 190, 0.8, '#3b82f6', t, 4);
     // Trees + marshal posts around the outside.
     gpTree(58, 560, 1.05, t, 2); gpTree(70, 760, 1.25, t, 5); gpTree(980, 430, 1.0, t, 8);
@@ -876,7 +880,7 @@
     ellipse(rx + 75, ry + 75, 5, 'rgba(255,255,255,.65)');
     ellipse(rx, ry, 4, 'rgba(250,204,21,.35)', [26, 30]);
     for (var ap = 0; ap < 90; ap++) {
-      var ah = gpHash('asph' + ap), aa = (ah % 628) / 100, ar = ((ah >> 5) % 120) - 60;
+      var ah = gpHash('asph' + ap), aa = (ah % 628) / 100, ar = ((ah >>> 5) % 120) - 60;
       gpEll(cx + (rx + ar) * Math.cos(aa), cy + (ry + ar) * Math.sin(aa), 3, 2, 'rgba(255,255,255,.09)');
     }
     // Grid slots + start/finish chequers + gantry.
@@ -917,7 +921,7 @@
       ctx.fillText('PIT ' + (door + 1), cx - 83 + door * 56, cy - 34);
     }
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = '900 35px system-ui, sans-serif';
-    ctx.fillText('🏁 GRAND PRIX', cx, cy + 34);
+    ctx.fillText('🏁 RACE DAY', cx, cy + 34);
     ctx.font = '800 25px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.75)';
     ctx.fillText(SETTINGS.lapsPerRace + ' laps · first home wins', cx, cy + 70);
     gpTree(cx - 188, cy + 152, 0.75, t, 11); gpTree(cx + 190, cy + 148, 0.8, t, 13);
@@ -970,12 +974,19 @@
         gpPill(x, y - 62 - (car.slot % 3) * 25, label, '800 21px system-ui, sans-serif',
           posIdx === 0 ? 'rgba(146,64,14,.92)' : 'rgba(3,7,18,.78)',
           car.isBot ? '#e5e7eb' : '#fde68a');
+        if (posIdx < 3) { // pass13: top-3 avatar disc r23 left of name pill
+          ctx.font = '800 21px system-ui, sans-serif';
+          var lw13 = ctx.measureText(label).width + 28;
+          TikLive.drawAvatar(ctx, state.viewers[car.name] || { name: car.name },
+            Math.max(26, x - lw13 / 2 - 26), y - 62 - (car.slot % 3) * 25, 23,
+            { fallbackBg: car.color });
+        }
       }
     });
     gpDrawParts();
     if (gpFloat && t - gpFloat.t0 < 1.6 && !ceremony) {
       var fa = 1 - (t - gpFloat.t0) / 1.6;
-      ctx.save(); ctx.globalAlpha = Math.min(1, fa * 2);
+      ctx.save(); ctx.globalAlpha = Math.min(1, fa * 2) * ((window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1); /*PASS10*/
       ctx.font = '900 44px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(3,7,18,.94)';
       var fy = 196 - (t - gpFloat.t0) * 34;
@@ -1386,9 +1397,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

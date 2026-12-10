@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Loy Krathong — a night river at a Thai temple fair. Gifts float krathongs
    full of coins downstream; swimmers, hook poles and boats collect them.
    Most coins at the round end is crowned River Star. */
@@ -54,6 +79,7 @@
       likeCounts: {}            // viewer name -> likes this round (for boost thresholds)
     };
   }
+  SETTINGS.roundMs = TikLive.roundSeconds(45) * 1000; // pass13: host round length (0=config default 45s)
   var state = freshState();
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
@@ -228,6 +254,7 @@
   function newRound() {
     state.round++;
     state.phase = 'river';
+    SETTINGS.roundMs = TikLive.roundSeconds(45) * 1000; // pass13: host round length (0=config default 45s)
     state.roundEndsAt = Date.now() + SETTINGS.roundMs;
     state.krathongs = [];
     state.queue = [];
@@ -276,8 +303,8 @@
     var hairs = ['#2b2118', '#4a2f1d', '#7a4a21', '#b07d3c', '#d9b36c', '#9333ea', '#0ea5e9', '#e11d48'];
     var hue = h % 360;
     return {
-      skin: skins[h % skins.length], hair: hairs[(h >> 3) % hairs.length],
-      hairStyle: (h >> 5) % 6, hue: hue,
+      skin: skins[h % skins.length], hair: hairs[(h >>> 3) % hairs.length],
+      hairStyle: (h >>> 5) % 6, hue: hue,
       main: 'hsl(' + hue + ',68%,50%)', dark: 'hsl(' + hue + ',68%,34%)',
       light: 'hsl(' + hue + ',85%,70%)', pants: 'hsl(' + ((hue + 210) % 360) + ',38%,26%)'
     };
@@ -311,21 +338,24 @@
     ctx.bezierCurveTo(x + s * 0.7, y - s * 1.1, x + s * 1.3, y, x, y + s * 0.9);
     ctx.closePath();
   }
-  function lpill(x, y, text, border, fontSize) {
+  function lpill(x, y, text, border, fontSize, avatarName) { // pass12: optional avatar disc
     ctx.font = '900 ' + (fontSize || 24) + 'px system-ui, sans-serif';
-    var w = ctx.measureText(text).width + 28;
+    var w = ctx.measureText(text).width + 28 + (avatarName ? 58 : 0); // pass13
     x = Math.max(w / 2 + 6, Math.min(CANVAS_W - w / 2 - 6, x));
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3;
-    lrr(x - w / 2, y - 19, w, 38, 19); ctx.fillStyle = 'rgba(8,10,32,.88)'; ctx.fill();
+    lrr(x - w / 2, y - 27, w, 54, 27); ctx.fillStyle = 'rgba(8,10,32,.88)'; ctx.fill();
     ctx.shadowBlur = 0; ctx.lineWidth = 3; ctx.strokeStyle = border; ctx.stroke();
+    if (avatarName) TikLive.drawAvatar(ctx, { name: avatarName }, x - w / 2 + 29, y, 22); // pass13
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, x, y + 1);
+    ctx.fillText(text, x + (avatarName ? 29 : 0), y + 1);
     ctx.restore();
   }
   function lkPop(x, y, text, color, size) {
-    var slot = lkPops.length % 3;
-    lkPops.push({ x: x, y: y - slot * 54, text: text, color: color || '#fde68a', size: size || 30, life: 1150, maxLife: 1150 });
+    for (var di = 0; di < lkPops.length; di++) if ((lkPops[di]._tlBase||lkPops[di].text) === text) { lkPops[di].life = lkPops[di].maxLife; window._tlBumpFloat(lkPops[di],text); return; } // pass8 dedupe
+    lkPops.push({ x: x, y: y - (lkPops.length % 2) * 95, text: text, color: color || '#fde68a', size: size || 30, life: 1150, maxLife: 1150 }); // pass8 lane
+    if(!window._tlClaimFloat(lkPops[lkPops.length-1],'#lk-canvas',1150,90)){lkPops.pop();return;}
+    if (lkPops.length > 2) window._tlReleaseFloat(lkPops.shift()); // pass8 cap2
   }
 
   // Detailed head: face, expression, hair/hat, blink.
@@ -710,7 +740,7 @@
     }
     var icon = c.type === 'boat' ? '⛵' : c.type === 'hook' ? '🎣' : '🏊';
     var label = (c.name.length > 10 ? c.name.slice(0, 9) + '…' : c.name) + ' ' + icon + ' ' + c.coins + '🪙';
-    lpill(x, labelY, label, isLeader ? '#facc15' : look.main, 22);
+    lpill(x, labelY, label, isLeader ? '#facc15' : look.main, 22, c.name);
     ctx.restore();
   }
 
@@ -1023,14 +1053,7 @@
         lline(hx, hy + 22, hx, hy + 52, 3, 'rgba(254,249,195,.7)');
         paperLantern(hx, hy + 76, 16, ['#fbbf24', '#f472b6', '#38bdf8', '#34d399'][hl % 4], now, hl * 1.6);
       }
-      // Bridge sign.
-      ctx.save();
-      lrr(540 - 168, 78, 336, 50, 25); ctx.fillStyle = 'rgba(12,8,32,.9)'; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#facc15'; ctx.stroke();
-      ctx.fillStyle = '#fef3c7'; ctx.font = '900 29px system-ui, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('🪷 LOY KRATHONG 🪷', 540, 104);
-      ctx.restore();
+      // pass6: bridge title sign removed — DOM header is the title
     })();
     // Collectors (sorted by depth).
     state.collectors.slice().sort(function (a, b) { return a.y - b.y; })
@@ -1062,7 +1085,7 @@
       pop.life -= 16; pop.y -= 0.85;
       if (pop.life <= 0) { lkPops.splice(j, 1); continue; }
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, pop.life / 450));
+      ctx.globalAlpha = (Math.max(0, Math.min(1, pop.life / 450)))*window._tlFade();
       ctx.font = '900 ' + pop.size + 'px system-ui, sans-serif';
       var pw = ctx.measureText(pop.text).width + 44;
       var px2 = Math.max(pw / 2 + 8, Math.min(W - pw / 2 - 8, pop.x));
@@ -1374,7 +1397,7 @@
   hero: function (s) { var sorted = s.coins.slice().sort(function (a, b) { return b.coins - a.coins; });
     var top = sorted[0];
     return { v: top ? top.coins : 0, danger: false,
-      sub: top && top.coins > 0 ? '@' + top.name + ' leads · ' + s.krathongs + ' krathongs afloat' :
+      sub: top && top.coins > 0 ? '@' + top.name + ' leads the river' :
         s.krathongs + ' krathongs afloat — go catch one!' }; },
   leader: function (s) { var sorted = s.coins.slice().sort(function (a, b) { return b.coins - a.coins; });
     return sorted[0] && sorted[0].coins > 0 ? '@' + sorted[0].name : null; },
@@ -1448,10 +1471,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1539,7 +1564,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';

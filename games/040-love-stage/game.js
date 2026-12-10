@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Love Stage — TV dating show. Audience seats daters, likes/hearts move the match meter. */
 (function () {
   'use strict';
@@ -174,6 +199,7 @@
     state.questionIdx = 0;
     state.lastQuestionAt = 0;
     state.phaseEndsAt = Date.now() + SETTINGS.introMs;
+    SETTINGS.dateLengthMs = TikLive.roundSeconds(20) * 1000; // pass13: host round length (0=config default 20s)
     state.dateEndsAt = state.phaseEndsAt + SETTINGS.dateLengthMs;
     verdictEl.classList.add('hidden');
     questionEl.classList.add('hidden');
@@ -383,7 +409,7 @@
   // mood: happy|excited|love|awkward|sleepy|proud ; opts {wave,clap,formal,photoUrl,lean}
   function drawPerson(name, cx, cy, r, now, mood, opts) {
     opts = opts || {};
-    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var outfit = opts.outfit || TikLive.colorFor(name), style = h % 6;
     cy += Math.sin(now / 640 + (h % 7)) * r * (0.04 + (window.__p2look ? window.__p2look.excite * 0.055 : 0)); // pass-2 sway grows with heart-wave excitement
     var lean = opts.lean || 0;
@@ -437,8 +463,7 @@
     if (opts.formal && h % 2 === 0) { circ(cx - r * 0.96, cy + r * 0.34, r * 0.09, '#f5c542'); circ(cx + r * 0.96, cy + r * 0.34, r * 0.09, '#f5c542'); }
     var img = photoImg(opts.photoUrl);
     if (img) {
-      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
-      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); ctx.restore();
+      TikLive.drawAvatar(ctx, { name: name, photoUrl: opts.photoUrl }, cx, cy, r); // pass13: own-PFP -> engine
       ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
       ctx.restore(); return;
     }
@@ -516,7 +541,7 @@
   function roseShower() {
     for (var i = 0; i < 42; i++) fx.roses.push({ x: 120 + Math.random() * 840, y: -40 - Math.random() * 420, vy: 2.2 + Math.random() * 2.6, sway: Math.random() * 6.3, size: 17 + Math.random() * 15, rot: (Math.random() - 0.5) * 1.2 });
   }
-  function floater(text, x, y, color) { fx.floats.push({ text: text, x: x, y: y - fx.floats.length * 50, color: color || '#fff', life: 1 }); if (fx.floats.length > 7) fx.floats.shift(); }
+  function floater(text, x, y, color) { for (var di=0;di<fx.floats.length;di++) if ((fx.floats[di]._tlBase||fx.floats[di].text)===text){fx.floats[di].life=1;window._tlBumpFloat(fx.floats[di],text);return;} fx.floats.push({ text: text, x: x, y: (function(){y=y+170;var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<fx.floats.length;li++){var f=fx.floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, color: color || '#fff', life: 1 }); if(!window._tlClaimFloat(fx.floats[fx.floats.length-1],'#ls-canvas',1500,100)){fx.floats.pop();return;} if (fx.floats.length > 2) window._tlReleaseFloat(fx.floats.shift()); } // pass8 dedupe/lane/cap2
   function excite() { fx.excitedUntil = Date.now() + 2800; }
   function drawArmchair(cx, baseY, hue, now) {
     ell(cx, baseY + 16, 196, 30, 'rgba(0,0,0,.42)');
@@ -577,9 +602,7 @@
       circ(hx, hy, on ? 10 : 7, on ? '#ffe58a' : 'rgba(255,190,120,.45)');
       if (on) circ(hx, hy, 17, 'rgba(255,220,140,.2)');
     }
-    ctx.font = '900 44px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,122,184,.4)'; ctx.fillText('✦ LOVE STAGE ✦', 540, 96);
-    ctx.fillStyle = '#ffd7ea'; ctx.fillText('✦ LOVE STAGE ✦', 540, 93);
+    // pass6: LOVE STAGE canvas title removed — DOM header is the title
     // string lights
     ctx.strokeStyle = 'rgba(255,220,170,.5)'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(30, 128); ctx.quadraticCurveTo(540, 226, 1050, 128); ctx.stroke();
@@ -697,8 +720,7 @@
     ctx.restore();
     ctx.fillStyle = '#fff'; ctx.font = '900 34px system-ui, sans-serif'; ctx.textAlign = 'center';
     ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(60,8,36,.8)';
-    var meterTxt = Math.round(state.meter) + '%';
-    ctx.strokeText(meterTxt, 540, heartY + 12); ctx.fillText(meterTxt, 540, heartY + 12);
+    // pass6: heart meter % removed — DOM header shows match meter
 
     // --- host (centre when idle, side during date)
     var hostTarget = dating || state.phase === 'intermission' ? 128 : 540;
@@ -781,7 +803,7 @@
     });
     if (!front.length) {
       ctx.fillStyle = 'rgba(255,215,234,.9)'; ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('👥 Say hello to join the studio audience!', 540, 922);
+    // pass6: audience footer removed — DOM prompt says it
     }
     // --- particles / roses / floaters
     fx.roses = fx.roses.filter(function (r2) { return r2.y < H + 60; });
@@ -802,7 +824,7 @@
     fx.floats = fx.floats.filter(function (f) { return f.life > 0; });
     fx.floats.forEach(function (f) {
       f.y -= 1.15; f.life -= 0.011;
-      ctx.globalAlpha = Math.max(0, Math.min(1, f.life * 1.8));
+      ctx.globalAlpha = (Math.max(0, Math.min(1, f.life * 1.8)))*window._tlFade();
       ctx.font = '900 42px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(50,6,32,.8)'; ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
@@ -1026,7 +1048,7 @@
   hero: function (s) { var pair = s.daters.filter(Boolean);
     return { v: s.meter, danger: pair.length === 2 && s.meter <= 18,
       sub: pair.length === 2 ? '@' + pair[0] + ' 💘 @' + pair[1] :
-        (s.volunteers.length ? s.volunteers.length + ' waiting — need two volunteers!' : 'Type DATE to take a seat!') }; },
+        'Two seats, one match meter!' }; }, // pass7
   leader: function (s) { var pair = s.daters.filter(Boolean);
     return pair.length === 2 ? '@' + pair[0] + ' & @' + pair[1] : null; },
   tension: function (s) {
@@ -1098,10 +1120,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1189,7 +1213,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';

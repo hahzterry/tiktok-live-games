@@ -120,7 +120,7 @@
       for (var hi = 0; hi < viewer.name.length; hi++) hash = (hash * 31 + viewer.name.charCodeAt(hi)) >>> 0;
       var skins = ['#f6c79b', '#eeb287', '#d99a63', '#b97a4a', '#8d5a33'];
       var hairs = ['#3b2416', '#14100d', '#6b4423', '#a16207', '#7c2d12', '#334155'];
-      var skin = skins[hash % skins.length], hair = hairs[(hash >> 3) % hairs.length];
+      var skin = skins[hash % skins.length], hair = hairs[(hash >>> 3) % hairs.length];
       // painted backdrop: sky wash, arch, sun, hills, flowers
       var g = sctx.createLinearGradient(0, 0, 0, 320);
       g.addColorStop(0, '#bae6fd'); g.addColorStop(0.55, '#fef3c7'); g.addColorStop(1, '#fde68a');
@@ -211,10 +211,9 @@
       sctx.beginPath(); sctx.arc(66, 164, 5, 0, 7); sctx.fill();
       sctx.beginPath(); sctx.arc(194, 164, 5, 0, 7); sctx.fill();
       sctx.fillStyle = 'rgba(255,255,255,0.92)';
-      sctx.beginPath(); sctx.arc(186, 282, 19, 0, 7); sctx.fill();
-      sctx.fillStyle = color; sctx.font = '900 24px system-ui, sans-serif';
-      sctx.textAlign = 'center'; sctx.textBaseline = 'middle';
-      sctx.fillText(viewer.name.charAt(0).toUpperCase() || '?', 186, 284);
+      sctx.beginPath(); sctx.arc(182, 278, 27, 0, 7); sctx.fill();
+      // pass13: bigger shared avatar badge (portrait canvas scales up on stage)
+      TikLive.drawAvatar(sctx, viewer, 182, 278, 24, { fallbackBg: 'rgba(255,255,255,0.92)', fallbackFg: color });
       done(sc);
     }
     if (!viewer.photoUrl) { silhouette(); return; }
@@ -449,6 +448,7 @@
   }
 
   // ------------------------------------------------------------ painting loop
+  SETTINGS.portraitDurationMs = TikLive.roundSeconds(30) * 1000; // pass13: host round length (0=config default 30s)
   function startNext() {
     if (state.current || state.preparing || !state.queue.length) return;
     if (Date.now() < state.nextAt) return;

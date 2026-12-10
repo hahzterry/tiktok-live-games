@@ -193,7 +193,7 @@
     state.dugThisRound = 0;
     state.combo = 0;
     state.roundStartedAt = now();
-    state.roundEndsAt = SETTINGS.timerEnabled ? now() + SETTINGS.roundMs : 0;
+    state.roundEndsAt = SETTINGS.timerEnabled ? now() + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/ : 0;
     for (var i = 0; i < SETTINGS.startingPile; i++) {
       state.blocks.push({ id: state.nextBlockId++, name: SETTINGS.tideName,
         photoUrl: '', gold: false, landedAt: 0 });
@@ -495,7 +495,7 @@
     if (state.phase === 'digging' && SETTINGS.timerEnabled &&
         state.roundEndsAt && t >= state.roundEndsAt) {
       if (SETTINGS.timerWinMode === 'survived') { endRound('survived'); return; }
-      state.roundEndsAt = t + SETTINGS.roundMs; // clear/limit only mode
+      state.roundEndsAt = t + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/; // clear/limit only mode
       setMoment('⏱️ Timer extended — clear the field or hit the limit!');
     }
     if (state.phase === 'digging' && SETTINGS.tideEnabled &&
@@ -585,19 +585,8 @@
   }
   function avatar(x, y, r, name, photoUrl) {
     circ(x, y, r + 3, '#fff7ed');
-    var img = null;
-    if (photoUrl) {
-      if (!imgCache[photoUrl]) { var im = new Image(); im.src = photoUrl; imgCache[photoUrl] = im; }
-      img = imgCache[photoUrl];
-      if (!(img.complete && img.naturalWidth)) img = null;
-    }
-    if (img) {
-      cx.save(); cx.beginPath(); cx.arc(x, y, r, 0, TAU); cx.clip();
-      cx.drawImage(img, x - r, y - r, r * 2, r * 2); cx.restore();
-    } else {
-      circ(x, y, r, TikLive.colorFor(name));
-      txt((name.trim().charAt(0) || '?').toUpperCase(), x, y + 1, r * 1.05, '#fff');
-    }
+    // pass12: shared avatar (registry photo / CORS-safe cache / initial)
+    TikLive.drawAvatar(cx, { name: name, photoUrl: photoUrl }, x, y, r);
     cx.beginPath(); cx.arc(x - r * 0.35, y - r * 0.42, r * 0.32, Math.PI * 0.9, Math.PI * 1.7);
     cx.strokeStyle = 'rgba(255,255,255,.75)'; cx.lineWidth = 3; cx.stroke();
   }
@@ -657,7 +646,7 @@
     rr(5, BH - 16, BW - 10, 9, 5); cx.fillStyle = 'rgba(146,64,14,.4)'; cx.fill();
     // sand speckles + crack (deterministic per block)
     for (var s2 = 0; s2 < 14; s2++) {
-      var sx = 8 + ((h >> (s2 % 16)) % 97), sy = 16 + ((h >> ((s2 + 5) % 16)) % 66);
+      var sx = 8 + ((h >>> (s2 % 16)) % 97), sy = 16 + ((h >>> ((s2 + 5) % 16)) % 66);
       circ(sx, sy, 1.8, s2 % 3 ? 'rgba(146,64,14,.45)' : 'rgba(255,255,255,.65)');
     }
     if (h % 3 === 0) { line(14, 20, 26, 34, 'rgba(120,53,15,.5)', 2); line(26, 34, 20, 46, 'rgba(120,53,15,.5)', 2); }
@@ -668,7 +657,7 @@
         for (var wx = 0; wx <= 44; wx += 4) cx.lineTo(BW / 2 - 22 + wx, 30 + wv * 13 + Math.sin(wx * 0.32 + t * 4) * 4);
         cx.stroke();
       }
-    } else avatar(BW / 2, 36, 21, b.name, b.photoUrl);
+    } else avatar(BW / 2, 36, 23, b.name, b.photoUrl);
     // name plate
     rr(7, BH - 34, BW - 14, 24, 12); cx.fillStyle = 'rgba(69,26,3,.82)'; cx.fill();
     var label = b.name.replace(/\s*🌊$/, '') + (b.gold ? ' ✨' : '');
@@ -844,7 +833,7 @@
     cx.strokeStyle = 'rgba(255,255,255,.9)'; cx.lineWidth = 7; cx.stroke();
     for (var sp = 0; sp < 130; sp++) {
       var hsp = hash('sand' + sp);
-      circ(hsp % W, 560 + (hsp >> 4) % 420, 2.2, sp % 3 ? 'rgba(180,83,9,.35)' : 'rgba(255,255,255,.55)');
+      circ(hsp % W, 560 + (hsp >>> 4) % 420, 2.2, sp % 3 ? 'rgba(180,83,9,.35)' : 'rgba(255,255,255,.55)');
     }
     // shells / starfish / bucket
     txt('🐚', 934, 902, 44, '#fff'); txt('⭐', 66, 700, 34, '#fff'); txt('🐚', 352, 958, 36, '#fff');
@@ -903,7 +892,7 @@
     }
     circ(-14, -102, 9, '#facc15');
     cx.restore();
-    if (!state.blocks.length) txt('🏖️ Field clear — comment and your block drops here!', 516, GY + 120, 34, '#78350f');
+    if (!state.blocks.length) txt('🏖️ SUNNY COVE BEACH', 516, GY + 120, 34, '#78350f');
     state.blocks.forEach(function (b, i) { drawBlock(b, i, t); });
     // falling queue rain (visual of state.queue)
     var rain = Math.min(12, state.queue.length);
@@ -916,7 +905,7 @@
       var qg = cx.createLinearGradient(0, -26, 0, 26);
       qg.addColorStop(0, q.gold ? '#fef08a' : '#fde68a'); qg.addColorStop(1, '#d97706');
       cx.fillStyle = qg; cx.fill(); cx.lineWidth = 3; cx.strokeStyle = q.gold ? '#fff7ed' : 'rgba(146,64,14,.8)'; cx.stroke();
-      avatar(0, 0, 15, q.name, q.photoUrl);
+      avatar(0, 0, 18, q.name, q.photoUrl);
       cx.restore();
     }
     palm(30, 768, 1.18, 1, t); palm(1004, 768, 1.18, -1, t + 2);
@@ -1063,9 +1052,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

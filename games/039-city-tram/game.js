@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* City Tram — viewers board with RIDE, likes are the gas, No. 1 passenger drives. */
 (function () {
   'use strict';
@@ -231,7 +256,7 @@
   }
   function renderPassengers() {
     var names = state.boardOrder.filter(function (n) { return state.passengers[n]; });
-    var shown = names.slice(0, SETTINGS.passengerCap);
+    var shown = names.slice(-Math.min(12, SETTINGS.passengerCap)); // pass14: cap rider chips/discs to newest 12
     var html = '';
     if (!shown.length) {
       // Empty room: NPC passengers keep the tram feeling alive.
@@ -245,7 +270,7 @@
         var p = state.passengers[n];
         return '<span class="ct-rider">' + TikLive.avatarHTML(p.viewer, 40) + '<span>' + TikLive.escapeHtml(n) + ' ✦' + p.stamps + '</span></span>';
       }).join('');
-      if (names.length > SETTINGS.passengerCap) html += '<span class="ct-rider-note">+' + (names.length - SETTINGS.passengerCap) + ' riders</span>';
+      if (names.length > shown.length) html += '<span class="ct-rider-note">+' + (names.length - shown.length) + ' riders</span>'; // pass14
     }
     passengersEl.innerHTML = html;
   }
@@ -266,7 +291,7 @@
   // Detailed bust: face, hair variant, outfit, expression, optional wave arm.
   // (cx,cy)=head centre, r=head radius. mood: happy|excited|worried|sleepy|proud|love
   function drawBust(name, cx, cy, r, now, mood, wave, photoUrl) {
-    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hashOf(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var outfit = TikLive.colorFor(name), style = h % 6;
     var bob = Math.sin(now / 620 + (h % 7)) * r * (0.045 + (window.__p2look ? window.__p2look.excite * 0.05 : 0)); // pass-2 tram bounce on gifts
     cy += bob;
@@ -284,7 +309,7 @@
     circ(cx, cy + r * 1.78, r * 0.07, 'rgba(0,0,0,.35)'); circ(cx, cy + r * 2.08, r * 0.07, 'rgba(0,0,0,.35)');
     if (h % 3 === 0) { ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = r * 0.12; ctx.beginPath(); ctx.moveTo(cx - r * 1.05, cy + r * 2.25); ctx.lineTo(cx + r * 1.05, cy + r * 2.25); ctx.stroke(); }
     if (h % 4 === 1) { // scarf
-      ctx.fillStyle = HAIRS[(h >> 5) % HAIRS.length]; rr(cx - r * 0.52, cy + r * 0.82, r * 1.04, r * 0.34, r * 0.16); ctx.fill();
+      ctx.fillStyle = HAIRS[(h >>> 5) % HAIRS.length]; rr(cx - r * 0.52, cy + r * 0.82, r * 1.04, r * 0.34, r * 0.16); ctx.fill();
       rr(cx + r * 0.18, cy + r * 1.05, r * 0.3, r * 0.85, r * 0.12); ctx.fill();
     }
     // waving arm
@@ -390,8 +415,10 @@
     }
   }
   function floater(text, x, y, color) {
-    fx.floats.push({ text: text, x: x, y: y - fx.floats.length * 48, color: color || '#fff', life: 1 });
-    if (fx.floats.length > 7) fx.floats.shift();
+    for (var di = 0; di < fx.floats.length; di++) if ((fx.floats[di]._tlBase||fx.floats[di].text) === text) { fx.floats[di].life = 1; window._tlBumpFloat(fx.floats[di],text); return; } // pass8 dedupe
+    fx.floats.push({ text: text, x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<fx.floats.length;li++){var f=fx.floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, color: color || '#fff', life: 1 });
+    if(!window._tlClaimFloat(fx.floats[fx.floats.length-1],'#ct-canvas',1500,100)){fx.floats.pop();return;}
+    if (fx.floats.length > 2) window._tlReleaseFloat(fx.floats.shift()); // pass8 cap2
   }
   function excite() { fx.excitedUntil = Date.now() + 2600; }
   function drawParts() {
@@ -407,7 +434,7 @@
     fx.floats = fx.floats.filter(function (f) { return f.life > 0; });
     fx.floats.forEach(function (f) {
       f.y -= 1.15; f.life -= 0.011;
-      ctx.globalAlpha = Math.max(0, Math.min(1, f.life * 1.8));
+      ctx.globalAlpha = (Math.max(0, Math.min(1, f.life * 1.8)))*window._tlFade();
       ctx.font = '900 40px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(20,16,40,.75)'; ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
@@ -609,10 +636,11 @@
       ctx.restore();
       ctx.strokeStyle = 'rgba(20,24,38,.75)'; ctx.lineWidth = 6; rr(wx3, wy3, ww, wh, 20); ctx.stroke();
       // name plate
-      ctx.fillStyle = 'rgba(20,24,38,.88)'; rr(wx3 + 12, wy3 + wh + 10, ww - 24, 38, 19); ctx.fill();
+      ctx.fillStyle = 'rgba(20,24,38,.88)'; rr(wx3 + 6, wy3 + wh + 6, ww - 12, 54, 27); ctx.fill(); // pass13: taller plate
       ctx.fillStyle = '#fff'; ctx.font = '900 25px system-ui, sans-serif'; ctx.textAlign = 'center';
       var stamps = npc ? '' : ' ✦' + state.passengers[pName].stamps;
-      ctx.fillText((pName + stamps).slice(0, 13), wx3 + ww / 2, wy3 + wh + 38);
+      TikLive.drawAvatar(ctx, pViewer || { name: pName }, wx3 + 35, wy3 + wh + 33, 22); // pass13
+      ctx.fillText((pName + stamps).slice(0, 10), wx3 + ww / 2 + 24, wy3 + wh + 42);
     }
     // doors (open at station)
     var targetDoor = state.phase === 'atStation' || state.phase === 'celebrating' ? 1 : 0;
@@ -725,7 +753,7 @@
     ctx.fillStyle = stalled ? 'rgba(185,28,28,.92)' : 'rgba(20,24,38,.82)';
     rr(28, 24, pw, 54, 27); ctx.fill();
     ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(phaseText, 54, 61);
-    if (gold) { ctx.fillStyle = 'rgba(245,197,66,.95)'; rr(28, 90, 252, 48, 24); ctx.fill(); ctx.fillStyle = '#3a2a05'; ctx.font = '900 26px system-ui, sans-serif'; ctx.fillText('✨ GOLDEN TRAM', 52, 123); }
+    // pass6: GOLDEN TRAM canvas pill removed — DOM chip + tram lettering say it
     drawParts();
     requestAnimationFrame(function () { draw(Date.now()); });
   }
@@ -936,7 +964,7 @@
   commentLabel: function (ev) { return (ev.text || '').toUpperCase().indexOf('RIDE') !== -1 ? '🚋 BOARDED!' : null; },
   hero: function (s) { return { v: s.gas, danger: s.gas <= 18 && s.phase === 'travelling',
     sub: s.phase === 'stalled' ? '🛑 STALLED — tap likes for gas!' :
-      'Next: ' + s.nextStation + ' · ' + s.legProgress + '% there · ' + s.passengers + ' aboard' }; },
+      s.legProgress + '% to the next stop' }; }, // pass7
   leader: function (s) { return s.driver ? '@' + s.driver : null; },
   tension: function (s) {
     if (s.phase === 'stalled') return '🛑 Tram stalled — likes = gas, tap!';
@@ -1007,10 +1035,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1098,7 +1128,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';

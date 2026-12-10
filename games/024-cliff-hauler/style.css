@@ -77,3 +77,8 @@
 #ch-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #ch-speed,#ch-falls{display:none!important;} #ch-status{display:none!important;}
 #ch-subtitle{display:none!important;}
+
+/* PASS-5: streamer steer buttons + feed out; prompt clear of bottom UI */
+#ch-steer,#ch-feed{display:none!important}
+#ch-bottom{padding-bottom:120px}
+#ch-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */

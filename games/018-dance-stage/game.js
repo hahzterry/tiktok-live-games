@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Dance Stage — a gift-driven dance show: four dancers wait on a neon club
    stage, and every gift sends one forward to dance for the viewer who sent it.
    No win/lose state — a continuous performance. See README for the deviation
@@ -80,8 +105,10 @@
   if (dgMuteEl) dgMuteEl.addEventListener('click', function () { TikLive.audio.setMuted(!TikLive.audio.isMuted()); dgSyncMute(); });
   dgSyncMute();
   function dgFloater(x, y, text, color, size) {
-    dgFloaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 46, born: Date.now() });
-    if (dgFloaters.length > 7) dgFloaters.shift();
+    for (var di = 0; di < dgFloaters.length; di++) if ((dgFloaters[di]._tlBase||dgFloaters[di].text) === text) { dgFloaters[di].born = Date.now(); window._tlBumpFloat(dgFloaters[di],text); return; } // pass8 dedupe
+    dgFloaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<dgFloaters.length;li++){var f=dgFloaters[li];var fy=f.y-Math.min(1,(Date.now()-(f.at||f.born||Date.now()))/1500)*104;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 46, born: Date.now() });
+    if(!window._tlClaimFloat(dgFloaters[dgFloaters.length-1],'#ds-canvas',1500,118)){dgFloaters.pop();return;}
+    if (dgFloaters.length > 3) window._tlReleaseFloat(dgFloaters.shift()); // pass8 cap3 // pass7 cap
   }
   function dgBurst(x, y, colors, n) { dgBurstQueue.push({ x: x, y: y, colors: colors, n: n || 26 }); }
   function dgShake(mag, ms) { dgShakeMag = Math.max(dgShakeMag, mag); dgShakeUntil = Math.max(dgShakeUntil, Date.now() + ms); }
@@ -467,7 +494,7 @@
     var ctx = canvas.getContext('2d');
     var W = canvas.width, H = canvas.height, TAU = Math.PI * 2;
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var FLOOR_Y = 884; // dancers' feet
+    var FLOOR_Y = 812; // dancers' feet (pass13: raised so name plates clear the queue CTA banner)
 
     function rr(x, y, w, h, r) {
       ctx.beginPath(); ctx.moveTo(x + r, y);
@@ -551,8 +578,10 @@
         color: cols[j % cols.length], shape: 'confetti', rot: Math.random() * TAU });
     }
     function popup(x, y, text, color, size) {
-      popups.push({ x: x, y: y, text: text, color: color, size: size || 54, life: 0 });
-      if (popups.length > 6) popups.shift();
+      for (var di = 0; di < popups.length; di++) if ((popups[di]._tlBase||popups[di].text) === text) { popups[di].life = 0; window._tlBumpFloat(popups[di],text); return; } // pass6 dedupe
+      popups.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<popups.length;li++){var f=popups[li];var fy=f.y-f.life*1.5;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color, size: size || 54, life: 0 });
+      if(!window._tlClaimFloat(popups[popups.length-1],'#ds-canvas',1400,110)){popups.pop();return;}
+      if (popups.length > 3) window._tlReleaseFloat(popups.shift()); // pass8 cap3
     }
 
     /* crowd foreground */
@@ -1137,7 +1166,7 @@
       ctx.restore(); // dancer
 
       /* name plate */
-      var plateW = 204, plateY = p.y + 24;
+      var plateW = 224, plateY = p.y + 20; // pass13: wider plate, bigger disc
       ctx.save();
       if (isActive || isGroup) { ctx.shadowColor = d.color; ctx.shadowBlur = 22; }
       rr(p.x - plateW / 2, plateY, plateW, 62, 20);
@@ -1145,11 +1174,12 @@
       ctx.shadowBlur = 0;
       var dgNext = state.queue.length && state.queue[0].dancerIdx === idx;
       ctx.strokeStyle = dgNext ? '#fde047' : d.color; ctx.lineWidth = isActive || dgNext ? 6 : 3; ctx.stroke();
+      TikLive.drawAvatar(ctx, { name: d.name }, p.x - plateW / 2 + 36, plateY + 31, 26); // pass13
       ctx.textAlign = 'center';
       ctx.font = '900 33px system-ui, sans-serif'; ctx.fillStyle = d.color;
-      ctx.fillText(d.name, p.x, plateY + 32);
+      ctx.fillText(d.name, p.x + 24, plateY + 32);
       ctx.font = '800 20px system-ui, sans-serif'; ctx.fillStyle = '#e9d5ff';
-      ctx.fillText(dgNext ? '⏭️ NEXT UP' : '★ ' + d.moveLabel + (dgDancerStarts[idx] ? ' ×' + dgDancerStarts[idx] : '') + ' ★', p.x, plateY + 55);
+      ctx.fillText(dgNext ? '⏭️ NEXT UP' : '★ ' + d.moveLabel + (dgDancerStarts[idx] ? ' ×' + dgDancerStarts[idx] : '') + ' ★', p.x + 24, plateY + 55);
       ctx.restore();
     }
 
@@ -1196,14 +1226,7 @@
       ctx.fillStyle = '#c2185b'; ctx.fillRect(x - 41, y - 36, 82, 16);
       ctx.fillStyle = '#ffd32a'; ctx.fillRect(x - 7, y - 36, 14, 64);
       ell(x - 14, y - 45, 15, 9.5, '#ffd32a'); ell(x + 14, y - 45, 15, 9.5, '#ffd32a');
-      circ(x + 38, y - 38, 23, '#fbbf24');
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.4; ctx.stroke();
-      ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#451a03';
-      ctx.fillText(String(Math.min(n, SETTINGS.queueDisplayCap)) + (n > SETTINGS.queueDisplayCap ? '+' : ''), x + 38, y - 28);
-      ctx.font = '900 20px system-ui, sans-serif'; ctx.fillStyle = '#fde68a';
-      ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 6;
-      ctx.fillText('QUEUED', x, y + 52);
-      ctx.shadowBlur = 0;
+      // pass6: QUEUED count badge removed — DOM header shows dances queued; gift visual stays
       if (dgAge < 500 && !reduced) ctx.restore();
     }
     function drawFx() {
@@ -1229,7 +1252,7 @@
         var a = p.life < 12 ? p.life / 12 : clamp(1 - (p.life - 52) / 24, 0, 1);
         var sc = p.life < 12 ? .7 + p.life / 12 * .42 : 1.12 - Math.min(.12, (p.life - 12) / 90);
         ctx.save(); ctx.translate(p.x, p.y - p.life * .8); ctx.scale(sc, sc);
-        ctx.globalAlpha = a;
+        ctx.globalAlpha = (a)*window._tlFade();
         ctx.font = '900 ' + p.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(24,2,38,.9)';
         ctx.strokeText(p.text, 0, 0);
@@ -1276,7 +1299,7 @@
         var age = now - f.born; if (age > 1800) return false;
         var a = age < 160 ? age / 160 : Math.max(0, 1 - (age - 1250) / 550);
         var sc = age < 220 ? .65 + age / 220 * .45 : 1.1 - Math.min(.1, (age - 220) / 900);
-        ctx.save(); ctx.translate(f.x, f.y - age * .045); ctx.scale(sc, sc); ctx.globalAlpha = a;
+        ctx.save(); ctx.translate(f.x, f.y - age * .045); ctx.scale(sc, sc); ctx.globalAlpha = (a)*window._tlFade();
         ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(24,2,38,.9)'; ctx.strokeText(f.text, 0, 0);
         ctx.fillStyle = f.color; ctx.fillText(f.text, 0, 0); ctx.restore(); ctx.globalAlpha = 1;

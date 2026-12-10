@@ -234,7 +234,8 @@
         SETTINGS.startRadius * (0.85 + rng() * 0.4)));
     }
     state.roundStartedAt = now();
-    state.roundEndsAt = now() + SETTINGS.roundMs;
+    state.effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000; // pass13
+    state.roundEndsAt = now() + state.effRoundMs;
     state.leaderName = bySize().length ? bySize()[0].name : null;
     $('cc-ceremony').classList.add('hidden');
     feed.push({ viewer: null, text: '🔵 Round #' + state.roundNumber +
@@ -509,7 +510,7 @@
       sizeBar.setLabel('⭕ ' + leader.name + ' — target ' +
         Math.round(targetRadius() * 2) + ' wide');
     }
-    var total = state.overtime ? SETTINGS.overtimeMs : SETTINGS.roundMs;
+    var total = state.overtime ? SETTINGS.overtimeMs : (state.effRoundMs || SETTINGS.roundMs);
     timeBar.set(state.phase === 'round'
       ? Math.max(0, Math.round((state.roundEndsAt - now()) / 1000)) : 0,
       Math.round(total / 1000));
@@ -899,8 +900,13 @@
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = isLeader ? '#fbbf24' : col(c.name, 65, 0.8);
     ctx.stroke();
-    ctx.beginPath(); ctx.arc(tx - wdt / 2 + 17, ly + 16, 7, 0, 7);
-    ctx.fillStyle = col(c.name, 60); ctx.fill();
+    if (!c.isBot || isLeader) { // pass13: avatar disc r23 on name tag
+      TikLive.drawAvatar(ctx, state.viewers[c.name] || { name: c.name },
+        tx - wdt / 2 + 17, ly + 16, 23, { fallbackBg: col(c.name, 60) });
+    } else {
+      ctx.beginPath(); ctx.arc(tx - wdt / 2 + 17, ly + 16, 7, 0, 7);
+      ctx.fillStyle = col(c.name, 60); ctx.fill();
+    }
     ctx.fillStyle = c.isBot ? '#e5e7eb' : '#ecfeff';
     ctx.textAlign = 'center';
     ctx.fillText(label, tx + 9, ly + 23);
@@ -1549,9 +1555,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

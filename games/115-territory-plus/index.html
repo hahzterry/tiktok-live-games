@@ -26,8 +26,8 @@
     <canvas id="tp-canvas" width="1032" height="880"></canvas>
     <div id="tp-tension" style="display:none"></div>
     <div id="tp-attract" style="display:none"><div id="tp-attract-emoji">🔢</div><div id="tp-attract-big">Comment 1–6</div><div id="tp-attract-small">pick your country — your ball spawns</div></div>
-    <div id="tp-status">Pick a number above — your glossy ball spawns in that colour.</div>
-    <div id="tp-moment">🎁 gift = castle-storm squad · ❤️ 50 likes = paint patch · 🔁 share = bonus ball · ➕ follow = flag ball</div>
+    <div id="tp-status" class="tp-status">Pick a number above — your glossy ball spawns in that colour.</div>
+    <div id="tp-moment" class="tp-moment">🎁 gift = castle-storm squad · ❤️ 50 likes = paint patch · 🔁 share = bonus ball · ➕ follow = flag ball</div>
     <div id="tp-ceremony" class="hidden">
       <div id="tp-ceremony-emoji">🏆</div>
       <div id="tp-ceremony-title">WINNER!</div>
@@ -60,5 +60,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'robot',body:'#94a3b8',belly:'#e0f2fe',accent:'#2563eb',hat:'cap',prop:'flag',side:'right',size:0.38,bottom:-0.16};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

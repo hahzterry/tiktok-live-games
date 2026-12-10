@@ -48,6 +48,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.energyTarget;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.energyTarget = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       mode: SETTINGS.defaultMode, // 'voxel' | 'club'
@@ -170,6 +175,7 @@
     state.drops++;
     state.lastDropAt = now();
     state.energy = Math.max(0, state.energy - SETTINGS.energyTarget);
+    refreshGoal14(); /*pass14 goal*/
     state.phaseEndsAt = now() + SETTINGS.dropMs;
     $('bd-drop-sub').textContent = '⚡ Energy maxed (' + why + ') — lights, lasers ' +
       'and confetti! ' + state.dancerOrder.length + ' dancers going wild. Drop #' +
@@ -898,6 +904,11 @@
       bdLine(cx + 96, 352, cx + 128, 238, '#b45309', 11);
       bdCirc(cx + 132, 226, 20, '#facc15'); bdCirc(cx + 132, 226, 9, '#ef4444');
       bdPill(cx, 548, '👑 ' + state.king.name + ' · ' + TikLive.fmtNum(state.king.coins) + ' coins', '#facc15', '#451a03', 25);
+      // pass13: king avatar disc r24 left of throne pill
+      bdX.font = '900 25px system-ui, sans-serif';
+      var kw13 = bdX.measureText('👑 ' + state.king.name + ' · ' + TikLive.fmtNum(state.king.coins) + ' coins').width + 28;
+      TikLive.drawAvatar(bdX, { name: state.king.name, photoUrl: state.king.photoUrl },
+        Math.max(28, cx - kw13 / 2 - 28), 548, 24, { fallbackBg: '#facc15', fallbackFg: '#451a03' });
     } else {
       bdPill(cx, 330, 'EMPTY THRONE', 'rgba(17,24,39,.85)', '#fde68a', 27);
       bdPill(cx, 376, 'large gift takes it!', 'rgba(17,24,39,.75)', '#ffffff', 21);
@@ -1026,7 +1037,7 @@
     bdX.fillStyle = 'rgba(17,24,39,.72)'; bdRR(-158, -40, 316, 80, 20); bdX.fill();
     bdX.strokeStyle = club ? '#fbbf24' : '#e879f9'; bdX.lineWidth = 4; bdRR(-158, -40, 316, 80, 20); bdX.stroke();
     bdX.fillStyle = '#fdf4ff'; bdX.font = '900 37px system-ui,sans-serif'; bdX.textAlign = 'center'; bdX.textBaseline = 'middle';
-    bdX.fillText(club ? '★ CLUB BLOCK ★' : 'BLOCK DISCO', 0, 2);
+    bdX.fillText(club ? '★ VIP CLUB ★' : '★ DANCE CLUB ★', 0, 2);
     bdX.restore();
     // energy equalizer pillars (sides)
     [26, 1006].forEach(function (ex) {
@@ -1225,9 +1236,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

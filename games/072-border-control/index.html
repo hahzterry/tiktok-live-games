@@ -31,7 +31,7 @@
         <div id="bc-face">🧍</div>
         <div id="bc-trav-name">Waiting…</div>
         <div id="bc-trav-flag">🌍</div>
-        <div id="bc-stamp" class="hidden"></div>
+        <div id="bc-stamp" data-tl-card="2" class="hidden"></div>
       </div>
       <div id="bc-passport">
         <div id="bc-pass-title">🛂 PASSPORT</div>
@@ -54,8 +54,8 @@
       <button id="bc-approve" type="button">✅ APPROVE <span>(A)</span></button>
       <button id="bc-deny" type="button">⛔ DENY <span>(D)</span></button>
     </div>
-    <div id="bc-moment">🛂 Papers, please! The first traveller steps up soon…</div>
-    <div id="bc-alarm" class="hidden">🚨 ALARM! A WANTED PERSON SLIPPED THROUGH! 🚨</div>
+    <div id="bc-moment" class="bc-moment">🛂 Papers, please! The first traveller steps up soon…</div>
+    <div id="bc-alarm" data-tl-card="2" class="hidden">🚨 ALARM! A WANTED PERSON SLIPPED THROUGH! 🚨</div>
     <div id="bc-results" class="hidden">
       <div id="bc-results-card">
       <div id="bc-results-emoji">🎖️🛂🏆</div>
@@ -80,5 +80,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'dog',body:'#c98a4b',belly:'#fff3df',accent:'#2456a6',hat:'cap',prop:'flag',side:'right',size:0.32,bottom:0.05};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

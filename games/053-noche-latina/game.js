@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Noche Latina — a Latin dance club. Any comment puts you on the floor,
    style comments vote the next song (bachata / reggaetón / salsa /
    merengue), likes and shares raise the dance energy, and gifts bring
@@ -48,6 +55,13 @@
     aiDancers: ['Camila 🤖', 'Diego 🤖', 'Lucía 🤖', 'Mateo 🤖', 'Valentina 🤖', 'Sofía 🤖'],
     leaderboardRows: 4
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.songLengthMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.songLengthMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state;
@@ -73,7 +87,7 @@
       songNumber: 1,
       styleIndex: 0,
       songIndex: 0,
-      songEndsAt: Date.now() + SETTINGS.songLengthMs,
+      songEndsAt: Date.now() + armRoundMs(),
       crowningEndsAt: 0,
       energy: SETTINGS.startEnergy,
       levelName: SETTINGS.energyLevels[0].name,
@@ -240,7 +254,7 @@
       state.dancers[n].giftCoins = 0;
     });
     state.phase = 'song';
-    state.songEndsAt = Date.now() + SETTINGS.songLengthMs;
+    state.songEndsAt = Date.now() + armRoundMs();
     els.crowning.classList.add('hidden');
     banner(style().emoji + ' Next song: ' + style().name + ' — “' + songName() + '”');
     feed.push({ viewer: null, text: '🎵 Song #' + state.songNumber + ': ' + style().emoji + ' ' +
@@ -573,7 +587,7 @@
     nctx.fillStyle = skin; nctx.fillRect(-7, shY - 16, 14, 16);
     var photo = nlPhoto(d.viewer.photoUrl);
     if (photo) {
-      nctx.save(); nctx.beginPath(); nctx.arc(0, headY, 27, 0, 6.29); nctx.clip(); nctx.drawImage(photo, -27, headY - 27, 54, 54); nctx.restore();
+      TikLive.drawAvatar(nctx, d.viewer, 0, headY, 27); // pass13: engine avatar
       nctx.beginPath(); nctx.arc(0, headY, 27, 0, 6.29); nctx.lineWidth = 3; nctx.strokeStyle = '#f9a8d4'; nctx.stroke();
     } else {
       if (female) { // long wavy hair behind
@@ -997,8 +1011,14 @@ function burst(x,y,n,power){ for(var i=0;i<n;i++){var a=Math.random()*6.28,v=(0.
  rot:Math.random()*6.28,vr:(Math.random()-0.5)*0.25,life:1,decay:0.012+Math.random()*0.012,
  size:15+Math.random()*19,glyph:CFG.glyphs[(Math.random()*CFG.glyphs.length)|0]});}
  if(parts.length>150)parts.splice(0,parts.length-150); }
-function floatText(txt,x,y,big,color){ var est=txt.length*(big?24:17);x=Math.max(est/2+10,Math.min(W-est/2-10,x)); floats.push({txt:txt,x:x,y:y,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15});
- if(floats.length>6)floats.shift(); }
+function floatText(txt,x,y,big,color){ /* PASS-9 registry claim */
+ if(__tlF9.recap())return;
+ for(var i=0;i<floats.length;i++)if(floats[i].txt===txt){floats[i].life=1;return;}
+ if(floats.length>=4){var old=floats.shift();if(old)__tlF9.release(old.tlId);}
+ var used={},lane=0; floats.forEach(function(f){used[f.lane]=1;}); while(used[lane])lane++;
+ var fy0=H*0.42-lane*64,cl=__tlF9.claim(cv,W,H,W/2,fy0,Math.max(180,txt.length*(big?27:19)),big?44:34,'juice',txt);
+ if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.txt=txt+' \u00d7'+cl.count;return;}
+ floats.push({txt:txt,x:W/2+(cl?cl.dx:0),y:fy0+(cl?cl.dy:0),lane:lane,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15,tlId:cl&&cl.id}); }
 var gameCanvas=document.getElementById(CFG.canvas);
 function applyShake(){ if(!gameCanvas)return;
  var dx=(Math.random()-0.5)*shake,dy=(Math.random()-0.5)*shake;
@@ -1028,11 +1048,11 @@ function frame(now){ requestAnimationFrame(frame); var dt=Math.min(50,now-lastT)
   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);ctx.globalAlpha=Math.min(1,p.life*1.6);
   ctx.font=p.size+'px serif';ctx.textAlign='center';ctx.fillText(p.glyph,0,0);ctx.restore();});
  /* floating score text w/ squash-pop */
- floats=floats.filter(function(f){return f.life>0;});
- floats.forEach(function(f){f.y+=f.vy*dt;f.life-=0.017*dt;
+ floats=floats.filter(function(f){var k=f.life>0;if(!k)__tlF9.release(f.tlId);return k;});
+ floats.forEach(function(f){f.y+=f.vy*dt;f.life-=0.017*dt;__tlF9.update(f.tlId,cv,W,H,f.x,f.y,Math.max(180,f.txt.length*(f.big?27:19)),f.big?44:34);
   var age=1-f.life,pop=age<0.18?0.6+ (age/0.18)*0.55:1.15-Math.min(0.15,(age-0.18)*0.4);
   ctx.save();ctx.translate(f.x,f.y);ctx.scale(pop,2-pop>1.25?1.25:2-pop);
-  ctx.globalAlpha=Math.min(1,f.life*2);ctx.font='900 '+(f.big?42:28)+'px system-ui,sans-serif';
+  ctx.globalAlpha=Math.min(1,f.life*2)*__tlF9.fade();ctx.font='900 '+(f.big?42:28)+'px system-ui,sans-serif';
   ctx.textAlign='center';ctx.lineWidth=7;ctx.strokeStyle='rgba(0,0,0,0.65)';
   ctx.strokeText(f.txt,0,0);ctx.fillStyle=f.color;ctx.fillText(f.txt,0,0);ctx.restore();});
  if(flash>0){ctx.fillStyle='rgba(255,240,200,'+(flash*0.35)+')';ctx.fillRect(0,0,W,H);flash-=0.06*dt;}
@@ -1062,7 +1082,7 @@ TikLive.on('*',function(ev){ var now=Date.now(); interacted=true; idleSince=now;
    var face=tier==='large'?CFG.faces[2]:tier==='medium'?CFG.faces[1]:CFG.faces[0];
    var wind=tier==='large'?450:tier==='medium'?300:0;
    if(wind){rings.push({x:x,y:y,life:1,max:tier==='large'?190:120});
-     floatText(face+' '+name+'…',x,y-70,tier==='large',CFG.a);}
+     /* PASS-6: anticipation ring only — name float doubled the pile */}
    setTimeout(function(){ sfx('gift',tier,chain);
      burst(x,y,tier==='large'?22:tier==='medium'?13:7,tier==='large'?7.5:tier==='medium'?5:3.2);
      floatText(name+' '+label,x,y-40,tier!=='small',tier==='large'?CFG.a:'#fff');

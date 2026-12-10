@@ -51,7 +51,15 @@
     gifterCooldownMs: 10000,     // one disaster per gifter per 10s
     leaderboardRows: 4,
     saveIntervalMs: 30000
-  };
+  };  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Shift length captured at shift start; plate-arrival
+  // ramp reads the captured length. Sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.shiftSeconds) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.shiftSeconds) * 1000;
+    return effRoundMs;
+  }
+
   var BOSS_LINES = [
     'Faster! The lunch rush is coming! 🍽️',
     'I can see spots on that one… 👀',
@@ -375,12 +383,12 @@
     bossSay('Shift #' + state.shiftNumber + ': stack ' + SETTINGS.plateTarget +
       ' plates, fewer than ' + SETTINGS.passFailLimit + ' failed! 📋');
     banner('👨‍💼 Shift #' + state.shiftNumber + ' — target ' +
-      SETTINGS.plateTarget + ' plates in ' + SETTINGS.shiftSeconds + 's!');
+      SETTINGS.plateTarget + ' plates in ' + TikLive.roundSeconds(SETTINGS.shiftSeconds) + 's!');
     renderAll();
   }
   function startShift(now) {
     state.phase = 'shift';
-    state.shiftEndsAt = now + SETTINGS.shiftSeconds * 1000;
+    state.shiftEndsAt = now + armRoundMs();
     state.nextArrivalAt = now + SETTINGS.plateArrivalMs;
     for (var i = 0; i < SETTINGS.startingPlates; i++) arrivePlate(now);
     bossSay('GO! Scrub, rinse, stack! 🧽');
@@ -467,7 +475,7 @@
     // Conveyor arrivals (rate rises as the shift goes on).
     if (now >= state.nextArrivalAt) {
       arrivePlate(now);
-      var elapsed = 1 - (state.shiftEndsAt - now) / (SETTINGS.shiftSeconds * 1000);
+      var elapsed = 1 - (state.shiftEndsAt - now) / effRoundMs;
       var interval = SETTINGS.plateArrivalMs -
         (SETTINGS.plateArrivalMs - SETTINGS.plateArrivalMinMs) * elapsed;
       state.nextArrivalAt = now + interval;
@@ -1433,8 +1441,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

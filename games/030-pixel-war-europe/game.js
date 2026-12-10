@@ -63,6 +63,7 @@
   };
 
   // ------------------------------------------------------------ state
+  SETTINGS.nightLengthMs = TikLive.roundSeconds(15) * 1000; // pass13: host round length (0=config default 15s)
   var state = {
     night: 1,
     nightEndsAt: Date.now() + SETTINGS.nightLengthMs,
@@ -220,6 +221,7 @@
   }
   function newNight() {
     state.night++;
+    SETTINGS.nightLengthMs = TikLive.roundSeconds(15) * 1000; // pass13: host round length (0=config default 15s)
     state.nightEndsAt = Date.now() + SETTINGS.nightLengthMs;
     state.nightActive = true;
     state.outOrder = [];
@@ -555,18 +557,15 @@
       }
       ctx.restore();
       if (p.text) {
+        ctx.globalAlpha = (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; // pass10 recap fade
         ctx.font = '900 30px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(8,12,34,.85)';
         ctx.strokeText(p.text, p.x, p.y - 22);
         ctx.fillStyle = '#fde047'; ctx.fillText(p.text, p.x, p.y - 22);
+        ctx.globalAlpha = 1;
       }
     });
-    // bottom legend strip inside the scene
-    ctx.fillStyle = 'rgba(4,10,30,.66)'; rr(150, H - 58, 600, 42, 21); ctx.fill();
-    ctx.strokeStyle = 'rgba(125,211,252,.45)'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.font = '800 22px system-ui, sans-serif'; ctx.textAlign = 'left';
-    ctx.fillStyle = '#bae6fd';
-    ctx.fillText('🌍 EUROPE AT NIGHT — keep your country lit until dawn', 172, H - 29);
+    // pass6: footer legend strip removed — DOM prompt says it
     // foreground lighthouse keepers (always on watch)
     [[64, '#f59e0b', 0], [1016, '#38bdf8', 2.2]].forEach(function (mk, mi) {
       ctx.fillStyle = '#1c2b4a';
@@ -737,6 +736,7 @@
     },
     reset: function () {
       state.night = 1;
+      SETTINGS.nightLengthMs = TikLive.roundSeconds(15) * 1000; // pass13: host round length (0=config default 15s)
       state.nightEndsAt = Date.now() + SETTINGS.nightLengthMs;
       state.nightActive = true;
       state.outOrder = [];

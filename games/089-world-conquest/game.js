@@ -6,6 +6,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '089-world-conquest',
@@ -219,7 +268,7 @@
     var invaded = spot.owner;
     claimTerritory(army, spot);
     if (!state.sessionEndsAt && (state.phase === 'war' || state.phase === 'final')) {
-      state.sessionEndsAt = now() + SETTINGS.sessionMs;
+      state.sessionEndsAt = now() + TikLive.roundSeconds(SETTINGS.sessionMs / 1000) * 1000 /*pass13 host round*/;
     }
     feed.push({ viewer: army.viewer, text: flag + ' ' + country +
       ' lands on ' + spot.name + ' with ' + army.soldiers + ' soldiers!' +
@@ -719,7 +768,7 @@
         state.sessionEndsAt && t >= state.sessionEndsAt) {
       var lead = leader();
       if (lead) { crownRuler(lead, false); return; }
-      state.sessionEndsAt = t + SETTINGS.sessionMs; // nobody landed yet
+      state.sessionEndsAt = t + TikLive.roundSeconds(SETTINGS.sessionMs / 1000) * 1000 /*pass13 host round*/; // nobody landed yet
       return;
     }
     if (state.phase === 'war' && state.sessionEndsAt &&
@@ -805,13 +854,14 @@
       wcX.restore(); }
     wcX.globalAlpha = 1;
   }
-  function wcFloat(x, y, text, color, size) { wcFloats.push({ x: Math.max(185, Math.min(W - 185, x)), y: y, text: text, color: color, size: size || 34, life: 1 }); }
+  function wcFloat(x, y, text, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/ wcFloats = wcFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<wcFloats.length;_j8++){if(Math.abs(wcFloats[_j8].y-y)<56&&Math.abs(wcFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ wcFloats.push({ x: Math.max(185, Math.min(W - 185, x)), y: y, text: text, color: color, size: size || 34, life: 1 }); tl9Claim(wcFloats[wcFloats.length - 1]); /*PASS9 claim*/ if (wcFloats.length > 3) wcFloats.splice(0, wcFloats.length - 3).forEach(tl9Release); /*PASS9*/ }
   function wcDrawFloats() {
     wcX.textAlign = 'center'; wcX.textBaseline = 'middle';
     for (var i = wcFloats.length - 1; i >= 0; i--) { var f = wcFloats[i];
       f.y -= 1.1; f.life -= 0.016;
-      if (f.life <= 0) { wcFloats.splice(i, 1); continue; }
-      wcX.save(); wcX.globalAlpha = Math.min(1, f.life * 1.8);
+      if (f.life <= 0) { tl9Release(f); wcFloats.splice(i, 1); continue; } /*PASS9*/
+      tl9Update(f); /*PASS10 fade*/
+      wcX.save(); wcX.globalAlpha = (Math.min(1, f.life * 1.8)) * tl9Fade(); /*PASS10*/
       wcX.font = '900 ' + f.size + 'px system-ui, sans-serif';
       wcX.lineWidth = 7; wcX.strokeStyle = 'rgba(6,24,16,.92)'; wcX.strokeText(f.text, f.x, f.y);
       wcX.fillStyle = f.color; wcX.fillText(f.text, f.x, f.y); wcX.restore(); }
@@ -876,11 +926,11 @@
       wcEll(x + w * 0.82, y + h * 1.05, w * 0.4, h * 0.3, 'rgba(21,101,52,.28)');
       wcTree(x + 26, y + h - 18, 0.72); wcTree(x + w - 24, y + h - 14, 0.58);
       if (kind === 'forest') wcTree(x + w - 48, y + 58, 0.5);
-      for (var i = 0; i < 5; i++) wcCirc(x + 22 + ((seed >> i) % 120), y + h - 16 - ((seed >> (i + 3)) % 26), 3.4, ['#fda4af', '#fde047', '#fff'][i % 3]);
+      for (var i = 0; i < 5; i++) wcCirc(x + 22 + ((seed >>> i) % 120), y + h - 16 - ((seed >>> (i + 3)) % 26), 3.4, ['#fda4af', '#fde047', '#fff'][i % 3]);
     } else if (kind === 'snow') {
       wcMountain(x + 42, y + h - 12, 0.85, true); wcMountain(x + w - 38, y + h - 10, 0.62, true);
       wcTree(x + w - 22, y + h - 12, 0.55, '#0f766e');
-      for (var j = 0; j < 7; j++) wcCirc(x + 16 + ((seed >> j) % 132), y + 44 + ((seed >> (j + 2)) % 96), 3, 'rgba(255,255,255,.9)');
+      for (var j = 0; j < 7; j++) wcCirc(x + 16 + ((seed >>> j) % 132), y + 44 + ((seed >>> (j + 2)) % 96), 3, 'rgba(255,255,255,.9)');
     } else if (kind === 'rock') {
       wcMountain(x + 44, y + h - 10, 0.95, false); wcMountain(x + w - 40, y + h - 12, 0.7, true);
       wcPoly([[x + w - 30, y + h - 8], [x + w - 16, y + h - 30], [x + w - 4, y + h - 8]], '#44403c');
@@ -969,7 +1019,7 @@
   }
   function wcGeneral(x, gy, s, army, mood, t, isLeader) {
     var seed = wcHash(army.name), skin = WC_SKINS[seed % WC_SKINS.length];
-    var hair = WC_HAIR[(seed >> 3) % WC_HAIR.length], col = army.viewer.color || '#2563eb';
+    var hair = WC_HAIR[(seed >>> 3) % WC_HAIR.length], col = army.viewer.color || '#2563eb';
     var dark = wcShade(col, 0.62), bob = Math.sin(t * 2.6 + seed) * 3 * s;
     var cheer = mood === 'cheer', wave = Math.sin(t * 7 + seed) * 0.35;
     wcEll(x, gy + 4 * s, 40 * s, 9 * s, 'rgba(4,32,18,.4)');
@@ -1025,7 +1075,7 @@
     }
     var hy = gy - 128 * s + bob;
     wcFace(x, hy, 25 * s, skin, mood, t, seed);
-    if ((seed >> 5) % 3 === 0) {
+    if ((seed >>> 5) % 3 === 0) {
       wcEll(x - 9 * s, hy + 15 * s, 10 * s, 4.5 * s, hair, 0.35);
       wcEll(x + 9 * s, hy + 15 * s, 10 * s, 4.5 * s, hair, -0.35);
     }
@@ -1040,13 +1090,8 @@
     wcX.quadraticCurveTo(x + 2 * s, hy - 52 * s, x + (12 + Math.sin(t * 4 + seed) * 6) * s, hy - 58 * s); wcX.stroke();
     if (isLeader || mood === 'cheer') wcCrown(x, hy - 58 * s, 0.72 * s, t);
     var mx = x + 40 * s, my = gy - 96 * s + bob, mr = 17 * s;
-    wcCirc(mx, my, mr + 3.5 * s, '#fde047'); wcCirc(mx, my, mr, col);
-    var img = wcPhoto(army.viewer.photoUrl);
-    if (img) { wcX.save(); wcX.beginPath(); wcX.arc(mx, my, mr, 0, 7); wcX.clip();
-      wcX.drawImage(img, mx - mr, my - mr, mr * 2, mr * 2); wcX.restore(); }
-    else { wcX.font = '900 ' + Math.round(22 * s) + 'px system-ui, sans-serif';
-      wcX.textAlign = 'center'; wcX.textBaseline = 'middle'; wcX.fillStyle = '#fff';
-      wcX.fillText(String(army.name).charAt(0).toUpperCase(), mx, my + 1); }
+    wcCirc(mx, my, mr + 3.5 * s, '#fde047');
+    TikLive.drawAvatar(wcX, army.viewer || { name: army.name }, mx, my, mr, { fallbackBg: col }); // pass12
   }
   function wcSoldier(x, gy, s, col, t, seed, march) {
     var skin = WC_SKINS[seed % WC_SKINS.length], bob = Math.abs(Math.sin(t * (march ? 9 : 2.4) + seed)) * (march ? 5 : 2) * s;
@@ -1460,9 +1505,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 0; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

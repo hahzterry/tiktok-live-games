@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Last Farewell — a village funeral ceremony the chat holds together.
    Mourners gather, candles are lit, the procession walks, and the
    farewell ends with white doves and the priest's blessing.
@@ -36,6 +43,7 @@
     aiMourners: ['Elder Rosa 🤖', 'Old Tomas 🤖', 'Widow Ana 🤖'],
     leaderboardRows: 4
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.tributeTarget = TikLive.goalTarget(40); // pass14: host goal target (config 0 = default tributeTarget)
 
   // ------------------------------------------------------------ state
   var state = {
@@ -463,16 +471,17 @@
     for (var i = 0; i < n; i++) lfParticles.push({ kind: 'spark', x: x + (Math.random() - .5) * 90, y: y + (Math.random() - .5) * 24, vx: (Math.random() - .5) * 26, vy: -34 - Math.random() * 44, col: '#fbbf24', life: 1.6 + Math.random(), t: 0, r: 2.4 + Math.random() * 2.4 });
   }
   var lfPillQ = [];
-  function lfPill(x, y, text, gold) { lfPillQ.push([x, y, text, gold]); }
-  function lfPillNow(x, y, text, gold) {
+  function lfPill(x, y, text, gold, viewer) { lfPillQ.push([x, y, text, gold, viewer]); }
+  function lfPillNow(x, y, text, gold, viewer) {
     lctx.font = '800 19px system-ui, sans-serif';
-    var w = Math.min(196, lctx.measureText(text).width + 24);
+    var w = Math.min(viewer ? 248 : 196, lctx.measureText(text).width + (viewer ? 76 : 24));
     lfRR(x - w / 2, y, w, 29, 14);
     lctx.fillStyle = gold ? 'rgba(69,40,4,.94)' : 'rgba(10,14,24,.86)'; lctx.fill();
     lctx.lineWidth = 2; lctx.strokeStyle = gold ? '#fbbf24' : 'rgba(226,232,240,.55)'; lctx.stroke();
     lctx.fillStyle = gold ? '#fde68a' : '#f1f5f9'; lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
     lctx.save(); lctx.beginPath(); lctx.rect(x - w / 2 + 4, y, w - 8, 29); lctx.clip();
-    lctx.fillText(text, x, y + 15); lctx.restore();
+    lctx.fillText(text, x + (viewer ? 26 : 0), y + 15); lctx.restore();
+    if (viewer) TikLive.drawAvatar(lctx, viewer, x - w / 2 + 24, y + 15, 22);
   }
   // Serene face: downcast / closed eyes, soft mouth. mood: 'bow'|'sing'|'bless'
   function lfFace(x, y, r, skin, hair, female, t, phase, mood, photo, grey) {
@@ -667,7 +676,7 @@
     }
     lctx.restore();
     if (m.candle) lfCandle(x, feetY - 46 * s, s * .92, t, phase, null);
-    lfPill(x, feetY + 12, name.replace(' 🤖', '') + (m.ai ? ' 🤖' : ''), false);
+    lfPill(x, x < 460 ? feetY - 196 * s : feetY + 12, name.replace(' 🤖', '') + (m.ai ? ' 🤖' : ''), false, m.viewer); /* PASS-10: left pill above head, mascot covers feet row */
   }
   function lfWailingWoman(x, feetY, s, t, phase, variant) {
     var skin = variant ? '#d99a68' : '#eeb287';
@@ -1211,7 +1220,7 @@
       lctx.restore();
     });
     // particles
-    lfPillQ.forEach(function (q) { lfPillNow(q[0], q[1], q[2], q[3]); }); lfPillQ = [];
+    lfPillQ.slice(-12).forEach(function (q) { lfPillNow(q[0], q[1], q[2], q[3], q[4]); }); lfPillQ = []; // pass14: cap pills/discs to newest 12
     lfParticles = lfParticles.filter(function (p) { return p.t < p.life; });
     lfParticles.forEach(function (p) {
       p.t += dt;
@@ -1300,6 +1309,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.tributeTarget = TikLive.goalTarget(40); // pass14: host goal target (config 0 = default tributeTarget)
       state.mourners = {}; state.mournerOrder = []; state.started = false;
       state.tributePoints = 0; state.phaseIndex = 0; state.ceremonyNumber = 1;
       state.ceremoniesCompleted = 0; state.closing = false;
@@ -1373,8 +1383,14 @@ function burst(x,y,n,power){ for(var i=0;i<n;i++){var a=Math.random()*6.28,v=(0.
  rot:Math.random()*6.28,vr:(Math.random()-0.5)*0.25,life:1,decay:0.012+Math.random()*0.012,
  size:15+Math.random()*19,glyph:CFG.glyphs[(Math.random()*CFG.glyphs.length)|0]});}
  if(parts.length>150)parts.splice(0,parts.length-150); }
-function floatText(txt,x,y,big,color){ var est=txt.length*(big?24:17);x=Math.max(est/2+10,Math.min(W-est/2-10,x)); floats.push({txt:txt,x:x,y:y,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15});
- if(floats.length>6)floats.shift(); }
+function floatText(txt,x,y,big,color){ /* PASS-9 registry claim */
+ if(__tlF9.recap())return;
+ for(var i=0;i<floats.length;i++)if(floats[i].txt===txt){floats[i].life=1;return;}
+ if(floats.length>=4){var old=floats.shift();if(old)__tlF9.release(old.tlId);}
+ var used={},lane=0; floats.forEach(function(f){used[f.lane]=1;}); while(used[lane])lane++;
+ var fy0=H*0.42-lane*64,cl=__tlF9.claim(cv,W,H,W/2,fy0,Math.max(180,txt.length*(big?27:19)),big?44:34,'juice',txt);
+ if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.txt=txt+' \u00d7'+cl.count;return;}
+ floats.push({txt:txt,x:W/2+(cl?cl.dx:0),y:fy0+(cl?cl.dy:0),lane:lane,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15,tlId:cl&&cl.id}); }
 var gameCanvas=document.getElementById(CFG.canvas);
 function applyShake(){ if(!gameCanvas)return;
  var dx=(Math.random()-0.5)*shake,dy=(Math.random()-0.5)*shake;
@@ -1404,11 +1420,11 @@ function frame(now){ requestAnimationFrame(frame); var dt=Math.min(50,now-lastT)
   ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.rot);ctx.globalAlpha=Math.min(1,p.life*1.6);
   ctx.font=p.size+'px serif';ctx.textAlign='center';ctx.fillText(p.glyph,0,0);ctx.restore();});
  /* floating score text w/ squash-pop */
- floats=floats.filter(function(f){return f.life>0;});
- floats.forEach(function(f){f.y+=f.vy*dt;f.life-=0.017*dt;
+ floats=floats.filter(function(f){var k=f.life>0;if(!k)__tlF9.release(f.tlId);return k;});
+ floats.forEach(function(f){f.y+=f.vy*dt;f.life-=0.017*dt;__tlF9.update(f.tlId,cv,W,H,f.x,f.y,Math.max(180,f.txt.length*(f.big?27:19)),f.big?44:34);
   var age=1-f.life,pop=age<0.18?0.6+ (age/0.18)*0.55:1.15-Math.min(0.15,(age-0.18)*0.4);
   ctx.save();ctx.translate(f.x,f.y);ctx.scale(pop,2-pop>1.25?1.25:2-pop);
-  ctx.globalAlpha=Math.min(1,f.life*2);ctx.font='900 '+(f.big?42:28)+'px system-ui,sans-serif';
+  ctx.globalAlpha=Math.min(1,f.life*2)*__tlF9.fade();ctx.font='900 '+(f.big?42:28)+'px system-ui,sans-serif';
   ctx.textAlign='center';ctx.lineWidth=7;ctx.strokeStyle='rgba(0,0,0,0.65)';
   ctx.strokeText(f.txt,0,0);ctx.fillStyle=f.color;ctx.fillText(f.txt,0,0);ctx.restore();});
  if(flash>0){ctx.fillStyle='rgba(255,240,200,'+(flash*0.35)+')';ctx.fillRect(0,0,W,H);flash-=0.06*dt;}
@@ -1438,7 +1454,7 @@ TikLive.on('*',function(ev){ var now=Date.now(); interacted=true; idleSince=now;
    var face=tier==='large'?CFG.faces[2]:tier==='medium'?CFG.faces[1]:CFG.faces[0];
    var wind=tier==='large'?450:tier==='medium'?300:0;
    if(wind){rings.push({x:x,y:y,life:1,max:tier==='large'?190:120});
-     floatText(face+' '+name+'…',x,y-70,tier==='large',CFG.a);}
+     /* PASS-6: anticipation ring only — name float doubled the pile */}
    setTimeout(function(){ sfx('gift',tier,chain);
      burst(x,y,tier==='large'?22:tier==='medium'?13:7,tier==='large'?7.5:tier==='medium'?5:3.2);
      floatText(name+' '+label,x,y-40,tier!=='small',tier==='large'?CFG.a:'#fff');

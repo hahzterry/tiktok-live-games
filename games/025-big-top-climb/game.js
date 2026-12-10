@@ -26,6 +26,7 @@
     musicTrack: 'circus-march',   // WebAudio synth track selection ('circus-march' only for now)
     clownScareIntensity: 'full'   // 'full' or 'mild' (mild = clown walks, no giggle/sting)
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.baseDrums = TikLive.goalTarget(12); // pass14: host goal target (config 0 = default baseDrums)
 
   // ------------------------------------------------------------ state
   var state = {
@@ -673,10 +674,7 @@
     bx.strokeStyle = 'rgba(251,191,36,.65)'; bx.lineWidth = 4; bline(0, 888, BW, 888, 'rgba(251,191,36,.65)', 4);
     var skins = ['#f7c59a', '#8d5524', '#c68642', '#f2b183'], coats = ['#b91c1c', '#1d4ed8', '#047857', '#7c3aed'];
     for (var m = 0; m < 4; m++) drawMusician(150 + m * 244, BH + 6, m, t, m * 1.7, skins[m], coats[m]);
-    bx.fillStyle = 'rgba(20,4,10,.88)'; brr(386, 964, 260, 42, 21); bx.fill();
-    bx.strokeStyle = 'rgba(251,191,36,.8)'; bx.lineWidth = 3; brr(386, 964, 260, 42, 21); bx.stroke();
-    bx.fillStyle = '#fde68a'; bx.font = '900 27px system-ui'; bx.textAlign = 'center';
-    bx.font = '900 23px system-ui'; bx.fillText(state.musicPlaying ? '♪ BRASS BAND ♪' : '✕ BAND SILENT ✕', 516, 993);
+    // pass6: BRASS BAND status pill removed — DOM music meter shows it; musicians stay
     if (t - btCheerAt < 1.2) { bx.save(); bx.globalAlpha = 1 - (t - btCheerAt) / 1.2; bx.fillStyle = '#fef08a'; bx.font = '900 54px system-ui'; bx.fillText('♪ MUSIC! ♪', 516, 560); bx.restore(); }
     // particles
     btParts = btParts.filter(function (p) { return p.life > 0; });
@@ -734,6 +732,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.baseDrums = TikLive.goalTarget(12); // pass14: host goal target (config 0 = default baseDrums)
       state.lives = SETTINGS.livesPerRun;
       state.drumIndex = 0;
       state.drumsTotal = SETTINGS.baseDrums;

@@ -72,3 +72,11 @@
 #dc-win-gems{animation:dc-gembounce .7s ease-in-out infinite alternate}
 @keyframes dc-gembounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.07)}}
 @media (prefers-reduced-motion:reduce){#dc-cta.dc-attract,#dc-win-gems,.dc-shop-item.dc-buyable{animation:none}}
+
+/* PASS-5: click-to-buy shop + helpers/saboteurs are streamer/leaderboard clutter; scene grows */
+#dc-mid{display:none!important}
+#dc-bottom{padding-bottom:120px}
+#stage{display:flex;flex-direction:column}
+#dc-stage-wrap{flex:1;min-height:0} /* PASS-5: scene fills space shop vacated */
+#dc-stage-wrap{height:auto}
+#dc-scene{height:100%} /* PASS-5: canvas stretches into vacated shop space */

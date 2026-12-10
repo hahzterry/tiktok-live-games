@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Car Wash — first-person pressure-washer game. Chat throws mud, streamer washes it off. */
 (function () {
   'use strict';
@@ -41,6 +66,7 @@
   };
 
   // ------------------------------------------------------------ state
+  SETTINGS.roundLengthMs = TikLive.roundSeconds(180) * 1000; // pass13: host round length (0=config default 180s)
   var state = {
     round: 1,
     timeLeftMs: SETTINGS.roundLengthMs,
@@ -233,6 +259,7 @@
     setTimeout(function () { roundOverlayEl.classList.add('hidden'); }, SETTINGS.roundEndMs);
     state.round++;
     state.bestClean = 0;
+    SETTINGS.roundLengthMs = TikLive.roundSeconds(180) * 1000; // pass13: host round length (0=config default 180s)
     state.timeLeftMs = SETTINGS.roundLengthMs;
     newCar('new round — dirtier car');
   }
@@ -268,7 +295,7 @@
     fx.say = text; fx.sayUntil = Date.now() + (ms || 2600);
     if (mood) { fx.mood = mood; fx.moodUntil = Date.now() + (ms || 2600); }
   }
-  function fxFloat(x, y, text, color) { fx.floats.push({ x: x, y: y, text: text, color: color || '#fff', at: Date.now() }); }
+  function fxFloat(x, y, text, color) { for (var di=0;di<fx.floats.length;di++) if ((fx.floats[di]._tlBase||fx.floats[di].text)===text){fx.floats[di].at=Date.now();window._tlBumpFloat(fx.floats[di],text);return;} fx.floats.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<fx.floats.length;li++){var f=fx.floats[li];var fy=f.y-Math.min(1,(Date.now()-f.at)/1900)*110;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', at: Date.now() }); if(!window._tlClaimFloat(fx.floats[fx.floats.length-1],'#cw-canvas',1900,110)){fx.floats.pop();return;} if (fx.floats.length > 3) window._tlReleaseFloat(fx.floats.shift()); } // pass8 dedupe/lane/cap
   function fxBurst(x, y, colors, n, power) {
     for (var i = 0; i < (n || 22); i++) {
       var a = Math.random() * Math.PI * 2, sp = (0.6 + Math.random() * 2.8) * (power || 1);
@@ -836,11 +863,8 @@
         circ(c, bx + 7, by + 6, 6, b.golden ? '#92400e' : '#4a2f16');
         if (b.golden) circ(c, bx - 2, by - 11, 4, '#fde68a');
         if (b.name) {
-          circ(c, bx, by - 40, 17, '#0ea5e9');
-          c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(bx, by - 40, 17, 0, Math.PI * 2); c.stroke();
-          c.font = '900 19px system-ui, sans-serif'; c.fillStyle = '#fff';
-          c.textAlign = 'center'; c.textBaseline = 'middle';
-          c.fillText(b.name.charAt(0).toUpperCase(), bx, by - 39);
+          TikLive.drawAvatar(c, { name: b.name }, bx, by - 52, 24, { fallbackBg: '#0ea5e9' }); // pass13
+          c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(bx, by - 52, 24, 0, Math.PI * 2); c.stroke();
         }
       }
     });
@@ -850,7 +874,7 @@
     var grip2 = bigSplat ? { x: 196, y: 700 } : null;
     var mood2 = secondOn ? 'joy' : 'happy';
     var w2 = drawWasher(c, 126, 878, 0.8, WASHER_LOOKS[1], mood2, t, secondOn ? 'spray' : 'sponge', grip2, 2.4);
-    if (secondOn) nameTag(c, 126, 878 - 352 * 0.8, '🚿 2nd washer', 'rgba(190,24,93,.94)');
+    if (secondOn) nameTag(c, 330, 878 - 352 * 0.8, '🚿 2nd washer' /*pass10: clear of mascot*/, 'rgba(190,24,93,.94)');
     var thrower = drawWasher(c, 954, 878, 0.8, WASHER_LOOKS[2], now - fx.mudAt < 1400 ? 'joy' : 'happy', t, 'throw', null, 4.6);
     // mud bucket at thrower's feet
     ell(c, 884, 872, 44, 10, 'rgba(8,47,73,.35)');
@@ -966,7 +990,7 @@
     fx.floats = fx.floats.filter(function (fl) { return now - fl.at < 1900; });
     fx.floats.forEach(function (fl) {
       var age = (now - fl.at) / 1900;
-      c.globalAlpha = 1 - age * age;
+      c.globalAlpha = (1 - age * age)*window._tlFade();
       c.font = '900 38px system-ui, sans-serif'; c.textAlign = 'center';
       c.lineWidth = 7; c.strokeStyle = 'rgba(8,47,73,.78)';
       var fy = fl.y - age * 96;
@@ -1179,6 +1203,7 @@
     },
     reset: function () {
       state.round = 1;
+      SETTINGS.roundLengthMs = TikLive.roundSeconds(180) * 1000; // pass13: host round length (0=config default 180s)
       state.timeLeftMs = SETTINGS.roundLengthMs;
       state.carsWashed = 0;
       state.bestClean = 100 - SETTINGS.startingDirt;

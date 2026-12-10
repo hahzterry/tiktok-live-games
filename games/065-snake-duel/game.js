@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Snake Duel — two-country neon snake battle. Viewers comment A/B or a
    country name to join a side; snakes auto-steer and eat orbs; gifts feed
    points, growth, orb bursts and golden crowns. Best-of rounds, sudden
@@ -43,6 +50,13 @@
     leaderboardRows: 4,
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+    return effRoundMs;
+  }
   var W = 1032, H = 1010;
 
   // ------------------------------------------------------------ state
@@ -166,7 +180,7 @@
   // ------------------------------------------------------------ round flow
   function startRound() {
     state.phase = 'round';
-    state.phaseEndsAt = Date.now() + SETTINGS.roundMs;
+    state.phaseEndsAt = Date.now() + armRoundMs();
     state.scores = { A: state.banked.A, B: state.banked.B };
     state.banked = { A: 0, B: 0 };
     state.orbsEaten = { A: 0, B: 0 };
@@ -328,9 +342,13 @@
     }
     if (fxParts.length > 420) fxParts.splice(0, fxParts.length - 420);
   }
-  function floatText(x, y, text, color) {
-    fxFloats.push({ x: x, y: y, text: text, color: color, born: Date.now() });
-    if (fxFloats.length > 14) fxFloats.shift();
+  function floatText(x, y, text, color) { /* PASS-9 registry claim */
+    if (__tlF9.recap()) return;
+    var fy0 = y - fxFloats.length * 36, el = document.getElementById('sd-arena');
+    var cl = __tlF9.claim(el, W, H, x, fy0, Math.max(120, text.length * 22), 46, 'native', text);
+    if (cl && cl.merged) { var mf = fxFloats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = text + ' \u00d7' + cl.count; return; }
+    fxFloats.push({ x: x + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), text: text, color: color, born: Date.now(), tlId: cl && cl.id });
+    if (fxFloats.length > 6) { var old = fxFloats.shift(); if (old) __tlF9.release(old.tlId); }
   }
   function rr(x, y, w, h, r) {
     ctx.beginPath();
@@ -733,11 +751,14 @@
     // Name flag pill above head.
     ctx.font = '900 24px system-ui'; ctx.textAlign = 'center';
     var label = c.flag + ' ' + c.name;
-    var lw = ctx.measureText(label).width + 30;
+    var topSup = Object.keys(state.supporters).filter(function (n) { return state.supporters[n].side === s.side; })
+      .sort(function (a, b) { return state.supporters[b].points - state.supporters[a].points; })[0];
+    var lw = ctx.measureText(label).width + (topSup ? 82 : 30); // pass13 disc slot
     ctx.fillStyle = 'rgba(2,6,23,.72)';
     rr(hx - lw / 2, hy - 98, lw, 36, 18); ctx.fill();
     ctx.strokeStyle = c.glow; ctx.lineWidth = 2.5; rr(hx - lw / 2, hy - 98, lw, 36, 18); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.fillText(label, hx, hy - 72);
+    if (topSup) TikLive.drawAvatar(ctx, state.supporters[topSup].viewer, hx - lw / 2 + 24, hy - 80, 22);
+    ctx.fillStyle = '#fff'; ctx.fillText(label, hx + (topSup ? 26 : 0), hy - 72);
     if (now < s.crownUntil || winner) drawCrown(hx + 48, hy - 38, 0.82, 0.22 + Math.sin(now / 300) * 0.08);
     if (boosting) {
       ctx.font = '34px system-ui';
@@ -777,10 +798,11 @@
       ctx.restore();
     });
     ctx.globalAlpha = 1;
-    fxFloats = fxFloats.filter(function (f) { return now - f.born < 1300; });
+    fxFloats = fxFloats.filter(function (f) { var k = now - f.born < 1300; if (!k) __tlF9.release(f.tlId); return k; });
     fxFloats.forEach(function (f) {
       var t = (now - f.born) / 1300;
-      ctx.globalAlpha = 1 - t * t;
+      __tlF9.update(f.tlId, document.getElementById('sd-arena'), W, H, f.x, f.y - t * 74, Math.max(120, f.text.length * 22), 46);
+      ctx.globalAlpha = (1 - t * t) * __tlF9.fade();
       ctx.font = '900 34px system-ui'; ctx.textAlign = 'center';
       ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(2,6,23,.8)';
       ctx.strokeText(f.text, f.x, f.y - t * 74);
@@ -1098,8 +1120,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

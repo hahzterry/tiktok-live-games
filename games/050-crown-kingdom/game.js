@@ -41,6 +41,13 @@
                               // the square alive when the room is empty
     leaderboardRows: 5
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.crowningIntervalMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.crowningIntervalMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = {
@@ -51,7 +58,7 @@
     queen: null,
     reignNumber: 0,
     crowningCount: 0,
-    nextCrowningAt: Date.now() + SETTINGS.crowningIntervalMs,
+    nextCrowningAt: Date.now() + armRoundMs(),
     celebrating: false,
     celebrationEndsAt: 0,
     totalContribution: 0,     // every point ever earned (drives village growth)
@@ -372,7 +379,7 @@
     if (state.celebrating && now >= state.celebrationEndsAt) {
       state.celebrating = false;
       crowningEl.classList.add('hidden');
-      state.nextCrowningAt = now + SETTINGS.crowningIntervalMs;
+      state.nextCrowningAt = now + armRoundMs();
       renderHud();
     }
     if (!state.celebrating && now >= state.nextCrowningAt) {
@@ -598,8 +605,7 @@
     cctx.fillStyle = skin; cctx.fillRect(-7, shY - 16, 14, 16);
     var photo = ckPhoto(v.viewer.photoUrl);
     if (photo) {
-      cctx.save(); cctx.beginPath(); cctx.arc(0, headY, 27, 0, 6.29); cctx.clip();
-      cctx.drawImage(photo, -27, headY - 27, 54, 54); cctx.restore();
+      TikLive.drawAvatar(cctx, v.viewer, 0, headY, 27); // pass13: engine avatar
       cctx.beginPath(); cctx.arc(0, headY, 27, 0, 6.29); cctx.lineWidth = 3; cctx.strokeStyle = '#fde68a'; cctx.stroke();
     } else {
       ckCirc(0, headY, 27, skin);
@@ -947,7 +953,7 @@
       state.queen = null;
       state.reignNumber = 0;
       state.crowningCount = 0;
-      state.nextCrowningAt = Date.now() + SETTINGS.crowningIntervalMs;
+      state.nextCrowningAt = Date.now() + armRoundMs();
       state.celebrating = false;
       state.totalContribution = 0;
       state.buildingPieces = 0;

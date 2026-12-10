@@ -76,3 +76,9 @@
 #bt-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #bt-drums,#bt-run{display:none!important;} #bt-status{display:none!important;}
 #bt-subtitle{display:none!important;}
+
+/* PASS-5: streamer jump button + feed out; prompt clear of bottom UI */
+#bt-jump-btn,#bt-feed{display:none!important}
+#bt-bottom{padding-bottom:120px}
+#bt-bottom{padding-bottom:175px} /* PASS-5: CTA legend fully clear of bottom UI */
+#bt-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */

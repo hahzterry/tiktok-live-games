@@ -43,14 +43,14 @@ r:5+Math.random()*(6+power*2.5),col:COLS[i%COLS.length],rot:Math.random()*6.28,v
 if(parts.length>340)parts.splice(0,parts.length-340);}
 function drawShape(p){fx.save();fx.translate(p.x,p.y);fx.rotate(p.rot);fx.globalAlpha=Math.max(0,Math.min(1,p.life));
 fx.fillStyle=p.col;fx.strokeStyle=p.col;fx.lineWidth=Math.max(2,p.r*.22);fx.lineCap='round';for(var i=0;i<3;i++){var an=i*Math.PI/3;fx.beginPath();fx.moveTo(-Math.cos(an)*p.r,-Math.sin(an)*p.r);fx.lineTo(Math.cos(an)*p.r,Math.sin(an)*p.r);fx.stroke();}fx.beginPath();fx.arc(0,0,p.r*.24,0,6.283);fx.fill(); fx.restore();fx.globalAlpha=1;}
-function floatText(text,power,kind){var d=document.createElement('div');d.className='p2-float'+(kind==='bad'?' bad':'');
-d.textContent=text;var olds=stage.querySelectorAll('.p2-float');if(olds.length>2)olds[0].remove();d.style.left=(330+Math.random()*420)+'px';d.style.top=(560+Math.random()*300)+'px';
+function floatText(text,power,kind){var exF=null;stage.querySelectorAll('.p2-float').forEach(function(o){if((o.dataset.tlBaseText||o.textContent)===text)exF=o;});if(exF){var nF=(parseInt(exF.dataset.tlCount||'1',10)||1)+1;exF.dataset.tlCount=nF;exF.dataset.tlBaseText=text;exF.textContent=text+' \u00d7'+nF;if(exF.getAnimations)exF.getAnimations().forEach(function(a){a.currentTime=0;});clearTimeout(exF._tlTimer);exF._tlTimer=setTimeout(function(){if(exF.parentNode)exF.parentNode.removeChild(exF);},1750);return;}/*pass10 merge-bump*/var d=document.createElement('div');d.className='p2-float'+(kind==='bad'?' bad':'');
+d.textContent=text;var olds=stage.querySelectorAll('.p2-float');if(olds.length>2)olds[0].remove();d.style.left='540px';var usedTops={};olds.forEach(function(o){usedTops[o.style.top]=1;});var laneTop=[400,590,780].filter(function(t){return !usedTops[t+'px'];})[0];d.style.top=(laneTop==null?400:laneTop)+'px';/*pass8 free lane, 190 spacing = rise*/
 d.style.fontSize=(34+power*11)+'px';stage.appendChild(d);
 if(d.animate)d.animate([{transform:'translate(-50%,26px) scale(.55) rotate(-3deg)',opacity:0},
 {transform:'translate(-50%,0) scale(1.16) rotate(1.5deg)',opacity:1,offset:.28},
 {transform:'translate(-50%,-34px) scale(1)',opacity:1,offset:.55},
 {transform:'translate(-50%,-190px) scale(.96)',opacity:0}],{duration:1650,easing:'cubic-bezier(.2,.9,.25,1)'});
-setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},1750);}
+d._tlTimer=setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},1750);}
 function shake(power,kind){var el=document.querySelector('#sh-scene');
 if(el&&el.animate){var m=(kind==='bad'?1.35:1)*(3+power*4);el.animate([{transform:'translateY(0) scale(1,1)'},{transform:'translateY('+(m*1.15)+'px) scale(1.02,.96)',offset:.32},{transform:'translateY(-'+(m*1.5)+'px) scale(.99,1.025)',offset:.62},{transform:'translateY(0) scale(1,1)'}],{duration:380+power*90,easing:'ease-out'});}
 if(hero.animate)hero.animate([{transform:'scale(1,1)'},{transform:'scale('+(1+power*.018)+','+(1-power*.03)+')',offset:.35},
@@ -59,7 +59,7 @@ function react(text,power,kind){power=power||1;burst(340+Math.random()*400,560+1
 if(text)floatText(text,power,kind);shake(power,kind);sfx(power,kind);
 faceMood=kind==='bad'?'danger':(power>=3?'wow':'joy');faceUntil=Date.now()+1250;}
 
-function heroOf(s){return{key:'wishes',label:'🎁 WISHES GRANTED',num:s.wishesGranted||0,suffix:' / '+(s.goal||25),sub:(s.queueLength||0)+' in line  •  '+(s.niceListCount||0)+' on the Nice List'+(s.currentChild?'  •  Now: '+s.currentChild.name:''),pct:(s.wishesGranted||0)/(s.goal||25)*100};}
+function heroOf(s){return{key:'wishes',label:'🎁 WISHES GRANTED',num:s.wishesGranted||0,suffix:' / '+(s.goal||25),sub:'Every wish granted fills the sleigh!',pct:(s.wishesGranted||0)/(s.goal||25)*100};}
 function tensionOf(s){if(s.quickWishes)return'⚡ QUICK WISHES — the line is long!';if((s.goal||25)-(s.wishesGranted||0)<=2&&(s.wishesGranted||0)>0)return'🏆 WISH GOAL ALMOST THERE!';if((s.queueLength||0)>=8)return'🎄 '+s.queueLength+' children waiting for Santa!';return null;}
 function promptOf(s){return'💬 Comment your wish to join Santa’s line!';}
 function eventFx(ev){if(ev.type==='gift')return(ev.coins||0)>=500?{text:'🦌 SLEIGH RIDE!',power:3}:(ev.coins||0)>=100?{text:'⭐ FRONT OF LINE!',power:2}:{text:'🎁 THANK YOU!',power:1};if(ev.type==='comment')return{text:'🎄 IN LINE — wish noted!',power:1};if(ev.type==='like')return{text:'😇 NICE LIST!',power:1};if(ev.type==='follow')return{text:'🎀 IN LINE!',power:1};if(ev.type==='share')return{text:'🎅 SANTA WAVES!',power:1};return null;}

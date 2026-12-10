@@ -70,6 +70,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.sceneryGoal;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.sceneryGoal = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'ride',              // ride -> rest -> ride … -> arrival
@@ -168,8 +173,10 @@
   }
   function floatingName(name, glyph) {
     var el = document.createElement('div');
-    el.className = 'cr-petal';
+    el.className = 'cr-petal cr-float'; /*PASS9 float-alias*/
     el.textContent = glyph + ' ' + name;
+    document.querySelectorAll('.cr-petal').forEach(function (o) { if (o.textContent.slice(2) === name) o.remove(); }); /*PASS8 dedupe*/
+    var _petals = document.querySelectorAll('.cr-petal'); for (var _pi = 0; _pi < _petals.length - 2; _pi++) _petals[_pi].remove();
     el.style.left = (22 + rng() * 56) + '%';
     el.style.top = (34 + rng() * 30) + '%';
     $('cr-scene').appendChild(el);
@@ -235,6 +242,7 @@
     render();
   }
   function newRun() {
+    refreshGoal14(); /*pass14 goal*/
     state.runNumber++;
     state.landIndex = 0;
     state.outcome = null;
@@ -1167,8 +1175,8 @@
     if (!state.seats.length) {
       ctx.font = '900 40px system-ui'; ctx.textAlign = 'center';
       ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(60,30,10,.85)';
-      ctx.strokeText('waiting for friends…', w / 2, 916);
-      ctx.fillStyle = '#fff7ed'; ctx.fillText('waiting for friends…', w / 2, 916);
+      ctx.strokeText('✦ ✦ ✦', w / 2, 916);
+      ctx.fillStyle = '#fff7ed'; ctx.fillText('✦ ✦ ✦', w / 2, 916);
       ctx.textAlign = 'left';
     }
   }
@@ -1631,8 +1639,9 @@
       ctx.fillRect(lx3 + 16, ly3 - 32, 20, 6); ctx.fillRect(lx3 + 16, ly3 + 11, 20, 6);
       ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(lx3 + 26, ly3 + 17); ctx.lineTo(lx3 + 26, ly3 + 32); ctx.stroke();
-      ctx.fillStyle = '#fff7cc'; ctx.font = '900 17px system-ui';
-      ctx.fillText((name || '?').charAt(0).toUpperCase(), lx3 + 26, ly3 - 1);
+      // pass13: follower avatar disc r23 in lantern glow
+      TikLive.drawAvatar(ctx, { name: name }, lx3 + 26, ly3 - 8, 23,
+        { fallbackBg: '#dc2626' });
     });
     // foreground tufts / flowers / snow / shells rushing past
     for (var fg2 = 0; fg2 < 18; fg2++) {
@@ -2060,9 +2069,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

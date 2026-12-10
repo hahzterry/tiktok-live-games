@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Sky Hop Saga — hero auto-hops up floating islands while chat picks Sabotage or Rescue. */
 (function () {
   'use strict';
@@ -32,6 +39,7 @@
     leaderboardRows: 3,
     autoStartNextRun: true
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.topIsland = TikLive.goalTarget(20); // pass14: host goal target (config 0 = default topIsland)
 
   // ------------------------------------------------------------ state
   var state = {
@@ -220,6 +228,7 @@
     renderHud(); renderSides(); save();
   }
   function startRun() {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.topIsland = TikLive.goalTarget(20); // pass14: re-read at round start
     state.phase = 'run';
     state.runNumber++;
     state.island = 1;
@@ -450,6 +459,15 @@
   var cv = document.getElementById('sh-canvas');
   var cx = cv.getContext('2d');
   var W = cv.width, H = cv.height;
+  function pushFloat(x, y, s, c) { /* PASS-9 registry claim */
+    if (__tlF9.recap()) return;
+    var dup = art.floats.filter(function (f) { return f.s === s; })[0];
+    if (dup) { dup.life = 1; return; }
+    if (art.floats.length >= 4) { var old = art.floats.shift(); if (old) __tlF9.release(old.tlId); }
+    var fy0 = y - art.floats.length * 72;
+    var cl = __tlF9.claim(cv, W, H, x, fy0, Math.max(140, s.length * 32), 66, 'native', s);
+    if (cl && cl.merged) { var mf = art.floats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.s = s + ' \u00d7' + cl.count; return; }
+    art.floats.push({ x: x + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), s: s, life: 1, c: c, tlId: cl && cl.id }); }
   var art = { disp: 1, prevIsland: 1, prevPhase: 'run', parts: [], floats: [], hop: 0, mood: 'idle', moodUntil: 0,
     ship: -1, whale: -1, storm: -1, impKick: 0, angelWave: 0, last: performance.now(), seed: 11 };
   function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
@@ -501,7 +519,7 @@
     cx.fillStyle = gr; cx.beginPath(); cx.ellipse(x, y - 8, wdt / 2, 34, 0, 0, 7); cx.fill();
     ell(x - wdt * 0.16, y - 20, wdt * 0.26, 15, 'rgba(255,255,255,.35)');
     // grass tufts + flowers (seeded per island)
-    for (var gi = 0; gi < 9; gi++) { var gx = x - wdt * 0.36 + ((h >> (gi % 12)) % Math.max(40, Math.floor(wdt * 0.72))), gy = y - 14 + ((h >> (gi % 7)) % 16);
+    for (var gi = 0; gi < 9; gi++) { var gx = x - wdt * 0.36 + ((h >>> (gi % 12)) % Math.max(40, Math.floor(wdt * 0.72))), gy = y - 14 + ((h >>> (gi % 7)) % 16);
       line(gx, gy, gx - 4, gy - 13, '#15803d', 3.4); line(gx, gy, gx + 4, gy - 15, '#16a34a', 3.4);
       if (gi % 3 === 0) { circ(gx + 8, gy - 8, 5.5, ['#f472b6', '#facc15', '#fff', '#fb923c'][gi % 4]); circ(gx + 8, gy - 8, 2.2, '#fff7ed'); } }
     // tree / palm / mushroom by island
@@ -702,7 +720,7 @@
     ell(x, y - 182 + Math.sin(t * 0.008) * 4, 44, 17, 'rgba(250,204,21,.18)');
   }
   function mini(x, y, name, side, t) {
-    var h = hash(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hash(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var bob = Math.abs(Math.sin(t * 0.008 + h)) * 6; y -= bob;
     cloud(x, y + 6, 0.52, side === 'sabotage' ? 'rgba(88,28,135,.9)' : 'rgba(255,255,255,.95)');
     poly([[x - 19, y], [x + 19, y], [x + 14, y - 38], [x - 14, y - 38]], side === 'sabotage' ? '#dc2626' : '#3b82f6');
@@ -713,7 +731,7 @@
     circ(x - 7, y - 56, 3, '#1c1917'); circ(x + 7, y - 56, 3, '#1c1917');
     cx.strokeStyle = '#9a3412'; cx.lineWidth = 2.8; cx.beginPath(); cx.arc(x, y - 48, 6.4, 0.35, 2.8); cx.stroke();
     ell(x - 13, y - 48, 5, 3.4, 'rgba(244,114,182,.6)'); ell(x + 13, y - 48, 5, 3.4, 'rgba(244,114,182,.6)');
-    txt(name.charAt(0).toUpperCase(), x, y - 18, 19, '#fff');
+    TikLive.drawAvatar(cx, { name: name }, x, y - 18, 22); // pass13: chest badge disc
   }
   function meter(x, pts, side) {
     var isSab = side === 'sabotage';
@@ -778,11 +796,11 @@
       if (delta > 0) { art.mood = 'happy'; art.moodUntil = now + 1400; art.angelWave = 1;
         burst(islandX(state.island), islandY(state.island) - 120, 22, ['#f472b6', '#facc15', '#fff', '#7dd3fc'], 4.4, 'heart');
         if (delta >= 3) art.ship = 0;
-        art.floats.push({ x: islandX(state.island) + 185, y: islandY(state.island) - 290, s: '+' + delta + ' 🪽', life: 1, c: '#2563eb' });
+        pushFloat(islandX(state.island) + 185, islandY(state.island) - 290, '+' + delta + ' 🪽', '#2563eb'); /* PASS-8 lane/dedupe */
       } else { art.mood = 'dizzy'; art.moodUntil = now + 1500; art.impKick = 1;
         burst(islandX(state.island), islandY(state.island) - 120, 18, ['#a78bfa', '#facc15', '#fff'], 4.4, 'star');
         if (delta <= -3) art.storm = 0;
-        art.floats.push({ x: islandX(state.island) - 185, y: islandY(state.island) - 290, s: delta + ' 🦶', life: 1, c: '#dc2626' }); }
+        pushFloat(islandX(state.island) - 185, islandY(state.island) - 290, delta + ' 🦶', '#dc2626'); }
       art.prevIsland = state.island;
     }
     if (!whaleEl.classList.contains('hidden') && art.whale < 0) art.whale = 0;
@@ -852,7 +870,7 @@
     rr(heroPos.x - 92, heroPos.y - 356, 184, 50, 25); cx.fillStyle = 'rgba(12,74,110,.88)'; cx.fill();
     cx.lineWidth = 3.4; cx.strokeStyle = '#fff'; cx.stroke();
     poly([[heroPos.x - 13, heroPos.y - 308], [heroPos.x + 13, heroPos.y - 308], [heroPos.x, heroPos.y - 282]], 'rgba(12,74,110,.88)');
-    txt('ISLAND ' + state.island, heroPos.x, heroPos.y - 330, 29, '#fff');
+    txt('Keep hopping! ⭐', heroPos.x, heroPos.y - 330, 29, '#fff'); /* PASS-6: was ISLAND n, duplicating hero+title */
     // meters + mascots + roster minis
     meter(72, state.sabotageMeter, 'sabotage');
     meter(W - 72, state.rescueMeter, 'rescue');
@@ -877,8 +895,8 @@
       else if (p.shape === 'confetti') { cx.rotate(p.rot); cx.fillStyle = p.c; cx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); }
       else circ(0, 0, p.s * 0.42, p.c);
       cx.restore(); });
-    art.floats = art.floats.filter(function (f) { f.life -= dt / 1500; f.y -= dt * 0.05; return f.life > 0; });
-    art.floats.forEach(function (f) { cx.save(); cx.globalAlpha = Math.max(0, f.life);
+    art.floats = art.floats.filter(function (f) { f.life -= dt / 1500; f.y -= dt * 0.05; var k = f.life > 0; if (!k) __tlF9.release(f.tlId); return k; });
+    art.floats.forEach(function (f) { __tlF9.update(f.tlId, cv, W, H, f.x, f.y, Math.max(140, f.s.length * 32), 66); cx.save(); cx.globalAlpha = Math.max(0, f.life) * __tlF9.fade();
       cx.font = '900 50px system-ui,sans-serif'; cx.textAlign = 'center'; cx.lineWidth = 9; cx.strokeStyle = 'rgba(255,255,255,.9)';
       cx.strokeText(f.s, f.x, f.y); txt(f.s, f.x, f.y, 50, f.c); cx.restore(); });
     requestAnimationFrame(drawScene);
@@ -902,6 +920,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.topIsland = TikLive.goalTarget(20); // pass14: host goal target (config 0 = default topIsland)
       state.phase = 'run';
       state.runNumber = 1;
       state.island = 1;

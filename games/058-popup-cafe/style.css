@@ -95,3 +95,41 @@
 @keyframes p2cta{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 #pc-canvas{will-change:transform}
 @media (prefers-reduced-motion: reduce){.p2-prompt,.p2-tension,#pc-cta{animation:none}}
+
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#pc-mid{display:none!important}
+#pc-bottom{margin-top:0!important;padding:10px 24px 16px}
+#pc-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+
+/* PASS-6: restored menu rail — clean strip between scene and CTA, outside
+   hidden #pc-mid; compact chips, does not bury the scene. */
+#pc-menu-rail{margin:10px 24px 0;padding:10px 16px 12px;background:rgba(69,26,3,.88);border:3px solid #d97706;border-radius:20px}
+#pc-menu-rail #pc-menu-title{font-size:22px;color:#fde68a;text-shadow:none;margin:0 0 7px}
+#pc-menu-rail #pc-menu{gap:7px}
+#pc-menu-rail .pc-menu-item{font-size:20px;padding:3px 12px}
+
+/* PASS-7 (flood-peak audit): hero served dup HUD (stale); subtitle dup prompt; pc-banner dup recap cafe-grew; menu rail kept.
+   Stack: hero removed (dup), tension own row under moment/banner
+   zone, combo below tension, recap below combo at 80% width clear
+   of prompt+left mascot, prompt offset from mascot + wraps. */
+.p2-hero{display:none!important}
+.p2-tension{top:168px!important;max-width:90%!important;white-space:normal!important;text-align:center;line-height:1.15}
+.p2-combo{top:272px!important}
+.p2-recap{top:352px!important;width:80%!important;max-width:80%!important;white-space:normal!important}
+.p2-prompt{left:56%!important;max-width:68%!important;white-space:normal!important;line-height:1.2}
+#pc-subtitle{display:none!important}#pc-banner{display:none!important}
+
+/* PASS-7b: recap offset from left mascot */
+.p2-recap{left:56%!important;width:72%!important;max-width:72%!important}
+
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#pc-cta{max-width:874px!important}

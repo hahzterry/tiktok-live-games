@@ -666,19 +666,8 @@
   }
   function avatar(x, y, r, name, photoUrl) {
     circ(x, y, r + 2.5, '#ffffff');
-    var img = null;
-    if (photoUrl) {
-      if (!imgCache[photoUrl]) { var im = new Image(); im.src = photoUrl; imgCache[photoUrl] = im; }
-      img = imgCache[photoUrl];
-      if (!(img.complete && img.naturalWidth)) img = null;
-    }
-    if (img) {
-      cx.save(); cx.beginPath(); cx.arc(x, y, r, 0, TAU); cx.clip();
-      cx.drawImage(img, x - r, y - r, r * 2, r * 2); cx.restore();
-    } else {
-      circ(x, y, r, TikLive.colorFor(name));
-      txt((name.replace(/^🤖\s*/, '').trim().charAt(0) || '?').toUpperCase(), x, y + 1, r * 1.05, '#fff');
-    }
+    // pass13: shared avatar (registry photo / initial fallback)
+    TikLive.drawAvatar(cx, { name: String(name).replace(/^🤖\s*/, ''), photoUrl: photoUrl }, x, y, r);
   }
   function cloud(x, y, s, a) {
     cx.save(); cx.globalAlpha = a; cx.fillStyle = '#ffffff';
@@ -694,7 +683,7 @@
     circ(x - 22 * s + sway, y - 42 * s, 21 * s, '#16a34a');
     circ(x + 22 * s + sway, y - 42 * s, 21 * s, '#22c55e');
     circ(x + sway, y - 66 * s, 18 * s, '#4ade80');
-    for (var i = 0; i < 5; i++) circ(x + ((seed >> i) % 41 - 20) * s + sway, y - (40 + (seed >> (i + 3)) % 34) * s, 4 * s, i % 2 ? '#ef4444' : '#facc15');
+    for (var i = 0; i < 5; i++) circ(x + ((seed >>> i) % 41 - 20) * s + sway, y - (40 + (seed >>> (i + 3)) % 34) * s, 4 * s, i % 2 ? '#ef4444' : '#facc15');
   }
   function window_(x, y, w, h, lit, t, seed) {
     rr(x, y, w, h, 3); cx.fillStyle = '#fff7ed'; cx.fill();
@@ -716,7 +705,7 @@
     cx.save(); cx.translate(x, y - bob); cx.scale(s, s);
     ell(0, 3 + bob / s, 24, 6, 'rgba(20,83,45,.4)');
     var skin = bot ? '#cbd5e1' : SKIN[h % SKIN.length];
-    var outfit = OUTFIT[(h >> 3) % OUTFIT.length];
+    var outfit = OUTFIT[(h >>> 3) % OUTFIT.length];
     // legs + shoes
     line(-8, -26, -11, -4, bot ? '#64748b' : '#334155', 10);
     line(8, -26, 12, -4, bot ? '#64748b' : '#334155', 10);
@@ -742,11 +731,11 @@
     } else {
       circ(0, -78, 19, skin);
       // hair styles by hash
-      cx.fillStyle = HAIR[(h >> 5) % HAIR.length];
+      cx.fillStyle = HAIR[(h >>> 5) % HAIR.length];
       var style = h % 4;
       if (style === 0) { cx.beginPath(); cx.ellipse(0, -90, 20, 13, 0, Math.PI, TAU); cx.fill(); }
-      else if (style === 1) { circ(-15, -94, 10, HAIR[(h >> 5) % HAIR.length]); circ(15, -94, 10, HAIR[(h >> 5) % HAIR.length]); cx.beginPath(); cx.ellipse(0, -90, 19, 12, 0, Math.PI, TAU); cx.fill(); }
-      else if (style === 2) { rr(-21, -98, 42, 34, 15); cx.fill(); circ(0, -78, 17, skin); cx.beginPath(); cx.ellipse(0, -90, 18, 11, 0, Math.PI, TAU); cx.fillStyle = HAIR[(h >> 5) % HAIR.length]; cx.fill(); }
+      else if (style === 1) { circ(-15, -94, 10, HAIR[(h >>> 5) % HAIR.length]); circ(15, -94, 10, HAIR[(h >>> 5) % HAIR.length]); cx.beginPath(); cx.ellipse(0, -90, 19, 12, 0, Math.PI, TAU); cx.fill(); }
+      else if (style === 2) { rr(-21, -98, 42, 34, 15); cx.fill(); circ(0, -78, 17, skin); cx.beginPath(); cx.ellipse(0, -90, 18, 11, 0, Math.PI, TAU); cx.fillStyle = HAIR[(h >>> 5) % HAIR.length]; cx.fill(); }
       else { rr(-20, -100, 40, 13, 7); cx.fill(); rr(-20, -90, 40, 7, 3); cx.fillStyle = outfit; cx.fill(); }
       var blink = ((t + h % 3) % 3.6) > 3.48;
       [-7, 7].forEach(function (ex) {
@@ -794,13 +783,13 @@
     var popAge = hse.tierUpAt ? (Date.now() - hse.tierUpAt) / 1000 : 9;
     var pop = popAge < 0.9 ? 1 + Math.sin(popAge / 0.9 * Math.PI) * 0.13 : 1;
     var hh = TIER_H[tier] * pop, hw = [92, 104, 112, 108, 92, 98][tier] * pop;
-    var wall = WALLS[h % WALLS.length], roof = ROOFS[(h >> 4) % ROOFS.length];
+    var wall = WALLS[h % WALLS.length], roof = ROOFS[(h >>> 4) % ROOFS.length];
     ell(cxp, ground + 5, hw * 0.58, 10, 'rgba(20,83,45,.4)');
     // garden path + bushes + flowers
     cx.beginPath(); cx.moveTo(cxp - 13, ground); cx.lineTo(cxp + 13, ground); cx.lineTo(cxp + 22, ground + 24); cx.lineTo(cxp - 22, ground + 24); cx.closePath();
     cx.fillStyle = '#d6d3d1'; cx.fill();
     circ(px + 22, ground - 4, 15, '#16a34a'); circ(px + PW - 18, ground - 4, 13, '#15803d');
-    for (var fl = 0; fl < 6; fl++) circ(px + 16 + ((h >> fl) % 126), ground + 8 + (fl % 3) * 6, 3.6, ['#f472b6', '#facc15', '#fff', '#fb923c'][fl % 4]);
+    for (var fl = 0; fl < 6; fl++) circ(px + 16 + ((h >>> fl) % 126), ground + 8 + (fl % 3) * 6, 3.6, ['#f472b6', '#facc15', '#fff', '#fb923c'][fl % 4]);
     var top = ground - hh;
     if (tier === 0) { // gecekondu: planks + corrugated tin roof
       rr(cxp - hw / 2, top + 22, hw, hh - 22, 5); cx.fillStyle = '#d6c7b2'; cx.fill();
@@ -837,14 +826,14 @@
       }
       circ(cxp, top + roofH * 0.52, 10, '#fff7ed'); circ(cxp, top + roofH * 0.52, 7, '#fde047');
       window_(cxp - hw / 2 + 11, bodyY + 14, 27, 27, true, t, h);
-      window_(cxp + hw / 2 - 38, bodyY + 14, 27, 27, h % 2 === 0, t, h >> 2);
+      window_(cxp + hw / 2 - 38, bodyY + 14, 27, 27, h % 2 === 0, t, h >>> 2);
       if (tier === 2) {
-        window_(cxp - hw / 2 + 11, ground - 42, 27, 27, true, t, h >> 3);
+        window_(cxp - hw / 2 + 11, ground - 42, 27, 27, true, t, h >>> 3);
         // flower box
         rr(cxp - hw / 2 + 8, ground - 16, 33, 10, 4); cx.fillStyle = '#92400e'; cx.fill();
         for (var fb = 0; fb < 4; fb++) circ(cxp - hw / 2 + 15 + fb * 8, ground - 18, 4.4, ['#ef4444', '#f472b6', '#facc15', '#fff'][fb]);
       }
-      door(cxp + (tier === 2 ? 12 : -15), ground - 48, 31, 48, OUTFIT[(h >> 6) % OUTFIT.length]);
+      door(cxp + (tier === 2 ? 12 : -15), ground - 48, 31, 48, OUTFIT[(h >>> 6) % OUTFIT.length]);
       // porch awning
       var dx = cxp + (tier === 2 ? 12 : -15);
       cx.beginPath(); cx.moveTo(dx - 7, ground - 50); cx.lineTo(dx + 38, ground - 50); cx.lineTo(dx + 31, ground - 62); cx.lineTo(dx, ground - 62); cx.closePath();
@@ -865,7 +854,7 @@
       for (var r3 = 0; r3 < rowsW; r3++) for (var c3 = 0; c3 < cols; c3++) {
         var wx = cxp - hw / 2 + 11 + c3 * ((hw - 22) / cols);
         var wy = bodyTop + 10 + r3 * ((ground - bodyTop - 52) / rowsW);
-        var lit = ((h >> ((r3 * cols + c3) % 18)) & 1) === 1 || state.townDecorations > 0;
+        var lit = ((h >>> ((r3 * cols + c3) % 18)) & 1) === 1 || state.townDecorations > 0;
         window_(wx, wy, (hw - 22) / cols - 8, 19, lit, t, h + r3 * 7 + c3);
         if (tier === 3 && c3 === 1 && r3 % 2 === 0) { // balcony
           rr(wx - 3, wy + 20, (hw - 22) / cols - 2, 7, 3); cx.fillStyle = '#475569'; cx.fill();
@@ -931,10 +920,10 @@
     rr(px + 5, py + PH - 27, PW - 10, 24, 12);
     cx.fillStyle = hse.gold ? 'rgba(120,53,15,.94)' : 'rgba(5,46,22,.9)'; cx.fill();
     cx.lineWidth = 2.5; cx.strokeStyle = hse.gold ? '#facc15' : 'rgba(134,239,172,.85)'; cx.stroke();
-    avatar(px + 20, py + PH - 15, 9.5, hse.name, hse.photoUrl);
+    avatar(px + 26, py + PH - 15, 22, hse.name, hse.photoUrl); // pass13 r22 disc on sign plate
     var fs = 18; cx.font = '900 ' + fs + 'px system-ui, sans-serif';
-    while (cx.measureText(label).width > PW - 52 && fs > 11) { fs--; cx.font = '900 ' + fs + 'px system-ui, sans-serif'; }
-    txt(label + (hse.gold ? ' ✨' : ''), px + 36, py + PH - 14, fs, hse.gold ? '#fde047' : '#f0fdf4', 'left');
+    while (cx.measureText(label).width > PW - 70 && fs > 11) { fs--; cx.font = '900 ' + fs + 'px system-ui, sans-serif'; }
+    txt(label + (hse.gold ? ' ✨' : ''), px + 54, py + PH - 14, fs, hse.gold ? '#fde047' : '#f0fdf4', 'left');
     // tier tag
     var tag = SETTINGS.tiers[tier].emoji + ' ' + hse.growth;
     cx.font = '900 16px system-ui, sans-serif';
@@ -1061,7 +1050,7 @@
     cx.fillStyle = gnd; cx.fillRect(0, 372, W, 512);
     for (var sp = 0; sp < 110; sp++) {
       var hsp = hash('grass' + sp);
-      line(hsp % W, 400 + (hsp >> 4) % 460, hsp % W + 4, 392 + (hsp >> 4) % 460, 'rgba(20,83,45,.45)', 2.5);
+      line(hsp % W, 400 + (hsp >>> 4) % 460, hsp % W + 4, 392 + (hsp >>> 4) % 460, 'rgba(20,83,45,.45)', 2.5);
     }
     // plots
     var i2, px2, py2;
@@ -1265,9 +1254,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

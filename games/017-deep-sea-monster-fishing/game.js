@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Deep Sea Monster Fishing — the whole chat reels a giant sea monster up
    from the deep before the fishing line snaps. */
 (function () {
@@ -107,8 +132,10 @@
   var dsCtaEl = document.getElementById('ds-cta');
   var dsCalloutTimer = null;
   function dsFloater(x, y, text, color, size) {
-    dsFloaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 46, at: Date.now() });
-    if (dsFloaters.length > 12) dsFloaters.shift();
+    for (var di = 0; di < dsFloaters.length; di++) if ((dsFloaters[di]._tlBase||dsFloaters[di].text) === text) { dsFloaters[di].at = Date.now(); window._tlBumpFloat(dsFloaters[di],text); return; } // pass8 dedupe
+    dsFloaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<dsFloaters.length;li++){var f=dsFloaters[li];var fy=f.y-Math.min(1,(Date.now()-(f.at||f.born||Date.now()))/1500)*104;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 46, at: Date.now() });
+    if(!window._tlClaimFloat(dsFloaters[dsFloaters.length-1],'#ds-canvas',1500,118)){dsFloaters.pop();return;}
+    if (dsFloaters.length > 3) window._tlReleaseFloat(dsFloaters.shift()); // pass8 cap3 // pass7 cap
   }
   function dsBurst(x, y, n, colors, power) {
     dsBurstQueue.push({ x: x, y: y, n: n, colors: colors, power: power || 1 });
@@ -246,7 +273,7 @@
     }
     // persistent prompt = best next action for the current depth/heat
     var dsStunned = Date.now() < state.stunUntil;
-    var dsNextCta = state.phase === 'caught' ? '🎉 Caught! Next dive is deeper…'
+    var dsNextCta = state.phase === 'caught' ? '🎁 Gifts ready the next dive • ❤️ Likes reel' // pass7: caught fact = overlay
       : state.phase === 'snapped' ? '💥 Snapped! Next round is shallower…'
       : state.heat >= 85 ? '🔥 LINE ABOUT TO SNAP! 🔁 Share cools −15 • 💣 Medium bomb cools −30 • 🚢 Large sub cools fully'
       : state.depth <= 20 ? '🌊 SO CLOSE! 💬 Comment = −2 m • ❤️ Likes reel • ⭐ Follow = −5 m'
@@ -298,7 +325,7 @@
   function topPullerHTML() {
     var top = topPuller();
     return top
-      ? '<div class="ds-ov-head">TOP PULLER</div><div class="ds-ov-row">' + TikLive.avatarHTML(top.viewer, 40) + ' ' +
+      ? '<div class="ds-ov-head">TOP PULLER</div><div class="ds-ov-row">' + TikLive.avatarHTML(top.viewer, 48)+ ' ' +
         TikLive.escapeHtml(top.viewer.name) + ' — ' + Math.round(top.total) + ' m pulled</div>'
       : '<div class="ds-ov-row">No pulls this round — the chat was quiet</div>';
   }
@@ -661,8 +688,10 @@
         color: cols[j % cols.length], shape: 'confetti', rot: Math.random() * TAU });
     }
     function popup(x, y, text, color, size) {
-      popups.push({ x: x, y: y, text: text, color: color, size: size || 52, life: 0 });
-      if (popups.length > 6) popups.shift();
+      for (var di = 0; di < popups.length; di++) if ((popups[di]._tlBase||popups[di].text) === text) { popups[di].life = 0; window._tlBumpFloat(popups[di],text); return; } // pass6 dedupe
+      popups.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<popups.length;li++){var f=popups[li];var fy=f.y-f.life*1.5;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color, size: size || 52, life: 0 });
+      if(!window._tlClaimFloat(popups[popups.length-1],'#ds-canvas',1400,110)){popups.pop();return;}
+      if (popups.length > 3) window._tlReleaseFloat(popups.shift()); // pass8 cap3
     }
 
     /* ---------------- reaction state (polled diffs) ---------------- */
@@ -1445,7 +1474,7 @@
         var a = p.life < 12 ? p.life / 12 : clamp(1 - (p.life - 46) / 22, 0, 1);
         var sc = p.life < 12 ? .7 + p.life / 12 * .42 : 1.12 - Math.min(.12, (p.life - 12) / 90);
         ctx.save(); ctx.translate(p.x, p.y - p.life * .85); ctx.scale(sc, sc);
-        ctx.globalAlpha = a;
+        ctx.globalAlpha = (a)*window._tlFade();
         ctx.font = '900 ' + p.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(2,24,44,.88)';
         ctx.strokeText(p.text, 0, 0);
@@ -1523,7 +1552,7 @@
         var age = (now - f.at) / 1600;
         var pop = age < .16 ? .6 + age / .16 * .55 : 1.15 - Math.min(.15, (age - .16) * .4);
         ctx.save(); ctx.translate(f.x, f.y - age * 112); ctx.scale(pop, pop);
-        ctx.globalAlpha = age > .72 ? 1 - (age - .72) / .28 : 1;
+        ctx.globalAlpha = (age > .72 ? 1 - (age - .72) / .28 : 1)*window._tlFade();
         ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(2,24,44,.9)'; ctx.strokeText(f.text, 0, 0);
         ctx.fillStyle = f.color; ctx.fillText(f.text, 0, 0); ctx.restore();

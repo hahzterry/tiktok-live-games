@@ -43,8 +43,8 @@
       <div id="sp-cabin-title">💺 CABIN — passengers react live <span id="sp-standby"></span></div>
       <div id="sp-seats"></div>
     </div>
-    <div id="sp-toast" class="hidden"></div>
-    <div id="sp-moment">🛫 Boarding open — type BOARD to grab a seat before takeoff!</div>
+    <div id="sp-toast" data-tl-card="2" class="hidden"></div>
+    <div id="sp-moment" class="sp-moment">🛫 Boarding open — type BOARD to grab a seat before takeoff!</div>
     <div id="sp-ceremony" class="hidden">
       <div id="sp-ceremony-emoji">🛬🎉</div>
       <div id="sp-ceremony-title">FLIGHT COMPLETE!</div>
@@ -69,5 +69,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'penguin',body:'#334155',belly:'#ffffff',accent:'#38bdf8',hat:'helmet',prop:'flag',side:'left',size:0.42,bottom:-0.38};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

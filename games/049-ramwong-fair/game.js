@@ -34,13 +34,20 @@
     lightColors: ['#f472b6', '#fbbf24', '#2dd4bf', '#a78bfa', '#fb7185', '#38bdf8'],
     leaderboardRows: 5
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.songLengthMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.songLengthMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = {
     energy: SETTINGS.energyStart,
     songIndex: 0,             // index into the playlist for rotation fallback
     currentSong: SETTINGS.playlist[0],
-    songEndsAt: Date.now() + SETTINGS.songLengthMs,
+    songEndsAt: Date.now() + armRoundMs(),
     songsPlayed: 0,
     songNumber: 1,
     requests: {},             // title -> {count, firstAt, requesters:{name:true}}
@@ -208,11 +215,11 @@
     var wasFinale = state.songsPlayed % SETTINGS.grandFinaleEvery === 0;
     state.currentSong = picked.title;
     state.songNumber = state.songsPlayed + 1;
-    state.songEndsAt = Date.now() + SETTINGS.songLengthMs;
+    state.songEndsAt = Date.now() + armRoundMs();
     if (wasFinale) {
       state.grandFinale = true;
       state.grandFinales++;
-      state.grandFinaleEndsAt = Date.now() + SETTINGS.grandFinaleMs;
+      state.grandFinaleEndsAt = Date.now() + SETTINGS.grandFinaleMs * effRoundMs / SETTINGS.songLengthMs;
       state.dancerOrder.forEach(function (n) { if (state.dancers[n]) state.dancers[n].onStage = true; });
       feed.push({ viewer: null, text: '🌟 GRAND FINALE! Song #' + state.songsPlayed + ' — EVERY dancer on stage!' });
       fireworks(8);
@@ -518,8 +525,7 @@
     rctx.fillStyle = skin; rctx.fillRect(-7, shY - 16, 14, 16);
     var photo = rfPhoto(d.viewer.photoUrl);
     if (photo) {
-      rctx.save(); rctx.beginPath(); rctx.arc(0, headY, 27, 0, 6.29); rctx.clip();
-      rctx.drawImage(photo, -27, headY - 27, 54, 54); rctx.restore();
+      TikLive.drawAvatar(rctx, d.viewer, 0, headY, 27); // pass13: engine avatar
       rctx.beginPath(); rctx.arc(0, headY, 27, 0, 6.29); rctx.lineWidth = 3; rctx.strokeStyle = '#fde68a'; rctx.stroke();
     } else {
       rfCirc(0, headY, 27, skin);
@@ -882,7 +888,7 @@
       state.energy = SETTINGS.energyStart;
       state.songIndex = 0;
       state.currentSong = SETTINGS.playlist[0];
-      state.songEndsAt = Date.now() + SETTINGS.songLengthMs;
+      state.songEndsAt = Date.now() + armRoundMs();
       state.songsPlayed = 0;
       state.songNumber = 1;
       state.requests = {};

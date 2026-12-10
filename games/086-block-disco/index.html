@@ -40,8 +40,8 @@
     <div id="bd-seats"></div>
     </div>
     <button id="bd-mode-btn" type="button">🔀 SWITCH MODE (M)</button>
-    <div id="bd-moment">🪩 Type DANCE and your voxel dancer hits the glowing floor!</div>
-    <div id="bd-drop" class="hidden">
+    <div id="bd-moment" class="bd-moment">🪩 Type DANCE and your voxel dancer hits the glowing floor!</div>
+    <div id="bd-drop" data-tl-card="3" class="hidden">
      <div id="bd-drop-card">
       <div id="bd-drop-emoji">🪩💥🎉</div>
       <div id="bd-drop-title">THE DROP!!</div>
@@ -65,5 +65,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'blob',body:'#c084fc',belly:'#fae8ff',accent:'#22d3ee',hat:'party',prop:'star',side:'left',size:0.4,bottom:-0.34};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

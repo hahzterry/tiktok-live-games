@@ -137,3 +137,10 @@
   42% { transform: translate(14px,-7px) rotate(.7deg); } 66% { transform: translate(-9px,4px) rotate(-.4deg); }
   86% { transform: translate(5px,-2px); } }
 
+
+/* PASS-5: top-attackers/battle-feed cols + streamer reset out; prompt lifted */
+#mw-cols,#mw-controls{display:none!important}
+#mw-bottom{padding-bottom:120px}
+
+/* PASS-7: one source per fact */
+#mw-status{display:none!important} /* CTA carries it */

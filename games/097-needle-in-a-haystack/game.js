@@ -6,6 +6,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '097-needle-in-a-haystack',
@@ -172,7 +221,7 @@
     state.needle = Math.floor(rng() * cellCount());
     state.cells = [];
     for (var i = 0; i < cellCount(); i++) state.cells.push({ searched: false, by: null });
-    state.roundEndsAt = now() + SETTINGS.roundMs;
+    state.roundEndsAt = now() + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/;
     $('nh-ceremony').classList.add('hidden');
     $('nh-banner').className = '';
     $('nh-banner').textContent = '🪡 THE NEEDLE IS HIDDEN — comment a square, e.g. C5!';
@@ -678,13 +727,14 @@
       nhX.restore(); }
     nhX.globalAlpha = 1;
   }
-  function nhFloat(x, y, text, color, size) { nhFloats.push({ x: x, y: y, text: text, color: color, size: size || 38, life: 1 }); if (nhFloats.length > 3) nhFloats.splice(0, nhFloats.length - 3); }
+  function nhFloat(x, y, text, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/ nhFloats = nhFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<nhFloats.length;_j8++){if(Math.abs(nhFloats[_j8].y-y)<56&&Math.abs(nhFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ /*PASS6*/ nhFloats.push({ x: x, y: y, text: text, color: color, size: size || 38, life: 1 }); tl9Claim(nhFloats[nhFloats.length - 1]); /*PASS9 claim*/ if (nhFloats.length > 3) nhFloats.splice(0, nhFloats.length - 3).forEach(tl9Release); /*PASS9*/ }
   function nhDrawFloats() {
     nhX.textAlign = 'center'; nhX.textBaseline = 'middle';
     for (var i = nhFloats.length - 1; i >= 0; i--) { var f = nhFloats[i];
       f.y -= 66 * nhDt; f.life -= 0.9 * nhDt;
-      if (f.life <= 0) { nhFloats.splice(i, 1); continue; }
-      nhX.save(); nhX.globalAlpha = Math.min(1, f.life * 1.8);
+      if (f.life <= 0) { tl9Release(f); nhFloats.splice(i, 1); continue; } /*PASS9*/
+      tl9Update(f); /*PASS10 fade*/
+      nhX.save(); nhX.globalAlpha = (Math.min(1, f.life * 1.8)) * tl9Fade(); /*PASS10*/
       nhX.font = '900 ' + f.size + 'px system-ui, sans-serif';
       nhX.lineWidth = 8; nhX.strokeStyle = 'rgba(69,26,3,.92)'; nhX.strokeText(f.text, f.x, f.y);
       nhX.fillStyle = f.color; nhX.fillText(f.text, f.x, f.y); nhX.restore(); }
@@ -694,13 +744,9 @@
     if (!nhImgs[url]) { var im = new Image(); im.src = url; nhImgs[url] = im; }
     var i2 = nhImgs[url]; return (i2.complete && i2.naturalWidth) ? i2 : null; }
   function nhAvatar(x, y, r, viewer) {
-    var img = viewer ? nhPhoto(viewer.photoUrl) : null;
     nhCirc(x, y, r + 3, '#fff7ed');
-    if (img) { nhX.save(); nhX.beginPath(); nhX.arc(x, y, r, 0, 7); nhX.clip(); nhX.drawImage(img, x - r, y - r, r * 2, r * 2); nhX.restore(); }
-    else { nhCirc(x, y, r, viewer && viewer.color ? viewer.color : '#d97706');
-      nhX.fillStyle = '#fff'; nhX.font = '900 ' + Math.round(r * 1.05) + 'px system-ui, sans-serif';
-      nhX.textAlign = 'center'; nhX.textBaseline = 'middle';
-      nhX.fillText(viewer ? String(viewer.name).charAt(0).toUpperCase() : '?', x, y + 1); }
+    // pass12: shared avatar in the existing disc slot
+    TikLive.drawAvatar(nhX, viewer || { name: '?' }, x, y, r, { fallbackBg: viewer && viewer.color ? viewer.color : '#d97706' });
   }
   function nhPill(cx, cy, text, font, bg, fg) {
     nhX.font = font; var w = nhX.measureText(text).width + 30;
@@ -923,7 +969,7 @@
       nhX.strokeStyle = 'rgba(68,64,60,.8)'; nhX.lineWidth = 3; nhX.stroke();
       var h = nhHash('cell' + i);
       for (var s2 = 0; s2 < 9; s2++) {
-        var sx = p.x + 16 + ((h >> (s2 * 3)) % 105), sy = p.y + 26 + ((h >> (s2 * 2 + 1)) % 38);
+        var sx = p.x + 16 + ((h >>> (s2 * 3)) % 105), sy = p.y + 26 + ((h >>> (s2 * 2 + 1)) % 38);
         nhLine(sx, sy, sx + 16 - (s2 % 3) * 7, sy + 5, s2 % 2 ? '#d6d3a8' : '#a16207', 3.4);
       }
       nhEll(cx - 34, cy + 16, 15, 6, 'rgba(0,0,0,.18)'); nhEll(cx + 38, cy + 4, 12, 5, 'rgba(0,0,0,.15)');
@@ -944,7 +990,7 @@
       var hh = nhHash('hay' + i);
       nhX.save(); nhX.clip();
       for (var s3 = 0; s3 < 17; s3++) {
-        var ax = p.x + 12 + ((hh >> (s3 % 9 * 3)) % 116), ay = p.y + 12 + ((hh >> (s3 % 7 * 4 + 2)) % 56);
+        var ax = p.x + 12 + ((hh >>> (s3 % 9 * 3)) % 116), ay = p.y + 12 + ((hh >>> (s3 % 7 * 4 + 2)) % 56);
         var dir = (s3 % 3 - 1) * 12;
         nhLine(ax, ay, ax + 22 + (s3 % 4) * 5, ay + dir * 0.45, ['#fef08a', '#facc15', '#ca8a04', '#a16207'][s3 % 4], 3.2);
       }
@@ -1286,6 +1332,55 @@
    parallax ambient motes. */
 (function () {
   'use strict';
+
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
   var CFG = {"scene": "nh-scene", "a": "#facc15", "b": "#4ade80", "bg": "linear-gradient(180deg,rgba(66,48,3,.94),rgba(41,32,4,.94))", "skin": "#fcd9b8", "accessory": "farmer", "particle": "hay", "ambient": "hay", "drift": 1, "cols": ["#facc15", "#eab308", "#fef9c3", "#4ade80"], "scale": [587, 784, 1047], "comboName": "SEARCH PARTY", "leadText": "NEW ROUND!", "endPhases": ["ceremony"], "giftText": ["{name}: HINT \u2014 quadrant glows!", "{name}: UFO lifts a 3x3 patch!", "{name}: HAY VOLCANO!"], "welcome": "{name} joins the search!", "commentFloat": "{name}: {text}", "teach": ["\ud83d\udcac Comment a square like <b>C5</b> to search", "\ud83d\udcac Type <b>HINT</b> \u2014 the needle quadrant glows", "\ud83c\udf81 UFO lifts 3x3 \u00b7 volcano buries squares again"]};
   var scene = document.getElementById(CFG.scene);
   if (!scene || !window.TikLive) return;
@@ -1344,15 +1439,16 @@
     }
     if (parts.length > 340) parts.splice(0, parts.length - 340);
   }
-  function floatText(text, x, y, size, col) {
+  function floatText(text, x, y, size, col) { if (tl9Recap()) return; /*PASS9 recap-yield*/
     size = size || 44;
     fxX.font = '900 ' + size + 'px system-ui, sans-serif';
     var tw = fxX.measureText(text).width;
     if (tw > W * 0.9) size = Math.max(26, Math.floor(size * W * 0.9 / tw));
-    y = (y == null ? H * 0.42 : y) - (floats.length % 3) * 56;
+    floats = floats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ // PASS6 dedupe
+    x = x == null ? W / 2 : x; y = (y == null ? H * 0.42 : y); for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<floats.length;_j8++){if(Math.abs(floats[_j8].y-y)<56&&Math.abs(floats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/
     floats.push({ text: text, x: x == null ? W / 2 : x, y: y,
-      vy: -3.1, life: 1, size: size, col: col || '#fff', t0: now() });
-    if (floats.length > 3) floats.shift();
+      vy: -3.1, life: 1, size: size, col: col || '#fff', t0: now() }); tl9Claim(floats[floats.length - 1]); /*PASS9 claim*/
+    while (floats.length > 1) tl9Release(floats.shift()); /*PASS9*/ /*PASS8 total-cap*/
   }
   function showCallout(text, moodName) {
     if (!text || (text === lastCallout && now() - lastCalloutAt < 9000)) return;
@@ -1494,12 +1590,13 @@
       fxX.save(); fxX.globalAlpha = Math.max(0, Math.min(1, p.life));
       fxX.translate(p.x, p.y); fxX.rotate(p.r); drawShape(fxX, CFG.particle, p.size, p.col); fxX.restore();
     });
-    floats = floats.filter(function (f) { return f.life > 0; });
+    floats = floats.filter(function (f) { if (f.life <= 0) { tl9Release(f); return false; } return true; }); /*PASS9*/
     floats.forEach(function (f) {
+      tl9Update(f); /*PASS10 fade*/
       var age = (now() - f.t0) / 1000;
       f.vy += 0.028 * dt * 3.2; f.y += f.vy * dt * 3.2; f.life -= 0.017 * dt * 3.2;
       var scale = age < 0.18 ? 0.6 + (age / 0.18) * 0.55 : 1.15 - Math.min(0.15, (age - 0.18) * 0.2);
-      fxX.save(); fxX.globalAlpha = Math.max(0, Math.min(1, f.life * 1.6));
+      fxX.save(); fxX.globalAlpha = (Math.max(0, Math.min(1, f.life * 1.6))) * tl9Fade(); /*PASS10*/
       fxX.translate(f.x, f.y); fxX.scale(scale, scale);
       fxX.font = '900 ' + f.size + 'px system-ui, sans-serif'; fxX.textAlign = 'center';
       fxX.lineWidth = 9; fxX.strokeStyle = 'rgba(0,0,0,.72)'; fxX.strokeText(f.text, 0, 0);

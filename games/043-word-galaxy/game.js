@@ -28,6 +28,13 @@
       Space: ['MOON', 'MARS', 'COMET', 'VENUS', 'GALAXY', 'NEBULA', 'SATURN', 'ROCKET', 'COSMOS', 'ASTEROID', 'JUPITER', 'TELESCOPE']
     }
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.roundLengthMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.roundLengthMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = {
@@ -381,7 +388,7 @@
     state.revealed = {};
     state.roundWinner = null;
     state.phase = 'playing';
-    state.roundEndsAt = Date.now() + SETTINGS.roundLengthMs;
+    state.roundEndsAt = Date.now() + armRoundMs();
     setMood('wave', 2400);
     statusEl.textContent = '💬 Category: ' + state.category + ' — guess the ' + state.word.length + '-letter word!';
     calloutEl.textContent = 'Likes and follows reveal letters!';

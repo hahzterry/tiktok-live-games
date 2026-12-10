@@ -27,7 +27,15 @@
     cannonDamage: 3,        // altitude knocked off the cannon target (never below 0)
     maxCountries: 8,        // countries shown; extras merge into the World team
     worldTeam: { code: 'WORLD', name: 'World', flag: '🌍' }
-  };
+  };  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Race is to the finish altitude; a host roundSeconds
+  // value arms the optional race timer at that length (captured at race start).
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.raceTimerEnabled ? SETTINGS.raceTimerMs / 1000 : 0) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.raceTimerEnabled ? SETTINGS.raceTimerMs / 1000 : 0) * 1000;
+    return effRoundMs;
+  }
+
 
   // ------------------------------------------------------------ country table
   // aliases are matched after normalisation (lowercase, accents stripped).
@@ -251,7 +259,7 @@
     state.raceStartedAt = Date.now();
     state.raceEndsAt = 0;
     if (state.mode === 'timeTrial') state.raceEndsAt = Date.now() + SETTINGS.timeTrialTargetMs;
-    else if (SETTINGS.raceTimerEnabled) state.raceEndsAt = Date.now() + SETTINGS.raceTimerMs;
+    else if (armRoundMs() > 0) state.raceEndsAt = Date.now() + effRoundMs;
     state.nextCannonAt = Date.now() + SETTINGS.cannonIntervalMs;
     state.winner = null;
     state.timeTrialResult = null;
@@ -367,8 +375,8 @@
       var topSupporters = Object.keys(c.supporters)
         .sort(function (a, b) { return c.supporters[b] - c.supporters[a]; })
         .slice(0, 3);
-      var basket = topSupporters.map(function (name) {
-        return TikLive.avatarHTML(TikLive.viewerFrom(name), 36);
+      var basket = topSupporters.map(function (name, si) { // pass14: top supporter full disc, others smaller
+        return TikLive.avatarHTML(TikLive.viewerFrom(name), si === 0 ? 44 : 30);
       }).join('');
       var burner = Date.now() < c.burnerUntil ? '<span class="bb-flame">🔥</span>' : '';
       return '<div class="bb-balloon' + (isLead ? ' lead' : '') + '" style="left:' + leftPct + '%;bottom:' + (4 + pct * 0.72) + '%">' +
@@ -644,7 +652,7 @@
   function drawPilot(x, y, s, name, mood, t, main) {
     var h = hashStr(name || 'pilot');
     var skin = SKIN[h % SKIN.length];
-    var hair = HAIR[(h >> 3) % HAIR.length];
+    var hair = HAIR[(h >>> 3) % HAIR.length];
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
     ctx.fillStyle = main ? '#92400e' : '#0f766e';
     ctx.beginPath(); ctx.moveTo(-24, 40); ctx.quadraticCurveTo(-26, 10, -12, 5);
@@ -830,7 +838,7 @@
     ctx.moveTo(13, 16); ctx.lineTo(27, -6 - wave); ctx.stroke();
     circ(-27, -8 + wave, 6, skin); circ(27, -8 - wave, 6, skin);
     circ(0, -8, 16, skin);
-    ctx.fillStyle = HAIR[(h >> 2) % HAIR.length];
+    ctx.fillStyle = HAIR[(h >>> 2) % HAIR.length];
     ctx.beginPath(); ctx.arc(0, -11, 16, Math.PI, 0); ctx.quadraticCurveTo(0, -17, -16, -11); ctx.fill();
     circ(-5.5, -8, 2.4, '#1f2937'); circ(5.5, -8, 2.4, '#1f2937');
     ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = 2.6;
@@ -971,14 +979,23 @@
     }
     var n = state.countryOrder.length;
     var lead = leader();
-    if (!n) {
-      ctx.fillStyle = 'rgba(8,47,73,.88)'; rr(190, 386, 700, 150, 30); ctx.fill();
-      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 5; rr(190, 386, 700, 150, 30); ctx.stroke();
-      ctx.font = '72px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('🎈', 540, 432);
-      ctx.fillStyle = '#fff'; ctx.font = '900 40px system-ui, sans-serif';
-      ctx.fillText('Comment your country to fly!', 540, 500, 660);
-    }
+    /* PASS-6: distant balloon fleet fills the sky (was a text box duplicating
+       the prompt pill + hero, over empty negative space). */
+    [[150,300,54,'#ef4444'],[330,210,40,'#3b82f6'],[540,330,62,'#f59e0b'],
+     [740,220,42,'#22c55e'],[920,320,56,'#ec4899'],[450,520,38,'#8b5cf6'],
+     [660,540,44,'#06b6d4'],[240,560,36,'#f97316'],[850,560,34,'#eab308']
+    ].forEach(function (fb, fi) {
+      var fx2 = fb[0] + Math.sin(t * .35 + fi * 1.7) * 16;
+      var fy2 = fb[1] + Math.sin(t * .6 + fi * 2.3) * 13, r = fb[2];
+      ctx.save(); ctx.globalAlpha = .82;
+      ell(fx2, fy2, r * .86, r, fb[3]);
+      ell(fx2 - r * .3, fy2 - r * .34, r * .24, r * .36, 'rgba(255,255,255,.45)');
+      ctx.strokeStyle = 'rgba(69,26,3,.75)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(fx2 - r * .42, fy2 + r * .82); ctx.lineTo(fx2 - 13, fy2 + r + 26);
+      ctx.moveTo(fx2 + r * .42, fy2 + r * .82); ctx.lineTo(fx2 + 13, fy2 + r + 26); ctx.stroke();
+      ctx.fillStyle = '#92400e'; rr(fx2 - 15, fy2 + r + 24, 30, 22, 4); ctx.fill();
+      ctx.restore();
+    });
     for (var ci = 0; ci < 11; ci++) {
       var cx2 = 66 + ci * 95;
       drawCrowdPerson(cx2, CH - 40, 0.92, ci, t,

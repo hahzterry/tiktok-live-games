@@ -1,3 +1,10 @@
+/* PASS-9/10: canvas floats -> TikLive.floats registry (claim w/ text, same-text merge skip+label xN, fadeFactor alpha under recap). */
+(function(){if(window.__tlF9)return;function api(){return window.TikLive&&TikLive.floats;}
+function rect(el,W,H,cx,cy,w,h){var sx=1080/(W||1080),sy=sx,ox=0,oy=0;try{if(el&&api()){var r=api().fromClientRect(el.getBoundingClientRect());sx=r.w/(W||r.w);sy=r.h/(H||r.h);ox=r.x;oy=r.y;}}catch(e){}return{x:ox+(cx-w/2)*sx,y:oy+(cy-h/2)*sy,w:w*sx,h:h*sy,sx:sx,sy:sy};}
+window.__tlF9={recap:function(){try{return !!(api()&&api().recapUp());}catch(e){return false;}},
+claim:function(el,W,H,cx,cy,w,h,src,text){if(this.recap()||!api())return null;var r=rect(el,W,H,cx,cy,w,h);var c=api().claim(r.x,r.y,r.w,r.h,{ttl:2400,source:src||'canvas',text:text||null});return{id:c.id,dx:(c.x-r.x)/r.sx,dy:(c.y-r.y)/r.sy,merged:!!c.merged,count:c.count||1};},fade:function(){try{return api()&&api().fadeFactor?api().fadeFactor():1;}catch(e){return 1;}},
+update:function(id,el,W,H,cx,cy,w,h){if(!id||!api())return;api().update(id,rect(el,W,H,cx,cy,w,h));},
+release:function(id){if(id&&api())api().release(id);}};})();
 /* Country Rumble — country teams field cartoon shotgun fighters with a
    shared HP pool. Fighters auto-shoot on combat ticks; likes, gifts,
    follows and shares power your nation. Last country standing (or most
@@ -84,6 +91,13 @@
     leaderboardRows: 5,
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = freshState(1, {});
@@ -259,11 +273,14 @@
     var n = Math.max(1, state.countryOrder.length);
     return Math.round(((idx + 0.5) / n) * 100);
   }
-  function floatText(code, text, cls) {
+  function floatText(code, text, cls) { /* PASS-9 registry claim */
+    if (__tlF9.recap()) return;
     var slot = fighterSlot(code);
-    crFloats.push({ x: slot.x + (Math.random() - 0.5) * 70,
-      y: slot.y - 330 * slot.s, text: text, heal: cls === 'cr-heal',
-      at: performance.now() });
+    var fx0 = slot.x + (Math.random() - 0.5) * 70, fy0 = slot.y - 330 * slot.s - crFloats.length * 44;
+    var cl = __tlF9.claim(crC, crC.width, crC.height, fx0, fy0, Math.max(140, text.length * 28), 58, 'native', text);
+    if (cl && cl.merged) { var mf = crFloats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = text + ' \u00d7' + cl.count; return; }
+    crFloats.push({ x: fx0 + (cl ? cl.dx : 0), y: fy0 + (cl ? cl.dy : 0), text: text, heal: cls === 'cr-heal', at: performance.now(), tlId: cl && cl.id });
+    if (crFloats.length > 5) { var old = crFloats.shift(); if (old) __tlF9.release(old.tlId); }
   }
   function applyDamage(targetCode, amount, sourceCode) {
     var t = state.countries[targetCode];
@@ -383,7 +400,7 @@
       return;
     }
     state.phase = 'battle';
-    state.phaseEndsAt = Date.now() + SETTINGS.roundMs;
+    state.phaseEndsAt = Date.now() + armRoundMs();
     setMoment('⚔️ FIGHT! Last country standing wins — gifts heal, reinforce and rocket!');
     feed.push({ viewer: null, text: '⚔️ Round ' + state.round + ' battle starts — ' +
       state.countryOrder.length + ' countries!' });
@@ -570,7 +587,7 @@
     });
     // Resume mid-round where we left off (fresh phase timer).
     state.phase = saved.phase === 'battle' ? 'battle' : 'lobby';
-    state.phaseEndsAt = Date.now() + (state.phase === 'battle' ? SETTINGS.roundMs : SETTINGS.lobbyMs);
+    state.phaseEndsAt = Date.now() + (state.phase === 'battle' ? armRoundMs() : SETTINGS.lobbyMs);
     feed.push({ viewer: null, text: '🌍 Round restored — ' + state.countryOrder.length + ' countries back in the arena!' });
   }
 
@@ -975,7 +992,7 @@
   function drawFighter(x, groundY, s, c, t, mood, facing, mini) {
     var h = hashOf(c.code + (mini || ''));
     var skin = CR_SKINS[h % CR_SKINS.length];
-    var hair = CR_HAIRS[(h >> 3) % CR_HAIRS.length];
+    var hair = CR_HAIRS[(h >>> 3) % CR_HAIRS.length];
     var col = c.def.color, dark = shade(col, 0.62), light = shade(col, 1.35);
     var bob = Math.sin(t / 320 + h) * 5;
     var jump = 0, shakeX = 0, lean = 0;
@@ -1154,11 +1171,12 @@
     var top = topMemberOf(c.code);
     var label = c.def.flag + ' ' + c.def.name + (top ? ' · ' + top : '');
     crX.font = '800 25px system-ui, sans-serif';
-    var w = Math.min(330, crX.measureText(label).width + 34);
+    var w = Math.min(382, crX.measureText(label).width + (top ? 86 : 34)); // pass13 disc slot
     crX.fillStyle = 'rgba(0,0,0,.68)'; rr(x - w / 2, y, w, 40, 20); crX.fill();
     crX.strokeStyle = c.def.color; crX.lineWidth = 3; rr(x - w / 2, y, w, 40, 20); crX.stroke();
+    if (top) TikLive.drawAvatar(crX, { name: top }, x - w / 2 + 24, y + 20, 22);
     crX.fillStyle = '#ffffff'; crX.textAlign = 'center';
-    crX.fillText(label, x, y + 29, w - 18);
+    crX.fillText(label, x + (top ? 26 : 0), y + 29, w - (top ? 70 : 18));
   }
   function drawHpBar(x, y, c) {
     var w = 204, pct = Math.max(0, Math.min(1, c.hp / SETTINGS.maxHp));
@@ -1385,13 +1403,14 @@
       crX.restore();
     });
     // floating combat text
-    crFloats = crFloats.filter(function (fl) { return now - fl.at < 1150; });
+    crFloats = crFloats.filter(function (fl) { var k = now - fl.at < 1150; if (!k) __tlF9.release(fl.tlId); return k; });
     crFloats.forEach(function (fl) {
       var p = (now - fl.at) / 1150;
       var fy = fl.y - p * 104;
+      __tlF9.update(fl.tlId, crC, crC.width, crC.height, fl.x, fy, Math.max(140, fl.text.length * 28), 58);
       var scale = p < 0.18 ? 0.7 + p / 0.18 * 0.5 : 1.2 - (p - 0.18) * 0.24;
       crX.save();
-      crX.globalAlpha = p > 0.72 ? 1 - (p - 0.72) / 0.28 : 1;
+      crX.globalAlpha = (p > 0.72 ? 1 - (p - 0.72) / 0.28 : 1) * __tlF9.fade();
       crX.translate(fl.x, fy); crX.scale(scale, scale);
       crX.font = '900 44px system-ui, sans-serif'; crX.textAlign = 'center';
       crX.lineWidth = 8; crX.strokeStyle = fl.heal ? 'rgba(22,101,52,.92)' : 'rgba(153,27,27,.92)';
@@ -1493,8 +1512,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

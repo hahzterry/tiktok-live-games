@@ -26,14 +26,14 @@
     <canvas id="cw-canvas" width="1080" height="880"></canvas>
     <div id="cw-pressure"><span id="cw-pressure-label">PRESSURE ×1.0</span><span id="cw-pressure-fill"></span></div>
     <div id="cw-done-overlay" class="hidden">
-      <div id="cw-done-card">
+      <div id="cw-done-card" data-tl-card="3">
         <div id="cw-done-emoji">✨</div>
         <div id="cw-done-title">CAR SPOTLESS!</div>
         <div id="cw-done-sub"></div>
       </div>
     </div>
     <div id="cw-round-overlay" class="hidden">
-      <div id="cw-done-card">
+      <div id="cw-done-card" data-tl-card="3">
         <div id="cw-done-emoji">⏱️</div>
         <div id="cw-done-title">TIME!</div>
         <div id="cw-done-sub"></div>
@@ -49,7 +49,7 @@
     </div>
   </div>
   <div id="cw-bottom">
-    <div id="cw-cta">💬 Comment = mud ball &nbsp;•&nbsp; 🎁 Small gift = foam cannon &nbsp;•&nbsp; Medium gift = mud bucket &nbsp;•&nbsp; Large gift = second washer &nbsp;•&nbsp; ❤️ Likes = more pressure &nbsp;•&nbsp; ➕ Follow = golden mud ball &nbsp;•&nbsp; 🔁 Share = foam burst</div>
+    <div id="cw-cta">Medium gift = mud bucket &nbsp;•&nbsp; Large gift = second washer &nbsp;•&nbsp; ➕ Follow = golden mud ball &nbsp;•&nbsp; 🔁 Share = foam burst</div>
   </div>
 </div>
 <script src="../../engine/tiklive.js"></script>
@@ -57,5 +57,7 @@
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
 <script src="pass2.js"></script>
+<script>window.Mascot3DConfig={species:'frog',body:'#57c785',belly:'#eaffea',accent:'#29b6f6',hat:'cap',prop:'gem',side:'left',size:0.32,bottom:.02};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

@@ -69,3 +69,10 @@
 #pp-overlay-emoji{animation:pp-treebounce .7s ease-in-out infinite alternate}
 @keyframes pp-treebounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.07)}}
 @media (prefers-reduced-motion:reduce){#pp-cta.pp-attract,#pp-overlay-emoji,#pp-workshop.pp-near{animation:none}}
+
+/* PASS-5: feed strip out; prompt clear of bottom UI */
+#pp-feed{display:none!important}
+#pp-bottom{padding-bottom:120px}
+
+/* PASS-7: one source per fact */
+#pp-santa-line{display:none!important} /* speech bubble carries santa lines */

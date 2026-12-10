@@ -40,7 +40,7 @@
   <div id="fc-scene">
     <div id="fc-banner" class="play">⚽ KICKOFF — TYPE BRAZIL OR FRANCE TO JOIN!</div>
     <canvas id="fc-canvas" width="1032" height="960"></canvas>
-    <div id="fc-goalflash" class="hidden"></div>
+    <div id="fc-goalflash" data-tl-card="2" class="hidden"></div>
     <div id="fc-legacy">
     <div id="fc-pitch">
       <div class="fc-goal fc-goal-top" id="fc-goal-a">🥅</div>
@@ -54,7 +54,7 @@
       <div id="fc-runner" class="hidden"><span id="fc-runner-face"></span><span id="fc-runner-ball">⚽</span></div>
     </div>
     </div>
-    <div id="fc-moment">🏟️ The stadium is filling — pick your team, then gift to attack!</div>
+    <div id="fc-moment" class="fc-moment">🏟️ The stadium is filling — pick your team, then gift to attack!</div>
     <div id="fc-ceremony" class="hidden">
      <div id="fc-ceremony-card">
       <div id="fc-ceremony-emoji">🏆⚽🎉</div>
@@ -82,5 +82,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'dog',body:'#facc15',belly:'#ffffff',accent:'#16a34a',hat:'cap',prop:'ball',side:'left',size:0.42,bottom:-0.36};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

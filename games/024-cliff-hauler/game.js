@@ -30,6 +30,7 @@
     emptyRoomRailIntervalMs: 12000, // empty room: a baseline rail appears this often if few ahead
     checkpointRestart: true   // true = fall restarts at last checkpoint; false = full restart
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.roadLengthM = TikLive.goalTarget(3000); // pass14: host goal target (config 0 = default roadLengthM)
 
   // ------------------------------------------------------------ state
   var state = {
@@ -143,15 +144,18 @@
     ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(x2, y2, x3, y3); ctx.stroke();
   }
-  function nameTag(text, x, y, scale) {
+  function nameTag(text, x, y, scale, avatarName) { // pass12: optional avatar disc
     if (!text) return;
     var fs = Math.max(17, Math.round(23 * scale));
     ctx.font = '900 ' + fs + 'px system-ui, sans-serif';
-    var w = ctx.measureText(text).width + 26;
+    var discR = avatarName ? Math.max(22, fs * 0.62) : 0; // pass13: disc diameter >=44
+    var w = ctx.measureText(text).width + 26 + (avatarName ? discR * 2 + 14 : 0);
     var cx = Math.max(w / 2 + 8, Math.min(1080 - w / 2 - 8, x));
-    rr(cx - w / 2, y - fs - 8, w, fs + 15, (fs + 15) / 2, 'rgba(15,12,35,0.62)');
+    var ph = Math.max(fs + 15, discR * 2 + 8);
+    rr(cx - w / 2, y - fs / 2 - ph / 2, w, ph, ph / 2, 'rgba(15,12,35,0.62)');
+    if (avatarName) TikLive.drawAvatar(ctx, { name: avatarName }, cx - w / 2 + discR + 6, y - fs / 2, discR);
     ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, y - fs / 2);
+    ctx.fillText(text, cx + (avatarName ? (discR * 2 + 14) / 2 : 0), y - fs / 2);
     ctx.textBaseline = 'alphabetic';
   }
   function pine(x, y, s, dark) {
@@ -517,7 +521,7 @@
         circ(rpx - 2, rpy - 40 * roadHalfAt(rpy) / 300, 2.2, '#fff');
       }
       if (r.gifter && railTags < 2) { railTags++;
-        nameTag('🛡️ ' + r.gifter, (ex0 + ex1) / 2 - 60, (ry0 + ry1) / 2 - 34 - railTags * 8, 0.95); }
+        nameTag('🛡️ ' + r.gifter, (ex0 + ex1) / 2 - 60, (ry0 + ry1) / 2 - 34 - railTags * 8, 0.95, r.gifter); }
     });
     // ---- checkpoint arches + delivery arch
     function arch(ahead, label, done, checkered) {
@@ -572,7 +576,7 @@
       drawRock(rx4, y, s, idx);
       if (rk.gifter && !rockTagged[rk.gifter] && ahead < 320 && rockTagCount < 3) {
         rockTagged[rk.gifter] = true; rockTagCount++;
-        nameTag(rk.gifter, rx4, y - 52 * s, s);
+        nameTag(rk.gifter, rx4, y - 52 * s, s, rk.gifter);
       }
     });
     // ---- goats
@@ -584,7 +588,7 @@
       var gx = roadCentreX() + g.lane * half * 0.85;
       var s = Math.max(0.34, half / 285);
       drawGoat(gx, y, s, t, g.phase);
-      if (ahead < 330 && goatTags < 2) { goatTags++; nameTag(g.gifter, gx, y - 118 * s, s); }
+      if (ahead < 330 && goatTags < 2) { goatTags++; nameTag(g.gifter, gx, y - 118 * s, s, g.gifter); }
     });
     // ---- truck + very long trailer (chase cam)
     var truckHalf = roadHalfAt(TRUCK_Y);
@@ -1170,6 +1174,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.roadLengthM = TikLive.goalTarget(3000); // pass14: host goal target (config 0 = default roadLengthM)
       state.distance = 0;
       state.speed = 0;
       state.offset = 0;

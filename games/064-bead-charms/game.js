@@ -45,6 +45,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.galleryTarget;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.galleryTarget = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'making',            // making -> ironing -> (session-complete)
@@ -296,6 +301,7 @@
     save();
   }
   function newSession() {
+    refreshGoal14(); /*pass14 goal*/
     $('bc-session').classList.add('hidden');
     state.gallery = [];
     state.sessionCharms = 0;
@@ -651,14 +657,14 @@
     bcX.strokeStyle = c; bcX.lineWidth = w; bcX.lineCap = 'round';
     bcX.beginPath(); bcX.moveTo(x1, y1); bcX.lineTo(x2, y2); bcX.stroke();
   }
-  function bcPill(x, y, text, accent) {
+  function bcPill(x, y, text, accent, viewer) {
     bcX.font = '800 19px system-ui, sans-serif';
-    var w = bcX.measureText(text).width + 32;
+    var w = bcX.measureText(text).width + (viewer ? 74 : 32);
     bcX.fillStyle = 'rgba(74,32,16,.88)'; bcRR(x - w / 2, y - 14, w, 28, 14); bcX.fill();
     bcX.strokeStyle = accent; bcX.lineWidth = 2.5; bcX.stroke();
-    bcCirc(x - w / 2 + 14, y, 7, accent);
+    if (viewer) TikLive.drawAvatar(bcX, viewer, x - w / 2 + 24, y, 22); else bcCirc(x - w / 2 + 14, y, 7, accent);
     bcX.fillStyle = '#fff'; bcX.textAlign = 'left'; bcX.textBaseline = 'middle';
-    bcX.fillText(text, x - w / 2 + 26, y + 1);
+    bcX.fillText(text, x - w / 2 + (viewer ? 52 : 26), y + 1);
   }
   function bcHeart(x, y, s, c) {
     bcX.fillStyle = c; bcX.beginPath();
@@ -746,7 +752,7 @@
     }
   }
   function bcHair(x, hy, s, seed, host) {
-    var hair = BCHAIR[(seed >> 3) % BCHAIR.length];
+    var hair = BCHAIR[(seed >>> 3) % BCHAIR.length];
     var style = host ? 0 : seed % 5;
     bcX.fillStyle = hair;
     if (style === 0) { // bun + side locks
@@ -793,7 +799,7 @@
     opts = opts || {};
     var outfit = opts.host ? '#ec4899' : BCOUT[seed % BCOUT.length];
     var skin = BCSKIN[seed % BCSKIN.length];
-    var female = opts.host || (seed >> 4) % 2 === 0;
+    var female = opts.host || (seed >>> 4) % 2 === 0;
     var jump = mood === 'celebrate' ? -Math.abs(Math.sin(t / 230 + seed)) * 22 * s : 0;
     var bob = mood === 'celebrate' ? 0 : Math.sin(t / 540 + seed * 1.7) * 2.6 * s;
     bcEll(x, y + 6 * s, 44 * s, 10 * s, 'rgba(74,32,16,.3)');
@@ -1238,11 +1244,11 @@
       var cn = state.current.viewer.name;
       bcPerson(408, 836, 0.94 * popScale(cn), bcHash(cn),
         celebrate ? 'celebrate' : ironing ? 'cheer' : 'wave', t, { shape: state.current.shape });
-      bcPill(408, 874, (cn.length > 9 ? cn.slice(0, 9) : cn) + ' ✦', '#38bdf8');
+      bcPill(408, 874, (cn.length > 9 ? cn.slice(0, 9) : cn) + ' ✦', '#38bdf8', state.current.viewer);
     } else if (state.current && state.current.auto) {
       bcPerson(408, 836, 0.94, bcHash(state.current.viewer.name),
         celebrate ? 'celebrate' : 'wave', t, { shape: state.current.shape });
-      bcPill(408, 874, state.current.viewer.name, '#a78bfa');
+      bcPill(408, 874, state.current.viewer.name, '#a78bfa', state.current.viewer);
     }
     var qSlots = [566, 692, 818, 944];
     state.queue.slice(0, 4).forEach(function (entry, i) {
@@ -1250,7 +1256,7 @@
       bcPerson(qSlots[i], 836, 0.78 * popScale(qn), bcHash(qn),
         celebrate ? 'celebrate' : i === 0 ? 'wave' : 'idle', t, { shape: entry.shape });
       bcPill(qSlots[i], 874, qn.length > 8 ? qn.slice(0, 8) : qn,
-        entry.giftTier ? '#f59e0b' : '#34d399');
+        entry.giftTier ? '#f59e0b' : '#34d399', entry.viewer);
     });
     if (!state.queue.length && !celebrate) {
       bcX.save(); bcX.globalAlpha = 0.42 + Math.sin(t / 600) * 0.12;
@@ -1369,8 +1375,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

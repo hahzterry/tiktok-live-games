@@ -26,8 +26,8 @@
     <canvas id="tw-canvas" width="1032" height="880"></canvas>
     <div id="tw-tension" style="display:none"></div>
     <div id="tw-attract" style="display:none"><div id="tw-attract-emoji">🎖️</div><div id="tw-attract-big">Comment a country</div><div id="tw-attract-small">name, flag or number — all enlist you</div></div>
-    <div id="tw-status">Pick your country — name, flag emoji, or number all work.</div>
-    <div id="tw-moment">🎁 small = 🪖 squad · medium = tank · large = 🚀 missile · 2000+ = 🛰️ orbital strike</div>
+    <div id="tw-status" class="tw-status">Pick your country — name, flag emoji, or number all work.</div>
+    <div id="tw-moment" class="tw-moment">🎁 small = 🪖 squad · medium = tank · large = 🚀 missile · 2000+ = 🛰️ orbital strike</div>
     <div id="tw-ceremony" class="hidden">
       <div id="tw-ceremony-emoji">🏆</div>
       <div id="tw-ceremony-title">VICTORY!</div>
@@ -60,5 +60,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'bear',body:'#92400e',belly:'#fde68a',accent:'#dc2626',hat:'helmet',prop:'flag',side:'left',size:0.38,bottom:0.0};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

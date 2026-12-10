@@ -179,3 +179,12 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: ladder/gifters panels are dev+leaderboard clutter; scene is hero */
+.vv-mid{display:none!important}
+#stage{display:flex;flex-direction:column}
+.vv-vault{flex:1;min-height:0}
+.vv-bottom,.vv-join{padding-bottom:120px}
+
+/* PASS-7: one source per fact */
+#suctionNum{display:none!important} /* bar value is the suction source */

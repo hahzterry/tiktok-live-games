@@ -125,3 +125,7 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: status duplicates hero/CTA, feed strip out; prompt clear of bottom UI */
+#ar-status,#ar-feed{display:none!important}
+#ar-bottom{padding-bottom:120px}

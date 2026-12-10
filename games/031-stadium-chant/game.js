@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Stadium Chant — two stands chant against each other; likes make your side louder. */
 (function () {
   'use strict';
@@ -161,6 +186,7 @@
   }
   function startRound() {
     state.phase = 'duel';
+    SETTINGS.roundLengthMs = TikLive.roundSeconds(20) * 1000; // pass13: host round length (0=config default 20s) SETTINGS.overtimeLengthMs = Math.round(SETTINGS.roundLengthMs / 2); // pass13: overtime scales (was 10s of 20s)
     state.roundEndsAt = Date.now() + SETTINGS.roundLengthMs;
     state.energy = { A: 0, B: 0 };
     state.sharedThisRound = {};
@@ -340,7 +366,7 @@
 
   // Detailed chanting fan: face, hair, team jersey + scarf, arms pumping.
   function drawFan(x, y, s, def, name, now, energy, celebrating, capo) {
-    var h = hashS(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var h = hashS(name), skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var pump = celebrating ? Math.abs(Math.sin(now / 130 + h)) : Math.abs(Math.sin(now / (620 - Math.min(energy, 90) * 3.4) + h));
     var bob = -pump * 7 * s;
     var p2sq = 1 + (pump - 0.5) * 0.10 + (window.__p2look ? window.__p2look.excite * 0.05 : 0); ctx.save(); ctx.translate(x, y + bob); ctx.scale(s * (2 - p2sq) * 0.5 + s * 0.5, s * p2sq); // pass-2 squash/stretch on the chant pump
@@ -366,8 +392,7 @@
     jg.addColorStop(0, shade(def.color, 1.18)); jg.addColorStop(1, shade(def.color, 0.72));
     ctx.fillStyle = jg; rr(-21, -16, 42, 46, 12); ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.fillRect(-21, 2, 42, 8);
-    ctx.fillStyle = def.dark; ctx.font = '900 15px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText((name.charAt(0) || '?').toUpperCase(), 0, 9);
+    TikLive.drawAvatar(ctx, { name: name }, 0, 0, 15, { fallbackBg: '#ffffff', fallbackFg: def.dark }); // pass13: jersey disc (fan scale s)
     ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = '900 10px system-ui, sans-serif';
     ctx.fillText(def.name, 0, 24);
     // scarf with waving tails
@@ -519,11 +544,12 @@
     // LED ribbon board.
     ctx.fillStyle = '#020617'; ctx.fillRect(0, 148, W, 40);
     ctx.fillStyle = '#f59e0b'; ctx.fillRect(0, 148, W, 3); ctx.fillRect(0, 185, W, 3);
-    ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'left';
-    var ribbon = '  📣 STADIUM CHANT  •  ' + SETTINGS.teamA.name + ' vs ' + SETTINGS.teamB.name + '  •  LIKES = LOUDER  •  FIRST TO ' + SETTINGS.winsToTakeMatch + ' ROUNDS  •';
-    var rw = ctx.measureText(ribbon).width, rx = -((now / 28) % rw);
-    ctx.fillStyle = '#fde68a';
-    for (var rp = 0; rp < 3; rp++) ctx.fillText(ribbon, rx + rp * rw, 179);
+    // pass6: LED ticker text removed (title/teams/rules duplicate DOM HUD) — chase lights stay
+    for (var rp = 0; rp < 36; rp++) {
+      var litLed = ((rp + Math.floor(now / 160)) % 3) !== 0;
+      ctx.fillStyle = litLed ? (rp % 2 ? '#f87171' : '#60a5fa') : 'rgba(255,255,255,.18)';
+      ctx.beginPath(); ctx.arc(24 + rp * 29.5, 168, litLed ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+    }
 
     // Two stands with tiered crowd.
     var stands = [
@@ -583,7 +609,7 @@
       ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(-wid / 2 + 18, -38, wid - 36, 9); ctx.fillRect(-wid / 2 + 18, 29, wid - 36, 9);
       ctx.fillStyle = '#fff'; ctx.font = '900 46px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 3;
-      ctx.fillText('★ ' + st.def.name + ' ★', 0, 17);
+      ctx.fillText('★ ' + st.def.emoji + ' ★', 0, 17); // pass6: banner name dup stand header + DOM
       ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
       ctx.restore();
       // real fans, detailed, in front rows
@@ -613,7 +639,7 @@
       ctx.fillStyle = hg; rr(st.x0, top, wid, 58, 20); ctx.fill(); ctx.fillRect(st.x0, top + 38, wid, 20);
       ctx.fillStyle = '#fff'; ctx.font = '900 33px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 2;
-      ctx.fillText(st.def.emoji + ' ' + st.def.name + ' STAND — ' + Math.round(energy), (st.x0 + st.x1) / 2, top + 41);
+      ctx.fillText(st.def.emoji + ' ' + st.def.name + ' STAND', (st.x0 + st.x1) / 2, top + 41); // pass6: energy number dup hero ribbon
       ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
       drawFlagPole(st.x0 + 16, top + 96, st.def, now, si * 3, false);
       drawFlagPole(st.x1 - 78, top + 96, st.def, now, si * 5 + 2, false);
@@ -691,10 +717,7 @@
       var ba = bp * Math.PI * 2 / 5 + now / 500;
       ctx.beginPath(); ctx.arc(ballX + Math.cos(ba) * 15, ballY + Math.sin(ba) * 15, 4.5, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = '#fff'; ctx.font = '900 25px system-ui, sans-serif'; ctx.textAlign = 'center';
-    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 6;
-    ctx.fillText('⚽ THE PITCH', 540, H - 14);
-    ctx.shadowBlur = 0;
+    // pass6: 'THE PITCH' label removed — scene reads without it
     // Capo mascots on the pitch, megaphones pumping toward their stands.
     drawFan(168, 892, 1.18, SETTINGS.teamA, 'RED capo', now, Math.max(state.energy.A, 45),
       (state.phase === 'celebration' || state.phase === 'matchEnd') && state.lastRoundWinner === 'A', true);
@@ -1057,10 +1080,12 @@
   }
   var floatSeq = 0;
   function floater(text, x, y, big) {
+    for (var di = 0; di < floats.length; di++) if ((floats[di]._tlBase||floats[di].text) === text) { floats[di].life = 1; floats[di].big = floats[di].big || !!big; window._tlBumpFloat(floats[di],text); return; } // pass6: no identical float stack
     // stagger by a monotonic counter so a gift flood stacks readably
-    var slot = floatSeq++ % 4;
-    floats.push({ text: text, x: x + (slot - 1.5) * 44, y: y - slot * 56, life: 1, big: !!big });
-    if (floats.length > 5) floats.shift();
+    var slot = floatSeq++ % 4; // pass8: lane below
+    floats.push({ text: text, x: Math.max(300, Math.min(780, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, life: 1, big: !!big }); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1700,95)){floats.pop();return;}
+    if (floats.length > 3) window._tlReleaseFloat(floats.shift()); // pass8 cap3 (native float is 4th)
   }
   function drawShape(c, shape, s, rot) {
     c.save(); c.rotate(rot); c.beginPath();
@@ -1148,7 +1173,7 @@
       var age = 1 - fl.life, pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       fctx.save();
       fctx.translate(fl.x, fl.y); fctx.scale(pop, pop);
-      fctx.globalAlpha = Math.min(1, fl.life * 2.2);
+      fctx.globalAlpha = (Math.min(1, fl.life * 2.2))*window._tlFade();
       fctx.font = '900 ' + (fl.big ? 48 : 34) + 'px system-ui, sans-serif';
       fctx.textAlign = 'center';
       fctx.lineWidth = 9; fctx.strokeStyle = 'rgba(0,0,0,.72)';
@@ -1232,7 +1257,7 @@
       chain();
       if (ev.tier === 'large') {
         telegraph(x, y, 90, 13, CFG.labels.giftLarge + '  @' + name, true, 420);
-        showCallout(CFG.labels.giftLarge + ' — @' + name + '!', 3000);
+        // pass7: tifo card is the large-gift source, no duplicate callout
         notes([0, 2, 4, 6], 105);
       } else if (ev.tier === 'medium') {
         telegraph(x, y, 44, 9.5, CFG.labels.giftMedium + '  @' + name, false, 190);

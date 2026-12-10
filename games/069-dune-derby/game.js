@@ -46,6 +46,13 @@
     leaderboardRows: 5,
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.raceMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.raceMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = freshState();
@@ -197,7 +204,7 @@
     }
     state.phase = 'racing';
     state.raceStartedAt = Date.now();
-    state.phaseEndsAt = Date.now() + SETTINGS.raceMs;
+    state.phaseEndsAt = Date.now() + armRoundMs();
     state.racerOrder.forEach(function (n) {
       var r = state.racers[n];
       var pending = r.pendingSurges.splice(0, r.pendingSurges.length);
@@ -348,7 +355,14 @@
       dot.className = 'dd-dot';
       dot.style.left = Math.max(2, Math.min(96, (r.distance / SETTINGS.trackLengthM) * 100)) + '%';
       dot.style.background = TikLive.colorFor(r.name);
-      dot.textContent = (r.name.trim().charAt(0) || '?').toUpperCase();
+      var dotPhoto = r.photoUrl || TikLive.viewerPhoto(r.name);
+      if (dotPhoto) {
+        dot.style.backgroundImage = 'url("' + String(dotPhoto).replace(/"/g, '%22') + '")';
+        dot.style.backgroundSize = 'cover';
+        dot.style.backgroundPosition = 'center';
+      } else {
+        dot.textContent = (r.name.trim().charAt(0) || '?').toUpperCase();
+      }
       dot.title = r.name;
       strip.appendChild(dot);
     });
@@ -699,9 +713,8 @@
     var w = Math.min(360, ddX.measureText(label).width + 62);
     ddX.fillStyle = 'rgba(69,26,3,.95)'; ddRR(x - w / 2, y - 20, w, 40, 20); ddX.fill();
     ddX.strokeStyle = crown ? '#fef08a' : 'rgba(255,255,255,.75)'; ddX.lineWidth = 2.5; ddRR(x - w / 2, y - 20, w, 40, 20); ddX.stroke();
-    ddCirc(x - w / 2 + 22, y, 15, TikLive.colorFor(name));
-    ddX.fillStyle = '#fff'; ddX.font = '900 19px system-ui, sans-serif'; ddX.textAlign = 'center'; ddX.textBaseline = 'middle';
-    ddX.fillText((name.trim().charAt(0) || '?').toUpperCase(), x - w / 2 + 22, y + 1);
+    TikLive.drawAvatar(ddX, { name: name }, x - w / 2 + 22, y, 15);
+    ddX.fillStyle = '#fff'; ddX.textBaseline = 'middle';
     ddX.font = '900 25px system-ui, sans-serif'; ddX.textAlign = 'left';
     ddX.fillText(label, x - w / 2 + 44, y + 1);
     ddX.textAlign = 'center';
@@ -850,6 +863,22 @@
         ddX.beginPath(); ddX.moveTo(40, ground + 2); ddX.lineTo(992, ground + 2); ddX.stroke(); ddX.setLineDash([]);
         ddX.fillStyle = '#7c2d12'; ddX.font = '900 25px system-ui, sans-serif'; ddX.textAlign = 'left'; ddX.textBaseline = 'middle';
         ddX.fillText('#' + (i + 1), 44, ly + 27);
+        /* PASS-6: distance flags + tufts fill the empty track ahead */
+        [0.25, 0.5, 0.75].forEach(function (fp, fi) {
+          var fx3 = 150 + fp * 742;
+          ddX.strokeStyle = 'rgba(124,45,18,.65)'; ddX.lineWidth = 3;
+          ddX.beginPath(); ddX.moveTo(fx3, ly + 8); ddX.lineTo(fx3, ly + 34); ddX.stroke();
+          ddX.fillStyle = ['#dc2626', '#f59e0b', '#0891b2'][fi];
+          ddX.beginPath(); ddX.moveTo(fx3, ly + 8); ddX.lineTo(fx3 + 22, ly + 15); ddX.lineTo(fx3, ly + 22); ddX.closePath(); ddX.fill();
+          ddX.fillStyle = 'rgba(124,45,18,.75)'; ddX.font = '900 17px system-ui, sans-serif'; ddX.textAlign = 'center';
+          ddX.fillText(Math.round(fp * SETTINGS.trackLengthM) + 'm', fx3 + 12, ly + 46);
+        });
+        for (var tu = 0; tu < 5; tu++) {
+          var tx2 = 300 + tu * 160 + (i % 2) * 60;
+          ddX.strokeStyle = 'rgba(101,163,13,.7)'; ddX.lineWidth = 3; ddX.lineCap = 'round';
+          ddX.beginPath(); ddX.moveTo(tx2, ground - 2); ddX.lineTo(tx2 - 6, ground - 16);
+          ddX.moveTo(tx2 + 5, ground - 2); ddX.lineTo(tx2 + 9, ground - 18); ddX.stroke();
+        }
       });
       shown.forEach(function (r, i) {
         var ly = top + i * laneH, ground = ly + laneH - 8;
@@ -887,13 +916,15 @@
     ddX.strokeStyle = 'rgba(255,251,235,.6)'; ddX.lineWidth = 2; ddRR(28, stripY - 22, 976, 44, 22); ddX.stroke();
     ddX.fillStyle = '#fde68a'; ddX.font = '900 19px system-ui, sans-serif'; ddX.textAlign = 'left'; ddX.textBaseline = 'middle';
     ddX.fillText('FIELD', 44, stripY + 1);
-    ranked.forEach(function (r) {
+    ranked.slice(0, 10).forEach(function (r, ri) { /*pass14: cap strip discs 10 +N, leader full*/
       var dx = 132 + Math.max(0, Math.min(1, r.distance / SETTINGS.trackLengthM)) * 800;
-      ddCirc(dx, stripY, 16, TikLive.colorFor(r.name));
-      ddX.strokeStyle = '#fff'; ddX.lineWidth = 2.5; ddX.beginPath(); ddX.arc(dx, stripY, 16, 0, 7); ddX.stroke();
-      ddX.fillStyle = '#fff'; ddX.font = '900 17px system-ui, sans-serif'; ddX.textAlign = 'center';
-      ddX.fillText((r.name.trim().charAt(0) || '?').toUpperCase(), dx, stripY + 1);
+      var rr14 = ri === 0 ? 16 : 11;
+      ddX.globalAlpha = ri === 0 ? 1 : 0.75;
+      TikLive.drawAvatar(ddX, { name: r.name }, dx, stripY, rr14);
+      ddX.strokeStyle = '#fff'; ddX.lineWidth = 2.5; ddX.beginPath(); ddX.arc(dx, stripY, rr14, 0, 7); ddX.stroke();
+      ddX.globalAlpha = 1; ddX.textAlign = 'center';
     });
+    if (ranked.length > 10) { ddX.fillStyle = '#fde68a'; ddX.font = '900 19px system-ui, sans-serif'; ddX.textAlign = 'right'; ddX.fillText('+' + (ranked.length - 10), 946, stripY + 1); }
     ddX.font = '26px system-ui, sans-serif'; ddX.textAlign = 'center'; ddX.fillText('🏁', 972, stripY + 1);
     ddDrawParts();
   }
@@ -978,8 +1009,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

@@ -130,3 +130,9 @@
   42% { transform: translate(14px,-7px) rotate(.7deg); } 66% { transform: translate(-9px,4px) rotate(-.4deg); }
   86% { transform: translate(5px,-2px); } }
 
+
+/* PASS-5: order-rail/latest panels are feed clutter; prompt clear of bottom UI */
+#cr-mid,#cr-feed-panel,#cr-feed{display:none!important}
+#cr-bottom{padding-bottom:120px}
+#stage{display:flex;flex-direction:column}
+#cr-canvas-wrap{flex:1;min-height:0} /* PASS-5: scene fills dead bottom */

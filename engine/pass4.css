@@ -1,0 +1,85 @@
+/* Pass-4 design system (2026-12-09): restraint, one hero, hierarchy.
+   Loaded last via tiklive.js. Per-game theme vars only in style.css.
+   Rules: scene is hero; HUD = top bar + one action prompt; feeds,
+   leaderboards and dev controls removed from OBS view (data still
+   tracked in JS, recap/victory overlays unaffected). */
+:root{
+  --p4-ink:#fff; --p4-dim:rgba(255,255,255,.72);
+  --p4-panel:rgba(10,12,20,.55); --p4-line:rgba(255,255,255,.16);
+  --p4-radius:28px;
+}
+/* removal before replacement: secondary clutter out of the live view */
+[class*="-feed-col"],[class*="feed-col"],[class*="-lb-col"],[class*="lb-col"],
+[class*="-controls"],[class*="-cols"],[class*="leaderboard"],[class*="-feed-h"],
+.tl-feed,.tl-leaderboard{display:none!important}
+/* readable type at 540x960 (stage 1080 scaled .5): min ~15px screen */
+#stage{font-size:32px}
+#stage button{font-size:30px;padding:14px 26px;border-radius:999px}
+/* glass HUD surfaces: tinted backing legible over any scene */
+header,footer{backdrop-filter:blur(6px)}
+/* action prompt: the one bottom element, large */
+[class*="-join"],[class*="-prompt"],[class*="-cta"]{
+  font-size:44px!important;font-weight:800;line-height:1.15;
+  text-align:center;padding:18px 28px!important}
+/* sim panel collapsed behind toggle (tiklive.js adds button) */
+#tl-sim-panel{transform:translateY(calc(100% - 44px));transition:transform .25s}
+#tl-sim-panel.open{transform:none}
+#tl-sim-toggle{position:fixed;right:12px;bottom:12px;z-index:9999;
+  background:rgba(10,10,20,.9);color:#fff;border:1px solid #555;
+  border-radius:999px;padding:8px 16px;font-size:14px;cursor:pointer}
+/* Pass-5: prompt never truncates — wrap, auto height, shrink a step */
+[class*="-join"],[class*="-prompt"],[class*="-cta"]{
+  white-space:normal!important;overflow:visible!important;
+  text-overflow:clip!important;height:auto!important;max-height:none!important;
+  font-size:40px!important;overflow-wrap:break-word}
+/* remaining feed/chat strips selectors missed in pass 4 */
+[class*="-chat"],[class*="chat-col"],[class*="-ticker"],[class*="-log-col"],
+[class*="-history"],[class*="-activity"],[class*="-events-col"]{display:none!important}
+/* Pass-7: one transient card at a time (tiklive.js arbitration yields losers;
+   underlying game timers keep running, so a yielded card reappears for its
+   remaining time once the winner ends, or drops if it expired meanwhile) */
+.tl-card-yielded{visibility:hidden!important;pointer-events:none!important}
+/* Pass-7: prompt/callout/banner text never truncates or runs off-stage,
+   including id-based prompts the class selectors missed (005/007/019/020) */
+[class*="-cta"],[class*="-prompt"],[class*="-join"],[id$="-cta"],#prompt,
+.p2-callout,.p2-toast,[id*="-callout"],[class*="-banner"],#banner,
+.p2-pill,.p2-pill-txt,.p2-hero-label,.p2-hero-sub{
+  white-space:normal!important;overflow:visible!important;
+  text-overflow:clip!important;-webkit-line-clamp:none!important;
+  max-width:96%!important;overflow-wrap:break-word}
+.p2-pill-txt{text-align:center}
+/* prompt/CTA zone stays above transient cards (z-index only: no position
+   override, so absolute prompts keep their placement; flex prompts honor it) */
+[class*="-cta"],[class*="-prompt"],[class*="-join"],[id$="-cta"],#prompt{z-index:80!important}
+/* tension pill: shrink instead of wrapping into a 3-line blob (007) */
+.p2-pill-txt{font-size:34px!important;line-height:1.15}
+#prompt{width:92%!important}
+/* combo title never truncates at stage edge (023/027/029) */
+.p2-combo{max-width:92%!important}
+.p2-combo-title,.p2-combo-n{white-space:normal!important}
+/* Pass-8: mascot hero stays above full-screen overlay dim (017/030);
+   cards are zone-shifted clear of it by arbitration, so no new overlap */
+.tl-mascot3d{z-index:70!important}
+/* Pass-9: DOM floats (juice .p2-float + native *-float) fade out under a
+   pri-3 recap/ceremony/results card (body.tl-recap-up set by tiklive.js
+   arbitration); canvas floats check TikLive.floats.recapUp() instead.
+   !important so it beats per-game float keyframe opacity. */
+body.tl-recap-up .p2-float,body.tl-recap-up [class*="-float"]{
+  opacity:.1!important;transition:opacity .18s}
+/* Pass-11: TikTok LIVE safe zones (stage px, 1080x1920). Chat column +
+   input row bottom-left, action rail bottom-right, LIVE header on top.
+   features-ui.css declares the same vars; legend/MVP anchor clear of
+   these zones, ?safe=1 draws the guide. Per-game CSS may use them to
+   keep prompt/CTA out of the chat/rail overlay. */
+:root{
+  --tl-safe-top:150px; --tl-safe-bottom:520px;
+  --tl-safe-chat-w:760px; --tl-safe-chat-h:520px;
+  --tl-safe-rail-w:170px; --tl-safe-rail-h:900px;
+  --tl-safe-left:24px; --tl-safe-right:170px;
+}
+/* Pass-12: bottom prompt/CTA/join elements inside the chat zone are
+   lifted above --tl-safe-chat-h by features-ui.js layout arbitration
+   (measured rects, `translate` property, cluster-aware). No CSS move
+   here: per-game flex/footer layout stays untouched, and the lifted
+   element keeps the prompt z-80 rule above. Marker: [data-tl-safe-lift]
+   / .tl-safe-lifted (green outline under ?safe=1, features-ui.css). */

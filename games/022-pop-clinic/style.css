@@ -88,3 +88,12 @@
 #pc-sub{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #pc-popped{display:none!important;}
 #pc-sub{display:none!important;}
+
+/* PASS-5: streamer tool buttons + feed + duplicate queue line out; prompt lifted */
+#pc-tools,#pc-feed,#pc-queue,#pc-reset-btn{display:none!important}
+#pc-bottom{padding-bottom:120px}
+#pc-squeeze-btn{display:none!important} /* PASS-5: streamer squeeze button out */
+#pc-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+/* PASS-6: skin scene grows into dead space above bottom panel */
+#pc-skin{height:880px}

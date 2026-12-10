@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 'use strict';
 /* VAULT VACUUM — vacuum-tycoon: suck a cash pile out of a bank vault,
    bank it, climb the machine ladder to the golden truck.
@@ -36,6 +61,7 @@ var SETTINGS = {
 var $ = function (id) { return document.getElementById(id); };
 var TICK_MS = 100;
 
+SETTINGS.sessionTimerMs = TikLive.roundSeconds(0) * 1000; // pass13: host round length (0=config default 0s)
 var S = {
   cash: 0,
   pileValue: SETTINGS.startingPileValue,
@@ -320,7 +346,7 @@ function renderHUD() {
   $('upgradeProgress').style.width = (next ? Math.min(100, 100 * S.cash / next.price) : 100) + '%';
   $('vault').classList.toggle('vv-paused', S.paused);
   $('cashTotal').textContent = '$' + TikLive.fmtNum(Math.floor(S.cash));
-  $('cashSub').textContent = 'Pile #' + S.pileNumber + ' — ' + machine().name + ' in use' +
+  $('cashSub').textContent = machine().name + ' in use' + // pass7: pile # lives on the pile bar
     (S.won ? ' — GOLDEN TRUCK!' : '');
   barPile.set(Math.round(S.pileRemaining), S.pileValue);
   barPile.setLabel('PILE #' + S.pileNumber + ' REMAINING');
@@ -376,7 +402,7 @@ function spawnBundle(viewer) {
   var box = $('bundles');
   var d = document.createElement('div');
   d.className = 'vv-bundle';
-  d.innerHTML = TikLive.avatarHTML(viewer, 40) +
+  d.innerHTML = TikLive.avatarHTML(viewer, 48)+
     '<span class="vv-bundle-name">' + TikLive.escapeHtml(viewer.name) + '</span>' +
     '<span class="vv-bundle-cash">+$' + SETTINGS.bundleCashValue + '</span>';
   box.appendChild(d);
@@ -502,6 +528,7 @@ function resetGame() {
   S.topGifters = {};
   S.won = false;
   S.paused = false;
+  SETTINGS.sessionTimerMs = TikLive.roundSeconds(0) * 1000; // pass13: host round length (0=config default 0s)
   S.startedAt = Date.now();
   S.sessionOver = false;
   $('winOverlay').hidden = true;
@@ -648,8 +675,10 @@ renderHUD();
       color: '#ffd700', grav: .03, shape: 'coin', rot: Math.random() * TAU, vr: (Math.random() - .5) * .35 });
   }
   function popup(x, y, text, color, size) {
-    popups.push({ x: x, y: y, text: text, color: color, size: size || 46, life: 0 });
-    if (popups.length > 8) popups.shift();
+    for (var di = 0; di < popups.length; di++) if ((popups[di]._tlBase||popups[di].text) === text) { popups[di].life = 0; window._tlBumpFloat(popups[di],text); return; } // pass8 dedupe
+    popups.push({ x: x, y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<popups.length;li++){var f=popups[li];var fy=f.y-f.life*1.5;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color, size: size || 46, life: 0 }); // pass8 lane (dedupe below via refresh)
+    if(!window._tlClaimFloat(popups[popups.length-1],'#vv-canvas',1400,110)){popups.pop();return;}
+    if (popups.length > 3) window._tlReleaseFloat(popups.shift()); // pass8 cap3
   }
   function pileGeom() {
     var frac = S.pileValue > 0 ? Math.max(0, Math.min(1, S.pileRemaining / S.pileValue)) : 0;
@@ -1284,11 +1313,12 @@ renderHUD();
         size: 5, color: '#ffd700', grav: 0, shape: 'coin', rot: 0, vr: .2 });
       var label = h.name.length > 11 ? h.name.slice(0, 10) + '…' : h.name;
       ctx.font = '800 22px system-ui, sans-serif';
-      var w = Math.max(64, ctx.measureText(label).width + 26);
-      ctx.fillStyle = 'rgba(8,14,28,.85)'; rr(x - w / 2, y - 102, w, 32, 16); ctx.fill();
-      ctx.strokeStyle = col; ctx.lineWidth = 2.5; rr(x - w / 2, y - 102, w, 32, 16); ctx.stroke();
+      var w = Math.max(120, ctx.measureText(label).width + 82); // pass13: avatar disc slot
+      ctx.fillStyle = 'rgba(8,14,28,.85)'; rr(x - w / 2, y - 116, w, 52, 26); ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5; rr(x - w / 2, y - 116, w, 52, 26); ctx.stroke();
+      TikLive.drawAvatar(ctx, h, x - w / 2 + 28, y - 90, 22); // pass13
       ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, y - 85);
+      ctx.fillText(label, x + 26, y - 89);
     });
   }
 
@@ -1310,13 +1340,15 @@ renderHUD();
       line(x + 52, b.y - 64, x + 12, b.y - 34, 'rgba(255,255,255,.85)', 2.6);
       line(x, b.y - 94, x, b.y - 36, 'rgba(255,255,255,.6)', 2.6);
       moneyBag(x, b.y + 26, 1, true);
+      if (i < bundles.length - 8) { if (b.y >= landY) { bundles.splice(i, 1); burst(x, landY + 16, ['#7CFC00', '#ffd700', '#ffffff'], 24, 6, 52, 7.5); popup(x, landY - 44, '+$' + SETTINGS.bundleCashValue, '#7CFC00', 42); } continue; } // pass14: cap bundle pills to newest 8 discs
       var label = b.name.length > 11 ? b.name.slice(0, 10) + '…' : b.name;
       ctx.font = '800 23px system-ui, sans-serif';
-      var w = Math.max(70, ctx.measureText(label).width + 28);
-      ctx.fillStyle = 'rgba(8,14,28,.88)'; rr(x - w / 2, b.y + 34, w, 34, 17); ctx.fill();
-      ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 2.5; rr(x - w / 2, b.y + 34, w, 34, 17); ctx.stroke();
+      var w = Math.max(126, ctx.measureText(label).width + 84); // pass13: avatar disc slot
+      ctx.fillStyle = 'rgba(8,14,28,.88)'; rr(x - w / 2, b.y + 34, w, 52, 26); ctx.fill();
+      ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 2.5; rr(x - w / 2, b.y + 34, w, 52, 26); ctx.stroke();
+      TikLive.drawAvatar(ctx, { name: b.name }, x - w / 2 + 28, b.y + 60, 22); // pass13
       ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, b.y + 52);
+      ctx.fillText(label, x + 26, b.y + 61);
       if (b.y >= landY) {
         bundles.splice(i, 1);
         burst(x, landY + 16, ['#7CFC00', '#ffd700', '#ffffff'], 24, 6, 52, 7.5);
@@ -1356,7 +1388,7 @@ renderHUD();
       var u = popups[k]; u.life += dt / 16.7;
       if (u.life > 66) { popups.splice(k, 1); continue; }
       var scale = u.life < 8 ? .6 + u.life / 8 * .55 : 1.15 - Math.min(.15, (u.life - 8) / 220);
-      ctx.globalAlpha = u.life > 48 ? Math.max(0, 1 - (u.life - 48) / 18) : 1;
+      ctx.globalAlpha = (u.life > 48 ? Math.max(0, 1 - (u.life - 48) / 18) : 1)*window._tlFade();
       ctx.save(); ctx.translate(u.x, u.y - u.life * 1.35); ctx.scale(scale, scale);
       ctx.font = '900 ' + u.size + 'px system-ui, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1403,7 +1435,7 @@ renderHUD();
   var CFG = {
   heroTop: 578, shape: 'bill', physics: 'flutter', likeY: 1020,
   colors: ['#4ade80','#fde047','#a3e635','#ffffff'],
-  mascot: {x:928,y:940,r:76,body:'#bbf7d0',accent:'#16a34a',kind:'cap',label:'VAULTY'},
+  mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#vault', muteBtn: false,
   teach: ['Tap LIKE to speed the vacuum!','Comment = drop YOUR $10 cash bundle!','Medium gift = +$250 instant!','Big gift = helper machine for 30s!'],
   target: function(ev){ return ev.type==='comment'?{x:760,y:760}:{x:430,y:820}; },
@@ -1414,7 +1446,7 @@ renderHUD();
     if (ev.type==='share') return '✨ GOLDEN SPARKLE!';
     if (ev.type==='like') return '🌀 SUCTION UP!';
     return null; },
-  hero: function(s){ return {text:'💰 ${v} BANKED', value:s.cash||0}; },
+  hero: function(s){ return null; }, // pass6: CASH BANKED is the DOM header
   tension: function(s){ if (s.pileValue&&s.pileRemaining<s.pileValue*0.12&&s.pileRemaining>0)
       return '🏦 VAULT ALMOST EMPTY — '+Math.round(s.pileRemaining/s.pileValue*100)+'% LEFT!';
     if ((s.suction||0)>=40) return '🌀 MAX SUCTION — MONEY IS FLYING!';
@@ -1479,8 +1511,10 @@ renderHUD();
       col:CFG.colors[(Math.random()*CFG.colors.length)|0],shape:'confetti',rain:true});
   }
   function floatText(x,y,text,col,size){
-    floats.push({x:clamp(x+((floats.length%3)-1)*130,220,860),y:y-(floats.length%3)*64,text:text,col:col||'#fff',size:size||46,age:0,life:1.45});
-    if (floats.length>4) floats.shift();
+    for (var di=0;di<floats.length;di++) if ((floats[di]._tlBase||floats[di].text)===text){floats[di].age=0;window._tlBumpFloat(floats[di],text);return;} // pass6: no identical float stack
+    floats.push({x:clamp(x,300,780),y:(function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y-f.age/f.life*150;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/ /*pass8 lane*/,text:text,col:col||'#fff',size:Math.round((size||46)*(text.length>16?0.78:1)),age:0,life:1.45}); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1450,150)){floats.pop();return;}
+    if (floats.length>3) window._tlReleaseFloat(floats.shift());
   }
   function drawShape(p,alpha){
     ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot); ctx.globalAlpha=alpha;
@@ -1643,7 +1677,7 @@ renderHUD();
 
   /* ---------- hero pill: count-up value, tension callouts, attract teaching ---------- */
   var heroVal=null, heroTarget=null, pillMode='', tensionKey='';
-  function setPill(text,mode){
+  function setPill(text,mode){ pill.style.opacity="1";
     if (pillTxt.textContent!==text) pillTxt.textContent=text;
     if (pillMode!==mode){ pillMode=mode; pill.className='p2-pill'+(mode?' '+mode:''); }
   }
@@ -1705,7 +1739,7 @@ renderHUD();
           heroVal += (heroTarget-heroVal)*0.55;                    // count-up tween
           if (Math.abs(heroTarget-heroVal)<0.6) heroVal=heroTarget;
           setPill(h.text.replace('{v}',fmt(heroVal)),'');
-        } else if (h) setPill(h.text,'');
+        } else if (h) setPill(h.text,''); else pill.style.opacity='0'; // pass6: no duplicate hero stat
       }
       prevState=s;
     }catch(e){ /* presentation only */ }
@@ -1752,7 +1786,7 @@ renderHUD();
     });
     floats.forEach(function(f){
       var k=f.age/f.life, pop=f.age<0.22?0.6+ (f.age/0.22)*0.55 : 1.15-Math.min(0.15,(f.age-0.22)*0.5);
-      ctx.save(); ctx.globalAlpha=k>0.7?1-(k-0.7)/0.3:1;
+      ctx.save(); ctx.globalAlpha=(k>0.7?1-(k-0.7)/0.3:1)*window._tlFade();
       ctx.translate(f.x,f.y-k*150); ctx.scale(pop,pop);
       ctx.font='900 '+f.size+'px system-ui,sans-serif'; ctx.textAlign='center';
       ctx.lineWidth=9; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(f.text,0,0);

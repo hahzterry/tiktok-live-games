@@ -176,3 +176,13 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: status+feed duplicate CTA; callout pill wraps inside stage */
+#fw-status,#fw-feed,#fw-counts{display:none!important}
+#fw-bottom{padding-bottom:120px}
+.p2-callout,.p2-hero{max-width:94%;white-space:normal!important}
+.p2-pill{max-width:94%!important}.p2-pill-txt{white-space:normal!important;font-size:38px;text-align:center} /* PASS-5: pill wraps, no truncation */
+
+
+/* PASS-14: footer/stat clearance */
+#fw-map{margin-bottom:302px} /* PASS-14: bottom region labels above chat zone */

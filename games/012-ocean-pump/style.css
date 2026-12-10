@@ -120,3 +120,7 @@
 #op-overlay-flag{animation:op-flagbounce .7s ease-in-out infinite alternate}
 @keyframes op-flagbounce{from{transform:translateY(0)}to{transform:translateY(-14px) scale(1.06)}}
 @media (prefers-reduced-motion:reduce){#op-cta.op-attract,#op-overlay-flag{animation:none}}
+
+/* PASS-5: status duplicates hero/CTA, feed strip out; prompt clear of bottom UI */
+#op-status,#op-feed{display:none!important}
+#op-bottom{padding-bottom:120px}

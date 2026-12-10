@@ -6,6 +6,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   // Every value the prompt flags "not stated / suggested default" is an
   // editable entry here. TEST-SHORTENED values keep the real-stream
@@ -58,6 +107,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.goalLanes;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.goalLanes = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshState() {
     return {
       phase: 'run',               // run -> ceremony -> run …
@@ -116,10 +170,11 @@
   var hopStreak = 0, hopStreakUntil = 0, lastHopStreakAt = 0;
   var attractStep = 0, lastAttractAt = 0;
   function addShake(amp, ms) { shakeAmp = Math.max(shakeAmp, amp); shakeUntil = now() + ms; }
-  function canvasFloat(text, x, y, color, size) {
+  function canvasFloat(text, x, y, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/
+    canvasFloats = canvasFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<canvasFloats.length;_j8++){if(Math.abs(canvasFloats[_j8].y-y)<56&&Math.abs(canvasFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ // PASS6
     canvasFloats.push({ text: text, x: Math.max(210, Math.min(822, x)), y: y,
-      vy: -150, born: now(), life: 1700, color: color || '#fff', size: size || 46 });
-    if (canvasFloats.length > 20) canvasFloats.shift();
+      vy: -150, born: now(), life: 1700, color: color || '#fff', size: size || 46 }); tl9Claim(canvasFloats[canvasFloats.length - 1]); /*PASS9 claim*/
+    while (canvasFloats.length > 3) tl9Release(canvasFloats.shift()); /*PASS9*/
   }
   var ctx = canvas.getContext('2d');
 
@@ -194,6 +249,7 @@
     el.textContent = text;
     el.style.left = (28 + rng() * 44) + '%';
     el.style.top = (34 + rng() * 24) + '%';
+    var olds6 = document.querySelectorAll('.cc-float'); olds6.forEach(function (o) { if (o.textContent === text) o.remove(); }); olds6 = document.querySelectorAll('.cc-float'); for (var oi6 = 0; oi6 < olds6.length; oi6++) olds6[oi6].remove(); /*PASS8 dedupe+cap1*/
     $('cc-scene').appendChild(el);
     setTimeout(function () { el.remove(); }, 2700);
   }
@@ -267,6 +323,7 @@
 
   // ------------------------------------------------------------ run lifecycle
   function startRun(reason) {
+    refreshGoal14(); /*pass14 goal*/
     state.phase = 'run';
     state.distance = 0;
     state.chickenX = 3;
@@ -870,6 +927,9 @@
       ctx.lineTo(x, y - 54 + bob); ctx.closePath();
       ctx.fillStyle = 'rgba(153,27,27,.95)'; ctx.fill();
       ctx.fillStyle = '#fff'; ctx.fillText(label, x, y - 85 + bob);
+      // pass13: saboteur avatar disc r23 left of name pill
+      TikLive.drawAvatar(ctx, state.viewers[name] || { name: name },
+        Math.max(26, x - tw / 2 - 26), y - 95 + bob, 23, { fallbackBg: '#991b1b' });
     }
     if (Math.random() < 0.16) {                                          // exhaust puffs
       spawnPuff(x - dir * (w / 2 + 8), y + 22, 1,
@@ -1368,13 +1428,14 @@
     var vg = ctx.createRadialGradient(w / 2, h / 2, h * 0.44, w / 2, h / 2, h * 0.8);
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.26)');
     ctx.fillStyle = vg; ctx.fillRect(0, 0, w, h);
-    canvasFloats = canvasFloats.filter(function (f) { return t - f.born < f.life; });
+    canvasFloats = canvasFloats.filter(function (f) { if (t - f.born >= f.life) { tl9Release(f); return false; } return true; }); /*PASS9*/
     canvasFloats.forEach(function (f) {
       var age = (t - f.born) / 1000;
       var fy = f.y + f.vy * age + 140 * age * age;
+      tl9Update(f, fy); /*PASS10 fade*/
       var pop = age < 0.14 ? 0.5 + (age / 0.14) * 0.65 : 1.15 - Math.min(0.15, (age - 0.14) * 0.24);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2));
+      ctx.globalAlpha = (Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2))) * tl9Fade(); /*PASS10*/
       ctx.translate(f.x, fy); ctx.scale(pop, pop);
       ctx.font = '900 ' + f.size + 'px system-ui';
       ctx.textAlign = 'center';

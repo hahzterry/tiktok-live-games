@@ -24,3 +24,39 @@
 #bb-feed .tl-feed-row { font-size: 24px; background: rgba(8,47,73,.66); margin-top: 5px; border-radius: 12px; padding: 5px 12px; }
 #bb-bottom { padding: 9px 30px 18px; }
 #bb-cta { font-size: 24px; font-weight: 900; text-align: center; background: linear-gradient(90deg, rgba(8,47,73,.94), rgba(3,105,161,.94), rgba(146,64,14,.94)); border: 2px solid rgba(255,255,255,.45); border-radius: 18px; padding: 13px 12px; color: #fff; line-height: 1.35; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+
+/* PASS-5: one hero, one prompt. Mid feed/leaderboard/legend columns out of
+   OBS view (pass-4 intent, id selectors); bottom CTA demoted from prompt
+   size to a readable gift legend under the scene, out of the TikTok
+   comment zone; attract panel duplicates subtitle+prompt and sat under
+   the prompt pill, removed. */
+#bb-mid{display:none!important}
+#bb-bottom{margin-top:0!important;padding:10px 24px 16px}
+#bb-cta{font-size:27px!important;line-height:1.35;padding:14px 18px!important;border-radius:20px}
+.p2-attract{display:none!important}
+.p2-hero{max-width:94%}
+.p2-hero-main,.p2-hero-sub{white-space:normal}
+.p2-prompt{max-width:88%}
+#bb-ticker{display:none!important}
+
+/* PASS-7 (flood-peak audit): hero pick-country dup status+prompt, covered FINISH.
+   Card stack: callout gets its own row below hero zone, combo below
+   callout row (was same row, callout covered it), recap raised clear
+   of prompt (was burying it), prompt offset away from right mascot
+   corner + wraps (no truncation). */
+.p2-callout{top:196px!important;max-width:90%!important;white-space:normal!important;text-align:center;font-size:34px!important;line-height:1.15}
+.p2-combo{top:300px!important}
+.p2-recap{bottom:248px!important;width:76%!important;padding:18px 24px!important}
+.p2-recap-t{font-size:42px!important}
+.p2-prompt{left:44%!important;max-width:68%!important;white-space:normal!important;font-size:30px!important;line-height:1.2}
+.p2-hero{display:none!important}#bb-status{display:none!important}
+
+/* PASS-7b: recap offset from right mascot, lines wrap */
+.p2-recap{left:44%!important;width:72%!important}
+.p2-recap-l{white-space:normal!important}
+
+/* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
+#bb-cta{max-width:874px!important}
+
+/* PASS-14: shorter CTA so lifted prompt clears moment line */
+#bb-cta{font-size:23px!important;line-height:1.25;padding:10px 16px!important}

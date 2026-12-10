@@ -96,7 +96,7 @@
       likesSinceRinse: 0,
       milestonesHit: {},
       rainUntil: 0, fx: [],
-      facadeStartedAt: Date.now(),
+      facadeStartedAt: Date.now(), effFacadeMs: TikLive.roundSeconds(SETTINGS.facadeTimerMs / 1000) * 1000, // pass13
       ceremonyEndsAt: 0, outcome: null,
       lastEvent: null,
       rngState: SETTINGS.randomizeSeedOnLoad
@@ -227,7 +227,7 @@
     state.milestonesHit = {};
     state.gumUntil = 0;
     state.blade = { x: 1.2, y: 1.0, dir: 1 };
-    state.facadeStartedAt = now();
+    state.facadeStartedAt = now(); state.effFacadeMs = TikLive.roundSeconds(SETTINGS.facadeTimerMs / 1000) * 1000; // pass13
     state.phase = 'cleaning';
     state.outcome = null;
     $('ss-ceremony').classList.add('hidden');
@@ -947,7 +947,7 @@
     ctx.fillStyle = frame; rr(FX0 - 18, FY0 - 18, FW + 36, FH + 36, 14); ctx.fill();
     ctx.fillStyle = '#0f2742'; rr(FX0 - 18, FY0 - 52, FW + 36, 40, 10); ctx.fill();
     ctx.fillStyle = '#fde047'; ctx.font = '900 27px system-ui'; ctx.textAlign = 'center';
-    ctx.fillText('✦ SKY TOWER ✦', FX0 + FW / 2, FY0 - 24);
+    ctx.fillText('✦ GLASS TOWER ✦', FX0 + FW / 2, FY0 - 24);
     ctx.fillStyle = '#7dd3fc';
     for (var riv = 0; riv < 12; riv++) circ(FX0 + 30 + riv * 80, FY0 - 32, 4);
     ctx.textAlign = 'left';
@@ -1057,6 +1057,14 @@
       ctx.fillStyle = '#e2e8f0'; ell(pigX - 2, pigY - 3, 15, 9, -0.3); // wing
       limb(pigX - 4, pigY + 14, pigX - 4, pigY + 24, 3.4, '#f97316');
       limb(pigX + 7, pigY + 14, pigX + 7, pigY + 24, 3.4, '#f97316');
+    }
+    // pass13: latest smudge owner avatar disc r24 at their smudge spot
+    if (state.smudges.length) {
+      var sm13 = state.smudges[state.smudges.length - 1];
+      var smx = Math.max(30, Math.min(canvas.width - 30, FX0 + sm13.x * CW));
+      var smy = Math.max(30, Math.min(FY0 + FH - 30, FY0 + sm13.y * CH));
+      circ(smx, smy, 27, '#fde047');
+      TikLive.drawAvatar(ctx, state.viewers[sm13.name] || { name: sm13.name }, smx, smy, 24);
     }
     // squeegee + cleaner on the gondola
     if (state.phase === 'cleaning') {
@@ -1244,7 +1252,7 @@
         var i = cellAt(x, y);
         state.cells[i] = Math.max(0, state.cells[i] - rate * dt);
       }
-      if (SETTINGS.facadeTimerMs > 0 && t - state.facadeStartedAt >= SETTINGS.facadeTimerMs) {
+      if ((state.effFacadeMs || 0) > 0 && t - state.facadeStartedAt >= state.effFacadeMs) {
         shiftOver();
       } else {
         checkMilestones();
@@ -1424,9 +1432,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

@@ -33,7 +33,15 @@
     contributorPoints: { join: 5, follow: 5, share: 10, small: 10, medium: 30, large: 80 },
     leaderboardRows: 5,
     saveIntervalMs: 30000
-  };
+  };  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Dance normally rotates on ceremony (danceSegmentMs 0);
+  // a host roundSeconds value arms segment rotation (captured at segment start).
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.danceSegmentMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.danceSegmentMs / 1000) * 1000;
+    return effRoundMs;
+  }
+
   // Dance traditions from the source page, each visually distinct:
   // costume colours, scene gradient, instruments, centre emblem, rhythm.
   var DANCES = [
@@ -197,7 +205,7 @@
     state.energy = SETTINGS.energyBaseline;
     state.tempo = SETTINGS.tempoBase + 8;
     state.danceIndex = (state.danceIndex + 1) % DANCES.length;
-    state.danceStartedAt = Date.now();
+    state.danceStartedAt = Date.now(); armRoundMs();
     state.spotlightName = null;
     Object.keys(state.dancers).forEach(function (n) { state.dancers[n].role = null; });
     setNext('🎶 Now dancing: ' + dance().name + ' — ' + dance().sub +
@@ -648,28 +656,8 @@
     var badgeCol = TikLive.colorFor(p.name);
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(0, -128, 16, 0, 6.29); ctx.fill();
-    var drewPhoto = false;
-    if (p.viewer && p.viewer.photoUrl) {
-      var img = photoCache[p.viewer.photoUrl];
-      if (!img) {
-        img = new Image();
-        img.src = p.viewer.photoUrl;
-        photoCache[p.viewer.photoUrl] = img;
-      }
-      if (img.complete && img.naturalWidth > 0) {
-        ctx.save();
-        ctx.beginPath(); ctx.arc(0, -128, 14, 0, 6.29); ctx.clip();
-        ctx.drawImage(img, -14, -142, 28, 28);
-        ctx.restore();
-        drewPhoto = true;
-      }
-    }
-    if (!drewPhoto) {
-      ctx.fillStyle = badgeCol;
-      ctx.beginPath(); ctx.arc(0, -128, 14, 0, 6.29); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = '900 17px system-ui'; ctx.textAlign = 'center';
-      ctx.fillText(String(p.name).replace(/[^A-Za-z]/g, '').charAt(0).toUpperCase() || '?', 0, -122);
-    }
+    // pass12: shared avatar in the chest-badge slot
+    TikLive.drawAvatar(ctx, p.viewer || { name: p.name }, 0, -128, 14, { fallbackBg: badgeCol });
     ctx.restore();
     // Name pill (unrotated, legible at phone size) + role pill.
     ctx.font = '900 21px system-ui'; ctx.textAlign = 'center';
@@ -1088,10 +1076,10 @@
     if (!TikLive.isConnected()) return;
     var now = Date.now();
     if (state.phase === 'ceremony' && now >= state.ceremonyEndsAt) endCeremony();
-    if (SETTINGS.danceSegmentMs > 0 && state.phase === 'dancing' &&
-        now - state.danceStartedAt >= SETTINGS.danceSegmentMs) {
+    if (effRoundMs > 0 && state.phase === 'dancing' &&
+        now - state.danceStartedAt >= effRoundMs) {
       state.danceIndex = (state.danceIndex + 1) % DANCES.length;
-      state.danceStartedAt = now;
+      state.danceStartedAt = now; armRoundMs();
       feed.push({ viewer: null, text: '🎶 Next dance: ' + dance().name + '!' });
       renderAll();
     }
@@ -1200,8 +1188,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

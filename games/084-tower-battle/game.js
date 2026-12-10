@@ -52,6 +52,11 @@
 
   // ------------------------------------------------------------ state
   var state = freshState();
+  /* pass14: host goal target (config 0/unset = original default) */
+  var goalDefault14 = SETTINGS.goalBlocks;
+  function refreshGoal14() { var v = (window.TikLive && typeof TikLive.goalTarget === 'function') ? TikLive.goalTarget(goalDefault14) : goalDefault14;
+    SETTINGS.goalBlocks = (isFinite(v) && v > 0) ? Math.max(1, Math.round(v)) : goalDefault14; }
+  refreshGoal14();
   function freshTower() {
     return {
       blocks: [],                 // [{centre, width, locked, perfect}]
@@ -340,6 +345,7 @@
     renderAll(); save();
   }
   function startBattle() {
+    refreshGoal14(); /*pass14 goal*/
     state.phase = 'battle';
     state.phaseEndsAt = 0;
     state.towers = { red: freshTower(), blue: freshTower() };
@@ -812,9 +818,10 @@
   function drawCrowd(t, side, wr, base) {
     // supporter faces behind a striped barrier at the tower base
     var C = TB_COL[side];
-    var fans = state.supporterOrder.filter(function (n) {
+    var allFans = state.supporterOrder.filter(function (n) {
       return state.supporters[n].side === side;
-    }).slice(0, 7);
+    });
+    var fans = allFans.slice(-7); /*pass14: newest 7 crowd badges*/
     var skins = ['#fcd9b8', '#e0ac69', '#c68642', '#8d5524', '#ffdbac'];
     var hairs = ['#1f2937', '#78350f', '#e879f9', '#0ea5e9', '#ef4444', '#a3e635'];
     var cheer = state.phase === 'celebration' && state.roundWinner &&
@@ -832,12 +839,13 @@
       circ2(x - 7, y + 2, 2.8, '#1f2937'); circ2(x + 7, y + 2, 2.8, '#1f2937');
       tbX.strokeStyle = '#7c2d12'; tbX.lineWidth = 3; tbX.lineCap = 'round';
       tbX.beginPath(); tbX.arc(x, y + 6, 8, .3, Math.PI - .3); tbX.stroke();
-      // initial badge
-      circ2(x + 17, y + 24, 10, '#fff');
-      tbX.fillStyle = C.dark; tbX.font = '900 13px system-ui,sans-serif';
-      tbX.textAlign = 'center';
-      tbX.fillText(name.charAt(0).toUpperCase(), x + 17, y + 29);
+      // avatar badge (photo via registry, else white disc + initial)
+      tbX.globalAlpha = i === fans.length - 1 ? 1 : 0.72; /*pass14 hierarchy: newest full*/
+      TikLive.drawAvatar(tbX, { name: name }, x + 17, y + 24, i === fans.length - 1 ? 14 : 11,
+        { fallbackBg: '#fff', fallbackFg: C.dark });
+      tbX.globalAlpha = 1;
     });
+    if (allFans.length > 7) { tbX.fillStyle = '#fde68a'; tbX.font = '900 20px system-ui, sans-serif'; tbX.textAlign = 'center'; tbX.fillText('+' + (allFans.length - 7), wr.cx, base - 96); }
     // barrier
     var bx = wr.cx - 196, bw2 = 392;
     for (var i2 = 0; i2 < 8; i2++) {
@@ -1392,9 +1400,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

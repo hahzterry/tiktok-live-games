@@ -25,7 +25,7 @@
   </div>
   <div id="tw-scene">
     <canvas id="tw-canvas" width="1032" height="1100"></canvas>
-    <div id="tw-warning" class="hidden"></div>
+    <div id="tw-warning" data-tl-card="2" class="hidden"></div>
     <div id="tw-floaters"></div>
     <div id="tw-legacy">
       <div id="tw-fog">🌫️ &nbsp; 👁️ &nbsp;&nbsp; 🌫️ &nbsp;&nbsp;&nbsp; 👁️ 👁️ &nbsp; 🌫️</div>
@@ -38,7 +38,7 @@
       <div id="tw-water"><span id="tw-water-eyes">👁️ &nbsp;&nbsp; 🫧 &nbsp; 👁️ 👁️ &nbsp;&nbsp; 🫧 &nbsp; 👁️</span></div>
     </div>
     <div id="tw-callout">🎁 No sabotage yet — gifts push, cage and release monsters!</div>
-    <div id="tw-moment">☣️ The water bubbles… monsters are watching from below.</div>
+    <div id="tw-moment" class="tw-moment">☣️ The water bubbles… monsters are watching from below.</div>
     <div id="tw-results" class="hidden">
       <div id="tw-results-emoji">🏆🚪🎉</div>
       <div id="tw-results-title">COURSE CLEAR!</div>
@@ -62,5 +62,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'frog',body:'#58c94e',belly:'#e8ffb0',accent:'#d4ff2e',hat:'none',prop:'ball',side:'left',size:0.36,bottom:0.08};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

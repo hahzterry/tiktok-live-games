@@ -27,7 +27,7 @@
   <div id="wb-scene">
     <div id="wb-banner" class="smash">👊 SMASH THE WALL — TYPE BREAK TO JOIN THE CREW!</div>
     <canvas id="wb-canvas" width="1032" height="960"></canvas>
-    <div id="wb-toast" class="hidden"></div>
+    <div id="wb-toast" data-tl-card="2" class="hidden"></div>
     <div id="wb-legacy">
     <div id="wb-wallwrap">
       <div id="wb-wall"></div>
@@ -39,7 +39,7 @@
       <div id="wb-drain">🕳️ DRAIN → 🪙 credits</div>
     </div>
     </div>
-    <div id="wb-moment">🧱 Wall 1 stands — every like is a punch, gifts bring the heavy tools!</div>
+    <div id="wb-moment" class="wb-moment">🧱 Wall 1 stands — every like is a punch, gifts bring the heavy tools!</div>
     <div id="wb-ceremony" class="hidden">
      <div id="wb-ceremony-card">
       <div id="wb-ceremony-emoji">🧱💥🎉</div>
@@ -66,5 +66,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'bear',body:'#b45309',belly:'#fde68a',accent:'#f59e0b',hat:'helmet',prop:'coin',side:'right',size:0.42,bottom:-0.38};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

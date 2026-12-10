@@ -70,3 +70,12 @@
 #pw-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 .pw-hud-box:has(#pw-lit),.pw-hud-box:has(#pw-out){display:none!important;} #pw-top .tl-lb-row:nth-child(n+4){display:none;} #pw-status{display:none!important;}
 #pw-subtitle{display:none!important;}
+
+/* PASS-5: brightest/feed strips out; prompt clear of bottom UI */
+#pw-feed,#pw-status{display:none!important}
+#pw-bottom{padding-bottom:120px}
+#pw-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+
+/* PASS-14: footer/stat clearance */
+#pw-mid{translate:0 -424px;position:relative;z-index:5} /* PASS-14: brightest-countries board above chat zone */

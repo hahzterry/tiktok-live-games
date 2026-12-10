@@ -76,6 +76,13 @@
     leaderboardRows: 5,
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.raceMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.raceMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = freshState(1, {});
@@ -307,7 +314,7 @@
       return;
     }
     state.phase = 'race';
-    state.phaseEndsAt = Date.now() + SETTINGS.raceMs;
+    state.phaseEndsAt = Date.now() + armRoundMs();
     setMoment('🏁 GO! First animal to ' + SETTINGS.trackMeters + 'm wins — gifts make them stampede!');
     feed.push({ viewer: null, text: '🏁 Race ' + state.race + ' starts — ' +
       state.countryOrder.length + ' animals!' });
@@ -489,7 +496,7 @@
       state.countries[sv.country].botOnly = false;
     });
     state.phase = saved.phase === 'race' ? 'race' : 'lobby';
-    state.phaseEndsAt = Date.now() + (state.phase === 'race' ? SETTINGS.raceMs : SETTINGS.lobbyMs);
+    state.phaseEndsAt = Date.now() + (state.phase === 'race' ? armRoundMs() : SETTINGS.lobbyMs);
     feed.push({ viewer: null, text: '🏁 Race restored — ' + state.countryOrder.length + ' animals back on track!' });
   }
 
@@ -1558,20 +1565,22 @@
       var dist = Math.floor(c.distance) + 'm / ' + SETTINGS.trackMeters + 'm';
       fsX.font = '900 22px system-ui, sans-serif';
       var dw = fsX.measureText(dist).width + 26;
-      fsX.fillStyle = 'rgba(0,0,0,.55)'; rr(1018 - dw, g.top + 8, dw, 36, 18); fsX.fill();
+      var distRight = g.top > 480 ? 660 : 1018; /* PASS-10: bottom-lane pill clear of mascot */
+      fsX.fillStyle = 'rgba(0,0,0,.55)'; rr(distRight - dw, g.top + 8, dw, 36, 18); fsX.fill();
       fsX.fillStyle = '#fef9c3'; fsX.textAlign = 'center';
-      fsX.fillText(dist, 1018 - dw / 2, g.top + 34);
+      fsX.fillText(dist, distRight - dw / 2, g.top + 34);
       var top = topMemberOf(code);
       var plate = (top || c.def.name) +
         (c.dashQueue.length ? ' · ⏳×' + c.dashQueue.length : '');
       fsX.font = '800 22px system-ui, sans-serif';
-      var pw = Math.min(280, fsX.measureText(plate).width + 30);
+      var pw = Math.min(332, fsX.measureText(plate).width + (top ? 82 : 30)); // pass13 disc slot
       var px = Math.max(pw / 2 + 8, Math.min(1024 - pw / 2, x));
       fsX.fillStyle = 'rgba(0,0,0,.66)'; rr(px - pw / 2, g.ground + 10, pw, 35, 17); fsX.fill();
       fsX.strokeStyle = c.def.color; fsX.lineWidth = 2.6;
       rr(px - pw / 2, g.ground + 10, pw, 35, 17); fsX.stroke();
+      if (top) TikLive.drawAvatar(fsX, { name: top }, px - pw / 2 + 24, g.ground + 27, 22);
       fsX.fillStyle = '#ffffff'; fsX.textAlign = 'center';
-      fsX.fillText(plate, px, g.ground + 35, pw - 16);
+      fsX.fillText(plate, px + (top ? 26 : 0), g.ground + 35, pw - (top ? 68 : 16));
     });
     // podium hero: winner celebrates big on the gold step, foreground
     if (state.phase === 'podium' && state.winner && state.countries[state.winner]) {
@@ -1689,8 +1698,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },

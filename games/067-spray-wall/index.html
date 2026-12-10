@@ -40,7 +40,7 @@
     <canvas id="sw-wall" width="750" height="600"></canvas>
     <div id="sw-spotlight" class="hidden"></div>
     <div id="sw-painter"><span id="sw-painter-emoji">🧑‍🎨</span><span id="sw-can">🖍️</span></div>
-    <div id="sw-welcome" class="hidden"></div>
+    <div id="sw-welcome" data-tl-card="2" class="hidden"></div>
     <div id="sw-fx"></div>
   </div>
   <div id="sw-queue-strip">
@@ -65,5 +65,7 @@
 <script src="game.js"></script>
 <script src="../../engine/scene-profiles.js"></script>
 <script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'robot',body:'#7c5cff',belly:'#e6e0ff',accent:'#00c896',hat:'cap',prop:'ball',side:'right',size:0.4,bottom:0.05};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

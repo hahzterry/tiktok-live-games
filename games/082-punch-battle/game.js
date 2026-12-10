@@ -5,6 +5,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '082-punch-battle',
@@ -289,7 +338,7 @@
   function startFight() {
     state.phase = 'fight';
     state.fightStartedAt = now();
-    state.phaseEndsAt = now() + SETTINGS.roundMs;
+    state.phaseEndsAt = now() + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/;
     setMoment('🔔 FIGHT! Every comment punches — gifts hit harder!');
     feed.push({ viewer: null, text: '🔔 FIGHT! Round ' + state.round +
       ' — 🔴 ' + sideCount(1) + ' vs 🔵 ' + sideCount(2) + ' supporters!' });
@@ -655,13 +704,14 @@
       pbX.restore(); }
     pbX.globalAlpha = 1;
   }
-  function pbFloat(x, y, text, color, size) { x = Math.max(190, Math.min(842, x)); pbFloats.push({ x: x, y: y, text: text, color: color, size: size || 42, life: 1 }); }
+  function pbFloat(x, y, text, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/ x = Math.max(190, Math.min(842, x)); pbFloats = pbFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<pbFloats.length;_j8++){if(Math.abs(pbFloats[_j8].y-y)<56&&Math.abs(pbFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ pbFloats.push({ x: x, y: y, text: text, color: color, size: size || 42, life: 1 }); tl9Claim(pbFloats[pbFloats.length - 1]); /*PASS9 claim*/ if (pbFloats.length > 3) pbFloats.splice(0, pbFloats.length - 3).forEach(tl9Release); /*PASS9*/ }
   function pbDrawFloats() {
     pbX.textAlign = 'center'; pbX.textBaseline = 'middle';
     for (var i = pbFloats.length - 1; i >= 0; i--) { var f = pbFloats[i];
       f.y -= 1.25; f.life -= 0.016;
-      if (f.life <= 0) { pbFloats.splice(i, 1); continue; }
-      pbX.save(); pbX.globalAlpha = Math.min(1, f.life * 1.8);
+      if (f.life <= 0) { tl9Release(f); pbFloats.splice(i, 1); continue; } /*PASS9*/
+      tl9Update(f); /*PASS10 fade*/
+      pbX.save(); pbX.globalAlpha = (Math.min(1, f.life * 1.8)) * tl9Fade(); /*PASS10*/
       pbX.font = '900 ' + f.size + 'px system-ui, sans-serif';
       pbX.lineWidth = 8; pbX.strokeStyle = 'rgba(40,4,4,.92)'; pbX.strokeText(f.text, f.x, f.y);
       pbX.fillStyle = f.color; pbX.fillText(f.text, f.x, f.y); pbX.restore(); }
@@ -726,16 +776,12 @@
     }
     pbX.textAlign = 'center'; pbX.textBaseline = 'middle';
     pbX.fillStyle = '#fecaca'; pbX.font = '900 25px system-ui, sans-serif';
-    pbX.fillText('🥊 ROUND ' + state.round + ' · MATCH ' + state.match, 516, y + 32);
+    pbX.fillText('🥊 MAIN EVENT 🥊', 516, y + 32);
     pbX.fillStyle = '#fff'; pbX.font = '900 50px system-ui, sans-serif';
-    pbX.fillText(state.wins[1] + ' – ' + state.wins[2], 516, y + 70);
+    pbX.fillText('RUBY vs AZURE', 516, y + 70);
     pbX.font = '900 21px system-ui, sans-serif';
-    pbX.fillStyle = '#fca5a5'; pbX.fillText('🔴 RUBY', 428, y + 106);
-    pbX.fillStyle = '#93c5fd'; pbX.fillText('AZURE 🔵', 604, y + 106);
-    var secs = Math.max(0, Math.ceil((state.phaseEndsAt - now()) / 1000));
-    pbX.fillStyle = secs <= 3 && state.phase === 'fight' ? '#ef4444' : '#fde68a';
-    pbX.font = '900 26px system-ui, sans-serif';
-    pbX.fillText('⏱ ' + Math.floor(secs / 60) + ':' + ('0' + (secs % 60)).slice(-2), 516, y + 106);
+    pbX.fillStyle = '#fde68a'; pbX.font = '900 26px system-ui, sans-serif';
+    pbX.fillText('★ ★ ★', 516, y + 106);
   }
   function pbFlood(x, flip, t) {
     pbLine(x, 330, x, 150, '#1e293b', 13);
@@ -773,16 +819,16 @@
     pbX.textAlign = 'center'; pbX.textBaseline = 'middle';
     pbX.fillText('🥊 PUNCH BATTLE 🥊', 516, 782);
     pbX.fillStyle = 'rgba(69,10,10,.6)'; pbX.font = '900 23px system-ui, sans-serif';
-    pbX.fillText('TYPE 1 OR 2 — EVERY COMMENT PUNCHES', 516, 822);
+    pbX.fillText('★ EST. LIVE ★', 516, 822);
     // apron front
     var ag = pbX.createLinearGradient(0, 892, 0, 1000);
     ag.addColorStop(0, '#991b1b'); ag.addColorStop(0.5, '#7f1d1d'); ag.addColorStop(1, '#450a0a');
     pbX.fillStyle = ag; pbX.fillRect(0, 892, 1032, 108);
     pbX.fillStyle = 'rgba(255,255,255,.16)'; pbX.fillRect(0, 892, 1032, 7);
     pbX.fillStyle = '#fecaca'; pbX.font = '900 26px system-ui, sans-serif';
-    pbX.fillText('🔴 TYPE 1 FOR RUBY', 252, 946);
+    pbX.fillText('🔴 RUBY CORNER', 252, 946);
     pbX.fillStyle = '#bfdbfe';
-    pbX.fillText('TYPE 2 FOR AZURE 🔵', 780, 946);
+    pbX.fillText('AZURE CORNER 🔵', 780, 946);
     // corner stools + buckets
     [[150, '#dc2626'], [882, '#2563eb']].forEach(function (cs) {
       pbEll(cs[0], 716, 44, 11, 'rgba(69,10,10,.4)');
@@ -1176,21 +1222,11 @@
       pbLine(x + 17, yy + 2, x + 30, yy - 24 - wv, PB_SKINS[h % 6], 9);
       pbCirc(x - 31, yy - 27 + wv, 7, PB_SKINS[h % 6]);
       pbCirc(x + 31, yy - 27 - wv, 7, PB_SKINS[h % 6]);
-      // head: photo or face
-      var photo = pbPhoto(v.viewer.photoUrl);
-      pbCirc(x, yy - 26, 21, accent);
-      pbX.save(); pbX.beginPath(); pbX.arc(x, yy - 26, 18, 0, 7); pbX.clip();
-      if (photo) pbX.drawImage(photo, x - 18, yy - 44, 36, 36);
-      else {
-        pbCirc(x, yy - 24, 17, PB_SKINS[h % 6]);
-        pbEll(x, yy - 36, 17, 8, PB_HAIR[h % 8]);
-        pbCirc(x - 6, yy - 25, 2.6, '#111827'); pbCirc(x + 6, yy - 25, 2.6, '#111827');
-        pbX.strokeStyle = '#111827'; pbX.lineWidth = 2.6; pbX.lineCap = 'round';
-        pbX.beginPath(); pbX.arc(x, yy - 19, 7, 0.3, Math.PI - 0.3); pbX.stroke();
-      }
-      pbX.restore();
+      // head: shared avatar disc (pass13, r23 = 46 stage px)
+      pbCirc(x, yy - 26, 25, accent);
+      TikLive.drawAvatar(pbX, v.viewer, x, yy - 26, 23, { fallbackBg: accent });
       pbX.strokeStyle = '#fff'; pbX.lineWidth = 2.5;
-      pbX.beginPath(); pbX.arc(x, yy - 26, 20, 0, 7); pbX.stroke();
+      pbX.beginPath(); pbX.arc(x, yy - 26, 23, 0, 7); pbX.stroke();
       // name tag
       pbX.font = '900 16px system-ui, sans-serif';
       var tw = Math.min(96, pbX.measureText(n).width + 16);
@@ -1487,9 +1523,14 @@
   }
   requestAnimationFrame(fxLoop);
   function floatText(text, big) {
+    var olds = scene.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = scene.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 0; oi++) olds[oi].remove();
+    olds = scene.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = el('p2-float' + (big ? ' big' : ''), TikLive.escapeHtml(text));
-    f.style.left = (34 + Math.random() * 32) + '%';
-    f.style.top = (big ? 30 : 40 + Math.random() * 14) + '%';
+    f.style.left = '50%';
+    f.style.top = ((big ? 26 : 38) + Math.min(olds.length, 1) * 9) + '%';
     scene.appendChild(f);
     f.animate([
       { transform: 'translate(-50%,0) scale(.6)', opacity: 0 },

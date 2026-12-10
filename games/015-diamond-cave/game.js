@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Diamond Cave — first-person diamond vacuum: chat vacuums a mountain of
    diamonds down to 0. Gifts help or sabotage. One gift tier carries both a
    help job and a sabotage job, so each tier ALTERNATES between them (see
@@ -47,6 +72,7 @@
       { name: 'Infinity Core', price: 120000, mult: 2 }
     ]
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startDiamonds = TikLive.goalTarget(100000); // pass14: host goal target (config 0 = default startDiamonds)
 
   // ?diamonds=N overrides the starting mountain size at boot — for testing.
   var params = new URLSearchParams(window.location.search);
@@ -127,8 +153,10 @@
   var dcCtaEl = document.getElementById('dc-cta');
   var dcCalloutTimer = null;
   function dcFloater(x, y, text, color, size) {
-    dcFloaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 46, at: Date.now() });
-    if (dcFloaters.length > 12) dcFloaters.shift();
+    for (var di = 0; di < dcFloaters.length; di++) if ((dcFloaters[di]._tlBase||dcFloaters[di].text) === text) { dcFloaters[di].at = Date.now(); window._tlBumpFloat(dcFloaters[di],text); return; } // pass8 dedupe
+    dcFloaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<dcFloaters.length;li++){var f=dcFloaters[li];var fy=f.y-Math.min(1,(Date.now()-(f.at||f.born||Date.now()))/1500)*104;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 46, at: Date.now() });
+    if(!window._tlClaimFloat(dcFloaters[dcFloaters.length-1],'#dc-scene',1500,118)){dcFloaters.pop();return;}
+    if (dcFloaters.length > 3) window._tlReleaseFloat(dcFloaters.shift()); // pass8 cap3 // pass7 cap
   }
   function dcBurst(x, y, n, colors, power) {
     if (motion.matches) return;
@@ -266,7 +294,7 @@
   function doTornado(viewer) {
     state.tornadoUntil = Math.max(Date.now(), state.powerCutUntil) + SETTINGS.tornadoDurationMs;
     feed.push({ viewer: viewer, text: '🌪️ DIAMOND TORNADO! Huge vacuum for ' + (SETTINGS.tornadoDurationMs / 1000) + 's!' });
-    dcFloater(540, 280, '🌪️ TORNADO!', '#bae6fd', 62);
+    // pass7: tornado fact = callout + header timer, no third float
     dcBurst(540, 520, 52, ['#7dd3fc', '#e0f2fe', '#fde047'], 1.6);
     dcShake(8, 520); dcComboBump(); dcCallout('🌪️ DIAMOND TORNADO!');
     TikLive.audio.fanfare();
@@ -504,7 +532,7 @@
     if (dcKey && dcKey !== dcTensionKey) {
       if (dcKey === 'near') dcCallout('🔥 MOUNTAIN ALMOST CLEAR — PUSH!');
       else if (dcKey === 'close') dcCallout('⚔️ HELPERS vs SABOTEURS — TOO CLOSE!');
-      else dcCallout('🛒 ' + dcBuyable.toUpperCase() + ' AFFORDABLE!');
+      else { /* pass7: affordable fact lives in the CTA, no duplicate callout */ }
     }
     dcTensionKey = dcKey;
   }
@@ -774,10 +802,11 @@
     // name tag
     var label = (d.name || 'Drone').slice(0, 10);
     ctx.font = '900 22px system-ui, sans-serif';
-    var w = ctx.measureText(label).width + 30;
-    ctx.fillStyle = 'rgba(15,23,42,.88)'; rr(dx - w / 2, dy - 96, w, 36, 18); ctx.fill();
-    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3; rr(dx - w / 2, dy - 96, w, 36, 18); ctx.stroke();
-    ctx.fillStyle = '#fef3c7'; ctx.textAlign = 'center'; ctx.fillText('🤖 ' + label, dx, dy - 71);
+    var w = ctx.measureText(label).width + 88; // pass13: bigger disc
+    ctx.fillStyle = 'rgba(15,23,42,.88)'; rr(dx - w / 2, dy - 108, w, 52, 26); ctx.fill();
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3; rr(dx - w / 2, dy - 108, w, 52, 26); ctx.stroke();
+    TikLive.drawAvatar(ctx, { name: d.name }, dx - w / 2 + 28, dy - 82, 22);
+    ctx.fillStyle = '#fef3c7'; ctx.textAlign = 'center'; ctx.fillText(label, dx + 26, dy - 74);
     ctx.textAlign = 'left';
     ctx.restore();
   }
@@ -1125,7 +1154,7 @@
       var age = (Date.now() - f.at) / 1600;
       var pop = age < .16 ? .6 + age / .16 * .55 : 1.15 - Math.min(.15, (age - .16) * .4);
       ctx.save(); ctx.translate(f.x, f.y - age * 112); ctx.scale(pop, pop);
-      ctx.globalAlpha = age > .72 ? 1 - (age - .72) / .28 : 1;
+      ctx.globalAlpha = (age > .72 ? 1 - (age - .72) / .28 : 1)*window._tlFade();
       ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(20,8,36,.92)'; ctx.strokeText(f.text, 0, 0);
       ctx.fillStyle = f.color; ctx.fillText(f.text, 0, 0); ctx.restore();
@@ -1253,6 +1282,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startDiamonds = TikLive.goalTarget(SETTINGS.startDiamonds); // pass14: host goal target (config 0 = default startDiamonds)
       state.remaining = isNaN(diamondsOverride) ? SETTINGS.startDiamonds : diamondsOverride;
       state.mountainTotal = state.remaining;
       state.mountain = 1;

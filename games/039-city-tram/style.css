@@ -85,3 +85,11 @@
   42% { transform: translate(14px,-7px) rotate(.7deg); } 66% { transform: translate(-9px,4px) rotate(-.4deg); }
   86% { transform: translate(5px,-2px); } }
 
+
+/* PASS-5: on-board roster + duplicate status out; prompt clear of bottom UI */
+#ct-feed,#ct-status{display:none!important}
+#ct-bottom{padding-bottom:120px}
+#ct-mid{display:none!important} /* PASS-5: on-board roster out */
+
+/* PASS-6: hero ribbon dup DOM GAS chip; canvas phase pill carries next-station */
+.p2-hero{display:none!important}

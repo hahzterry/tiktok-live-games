@@ -249,7 +249,7 @@
   // Detailed side-view athlete. pose: 'run' | 'idle' | 'cheer'
   function athlete(x, y, s, team, name, t, pose) {
     var h = hash(name || team.country.code);
-    var skin = SKINS[h % SKINS.length], hair = HAIRS[(h >> 3) % HAIRS.length];
+    var skin = SKINS[h % SKINS.length], hair = HAIRS[(h >>> 3) % HAIRS.length];
     var kit = team.country.color, dark = shade2(kit, .62);
     var ph = t * 11 + (h % 7);
     var bounce = pose === 'run' ? Math.abs(Math.sin(ph)) * 9 : pose === 'cheer' ? Math.abs(Math.sin(t * 6 + h)) * 14 : Math.sin(t * 2.4 + h) * 3;
@@ -410,7 +410,7 @@
       rcX.fillStyle = crowdCols[b % crowdCols.length]; rcX.beginPath();
       rcX.moveTo(bx, by); rcX.lineTo(bx + 40, by); rcX.lineTo(bx + 20, by + 34); rcX.closePath(); rcX.fill();
     }
-    var boards = ['TYPE YOUR COUNTRY', '🎁 = RUNNERS', 'FIRST CUBE WINS', '❤️ = SPEED'];
+    var boards = ['🏁 RACE DAY', '🌍 WORLD CUP', '★ CHAMPIONS ★', '🏃 RUNNERS'];
     boards.forEach(function (txt, i) {
       rcX.fillStyle = ['#14532d', '#9d174d', '#1e40af', '#92400e'][i];
       rr2(18 + i * 256, 430, 242, 44, 10); rcX.fill();
@@ -428,7 +428,7 @@
       rcX.fillStyle = 'rgba(5,46,22,.55)'; rr2(120, 566, W - 240, 230, 28); rcX.fill();
       rcX.strokeStyle = '#4ade80'; rcX.lineWidth = 4; rr2(120, 566, W - 240, 230, 28); rcX.stroke();
       rcX.fillStyle = '#fff'; rcX.font = '900 52px system-ui'; rcX.textAlign = 'center';
-      rcX.fillText('🌍 Waiting for countries…', W / 2, 652);
+      rcX.fillText('🌍 THE WORLD IS READY', W / 2, 652);
       rcX.font = '64px system-ui'; rcX.fillText('🇧🇷  🇮🇳  🇺🇸  🇨🇦  🇲🇽', W / 2, 742);
       var demo = [SETTINGS.countries[0], SETTINGS.countries[1], SETTINGS.countries[2]];
       demo.forEach(function (ct, i) {
@@ -491,7 +491,7 @@
         laneGeom[team.country.code] = { cy: cy, laneH: laneH };
       });
       // runners
-      runners.forEach(function (r) {
+      runners.forEach(function (r, ri14) { /*pass14 disc cap*/
         var team = state.teams[r.code], geom = laneGeom[r.code]; if (!team || !geom) return;
         var prog = Math.min(1, (Date.now() - r.startAt) / r.durMs);
         var x = 238 + prog * 590, y = geom.cy + geom.laneH * .34;
@@ -504,11 +504,12 @@
         athlete(x, y, s, team, r.viewer.name, t + r.seq * .37, 'run');
         // name pill
         rcX.font = '800 24px system-ui';
-        var nw = rcX.measureText(r.viewer.name).width + 30;
+        var nw = rcX.measureText(r.viewer.name).width + 68; // pass12: avatar disc
         rcX.fillStyle = 'rgba(5,46,22,.88)'; rr2(x - nw / 2, y - 196 * s, nw, 36, 18); rcX.fill();
         rcX.strokeStyle = team.country.color; rcX.lineWidth = 3; rr2(x - nw / 2, y - 196 * s, nw, 36, 18); rcX.stroke();
+        if (ri14 < 12) { rcX.globalAlpha = ri14 < 3 ? 1 : 0.75; TikLive.drawAvatar(rcX, r.viewer, x - nw / 2 + 20, y - 196 * s + 18, ri14 < 3 ? 17 : 13); rcX.globalAlpha = 1; } /*pass14: max 12 discs, front full*/
         rcX.fillStyle = '#fff'; rcX.textAlign = 'center';
-        rcX.fillText(r.viewer.name, x, y - 196 * s + 27);
+        rcX.fillText(r.viewer.name, x + 19, y - 196 * s + 27);
       });
     }
     // GO flash
@@ -675,7 +676,7 @@
   function startRace() {
     state.phase = 'race';
     state.raceStartedAt = Date.now();
-    state.raceEndsAt = Date.now() + SETTINGS.roundTimerMs;
+    state.raceEndsAt = Date.now() + TikLive.roundSeconds(SETTINGS.roundTimerMs / 1000) * 1000 /*pass13 host round*/;
     setBanner('🏁 GO! First flag cube filled wins!');
     setStatus('🏃 Race on — gifts send runners!');
     TikLive.audio.fanfare();
@@ -997,9 +998,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

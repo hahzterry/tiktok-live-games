@@ -76,3 +76,8 @@
 #sr-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 .sr-hud-box:has(#sr-distance){display:none!important;} #sr-status{display:none!important;}
 #sr-subtitle{display:none!important;}
+
+/* PASS-5: streamer lean buttons + feed out; prompt clear of bottom UI */
+#sr-buttons,#sr-feed,#sr-status{display:none!important}
+#sr-bottom{padding-bottom:120px}
+#sr-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */

@@ -341,8 +341,12 @@
       circ(bx - 74, by + 62, 13, 'rgba(255,255,255,.92)');
       circ(bx - 44, by + 40, 20, 'rgba(255,255,255,.95)');
       ell(bx, by, 66, 50, '#fff'); ell(bx - 44, by + 12, 38, 34, '#fff'); ell(bx + 44, by + 10, 38, 36, '#fff');
-      agX.fillStyle = '#db2777'; agX.font = '900 56px system-ui'; agX.textAlign = 'center';
-      agX.fillText('?', bx, by + 20);
+      if (state.current && state.current.viewer) { // pass13: checked viewer in thought bubble r34
+        TikLive.drawAvatar(agX, state.current.viewer, bx, by, 34);
+      } else {
+        agX.fillStyle = '#db2777'; agX.font = '900 56px system-ui'; agX.textAlign = 'center';
+        agX.fillText('?', bx, by + 20);
+      }
       heart(bx + 34, by - 18, 13, '#f472b6');
     }
   }
@@ -399,9 +403,9 @@
     // neon sign
     agX.save(); agX.shadowColor = '#f59e0b'; agX.shadowBlur = 26;
     agX.fillStyle = '#fff7ed'; agX.font = '900 64px system-ui'; agX.textAlign = 'center';
-    agX.fillText('✦ MIA ✦', 452, 152); agX.restore();
+    agX.fillText('✦ ON AIR ✦', 452, 152); agX.restore();
     agX.fillStyle = '#f9a8d4'; agX.font = '800 25px system-ui'; agX.textAlign = 'center';
-    agX.fillText('· PROFILE CHECK STUDIO ·', 452, 188);
+    agX.fillText('· LIVE STUDIO ·', 452, 188);
     // disco ball
     var dbx = 196, dby = 262 + Math.sin(t * 1.4) * 6;
     line(dbx, 40, dbx, dby - 52, 'rgba(255,255,255,.5)', 4);
@@ -1024,9 +1028,14 @@
 
   // ---- floating score text / callouts / mood / shake ----
   function floater(text, tier) {
+    var olds = root.querySelectorAll('.p2-float');
+    olds.forEach(function (o) { if (o.textContent === text) o.remove(); }); /*PASS8 dedupe*/
+    olds = root.querySelectorAll('.p2-float');
+    for (var oi = 0; oi < olds.length - 1; oi++) olds[oi].remove();
+    olds = root.querySelectorAll('.p2-float'); /*PASS8 lane recount*/
     var f = mk('p2-float p2-float-' + (tier || 'small'), text);
-    var x = 20 + Math.random() * 60;
-    f.style.left = x + '%'; f.style.top = (52 + Math.random() * 16) + '%';
+    var x = 50;
+    f.style.left = x + '%'; f.style.top = (46 + Math.min(olds.length, 1) * 10) + '%';
     root.appendChild(f); setTimeout(function () { f.remove(); }, 1750);
     return x;
   }

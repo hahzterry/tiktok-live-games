@@ -243,3 +243,28 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: empty pinboard feed out; legend readable; prompt clear of bottom UI */
+#pinboard{display:none!important}
+#legend{font-size:30px}
+#bottom-row{padding-bottom:120px}
+#pile-wrap{display:none!important} /* PASS-5: pinboard label+board out */
+
+/* PASS-6: fill dead wall where pinboard was: spread composition, clock+shelf back */
+#active-print{top:760px}
+#queue-line{top:1252px}
+#bottom-row{top:1570px}
+#wall-clock{display:block;top:1180px;left:56px}
+#shelf{display:block;top:1096px}
+
+/* PASS-7: one source per fact */
+#queue-line{display:none!important} /* queue tension pill is the source */
+
+
+/* PASS-14: footer/stat clearance */
+#bottom-row{top:1144px} /* PASS-14: pile+legend above chat zone (was top:1570) */
+.legend-chip{padding:10px 8px;font-size:24px}
+#pile-box{padding:10px 16px 8px}
+#pile-count{font-size:26px;margin-top:8px}
+#wall-clock{display:none!important} /* PASS-14: bottom-row now fills that wall */
+#idle-note{bottom:auto;top:1128px}

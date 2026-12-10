@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Robot Cleaner — a robot vacuum cleans a supermarket floor; chat sends
  * helpers (mini robots, mop crew, floor scrubber) or sabotage (mud, trash
  * rain, sock jam). Dirt reaching 0 wins the floor and spawns a dirtier one.
@@ -41,6 +66,7 @@
     initialSpots: 14,            // random dirt patches on a fresh floor
     persistMs: 5 * 60 * 1000     // persist dirt count 5 min across reloads
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startDirt = TikLive.goalTarget(1000); // pass14: host goal target (config 0 = default startDirt)
 
   var params = new URLSearchParams(window.location.search);
   var dirtOverride = parseInt(params.get('dirt') || '', 10);
@@ -113,8 +139,11 @@
   var ctaEl = document.getElementById('rc-cta');
   var calloutTimer = null, tensionKey = '';
   function floater(x, y, text, color, size) {
-    floaters.push({ x: x, y: y, text: text, color: color || '#fff', size: size || 40, at: Date.now() });
-    if (floaters.length > 14) floaters.shift();
+    for (var di = 0; di < floaters.length; di++) if ((floaters[di]._tlBase||floaters[di].text) === text) { floaters[di].at = Date.now(); window._tlBumpFloat(floaters[di],text); return; } // pass6 dedupe
+    for (var di = 0; di < floaters.length; di++) if ((floaters[di]._tlBase||floaters[di].text) === text) { floaters[di].at = Date.now(); window._tlBumpFloat(floaters[di],text); return; } // pass8 dedupe
+    floaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floaters.length;li++){var f=floaters[li];var fy=f.y-Math.min(1,(Date.now()-(f.at||f.born||Date.now()))/1500)*104;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 40, at: Date.now() });
+    if(!window._tlClaimFloat(floaters[floaters.length-1],'#rc-scene',1500,118)){floaters.pop();return;}
+    if (floaters.length > 3) window._tlReleaseFloat(floaters.shift()); // pass8 cap3 // pass7 cap
   }
   function burst(x, y, n, colors, power, grav, shape) {
     if (motion.matches) n = Math.min(n, 4);
@@ -553,14 +582,15 @@
   function ell(x, y, rx, ry, rot) {
     ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2);
   }
-  function pill(text, x, y, bg, fg, size) {
+  function pill(text, x, y, bg, fg, size, avatarName) { // pass12: optional avatar disc left of text
     ctx.font = '900 ' + (size || 25) + 'px system-ui, sans-serif';
-    var w = ctx.measureText(text).width + 34;
+    var w = ctx.measureText(text).width + 34 + (avatarName ? 56 : 0); // pass13
     ctx.fillStyle = 'rgba(40,18,4,.28)'; rr(x - w / 2, y - (size || 25) * 0.78 + 4, w, (size || 25) * 1.55, 999); ctx.fill();
     ctx.fillStyle = bg; rr(x - w / 2, y - (size || 25) * 0.78, w, (size || 25) * 1.55, 999); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 2.5; ctx.stroke();
+    if (avatarName) TikLive.drawAvatar(ctx, { name: avatarName }, x - w / 2 + 29, y, 22); // pass13
     ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, x, y + 1); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    ctx.fillText(text, x + (avatarName ? 28 : 0), y + 1); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
   }
   function sparkle(x, y, s, color, alpha) {
     ctx.save(); ctx.translate(x, y); ctx.globalAlpha = alpha;
@@ -757,7 +787,7 @@
         ell(sp.x + Math.cos(sa) * radius * (0.8 + seeded(seed + s2) * .5),
             sp.y + Math.sin(sa) * radius * .55, 4, 3); ctx.fill();
       }
-      pill('🍪 ' + (sp.name || '').slice(0, 12), sp.x, sp.y + radius + 30, '#fffbeb', '#92400e', 24);
+      pill('🍪 ' + (sp.name || '').slice(0, 12), sp.x, sp.y + radius + 30, '#fffbeb', '#92400e', 24, sp.name);
       return;
     }
     if (sp.kind === 'trash') {
@@ -1033,7 +1063,7 @@
       }
     }
     ctx.restore();
-    if (opts.name) pill(opts.name, x, y - s * 1.52 + bob, opts.pillBg || '#0c4a6e', '#fff', opts.main ? 27 : 24);
+    if (opts.name) pill(opts.name, x, y - s * 1.52 + bob, opts.pillBg || '#0c4a6e', '#fff', opts.main ? 27 : 24, opts.name);
   }
   function drawMopWorker(x, y, skin, hair, uniform, phase, now) {
     var bob = motion.matches ? 0 : Math.abs(Math.sin(now / 300 + phase)) * 7;
@@ -1419,7 +1449,7 @@
       var age = (now - f.at) / 1500;
       var pop = age < 0.16 ? 0.6 + age / 0.16 * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.4);
       ctx.save(); ctx.translate(f.x, f.y - age * 118); ctx.scale(pop, pop);
-      ctx.globalAlpha = age > 0.72 ? 1 - (age - 0.72) / 0.28 : 1;
+      ctx.globalAlpha = (age > 0.72 ? 1 - (age - 0.72) / 0.28 : 1)*window._tlFade();
       ctx.font = '900 ' + f.size + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(40,16,2,.85)'; ctx.strokeText(f.text, 0, 0);
       ctx.fillStyle = f.color; ctx.fillText(f.text, 0, 0); ctx.restore();
@@ -1472,6 +1502,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startDirt = TikLive.goalTarget(SETTINGS.startDirt); // pass14: host goal target (config 0 = default startDirt)
       state.round = 1;
       state.dirtTotal = SETTINGS.startDirt;
       state.phase = 'cleaning';

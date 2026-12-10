@@ -150,3 +150,10 @@ body.tl-disconnected #status-line { background: #b91c1c; color: #fff; border-col
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: live-feed strip out; vote panel is the prompt, lifted clear of bottom UI */
+#feed-panel{display:none!important}
+#vote-panel{margin-bottom:130px}
+
+/* PASS-6: vote panel was floating mid-stage over dead sky (feed hidden pass5) */
+#vote-panel{bottom:150px;margin-bottom:0}

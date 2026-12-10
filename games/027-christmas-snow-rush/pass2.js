@@ -43,14 +43,14 @@ r:5+Math.random()*(6+power*2.5),col:COLS[i%COLS.length],rot:Math.random()*6.28,v
 if(parts.length>340)parts.splice(0,parts.length-340);}
 function drawShape(p){fx.save();fx.translate(p.x,p.y);fx.rotate(p.rot);fx.globalAlpha=Math.max(0,Math.min(1,p.life));
 fx.fillStyle=p.col;fx.strokeStyle=p.col;fx.lineWidth=Math.max(2,p.r*.22);fx.lineCap='round';for(var i=0;i<3;i++){var an=i*Math.PI/3;fx.beginPath();fx.moveTo(-Math.cos(an)*p.r,-Math.sin(an)*p.r);fx.lineTo(Math.cos(an)*p.r,Math.sin(an)*p.r);fx.stroke();}fx.beginPath();fx.arc(0,0,p.r*.24,0,6.283);fx.fill(); fx.restore();fx.globalAlpha=1;}
-function floatText(text,power,kind){var d=document.createElement('div');d.className='p2-float'+(kind==='bad'?' bad':'');
-d.textContent=text;var olds=stage.querySelectorAll('.p2-float');if(olds.length>2)olds[0].remove();d.style.left=(330+Math.random()*420)+'px';d.style.top=(610+Math.random()*300)+'px';
+function floatText(text,power,kind){var exF=null;stage.querySelectorAll('.p2-float').forEach(function(o){if((o.dataset.tlBaseText||o.textContent)===text)exF=o;});if(exF){var nF=(parseInt(exF.dataset.tlCount||'1',10)||1)+1;exF.dataset.tlCount=nF;exF.dataset.tlBaseText=text;exF.textContent=text+' \u00d7'+nF;if(exF.getAnimations)exF.getAnimations().forEach(function(a){a.currentTime=0;});clearTimeout(exF._tlTimer);exF._tlTimer=setTimeout(function(){if(exF.parentNode)exF.parentNode.removeChild(exF);},1750);return;}/*pass10 merge-bump*/var d=document.createElement('div');d.className='p2-float'+(kind==='bad'?' bad':'');
+d.textContent=text;var olds=stage.querySelectorAll('.p2-float');if(olds.length>2)olds[0].remove();d.style.left='540px';var usedTops={};olds.forEach(function(o){usedTops[o.style.top]=1;});var laneTop=[460, 650, 840].filter(function(t){return !usedTops[t+'px'];})[0];d.style.top=(laneTop==null?460:laneTop)+'px';/*pass8 free lane, 190 spacing = rise*/
 d.style.fontSize=(34+power*11)+'px';stage.appendChild(d);
 if(d.animate)d.animate([{transform:'translate(-50%,26px) scale(.55) rotate(-3deg)',opacity:0},
 {transform:'translate(-50%,0) scale(1.16) rotate(1.5deg)',opacity:1,offset:.28},
 {transform:'translate(-50%,-34px) scale(1)',opacity:1,offset:.55},
 {transform:'translate(-50%,-190px) scale(.96)',opacity:0}],{duration:1650,easing:'cubic-bezier(.2,.9,.25,1)'});
-setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},1750);}
+d._tlTimer=setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},1750);}
 function shake(power,kind){var el=document.querySelector('#sr-street');
 if(el&&el.animate){var m=(kind==='bad'?1.35:1)*(3+power*4);el.animate([{transform:'scale(1,1)'},{transform:'scale(1.025,.965) translateY('+(m*.7)+'px)',offset:.3},{transform:'scale(.99,1.02) translateY(-'+(m*.4)+'px)',offset:.6},{transform:'scale(1,1)'}],{duration:380+power*90,easing:'ease-out'});}
 if(hero.animate)hero.animate([{transform:'scale(1,1)'},{transform:'scale('+(1+power*.018)+','+(1-power*.03)+')',offset:.35},
@@ -60,7 +60,7 @@ if(text)floatText(text,power,kind);shake(power,kind);sfx(power,kind);
 faceMood=kind==='bad'?'danger':(power>=3?'wow':'joy');faceUntil=Date.now()+1250;}
 
 function left(s){return Math.max(0,(s.snowTarget||0)-(s.snowCleared||0));}
-function heroOf(s){return{key:'snow-'+(s.townPart||1),label:'❄️ SNOW LEFT — '+String(s.townPartName||'').toUpperCase(),num:left(s),suffix:'',sub:'☕ '+(s.cocoa||0)+' cocoa  •  '+(s.toolName||'')+'  •  '+(s.clearRate||0)+' snow/sec',pct:s.snowTarget?(s.snowCleared||0)/s.snowTarget*100:0};}
+function heroOf(s){return{key:'snow-'+(s.townPart||1),label:'❄️ SNOW LEFT — '+String(s.townPartName||'').toUpperCase(),num:left(s),suffix:'',sub:'Clearing '+(s.clearRate||0)+' snow/sec',pct:s.snowTarget?(s.snowCleared||0)/s.snowTarget*100:0};}
 function tensionOf(s){if(s.frozen)return'🧊 VACUUM FROZEN — wait for the thaw!';if(left(s)<=15&&left(s)>0)return'🏁 ALMOST CLEAR — finish '+s.townPartName+'!';if(s.boostActive)return'⚡ SUCTION BOOST x2!';if((s.elvesActive||0)>=3)return'🧝 ELF CREW AT WORK!';return null;}
 function promptOf(s){return'❤️ Likes = suction boost • 🎁 Small = elves help you';}
 function eventFx(ev){if(ev.type==='gift')return ev.tier==='large'?{text:'🦌 SLEIGH SWEEP!',power:3}:ev.tier==='medium'?{text:'🌨️ HAZARD!',power:2,kind:'bad'}:{text:'🧝 ELVES HELP!',power:1};if(ev.type==='like')return{text:'⚡ SUCTION BOOST!',power:(ev.count||1)>=40?2:1};if(ev.type==='follow')return{text:'☕ +25 COCOA!',power:2};if(ev.type==='share')return{text:'📣 TOWN WATCHING!',power:1};if(ev.type==='comment')return{text:'💬',power:1};return null;}

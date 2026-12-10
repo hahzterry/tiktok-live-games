@@ -1,3 +1,28 @@
+/* pass10: canvas floats -> TikLive.floats registry (claim {text}: same-text merge bumps existing label xN + skip spawn; draw alpha x fadeFactor(); skip spawn while recap up) */
+if(!window._tlClaimFloat){window._tlFloatLive=[];
+window._tlFade=function(){return (window.TikLive&&TikLive.floats&&TikLive.floats.fadeFactor)?TikLive.floats.fadeFactor():1;};
+window._tlBumpFloat=function(o,text){if(!o)return;o._tlBase=text;o._tlCount=(o._tlCount||1)+1;var lbl=text+' \u00d7'+o._tlCount;if(o.text!=null)o.text=lbl;else o.s=lbl;};
+window._tlReleaseFloat=function(o){if(o&&o._tl&&window.TikLive&&TikLive.floats)TikLive.floats.release(o._tl.id);};
+window._tlClaimFloat=function(o,sel,lifeMs,rise){
+  if(!(window.TikLive&&TikLive.floats))return true;
+  if(TikLive.floats.recapUp())return false;
+  var size=o.size||(o.big?48:40),text=String(o.text!=null?o.text:(o.s||''));
+  var w=Math.min(780,Math.max(90,text.length*size*0.56)),h=size*1.25,ox=0,oy=0,sx=1,sy=1;
+  if(sel){var cv=document.querySelector(sel);if(cv&&cv.width){var r=TikLive.floats.fromClientRect(cv.getBoundingClientRect());ox=r.x;oy=r.y;sx=r.w/cv.width;sy=r.h/cv.height;}}
+  var spot=TikLive.floats.claim(ox+(o.x-w/2)*sx,oy+(o.y-h)*sy,w*sx,h*sy,{ttl:(lifeMs||1600)+300,source:'canvas',text:text||null});
+  if(spot.merged){var ex=null;for(var mi=0;mi<window._tlFloatLive.length;mi++)if(window._tlFloatLive[mi]._tl&&window._tlFloatLive[mi]._tl.id===spot.id)ex=window._tlFloatLive[mi];
+    if(ex){ex._tlBase=text;ex._tlCount=Math.max(spot.count||2,(ex._tlCount||1)+1);var lbl=text+' \u00d7'+ex._tlCount;if(ex.text!=null)ex.text=lbl;else ex.s=lbl;}
+    return false;}
+  o._tlBase=text;o._tlCount=1;
+  o.x=(spot.x-ox)/sx+w/2;o.y=(spot.y-oy)/sy+h;
+  o._tl={id:spot.id,ox:ox,oy:oy,sx:sx,sy:sy,w:w,h:h,life:lifeMs||1600,rise:rise==null?120:rise,at:Date.now(),x:o.x,y:o.y};
+  window._tlFloatLive.push(o);return true;};
+setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
+  for(var i=window._tlFloatLive.length-1;i>=0;i--){var o=window._tlFloatLive[i],t=o._tl;
+    if(!t){window._tlFloatLive.splice(i,1);continue;}
+    var k=(Date.now()-t.at)/t.life;
+    if(k>=1){TikLive.floats.release(t.id);window._tlFloatLive.splice(i,1);continue;}
+    TikLive.floats.update(t.id,{x:t.ox+(t.x-t.w/2)*t.sx,y:t.oy+(t.y-t.h-t.rise*k)*t.sy,w:t.w*t.sx,h:t.h*t.sy});}},140);}
 /* Wild Grass Trimmer — first-person meadow clearing, 1,000,000 blades to zero. */
 (function () {
   'use strict';
@@ -25,6 +50,7 @@
     followCutBurst: 2000,         // follow = instant burst of cutting around your flag
     chimeEvery: 100000            // gentle chime every 100,000 blades cut
   };
+  if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startGrass = TikLive.goalTarget(1000000); // pass14: host goal target (config 0 = default startGrass)
 
   // ?grass=N overrides the starting count at boot — for testing.
   var params = new URLSearchParams(window.location.search);
@@ -571,17 +597,14 @@
     // name pill with avatar initial
     var label = name.slice(0, 12);
     ctx.font = '800 25px system-ui, sans-serif';
-    var w = ctx.measureText(label).width + 62;
-    rr(8, -58, w, 42, 21, 'rgba(20,60,35,.85)');
-    circ(31, -37, 16, '#1971c2');
-    circ(31, -37, 16, 'rgba(255,255,255,0)');
+    var w = ctx.measureText(label).width + 84; // pass13: bigger disc
+    rr(8, -66, w, 56, 28, 'rgba(20,60,35,.85)');
+    TikLive.drawAvatar(ctx, { name: name }, 37, -38, 23, { fallbackBg: '#1971c2' });
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(31, -37, 16, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = '#ffffff'; ctx.font = '900 21px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText((name.trim().charAt(0) || '?').toUpperCase(), 31, -36);
+    ctx.beginPath(); ctx.arc(37, -38, 23, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle';
     ctx.font = '800 25px system-ui, sans-serif'; ctx.textAlign = 'left';
-    ctx.fillText(label, 56, -36);
+    ctx.fillText(label, 68, -37);
     ctx.textBaseline = 'alphabetic';
     ctx.restore();
   }
@@ -1160,6 +1183,7 @@
       };
     },
     reset: function () {
+    if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startGrass = TikLive.goalTarget(SETTINGS.startGrass); // pass14: host goal target (config 0 = default startGrass)
       state.meadow = 1;
       state.startTotal = SETTINGS.startGrass;
       state.grassLeft = SETTINGS.startGrass;
@@ -1188,7 +1212,7 @@
   var CFG = {
   heroTop: 502, shape: 'leaf', physics: 'flutter', likeY: 1450,
   colors: ['#4ade80','#a3e635','#fde047','#f9a8d4','#ffffff'],
-  mascot: {x:928,y:872,r:76,body:'#d9f99d',accent:'#16a34a',kind:'hat',label:'GNOME'},
+  mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: null, muteBtn: true,
   teach: ['Tap LIKE = faster trimmer!','Comment = plant YOUR flag!','Medium gift = ride-on MOWER!','Big gift = TRACTOR! Small = regrow!'],
   target: function(){ return {x:460,y:1050}; },
@@ -1203,11 +1227,11 @@
     if (ev.type==='comment') return '🚩 '+ev.viewer.name+"'s patch!";
     if (ev.type==='like') return '✂️ CUTTING FASTER!';
     return null; },
-  hero: function(s){ return {text:'🌿 {v} BLADES LEFT', value:s.grassLeft||0}; },
+  hero: function(s){ return null; }, // pass6: blades left is the DOM header
   tension: function(s){ if (s.phase==='won') return null;
     var pct=s.startTotal? (s.grassLeft||0)/s.startTotal : 1;
     if (pct<0.05&&(s.grassLeft||0)>0) return '🏁 MEADOW ALMOST CLEAR — '+Math.round(pct*100)+'% LEFT!';
-    if ((s.cutRate||0)>=15000) return '✂️ TURBO CUTTING — '+s.cutRate.toLocaleString()+'/sec!';
+    if ((s.cutRate||0)>=15000) return '✂️ TURBO CUTTING!'; // pass7: rate lives in header
     if ((s.machinesQueued||0)>=2) return '🚜 MACHINE QUEUE x'+s.machinesQueued+'!';
     return null; },
   rank: null,
@@ -1272,8 +1296,10 @@
       col:CFG.colors[(Math.random()*CFG.colors.length)|0],shape:'confetti',rain:true});
   }
   function floatText(x,y,text,col,size){
-    floats.push({x:clamp(x+((floats.length%3)-1)*130,220,860),y:y-(floats.length%3)*64,text:text,col:col||'#fff',size:size||46,age:0,life:1.45});
-    if (floats.length>4) floats.shift();
+    for (var di=0;di<floats.length;di++) if ((floats[di]._tlBase||floats[di].text)===text){floats[di].age=0;window._tlBumpFloat(floats[di],text);return;} // pass6: no identical float stack
+    floats.push({x:clamp(x,300,780),y:(function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<floats.length;li++){var f=floats[li];var fy=f.y-f.age/f.life*150;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/ /*pass8 lane*/,text:text,col:col||'#fff',size:Math.round((size||46)*(text.length>16?0.78:1)),age:0,life:1.45}); // pass7 lanes
+    if(!window._tlClaimFloat(floats[floats.length-1],null,1450,150)){floats.pop();return;}
+    if (floats.length>3) window._tlReleaseFloat(floats.shift());
   }
   function drawShape(p,alpha){
     ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot); ctx.globalAlpha=alpha;
@@ -1436,7 +1462,7 @@
 
   /* ---------- hero pill: count-up value, tension callouts, attract teaching ---------- */
   var heroVal=null, heroTarget=null, pillMode='', tensionKey='';
-  function setPill(text,mode){
+  function setPill(text,mode){ pill.style.opacity="1";
     if (pillTxt.textContent!==text) pillTxt.textContent=text;
     if (pillMode!==mode){ pillMode=mode; pill.className='p2-pill'+(mode?' '+mode:''); }
   }
@@ -1498,7 +1524,7 @@
           heroVal += (heroTarget-heroVal)*0.55;                    // count-up tween
           if (Math.abs(heroTarget-heroVal)<0.6) heroVal=heroTarget;
           setPill(h.text.replace('{v}',fmt(heroVal)),'');
-        } else if (h) setPill(h.text,'');
+        } else if (h) setPill(h.text,''); else pill.style.opacity='0'; // pass6: no duplicate hero stat
       }
       prevState=s;
     }catch(e){ /* presentation only */ }
@@ -1545,7 +1571,7 @@
     });
     floats.forEach(function(f){
       var k=f.age/f.life, pop=f.age<0.22?0.6+ (f.age/0.22)*0.55 : 1.15-Math.min(0.15,(f.age-0.22)*0.5);
-      ctx.save(); ctx.globalAlpha=k>0.7?1-(k-0.7)/0.3:1;
+      ctx.save(); ctx.globalAlpha=(k>0.7?1-(k-0.7)/0.3:1)*window._tlFade();
       ctx.translate(f.x,f.y-k*150); ctx.scale(pop,pop);
       ctx.font='900 '+f.size+'px system-ui,sans-serif'; ctx.textAlign='center';
       ctx.lineWidth=9; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(f.text,0,0);

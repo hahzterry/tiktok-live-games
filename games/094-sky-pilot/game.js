@@ -5,6 +5,55 @@
 (function () {
   'use strict';
 
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
+
   // ------------------------------------------------------------ SETTINGS
   var SETTINGS = {
     gameId: '094-sky-pilot',
@@ -194,6 +243,7 @@
   function takeoff() {
     state.phase = 'flying';
     state.flightStartedAt = Date.now();
+    state.flightDurationMs = TikLive.roundSeconds(SETTINGS.flightMs / 1000) * 1000; // pass13 captured at takeoff
     // Empty room: bot passengers so the cabin is never bare.
     var bots = ['Bot Mia', 'Bot Leo', 'Bot Zoe', 'Bot Kai'];
     var bi = 0;
@@ -520,7 +570,7 @@
     if (state.phase === 'boarding' && now >= state.phaseEndsAt) takeoff();
     else if (state.phase === 'flying') {
       var boosted = now < state.thrustBoostUntil;
-      state.progress += (dt / SETTINGS.flightMs) * (boosted ? 1.25 : 1);
+      state.progress += (dt / (state.flightDurationMs || SETTINGS.flightMs)) * (boosted ? 1.25 : 1);
       if (state.progress >= 1) { state.progress = 1; land(); }
     } else if (state.phase === 'ceremony' && now >= state.phaseEndsAt) {
       startBoarding(true);
@@ -622,12 +672,13 @@
       sk.beginPath(); sk.ellipse(r.x, r.y, r.r, r.r * 0.34, 0, 0, 7); sk.stroke(); sk.restore(); }
     sk.globalAlpha = 1;
   }
-  function skFloat(x, y, text, color, size) { skFloats.push({ x: x, y: y, text: text, color: color, size: size || 38, life: 1 }); if (skFloats.length > 4) skFloats.splice(0, skFloats.length - 4); }
+  function skFloat(x, y, text, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/ skFloats = skFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<skFloats.length;_j8++){if(Math.abs(skFloats[_j8].y-y)<56&&Math.abs(skFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ /*PASS6*/ skFloats.push({ x: x, y: y, text: text, color: color, size: size || 38, life: 1 }); tl9Claim(skFloats[skFloats.length - 1]); /*PASS9 claim*/ if (skFloats.length > 3) skFloats.splice(0, skFloats.length - 3).forEach(tl9Release); /*PASS9*/ }
   function skDrawFloats() {
     for (var i = skFloats.length - 1; i >= 0; i--) { var f = skFloats[i];
       f.y -= 1.6; f.life -= 0.03;
-      if (f.life <= 0) { skFloats.splice(i, 1); continue; }
-      sk.save(); sk.globalAlpha = Math.min(1, f.life * 1.9); skText(f.text, f.x, f.y, f.size, f.color); sk.restore(); }
+      if (f.life <= 0) { tl9Release(f); skFloats.splice(i, 1); continue; } /*PASS9*/
+      tl9Update(f); /*PASS10 fade*/
+      sk.save(); sk.globalAlpha = (Math.min(1, f.life * 1.9)) * tl9Fade(); /*PASS10*/ skText(f.text, f.x, f.y, f.size, f.color); sk.restore(); }
     sk.globalAlpha = 1;
   }
   function skPhoto(url) {
@@ -637,14 +688,14 @@
     return (i2.complete && i2.naturalWidth) ? i2 : null;
   }
   function skBadge(viewer, x, y, r, ring) {
-    var img = viewer ? skPhoto(viewer.photoUrl) : null;
     skCirc(x, y, r + 3.5, ring || '#fde047');
-    if (img) { sk.save(); sk.beginPath(); sk.arc(x, y, r, 0, 7); sk.clip(); sk.drawImage(img, x - r, y - r, r * 2, r * 2); sk.restore(); }
-    else { skCirc(x, y, r, viewer ? TikLive.colorFor(viewer.name) : '#475569'); skText(viewer ? String(viewer.name).charAt(0).toUpperCase() : '?', x, y + 1, r * 1.15, '#fff'); }
+    // pass13: shared avatar disc
+    TikLive.drawAvatar(sk, viewer || { name: '?' }, x, y, r,
+      { fallbackBg: viewer ? TikLive.colorFor(viewer.name) : '#475569' });
   }
   // Head with hair/face. mood: happy|wow|sad|calm ; hat: none|captain|attendant
   function skHead(x, y, r, seed, mood, t, hat) {
-    var h = skHash(seed), skin = SK_SKIN[h % SK_SKIN.length], hair = SK_HAIR[(h >> 3) % SK_HAIR.length];
+    var h = skHash(seed), skin = SK_SKIN[h % SK_SKIN.length], hair = SK_HAIR[(h >>> 3) % SK_HAIR.length];
     skCirc(x - r * 0.95, y + r * 0.08, r * 0.28, skin); skCirc(x + r * 0.95, y + r * 0.08, r * 0.28, skin);
     var hg = sk.createRadialGradient(x - r * 0.35, y - r * 0.45, r * 0.2, x, y, r * 1.15);
     hg.addColorStop(0, skShade(skin, 1.12)); hg.addColorStop(1, skShade(skin, 0.88));
@@ -783,7 +834,7 @@
     sk.restore();
     // airline name
     sk.font = '900 30px system-ui, sans-serif'; sk.textAlign = 'left'; sk.textBaseline = 'middle';
-    sk.fillStyle = '#075985'; sk.fillText('SKY PILOT AIR', -168, -34);
+    if (state.phase !== 'ceremony') { sk.fillStyle = '#075985'; sk.fillText('SKY PILOT AIR', -168, -34); } /*PASS10*/
     // cockpit + pilot
     sk.fillStyle = '#0c2d48';
     sk.beginPath(); sk.moveTo(218, -48); sk.quadraticCurveTo(292, -40, 314, -8); sk.lineTo(238, -6);
@@ -871,7 +922,7 @@
     sk.fillStyle = '#0369a1'; skRR(x - 8, 496, 212, 26, 12); sk.fill();
     for (var wnd = 0; wnd < 5; wnd++) { sk.fillStyle = '#164e63'; skRR(x + 14 + wnd * 37, 536, 27, 34, 6); sk.fill(); sk.fillStyle = 'rgba(186,230,253,.9)'; sk.fillRect(x + 17 + wnd * 37, 539, 21, 12); }
     sk.fillStyle = '#0c2d48'; skRR(x + 78, 572, 42, 38, 6); sk.fill();
-    skText(code, x + 98, 482, 34, '#fff');
+    if (state.phase !== 'ceremony') skText(code, x + 98, 482, 34, '#fff'); /*PASS10*/
     // tower
     var tx = x + (flip ? -52 : 218);
     sk.fillStyle = '#cbd5e1'; skPoly([[tx - 15, 610], [tx - 9, 492], [tx + 9, 492], [tx + 15, 610]], '#cbd5e1');
@@ -972,7 +1023,7 @@
       skRR(sx + 8, sy + 5, 96, 13, 7); sk.fill(); // headrest
       if (p) {
         skSeated(sx + 56, sy + 25, 0.57, p.name, mood, pose, t + i * 0.55);
-        skBadge(p, sx + 92, sy + 16, 13, '#fde047');
+        skBadge(p, sx + 90, sy + 18, 22, '#fde047'); // pass13 r22 seat badge
         sk.font = '800 18px system-ui, sans-serif'; sk.textAlign = 'center'; sk.textBaseline = 'middle';
         var nm = String(p.name); if (sk.measureText(nm).width > 104) nm = nm.slice(0, 11) + '…';
         sk.fillStyle = 'rgba(4,32,52,.85)'; skRR(sx + 6, sy + 44, 100, 17, 8); sk.fill();
@@ -1028,12 +1079,12 @@
     var arcY = (1 - pp) * (1 - pp) * 190 + 2 * (1 - pp) * pp * 84 + pp * pp * 190;
     [[126, fromCode, '#0369a1'], [SW - 126, toCode, '#b45309']].forEach(function (pin) {
       skCirc(pin[0], 190, 27, pin[2]); skCirc(pin[0], 190, 21, '#fff');
-      skText(pin[1], pin[0], 191, 19, pin[2]);
+      if (state.phase !== 'ceremony') skText(pin[1], pin[0], 191, 19, pin[2]); /*PASS10*/
       skPoly([[pin[0] - 11, 210], [pin[0] + 11, 210], [pin[0], 234]], pin[2]);
     });
     sk.save(); sk.translate(arcX, arcY); sk.rotate(0.5 - pp);
     skText('✈️', 0, 0, 40, '#fff'); sk.restore();
-    skText(r.from + '  →  ' + r.to, SW / 2, 128, 27, '#fff');
+    if (state.phase !== 'ceremony') skText(r.from + '  →  ' + r.to, SW / 2, 128, 27, '#fff'); /*PASS10 ceremony: DOM card owns text*/
     // distant mountains + city
     skPoly([[-20, 620], [90, 452], [190, 560], [300, 428], [420, 580], [540, 470], [660, 590], [790, 442], [910, 566], [1052, 470], [1052, 620]], sunset ? 'rgba(76,29,60,.55)' : 'rgba(3,105,161,.38)');
     skPoly([[300, 428], [272, 468], [300, 458], [328, 470]], 'rgba(255,255,255,.85)');
@@ -1117,6 +1168,55 @@
    parallax ambient motes. */
 (function () {
   'use strict';
+
+  // PASS9: canvas floats <-> TikLive.floats registry (cross-system vs DOM
+  // juice floats; stage-px coords via main canvas rect). Claim at spawn
+  // nudges the draw spot to a free rect, update() tracks the rise,
+  // release() at death, spawn/draw yield while a recap card is up.
+  function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
+  function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
+  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Rect(f, yOverride) {
+    var c = tl9Canvas();
+    var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
+    var h = (f.size || 40) * 1.3, y = (yOverride != null ? yOverride : f.y);
+    if (!c || !window.TikLive || !TikLive.floats) return { x: f.x - w / 2, y: y - h / 2, w: w, h: h };
+    var r = c.getBoundingClientRect();
+    var sx = r.width / (c.width || 1032), sy = r.height / (c.height || 1000);
+    return TikLive.floats.fromClientRect({ left: r.left + (f.x - w / 2) * sx, top: r.top + (y - h / 2) * sy, width: w * sx, height: h * sy });
+  }
+  function tl9Claim(f) {
+    if (!window.TikLive || !TikLive.floats || tl9Recap()) return;
+    var r = tl9Rect(f);
+    var spot = TikLive.floats.claim(r.x, r.y, r.w, r.h, { ttl: 2200, source: 'canvas', text: String(f.text || '') || null }); /*PASS10 merge*/
+    if (spot.merged) { /*PASS10: same-text survivor absorbs spawn, bump its label*/
+      var _surv = (window.__tl10FloatByText || {})[String(f.text || '')];
+      if (_surv && _surv !== f) { if (!_surv._tl10base) _surv._tl10base = _surv.text;
+        _surv.text = _surv._tl10base + ' \u00d7' + spot.count;
+        if (_surv.life > 0 && _surv.life <= 1) _surv.life = 1;
+        if (_surv.born) _surv.born = Date.now(); }
+      f.life = 0; f._tl10merged = true; return; }
+    (window.__tl10FloatByText = window.__tl10FloatByText || {})[String(f.text || '')] = f; /*PASS10*/
+    f._tl9id = spot.id;
+    var c = tl9Canvas(), stage = document.getElementById('stage');
+    if (c && stage) { // map claimed stage spot back to canvas coords (modest nudge only)
+      var cr = c.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      var scale = stage.offsetWidth ? sr.width / stage.offsetWidth : 1;
+      var cx = ((sr.left + (spot.x + r.w / 2) * scale) - cr.left) / (cr.width / (c.width || 1032));
+      var cy = ((sr.top + (spot.y + r.h / 2) * scale) - cr.top) / (cr.height / (c.height || 1000));
+      if (Math.abs(cx - f.x) < 330) f.x = cx;
+      if (Math.abs(cy - f.y) < 270) f.y = cy;
+      f.x = Math.max(175, Math.min(857, f.x)); /*PASS9 clamp*/
+    }
+  }
+  function tl9Update(f, yOverride) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.update(f._tl9id, tl9Rect(f, yOverride));
+  }
+  function tl9Release(f) {
+    if (f && f._tl9id && window.TikLive && TikLive.floats) TikLive.floats.release(f._tl9id);
+    if (f) { f._tl9id = null; var _m = window.__tl10FloatByText; /*PASS10*/
+      if (_m && _m[String(f._tl10base || f.text || '')] === f) delete _m[String(f._tl10base || f.text || '')]; }
+  }
   var CFG = {"scene": "sp-scene", "a": "#38bdf8", "b": "#fde047", "bg": "linear-gradient(180deg,rgba(8,47,73,.94),rgba(12,26,46,.94))", "skin": "#fcd9b8", "accessory": "pilot", "particle": "cloud", "ambient": "cloud", "drift": 1, "cols": ["#fff", "#bae6fd", "#fde047", "#fb923c"], "scale": [523, 784, 1047], "comboName": "CABIN BUZZ", "leadText": "HULL WARNING!", "endPhases": ["ceremony"], "giftText": ["{name} bumps the controls! -HULL", "{name}: MECHANIC REPAIR +HULL", "{name}: EMERGENCY REPAIR!"], "welcome": "{name} boards!", "commentFloat": null, "teach": ["\ud83d\udcac Type <b>BOARD</b> to take a seat", "\ud83c\udf81 Medium/large gifts <b>repair the hull</b>", "\u26a0\ufe0f Small gifts bump the controls \u2014 hull damage!"]};
   var scene = document.getElementById(CFG.scene);
   if (!scene || !window.TikLive) return;
@@ -1175,15 +1275,16 @@
     }
     if (parts.length > 340) parts.splice(0, parts.length - 340);
   }
-  function floatText(text, x, y, size, col) {
+  function floatText(text, x, y, size, col) { if (tl9Recap()) return; /*PASS9 recap-yield*/
     size = size || 44;
     fxX.font = '900 ' + size + 'px system-ui, sans-serif';
     var tw = fxX.measureText(text).width;
     if (tw > W * 0.9) size = Math.max(26, Math.floor(size * W * 0.9 / tw));
-    y = (y == null ? H * 0.42 : y) - (floats.length % 3) * 56;
+    floats = floats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ // PASS6 dedupe
+    x = x == null ? W / 2 : x; y = (y == null ? H * 0.42 : y); for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<floats.length;_j8++){if(Math.abs(floats[_j8].y-y)<56&&Math.abs(floats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/
     floats.push({ text: text, x: x == null ? W / 2 : x, y: y,
-      vy: -3.1, life: 1, size: size, col: col || '#fff', t0: now() });
-    if (floats.length > 3) floats.shift();
+      vy: -3.1, life: 1, size: size, col: col || '#fff', t0: now() }); tl9Claim(floats[floats.length - 1]); /*PASS9 claim*/
+    while (floats.length > 1) tl9Release(floats.shift()); /*PASS9*/ /*PASS8 total-cap*/
   }
   function showCallout(text, moodName) {
     if (!text || (text === lastCallout && now() - lastCalloutAt < 9000)) return;
@@ -1325,12 +1426,13 @@
       fxX.save(); fxX.globalAlpha = Math.max(0, Math.min(1, p.life));
       fxX.translate(p.x, p.y); fxX.rotate(p.r); drawShape(fxX, CFG.particle, p.size, p.col); fxX.restore();
     });
-    floats = floats.filter(function (f) { return f.life > 0; });
+    floats = floats.filter(function (f) { if (f.life <= 0) { tl9Release(f); return false; } return true; }); /*PASS9*/
     floats.forEach(function (f) {
+      tl9Update(f); /*PASS10 fade*/
       var age = (now() - f.t0) / 1000;
       f.vy += 0.028 * dt * 3.2; f.y += f.vy * dt * 3.2; f.life -= 0.017 * dt * 3.2;
       var scale = age < 0.18 ? 0.6 + (age / 0.18) * 0.55 : 1.15 - Math.min(0.15, (age - 0.18) * 0.2);
-      fxX.save(); fxX.globalAlpha = Math.max(0, Math.min(1, f.life * 1.6));
+      fxX.save(); fxX.globalAlpha = (Math.max(0, Math.min(1, f.life * 1.6))) * tl9Fade(); /*PASS10*/
       fxX.translate(f.x, f.y); fxX.scale(scale, scale);
       fxX.font = '900 ' + f.size + 'px system-ui, sans-serif'; fxX.textAlign = 'center';
       fxX.lineWidth = 9; fxX.strokeStyle = 'rgba(0,0,0,.72)'; fxX.strokeText(f.text, 0, 0);

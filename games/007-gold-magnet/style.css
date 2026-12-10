@@ -133,3 +133,7 @@
 @keyframes p2prompt{0%,100%{filter:brightness(1)}50%{filter:brightness(1.22)}}
 
 
+
+/* PASS-5: empty helpers/saboteurs leaderboard strips + feed out; prompt lifted */
+#strips,#feed-wrap{display:none!important}
+#prompt{margin-bottom:130px}

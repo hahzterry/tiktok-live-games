@@ -115,3 +115,16 @@
 #pm-subtitle{font-size:24px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:920px;}
 #pm-painted-count{display:none!important;} #pm-queue{max-height:118px;overflow:hidden;} #pm-gallery-wrap{max-height:190px;overflow:hidden;} #pm-status{display:none!important;}
 #pm-subtitle{display:none!important;}
+
+/* PASS-5: queue/feed strips duplicate hero; prompt clear of bottom UI */
+#pm-queue-wrap,#pm-feed,#pm-status{display:none!important}
+#pm-bottom{padding-bottom:120px}
+#pm-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+/* PASS-6: scene flex-grows into dead space; easel recentres */
+#pm-scene{flex:1;min-height:0}
+#pm-easel{top:70px}
+
+
+/* PASS-14: footer/stat clearance */
+#pm-painter{bottom:172px} /* PASS-14: painter label above chat zone */

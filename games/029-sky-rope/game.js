@@ -32,6 +32,7 @@
   };
 
   // ------------------------------------------------------------ state
+  SETTINGS.baseCrossSeconds = TikLive.roundSeconds(75); // pass13: host round length (0=config default 75s)
   var state = {
     round: 1,
     attemptsLeft: SETTINGS.attemptsPerRound,
@@ -137,6 +138,7 @@
     });
     state.hazardsFired++;
   }
+  SETTINGS.baseCrossSeconds = TikLive.roundSeconds(75); // pass13: host round length (0=config default 75s)
   function doFall() {
     state.falling = true;
     state.fallUntil = Date.now() + 1200;
@@ -166,6 +168,7 @@
     renderHud();
     save();
   }
+  SETTINGS.baseCrossSeconds = TikLive.roundSeconds(75); // pass13: host round length (0=config default 75s)
   function doCross() {
     state.crossings++;
     document.getElementById('sr-win-sub').textContent =
@@ -234,12 +237,14 @@
     ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
-  function pill(text, x, y, bg, fg, size) {
+  function pill(text, x, y, bg, fg, size, avatarName) { // pass12: optional avatar disc
     ctx.font = '900 ' + (size || 23) + 'px system-ui, sans-serif';
-    var w = ctx.measureText(text).width + 30;
-    ctx.fillStyle = bg; rr(x - w / 2, y - (size || 23) - 8, w, (size || 23) + 18, 16); ctx.fill();
+    var w = ctx.measureText(text).width + 30 + (avatarName ? 56 : 0); // pass13
+    var ph = Math.max((size || 23) + 18, avatarName ? 54 : 0);
+    ctx.fillStyle = bg; rr(x - w / 2, y - (size || 23) / 2 - ph / 2, w, ph, 20); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(text, x, y);
+    if (avatarName) TikLive.drawAvatar(ctx, { name: avatarName }, x - w / 2 + 29, y - (size || 23) / 2 + 1, 22); // pass13
+    ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText(text, x + (avatarName ? 28 : 0), y);
   }
   function ropePoint(p) {
     var x = 238 + 618 * p;
@@ -609,7 +614,7 @@
     drawCrowdPerson(128, 640, 0.95, CROWD[10], now, 4.2);
     drawCrowdPerson(958, 488, 0.95, CROWD[11], now, 5.1);
     // START / FINISH signs
-    pill('★ START', 118, 726, 'rgba(13,84,43,.88)', '#bbf7d0', 25);
+    pill('★ START', 452, 726, /* pass9: clear of mascot */ 'rgba(13,84,43,.88)', '#bbf7d0', 25);
     pill('🏁 FINISH', 954, 574, 'rgba(127,29,29,.9)', '#fecaca', 25);
     // rope anchors + sagging rope + checkpoint pennants
     ctx.fillStyle = '#57534e';
@@ -676,7 +681,7 @@
         ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.beginPath(); ctx.arc(-11, -12, 8, 0, 6.29); ctx.fill();
         ctx.restore();
       }
-      pill(hz.viewerName, hx, hy - 58, 'rgba(12,10,40,.72)', '#fff', 22);
+      pill(hz.viewerName, hx, hy - 58, 'rgba(12,10,40,.72)', '#fff', 22, hz.viewerName);
     });
     drawWalker(now);
     // particles

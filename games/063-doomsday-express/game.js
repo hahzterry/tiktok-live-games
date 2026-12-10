@@ -85,6 +85,13 @@
     leaderboardRows: 5,
     saveIntervalMs: 30000
   };
+  // Pass-13: host round-length knob (config roundSeconds, 0 = game
+  // default). Captured at round start/reset; sub-timers unchanged.
+  var effRoundMs = TikLive.roundSeconds(SETTINGS.runCapMs / 1000) * 1000;
+  function armRoundMs() {
+    effRoundMs = TikLive.roundSeconds(SETTINGS.runCapMs / 1000) * 1000;
+    return effRoundMs;
+  }
 
   // ------------------------------------------------------------ state
   var state = freshState(1, { protect: 0, sabotage: 0 });
@@ -173,11 +180,14 @@
     setTimeout(function () { f.classList.add('hidden'); }, 1800);
   }
   function floatText(text) {
+    if (document.body.classList.contains('tl-recap-up')) return; /* PASS-9: DOM float auto-registered by engine; skip under recap */
     var s = document.createElement('span');
     s.className = 'de-float';
     s.textContent = text;
     s.style.left = (30 + Math.random() * 40) + '%';
-    s.style.top = '46%';
+    var liveF = $('de-fx').querySelectorAll('.de-float'); /* PASS-6 cap/stagger */
+    if (liveF.length >= 4) liveF[0].remove();
+    s.style.top = (46 - Math.min(liveF.length,3) * 6) + '%';
     $('de-fx').appendChild(s);
     setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 1150);
   }
@@ -329,7 +339,7 @@
     fillBots();
     state.phase = 'journey';
     state.journeyStartedAt = Date.now();
-    state.phaseEndsAt = Date.now() + SETTINGS.runCapMs;
+    state.phaseEndsAt = Date.now() + armRoundMs();
     state.nextCrisisAt = Date.now() + SETTINGS.crisisFirstDelayMs;
     setMoment('🚂 Departure! ' + SETTINGS.targetKm + ' km through the frozen night — protect the train!');
     feed.push({ viewer: null, text: '🚂 Run ' + state.run + ' departs — ' +
@@ -514,7 +524,7 @@
         state.distanceKm < SETTINGS.targetKm) {
       state.phase = 'journey';
       state.journeyStartedAt = Date.now();
-      state.phaseEndsAt = Date.now() + SETTINGS.runCapMs;
+      state.phaseEndsAt = Date.now() + armRoundMs();
       state.nextCrisisAt = Date.now() + SETTINGS.crisisFirstDelayMs;
     }
     feed.push({ viewer: null, text: '🚂 Run restored at ' + Math.floor(state.distanceKm) +
@@ -772,14 +782,14 @@
     deX.strokeStyle = c; deX.lineWidth = w; deX.lineCap = 'round';
     deX.beginPath(); deX.moveTo(x1, y1); deX.lineTo(x2, y2); deX.stroke();
   }
-  function dePill(x, y, text, accent) {
+  function dePill(x, y, text, accent, viewer) {
     deX.font = '800 20px system-ui, sans-serif';
-    var w = deX.measureText(text).width + 34;
+    var w = deX.measureText(text).width + (viewer ? 76 : 34);
     deX.fillStyle = 'rgba(2,6,23,.86)'; deRR(x - w / 2, y - 15, w, 30, 15); deX.fill();
     deX.strokeStyle = accent; deX.lineWidth = 2.5; deX.stroke();
-    deCirc(x - w / 2 + 15, y, 7.5, accent);
+    if (viewer) TikLive.drawAvatar(deX, viewer, x - w / 2 + 24, y, 22); else deCirc(x - w / 2 + 15, y, 7.5, accent);
     deX.fillStyle = '#fff'; deX.textAlign = 'left'; deX.textBaseline = 'middle';
-    deX.fillText(text, x - w / 2 + 28, y + 1);
+    deX.fillText(text, x - w / 2 + (viewer ? 52 : 28), y + 1);
   }
   function deReact(side, kind, ms) {
     deMood[side] = { kind: kind, until: Date.now() + ms };
@@ -864,7 +874,7 @@
       deX.beginPath(); deX.arc(x, y + r * 0.3, r * 0.34, Math.PI * 0.16, Math.PI * 0.84); deX.stroke();
     }
     if (seed % 5 === 3) { // beard fringe
-      deX.fillStyle = DEHAIR[(seed >> 3) % DEHAIR.length];
+      deX.fillStyle = DEHAIR[(seed >>> 3) % DEHAIR.length];
       deX.beginPath(); deX.ellipse(x, y + r * 0.72, r * 0.72, r * 0.42, 0, Math.PI * 0.08, Math.PI * 0.92);
       deX.ellipse(x, y + r * 0.52, r * 0.5, r * 0.3, 0, Math.PI * 0.92, Math.PI * 0.08, true);
       deX.fill();
@@ -1003,9 +1013,9 @@
     deX.strokeStyle = 'rgba(255,255,255,.65)'; deX.lineWidth = 3 * s;
     deX.beginPath(); deX.moveTo(x - 50 * s, hy + 60 * s + sway); deX.lineTo(x - 36 * s, hy + 66 * s + sway); deX.stroke();
     // head + beanie with ear flaps & pom
-    var female = (seed >> 4) % 2 === 0;
+    var female = (seed >>> 4) % 2 === 0;
     if (female) {
-      deX.fillStyle = DEHAIR[(seed >> 3) % DEHAIR.length];
+      deX.fillStyle = DEHAIR[(seed >>> 3) % DEHAIR.length];
       deRR(x - 30 * s, hy - 12 * s, 13 * s, 52 * s, 6 * s); deX.fill();
       deRR(x + 17 * s, hy - 12 * s, 13 * s, 52 * s, 6 * s); deX.fill();
     }
@@ -1571,7 +1581,7 @@
         var clean = name.replace(/[^A-Za-z0-9 ]/g, '').trim() || name;
         dePerson(slots[side][i], 838, 0.98, seed, side, mood, t);
         var label = (clean.length > 9 ? clean.slice(0, 9) : clean) + ' · ' + state.viewers[name].points;
-        dePill(slots[side][i], 862, label, side === 'protect' ? '#38bdf8' : '#f87171');
+        dePill(slots[side][i], 862, label, side === 'protect' ? '#38bdf8' : '#f87171', { name: name });
       });
       if (!crew.length) { // ghost slot inviting joins
         deX.save(); deX.globalAlpha = 0.4 + Math.sin(t / 600) * 0.12;
@@ -1717,8 +1727,16 @@
       }
     }
     function floatText(text, xPct, yPct, big) {
+      /* PASS-8: lane stack — centered, 7% lanes, cap 4, identical refresh */
+      var live = root.querySelectorAll('.p2-float');
+      for (var i = 0; i < live.length; i++) if (live[i].textContent === text) return;
+      if (live.length >= 4) live[0].remove();
+      var used = {}, lane = 0;
+      root.querySelectorAll('.p2-float').forEach(function (el) { used[el.dataset.lane] = 1; });
+      while (used[lane]) lane++;
       var el = mk('p2-float' + (big ? ' p2-float-big' : ''), root, text);
-      el.style.left = xPct + '%'; el.style.top = yPct + '%';
+      el.dataset.lane = lane;
+      el.style.left = '50%'; el.style.top = (42 - lane * 7) + '%';
       var anim = el.animate([
         { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0 },
         { transform: 'translate(-50%,-90%) scale(1.12)', opacity: 1, offset: .22 },
