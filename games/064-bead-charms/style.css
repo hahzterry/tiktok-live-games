@@ -112,3 +112,6 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #bc-cta{max-width:874px!important}
+
+/* PASS-15: combo below charm title row (was overlapping it) */
+.p2-combo{top:172px!important;font-size:26px!important}

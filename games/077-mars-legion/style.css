@@ -148,3 +148,9 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #ml-cta{max-width:874px!important}
+
+/* PASS-18 dense flood: prompt ID-shrink (pass4 40px oval covered vote
+   bar + front-row tags), mood pill below engine MVP strip. */
+#ml-scene .p2-prompt{font-size:31px!important;max-width:56%!important;
+  padding:12px 24px!important;line-height:1.18!important}
+#ml-scene .p2-mood{margin-top:64px}

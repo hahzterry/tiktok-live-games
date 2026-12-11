@@ -60,3 +60,8 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #hc-cta{max-width:874px!important}
+
+/* PASS-15: gauge+pushbars clear of legend/MVP stack (was buried under it) */
+#hc-gauge-wrap{padding-top:104px!important}
+#hc-pushbars{gap:4px!important}
+.hc-push-name{font-size:21px!important}.hc-push-num{font-size:23px!important}

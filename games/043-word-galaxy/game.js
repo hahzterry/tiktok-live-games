@@ -244,6 +244,47 @@
       stars.forEach(function (s) { ctx.globalAlpha = .35 + .65 * Math.abs(Math.sin(t * s.s + s.p)); circ(s.x, s.y, s.r, '#fff'); });
       ctx.globalAlpha = 1;
       for (var i = 0; i < 14; i++) star4((i * 173) % W, 60 + (i * 131) % 760, 9 + (i % 3) * 5, i % 2 ? '#fde68a' : '#bae6fd', .35 + .4 * Math.abs(Math.sin(t * 2 + i)));
+      // PASS-19: spiral galaxy, constellations, asteroid belt (layered depth)
+      (function () {
+        // distant spiral galaxy, left-mid void
+        var gx = 176, gy = 404;
+        var gg = ctx.createRadialGradient(gx, gy, 4, gx, gy, 118);
+        gg.addColorStop(0, 'rgba(253,224,171,.5)'); gg.addColorStop(.4, 'rgba(167,139,250,.22)'); gg.addColorStop(1, 'rgba(167,139,250,0)');
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.ellipse(gx, gy, 122, 74, -.5, 0, 6.3); ctx.fill();
+        for (var arm = 0; arm < 2; arm++) for (var ai = 0; ai < 34; ai++) {
+          var aa = arm * 3.14 + ai * .24 + t * .05, ar = 8 + ai * 3.1;
+          var ax = gx + Math.cos(aa) * ar, ay = gy + Math.sin(aa) * ar * .58 - Math.cos(aa) * ar * .18;
+          ctx.globalAlpha = Math.max(.12, .85 - ai * .02);
+          circ(ax, ay, ai % 5 ? 2.2 : 3.6, ai % 3 ? '#ddd6fe' : '#fde68a');
+        }
+        ctx.globalAlpha = 1; circ(gx, gy, 13, '#fff7ed'); circ(gx, gy, 7, '#fde68a');
+        // constellations with connecting lines (top-left + right-mid)
+        [[[70, 210], [150, 168], [228, 202], [292, 150], [356, 190]],
+         [[700, 250], [782, 214], [852, 258], [928, 226]]].forEach(function (con) {
+          ctx.strokeStyle = 'rgba(165,180,252,.45)'; ctx.lineWidth = 2.5; ctx.setLineDash([5, 7]);
+          ctx.beginPath(); con.forEach(function (pt, i) { i ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]); }); ctx.stroke(); ctx.setLineDash([]);
+          con.forEach(function (pt, i) { star4(pt[0], pt[1], 10 + (i % 2) * 4, '#e0e7ff', .55 + .4 * Math.abs(Math.sin(t * 2.4 + i * 1.3))); });
+        });
+        // asteroid belt band drifting behind the UFO / letter rocks
+        for (var bi = 0; bi < 30; bi++) {
+          var bx = (bi * 137 + t * (7 + bi % 4 * 3)) % (W + 90) - 45;
+          var by = 300 + (bi * 53) % 210 + Math.sin(t * .9 + bi * 1.9) * 8;
+          if (bx > 330 && bx < 700 && by < 380) continue; // keep tile zone clear
+          var br = 4 + (bi % 4) * 3;
+          ctx.fillStyle = bi % 2 ? 'rgba(148,140,180,.75)' : 'rgba(110,102,150,.75)';
+          ctx.beginPath(); ctx.ellipse(bx, by, br * 1.35, br, bi, 0, 6.3); ctx.fill();
+          circ(bx - br * .3, by - br * .3, br * .32, 'rgba(255,255,255,.35)');
+        }
+        // slow satellite crossing the upper scene, blinking beacon
+        var sx = ((t * 26) % (W + 320)) - 160, sy = 238 + Math.sin(t * .8) * 16;
+        ctx.save(); ctx.translate(sx, sy); ctx.rotate(.28);
+        rr(-17, -13, 34, 26, 6); ctx.fillStyle = '#cbd5e1'; ctx.fill();
+        ctx.fillStyle = '#2563eb'; rr(-72, -11, 50, 22, 4); ctx.fill(); rr(22, -11, 50, 22, 4); ctx.fill();
+        ctx.strokeStyle = 'rgba(191,219,254,.8)'; ctx.lineWidth = 2;
+        [-58, -42, 36, 52].forEach(function (o) { ctx.beginPath(); ctx.moveTo(o, -11); ctx.lineTo(o, 11); ctx.stroke(); });
+        limb(0, -13, 0, -34, 4, '#94a3b8'); circ(0, -38, 6, Math.sin(t * 6) > 0 ? '#f43f5e' : '#881337');
+        circ(0, 0, 8, '#38bdf8'); ctx.restore();
+      })();
       // shooting star
       if (now > art.shootAt) { art.shootAt = now + 3800 + Math.random() * 4200; art.shoot = { x: 120 + Math.random() * 700, y: 40 + Math.random() * 180, at: now }; }
       if (art.shoot && now - art.shoot.at < 750) { var sp = (now - art.shoot.at) / 750, sx = art.shoot.x + sp * 300, sy = art.shoot.y + sp * 130;
@@ -252,6 +293,19 @@
       planet(118, 118, 62, '#fda4af', '#9d174d', false);
       planet(918, 112, 54, '#fde68a', '#b45309', true);
       planet(76, 330, 30, '#67e8f9', '#155e75', false);
+      // PASS-19: moons orbiting the corner planets + ringed mini-planet
+      (function () {
+        [[118, 118, 104, .55, 0], [918, 112, 96, -.7, 2.1]].forEach(function (mo) {
+          var ma = t * mo[3] + mo[4];
+          var mx = mo[0] + Math.cos(ma) * mo[2], my = mo[1] + Math.sin(ma) * mo[2] * .42;
+          ctx.strokeStyle = 'rgba(196,181,253,.28)'; ctx.lineWidth = 2.5; ctx.setLineDash([4, 9]);
+          ctx.beginPath(); ctx.ellipse(mo[0], mo[1], mo[2], mo[2] * .42, 0, 0, 6.3); ctx.stroke(); ctx.setLineDash([]);
+          circ(mx, my, 15, '#e2e8f0'); circ(mx - 5, my - 4, 4.5, '#b6c2d4'); circ(mx + 6, my + 5, 3.4, '#b6c2d4');
+          circ(mx - 5, my - 6, 3, 'rgba(255,255,255,.9)');
+        });
+        planet(952, 356, 30, '#a7f3d0', '#047857', true);
+        planet(64, 700, 24, '#fbcfe8', '#9d174d', false);
+      })();
       // UFO drifting
       var ux = 716 + Math.sin(t * .45) * 70, uy = 452 + Math.sin(t * 1.7) * 14;
       ctx.fillStyle = 'rgba(163,230,53,.16)'; ctx.beginPath(); ctx.moveTo(ux - 34, uy + 18); ctx.lineTo(ux + 34, uy + 18); ctx.lineTo(ux + 74, uy + 150); ctx.lineTo(ux - 74, uy + 150); ctx.closePath(); ctx.fill();
@@ -298,6 +352,42 @@
       ctx.fillStyle = '#55478a'; ctx.beginPath(); ctx.moveTo(0, 956); ctx.quadraticCurveTo(300, 896, 600, 946); ctx.quadraticCurveTo(850, 986, W, 944); ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
       [[150, 972, 52], [470, 990, 66], [760, 968, 44], [940, 992, 58], [330, 946, 30]].forEach(function (c) {
         ell(c[0], c[1], c[2], c[2] * .3, '#43376e'); ell(c[0], c[1] - 4, c[2] * .78, c[2] * .22, '#6656a3'); });
+      // PASS-19: foreground moon framing — crystal clusters, rocks, rover tracks
+      (function () {
+        // rover tyre tracks curving across the regolith
+        ctx.strokeStyle = 'rgba(30,22,64,.55)'; ctx.lineWidth = 7; ctx.setLineDash([16, 13]);
+        [[-30, 1006, 330, 942, 660, 1002], [-30, 1030, 330, 968, 660, 1026]].forEach(function (tr) {
+          ctx.beginPath(); ctx.moveTo(tr[0], tr[1]); ctx.quadraticCurveTo(tr[2], tr[3], tr[4], tr[5]); ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        // glowing crystal clusters in both bottom corners
+        [[58, 1], [978, -1]].forEach(function (cc, ci) {
+          ell(cc[0], 1004, 86, 20, 'rgba(20,14,48,.65)');
+          [[0, 96, '#67e8f9'], [-38, 62, '#a78bfa'], [36, 72, '#f472b6'], [-64, 40, '#38bdf8'], [62, 44, '#c4b5fd']].forEach(function (cr, i) {
+            var cxp = cc[0] + cr[0] * cc[1], sway = Math.sin(t * 1.6 + i + ci * 2) * 2;
+            ctx.globalAlpha = .82 + .18 * Math.sin(t * 2.6 + i * 1.4);
+            ctx.fillStyle = cr[2]; ctx.beginPath();
+            ctx.moveTo(cxp - 17, 1006); ctx.lineTo(cxp + sway, 1006 - cr[1]); ctx.lineTo(cxp + 17, 1006); ctx.closePath(); ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.beginPath();
+            ctx.moveTo(cxp - 6, 1006); ctx.lineTo(cxp + sway, 1006 - cr[1]); ctx.lineTo(cxp + 4, 1006); ctx.closePath(); ctx.fill();
+            star4(cxp + sway, 1000 - cr[1], 9, '#ffffff', .5 + .5 * Math.abs(Math.sin(t * 3 + i)));
+          });
+          ctx.globalAlpha = 1;
+        });
+        // dark foreground boulders hugging the bottom edge
+        [[150, 1018, 64], [880, 1022, 74], [516, 1036, 92]].forEach(function (bd) {
+          ctx.fillStyle = '#2c2154'; ctx.beginPath(); ctx.ellipse(bd[0], bd[1], bd[2], bd[2] * .42, 0, 3.14, 6.3); ctx.fill();
+          ctx.fillStyle = '#463a7d'; ctx.beginPath(); ctx.ellipse(bd[0] - bd[2] * .25, bd[1] - bd[2] * .2, bd[2] * .45, bd[2] * .2, -.4, 0, 6.3); ctx.fill();
+        });
+        // ambient rising stardust motes
+        for (var dm = 0; dm < 18; dm++) {
+          var dxp = (dm * 181) % W + Math.sin(t * 1.3 + dm * 2.1) * 18;
+          var dyp = H - ((dm * 97 + t * 26) % 620);
+          ctx.globalAlpha = .25 + .5 * Math.abs(Math.sin(t * 2 + dm));
+          circ(dxp, dyp, 2.6 + (dm % 3), dm % 2 ? '#fde68a' : '#bae6fd');
+        }
+        ctx.globalAlpha = 1;
+      })();
       // moon base dome + flag + telescope between hosts
       ctx.fillStyle = 'rgba(186,230,253,.28)'; ctx.beginPath(); ctx.ellipse(516, 952, 118, 86, 0, 3.14, 6.3); ctx.fill();
       ctx.strokeStyle = '#bae6fd'; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(516, 952, 118, 86, 0, 3.14, 6.3); ctx.stroke();

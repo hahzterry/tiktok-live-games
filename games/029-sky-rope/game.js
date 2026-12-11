@@ -569,6 +569,46 @@
     // skyline depth layers
     drawBuildingLayer(H + 6, storming ? '#2b3550' : '#46348a', 3, 340, 680, 0.55);
     drawBuildingLayer(H + 6, storming ? '#1e2742' : '#32236e', 7, 230, 500, 0.8);
+
+    // PASS-19 scene density: searchlight beams, crane + water-tower silhouettes
+    [[120, 1], [960, -1]].forEach(function(sb, sbi) {
+      var sang = Math.sin(now / 3400 + sbi * 2.6) * 0.42 * sb[1];
+      ctx.save(); ctx.translate(sb[0], 986); ctx.rotate(sang);
+      var beam = ctx.createLinearGradient(0, 0, 0, -880);
+      beam.addColorStop(0, 'rgba(254,249,195,.30)'); beam.addColorStop(1, 'rgba(254,249,195,0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(16, 0); ctx.lineTo(120, -880); ctx.lineTo(-120, -880); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#1c1445'; rr(sb[0] - 30, 952, 60, 48, 10); ctx.fill();
+      ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(sb[0], 958, 15, 0, 6.29); ctx.fill();
+    });
+    // construction crane silhouette (left-mid depth, hook swaying)
+    ctx.strokeStyle = 'rgba(24,16,64,.92)'; ctx.lineWidth = 13; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(168, 1000); ctx.lineTo(168, 330); ctx.moveTo(96, 330); ctx.lineTo(560, 330);
+    ctx.moveTo(168, 330); ctx.lineTo(168, 262); ctx.moveTo(168, 262); ctx.lineTo(540, 330); ctx.moveTo(168, 262); ctx.lineTo(104, 330); ctx.stroke();
+    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(24,16,64,.75)';
+    for (var cr = 0; cr < 7; cr++) { ctx.beginPath(); ctx.moveTo(146, 960 - cr * 92); ctx.lineTo(190, 896 - cr * 92);
+      ctx.moveTo(190, 960 - cr * 92); ctx.lineTo(146, 896 - cr * 92); ctx.stroke(); }
+    var hookX = 470 + Math.sin(now / 2300) * 26, hookY = 560 + Math.sin(now / 1700) * 14;
+    ctx.strokeStyle = 'rgba(24,16,64,.9)'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(hookX, 330); ctx.lineTo(hookX, hookY); ctx.stroke();
+    ctx.fillStyle = '#241a58'; rr(hookX - 44, hookY, 88, 58, 8); ctx.fill();
+    ctx.fillStyle = 'rgba(251,191,36,.9)'; ctx.fillRect(hookX - 44, hookY + 22, 88, 12);
+    ctx.fillStyle = Math.sin(now / 420) > 0 ? '#ef4444' : '#7f1d1d';
+    ctx.beginPath(); ctx.arc(168, 252, 10, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.arc(552, 322, 8, 0, 6.29); ctx.fill();
+    // water tower silhouette (right-mid depth)
+    ctx.fillStyle = 'rgba(28,20,72,.95)';
+    ctx.beginPath(); ctx.ellipse(742, 468, 86, 104, 0, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(656, 468); ctx.lineTo(828, 468); ctx.lineTo(742, 330); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(28,20,72,.95)'; ctx.lineWidth = 13;
+    ctx.beginPath(); ctx.moveTo(686, 548); ctx.lineTo(660, 1000); ctx.moveTo(798, 548); ctx.lineTo(824, 1000);
+    ctx.moveTo(672, 760); ctx.lineTo(812, 760); ctx.moveTo(680, 640); ctx.lineTo(806, 880); ctx.moveTo(804, 640); ctx.lineTo(678, 880); ctx.stroke();
+    ctx.fillStyle = 'rgba(254,240,138,.85)'; ctx.font = '900 34px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('SKY', 742, 482);
+    ctx.fillStyle = Math.sin(now / 520 + 2) > 0 ? '#ef4444' : '#7f1d1d';
+    ctx.beginPath(); ctx.arc(742, 322, 9, 0, 6.29); ctx.fill();
+
     // safety net: sagging grid on poles
     ctx.strokeStyle = '#78716c'; ctx.lineWidth = 10; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(238, 1000); ctx.lineTo(238, 756); ctx.moveTo(842, 1000); ctx.lineTo(842, 700); ctx.stroke();
@@ -734,6 +774,23 @@
         ctx.strokeStyle = 'rgba(253,224,71,.5)'; ctx.lineWidth = 16; ctx.stroke();
       }
     } else { rainDrops = []; }
+
+    // PASS-19 foreground: parapet silhouettes + drifting petals frame the canvas base
+    ctx.fillStyle = 'rgba(16,10,44,.88)';
+    ctx.beginPath(); ctx.moveTo(-20, 1020); ctx.lineTo(-20, 946);
+    for (var pp = 0; pp <= 6; pp++) ctx.lineTo(-20 + pp * 52, 946 - (pp % 2) * 26 - Math.sin(now / 900 + pp) * 3);
+    ctx.lineTo(300, 1020); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(1100, 1020); ctx.lineTo(1100, 946);
+    for (var pq = 0; pq <= 6; pq++) ctx.lineTo(1100 - pq * 52, 946 - (pq % 2) * 26 - Math.sin(now / 900 + pq + 3) * 3);
+    ctx.lineTo(780, 1020); ctx.closePath(); ctx.fill();
+    for (var pt2 = 0; pt2 < 22; pt2++) {
+      var ptx = ((pt2 * 211 + now / (storming ? 9 : 26)) % 1160) - 40;
+      var pty = 120 + ((pt2 * 173 + now / 38) % 780) + Math.sin(now / 700 + pt2 * 2.2) * 16;
+      ctx.save(); ctx.translate(ptx, pty); ctx.rotate(now / 800 + pt2);
+      ctx.fillStyle = ['rgba(244,114,182,.75)', 'rgba(251,191,36,.75)', 'rgba(125,211,252,.75)'][pt2 % 3];
+      ctx.beginPath(); ctx.ellipse(0, 0, 11, 6, 0, 0, 6.29); ctx.fill(); ctx.restore();
+    }
+
     // vignette
     var vg = ctx.createRadialGradient(540, 470, 380, 540, 470, 860);
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(8,4,32,.42)');

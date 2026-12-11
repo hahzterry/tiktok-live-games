@@ -1387,7 +1387,7 @@
     }
     // sky: dusk over the site
     var sky = wbX.createLinearGradient(0, 0, 0, 720);
-    sky.addColorStop(0, '#1e1b4b'); sky.addColorStop(0.34, '#7c2d12');
+    sky.addColorStop(0, '#164e63'); sky.addColorStop(0.34, '#9a3412'); /*PASS15 teal-orange palette*/
     sky.addColorStop(0.62, '#c2410c'); sky.addColorStop(0.86, '#f59e0b'); sky.addColorStop(1, '#fde68a');
     wbX.fillStyle = sky; wbX.fillRect(-20, -20, W + 40, 740);
     // low sun + glow
@@ -1461,6 +1461,58 @@
       wbPoly([[wsx, WB_WY - 12], [wsx + 22, WB_WY - 34], [wsx + 44, WB_WY - 34], [wsx + 22, WB_WY - 12]],
         ((wsx / 44) % 2 === 0) ? '#facc15' : '#1c1917');
     wbX.restore();
+
+    // PASS15: treasure vault revealed as blocks fall — demolished wall shows
+    // a glowing gold hoard instead of a dark empty frame. Presentation only.
+    (function(){
+      var gone = 1 - wallIntegrityPct() / 100;
+      if (gone <= 0.02) return;
+      wbX.save(); wbRR(WB_WX, WB_WY, WB_WW, WB_WH, 10); wbX.clip();
+      var vg = wbX.createRadialGradient(516, WB_WY + WB_WH, 60, 516, WB_WY + 180, 620);
+      vg.addColorStop(0, 'rgba(254,240,138,' + (0.35 + gone * 0.6) + ')');
+      vg.addColorStop(0.55, 'rgba(245,158,11,' + (0.22 + gone * 0.45) + ')');
+      vg.addColorStop(1, 'rgba(120,53,15,0)');
+      wbX.fillStyle = vg; wbX.fillRect(WB_WX, WB_WY, WB_WW, WB_WH);
+      // light rays fanning from the hoard
+      wbX.save(); wbX.translate(516, WB_WY + WB_WH); wbX.rotate(Math.sin(t * 0.4) * 0.05);
+      wbX.fillStyle = 'rgba(253,224,71,' + (gone * 0.16) + ')';
+      for (var r = 0; r < 9; r++) { wbX.rotate(Math.PI / 9);
+        wbX.beginPath(); wbX.moveTo(0, 0); wbX.lineTo(-46, -560); wbX.lineTo(46, -560); wbX.closePath(); wbX.fill(); }
+      wbX.restore();
+      // gold piles, coins, gems along the vault floor
+      [[300, 150], [516, 210], [732, 150]].forEach(function(pile, pi){
+        var ph = pile[1] * (0.35 + gone * 0.65);
+        wbPoly([[pile[0] - 190, WB_WY + WB_WH], [pile[0], WB_WY + WB_WH - ph], [pile[0] + 190, WB_WY + WB_WH]],
+          pi === 1 ? '#f59e0b' : '#d97706');
+        wbPoly([[pile[0] - 190, WB_WY + WB_WH], [pile[0], WB_WY + WB_WH - ph], [pile[0] - 40, WB_WY + WB_WH]], 'rgba(254,240,138,.55)');
+        for (var c = 0; c < 26; c++) {
+          var cx = pile[0] + ((c * 67 + pi * 31) % 300) - 150;
+          var cy = WB_WY + WB_WH - 8 - ((c * 41) % Math.max(20, ph * 0.7));
+          wbCirc(cx, cy, 7 + (c % 3) * 2, c % 4 ? '#fde047' : '#fef9c3');
+        }
+      });
+      var gemCols = ['#22d3ee', '#f472b6', '#4ade80', '#a78bfa', '#fb7185'];
+      for (var g = 0; g < 14; g++) {
+        var gx = WB_WX + 70 + (g * 53) % (WB_WW - 140);
+        var gy = WB_WY + WB_WH - 26 - (g * 37) % 110;
+        var gs = 11 + (g % 3) * 5, tw = 0.6 + 0.4 * Math.sin(t * 3 + g * 1.7);
+        wbX.save(); wbX.globalAlpha = Math.min(1, gone * 1.6) * tw;
+        wbPoly([[gx, gy - gs], [gx + gs * 0.8, gy], [gx, gy + gs], [gx - gs * 0.8, gy]], gemCols[g % 5]);
+        wbX.restore();
+      }
+      // treasure chest centre
+      if (gone > 0.45) {
+        wbRR(442, WB_WY + WB_WH - 118, 148, 92, 12); wbX.fillStyle = '#7c2d12'; wbX.fill();
+        wbX.strokeStyle = '#f59e0b'; wbX.lineWidth = 6; wbX.stroke();
+        wbX.save(); wbX.translate(442, WB_WY + WB_WH - 118); wbX.rotate(-0.5 - Math.sin(t * 1.4) * 0.06);
+        wbRR(0, -44, 148, 48, 20); wbX.fillStyle = '#92400e'; wbX.fill();
+        wbX.strokeStyle = '#f59e0b'; wbX.stroke(); wbX.restore();
+        wbEll(516, WB_WY + WB_WH - 112, 66, 20, '#fde047');
+        wbRR(500, WB_WY + WB_WH - 92, 32, 40, 7); wbX.fillStyle = '#facc15'; wbX.fill();
+        wbCirc(516, WB_WY + WB_WH - 76, 7, '#78350f');
+      }
+      wbX.restore();
+    })();
     // blocks
     state.blocks.forEach(function (b, i) { wbBlock(i, b, t); });
     // plinth + fallen bricks at base
@@ -1512,9 +1564,9 @@
     Object.keys(state.crew).forEach(function (n) { if (crewNames.indexOf(n) === -1) crewNames.push(n); });
     var ambient = ['Mack', 'Rosa', 'Duke'];
     var slots = [
-      { x: 104, s: 0.8, tool: 'shovel' }, { x: 208, s: 0.86, tool: 'drill' },
-      { x: 316, s: 1.02, tool: 'hammer' }, { x: 792, s: 0.86, tool: 'shovel' },
-      { x: 884, s: 0.8, tool: 'none' }, { x: 968, s: 0.68, tool: 'drill' }
+      { x: 104, s: 0.94, tool: 'shovel' }, { x: 208, s: 1.0, tool: 'drill' },
+      { x: 316, s: 1.18, tool: 'hammer' }, { x: 792, s: 1.0, tool: 'shovel' },
+      { x: 884, s: 0.94, tool: 'none' }, { x: 968, s: 0.8, tool: 'drill' } /*PASS15 bigger crew*/
     ];
     var heroSwing = null;
     if (wbTool && (wbTool.kind === 'sledge' || wbTool.kind === 'fist')) {

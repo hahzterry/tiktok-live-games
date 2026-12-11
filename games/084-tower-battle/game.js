@@ -629,7 +629,7 @@
     }
     // ground: dirt, track, puddle shine
     var gg = tbX.createLinearGradient(0, base, 0, H);
-    gg.addColorStop(0, '#b45309'); gg.addColorStop(1, '#451a03');
+    gg.addColorStop(0, '#d97706'); gg.addColorStop(.55, '#b45309'); gg.addColorStop(1, '#78350f'); /*PASS15 brighter ground*/
     tbX.fillStyle = gg; tbX.fillRect(0, base, W, H - base);
     tbX.fillStyle = 'rgba(0,0,0,.16)';
     for (var d = 0; d < 26; d++)
@@ -976,6 +976,66 @@
     });
   }
 
+
+  // PASS15: foreground construction yard fills the ground plane below the
+  // wells (was empty brown gradient at low tower heights). Presentation only.
+  function drawYard(t, W, H, base) {
+    if (H - base < 170) return;
+    var gy = base + 74;
+    // strata bands + gravel speckle
+    ['rgba(255,220,160,.14)','rgba(0,0,0,.13)','rgba(255,180,90,.10)'].forEach(function(c,i){
+      tbX.fillStyle=c; tbX.fillRect(0, base+96+i*64, W, 30); });
+    for (var i=0;i<90;i++) ell2((i*137)%W, base+84+(i*53)%Math.max(60,H-base-110), 4+(i%4)*2, 2.4, i%3?'rgba(0,0,0,.22)':'rgba(255,235,200,.28)');
+    // haul road with lane dashes + tire tracks
+    var rg=tbX.createLinearGradient(0,gy+118,0,H); rg.addColorStop(0,'#57534e'); rg.addColorStop(1,'#292524');
+    tbX.fillStyle=rg; tbX.fillRect(0,gy+118,W,H-gy-118);
+    tbX.fillStyle='#fde047'; for(var dx=16;dx<W;dx+=92) tbX.fillRect(dx,gy+168,52,9);
+    tbX.strokeStyle='rgba(0,0,0,.4)'; tbX.lineWidth=13; tbX.setLineDash([30,24]);
+    [gy+140,gy+196].forEach(function(y){tbX.beginPath();tbX.moveTo(-10,y);tbX.quadraticCurveTo(W/2,y-16,W+10,y+6);tbX.stroke();});
+    tbX.setLineDash([]);
+    // striped barriers across the yard
+    for (var bx=26;bx<W-120;bx+=172){
+      rr2(bx,gy+52,150,40,9); tbX.fillStyle='#f8fafc'; tbX.fill();
+      tbX.save(); rr2(bx,gy+52,150,40,9); tbX.clip();
+      for(var s=-2;s<5;s++){tbX.fillStyle=s%2?'#ea580c':'#f8fafc';tbX.beginPath();
+        tbX.moveTo(bx+s*44,gy+92);tbX.lineTo(bx+s*44+24,gy+52);tbX.lineTo(bx+s*44+46,gy+52);tbX.lineTo(bx+s*44+22,gy+92);tbX.fill();}
+      tbX.restore();
+      tbX.strokeStyle='#44403c'; tbX.lineWidth=8; tbX.beginPath();
+      tbX.moveTo(bx+22,gy+92);tbX.lineTo(bx+14,gy+118);tbX.moveTo(bx+128,gy+92);tbX.lineTo(bx+136,gy+118);tbX.stroke();
+    }
+    // dump truck (left) loaded with red blocks
+    (function(x,y){ tbX.save(); tbX.translate(x,y);
+      rr2(-118,-96,196,84,10); tbX.fillStyle='#dc2626'; tbX.fill();
+      tbX.fillStyle='rgba(255,255,255,.2)'; tbX.fillRect(-118,-96,196,16);
+      for(var b=0;b<4;b++){rr2(-104+b*46,-126-(b%2)*14,42,30,5);tbX.fillStyle=b%2?'#f87171':'#b91c1c';tbX.fill();}
+      rr2(78,-78,76,66,12); tbX.fillStyle='#f59e0b'; tbX.fill();
+      rr2(92,-68,48,34,7); tbX.fillStyle='#bae6fd'; tbX.fill();
+      circ2(112,-52,10,'#f1c27d');
+      tbX.fillStyle='#1f2937'; tbX.fillRect(-118,-16,272,16);
+      [-72,30,108].forEach(function(wx){circ2(wx,8,27,'#111827');circ2(wx,8,12,'#9ca3af');circ2(wx,8,5,'#374151');});
+      tbX.restore(); })(196, gy+96);
+    // excavator (right) with animated arm + blue blocks
+    (function(x,y){ tbX.save(); tbX.translate(x,y);
+      rr2(-96,-8,192,34,17); tbX.fillStyle='#1f2937'; tbX.fill();
+      for(var tr=-78;tr<=78;tr+=26) circ2(tr,9,11,'#4b5563');
+      rr2(-78,-74,132,68,12); tbX.fillStyle='#2563eb'; tbX.fill();
+      rr2(-64,-64,52,42,8); tbX.fillStyle='#bae6fd'; tbX.fill(); circ2(-38,-44,11,'#c68642');
+      var sw=Math.sin(t*1.1)*10;
+      tbX.strokeStyle='#f59e0b'; tbX.lineCap='round'; tbX.lineWidth=24;
+      tbX.beginPath(); tbX.moveTo(44,-58); tbX.lineTo(128,-118+sw); tbX.stroke();
+      tbX.lineWidth=18; tbX.beginPath(); tbX.moveTo(128,-118+sw); tbX.lineTo(176,-52+sw*1.6); tbX.stroke();
+      tbX.fillStyle='#374151'; tbX.beginPath();
+      tbX.moveTo(158,-58+sw*1.6); tbX.lineTo(208,-44+sw*1.6); tbX.lineTo(196,-6+sw*1.6); tbX.lineTo(162,-18+sw*1.6); tbX.closePath(); tbX.fill();
+      rr2(160,-66+sw*1.6,38,24,5); tbX.fillStyle='#60a5fa'; tbX.fill();
+      tbX.restore(); })(W-216, gy+92);
+    // pallet stacks + floodlight glow pools centre
+    [W/2-150,W/2+96].forEach(function(x,k){
+      for(var r=0;r<3;r++)for(var c=0;c<3;c++){rr2(x+c*38,gy+78-r*24,35,21,4);
+        tbX.fillStyle=k?'#3b82f6':'#ef4444';tbX.fill();tbX.strokeStyle='rgba(0,0,0,.35)';tbX.lineWidth=2;tbX.stroke();}
+      tbX.fillStyle='#92400e'; tbX.fillRect(x-6,gy+100,124,10); });
+    ell2(W/2,gy+128,190,20,'rgba(253,224,71,.20)');
+  }
+
   function tbDraw() {
     var scene = $('tb-scene');
     var W = scene.clientWidth, H = scene.clientHeight;
@@ -1004,6 +1064,7 @@
     drawTower(t, 'red', wrR, base);
     drawTower(t, 'blue', wrB, base);
     drawProps(t, W, base);
+    drawYard(t, W, H, base); /*PASS15*/
     // tumbling debris (misses / quake topples)
     tbDebris = tbDebris.filter(function (d) { return d.y < H + 90; });
     tbDebris.forEach(function (d) {

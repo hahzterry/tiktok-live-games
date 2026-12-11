@@ -8,6 +8,8 @@
 // (stage y<=1400), legend/MVP stack clear of header-stat elements,
 // config.roundSeconds round-trip + TikLive.roundSeconds helper, and the
 // per-viewer like-cooldown gate (default off, suppress, pass after).
+// Pass-16 adds: PFP-head bodies, numbered ceremony card, collection
+// bar, queue walk-in, mascot speech, ambient strip (army-live study).
 // Pass-14 adds: footer/status/moment clearance (layoutProbe footersClear,
 // like promptsClear), prompt-band presence iff a cluster is lifted,
 // config.goalTarget round-trip + TikLive.goalTarget helper + preset
@@ -301,6 +303,71 @@ async function engineChecks(page) {
       giftEv.tier === 'large',
       'gift event v2 fields wrong: ' + JSON.stringify(giftEv && {
         giftName: giftEv.giftName, platform: giftEv.platform, tier: giftEv.tier }));
+    // Pass-16 army-live layer: PFP-head helper draws a body; the large
+    // gift above enrols the viewer (numbered ceremony + collection bar
+    // + queue walker + ambient strip), persisted per game.
+    check(typeof TL.drawAvatarHead === 'function', 'TikLive.drawAvatarHead missing');
+    {
+      const c2 = document.createElement('canvas'); c2.width = c2.height = 200;
+      const drewHead = TL.drawAvatarHead(c2.getContext('2d'),
+        { name: 'HarnessHead' }, 100, 190, 170, { label: 'HarnessHead', walk: 1 });
+      check(drewHead === false, 'drawAvatarHead without photo should return false');
+      const px = c2.getContext('2d').getImageData(0, 0, 200, 200).data;
+      let painted = 0;
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 0) painted++;
+      check(painted > 2500, 'drawAvatarHead painted too little: ' + painted);
+    }
+    {
+      const ui16 = TL.featuresUI;
+      check(!!ui16 && typeof ui16.pass16Probe === 'function',
+        'featuresUI.pass16Probe missing');
+      const probe16 = ui16 && ui16.pass16Probe();
+      check(!!probe16 && probe16.rolesTotal === 12 &&
+        (probe16.suppressed || (probe16.no >= 1 && probe16.rolesSeen >= 1)),
+        'pass16 enrolment wrong: ' + JSON.stringify(probe16));
+      // Pass-17: themed ceremony/collection; 121 suppressed (own ID).
+      if (probe16 && probe16.suppressed) {
+        check(probe16.ceremonyVisible === false && probe16.collectVisible === false,
+          'pass17 121 layer not suppressed: ' + JSON.stringify(probe16));
+      } else {
+        check(!!probe16 && probe16.ceremonyVisible === true,
+          'pass16 ceremony card not visible after large gift');
+        check(!!probe16 && probe16.stripFigures >= 5 && probe16.collectVisible,
+          'pass16 strip/collection missing: ' + JSON.stringify(probe16));
+        check(!!probe16 && !!probe16.theme && probe16.theme !== 'military' &&
+          probe16.ceremonyText.includes(probe16.themeTitle),
+          'pass17 ceremony not themed: ' + JSON.stringify(probe16));
+        // Pass-18: bespoke per-game title/collect/stamp, no bucket reuse.
+        // Pass-19: bespoke speech all games + ceremony queue probe.
+        check(!!probe16 && probe16.speechBespoke === true &&
+          typeof probe16.cerQueued === 'number',
+          'pass19 speech/queue missing: ' + JSON.stringify(probe16));
+        check(!!probe16 && probe16.bespoke === true &&
+          !/CITY PASS|BATTLE HONOUR|ENLISTMENT/.test(probe16.themeTitle) &&
+          probe16.collectText.includes(probe16.collectLabel.replace('★ ', '')),
+          'pass18 bespoke ceremony missing: ' + JSON.stringify(probe16));
+        const col = document.getElementById('tl-fu-collect');
+        const stageEl = document.getElementById('stage');
+        if (col && stageEl) {
+          const sr = stageEl.getBoundingClientRect();
+          const cr = col.getBoundingClientRect();
+          const scale = sr.width / stageEl.offsetWidth || 1;
+          const right = (cr.right - sr.left) / scale;
+          check(right <= 915, 'pass17 collection bar past rail: right=' + Math.round(right));
+        }
+      }
+      const saved16 = JSON.parse(localStorage.getItem('tl16:' + location.pathname) || 'null');
+      check((probe16 && probe16.suppressed) ||
+        (!!saved16 && saved16.no === probe16.no &&
+        Array.isArray(saved16.roles) && saved16.roles.length === probe16.rolesSeen),
+        'pass16 state not persisted: ' + JSON.stringify(saved16));
+      const cer = document.getElementById('tl-fu-ceremony');
+      if (!(probe16 && probe16.suppressed)) {
+        check(!!cer && /No\. \d{3}/.test(cer.textContent) &&
+          !/ENLISTMENT ORDER/.test(cer.textContent),
+          'pass17 ceremony text wrong: ' + (cer && cer.textContent));
+      }
+    }
     // Pass-12 round-length knob: default 0 = game default, host override
     // round-trips through config + tiklive:config event + helper.
     check(typeof TL.roundSeconds === 'function', 'TikLive.roundSeconds helper missing');

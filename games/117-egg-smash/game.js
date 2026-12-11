@@ -922,8 +922,29 @@
         ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.restore();
       });
-      ctx.fillStyle = 'rgba(124,45,18,.45)'; ell(w / 2, 300, 200, 158); ctx.fill();
-      drawCrown(w / 2, 300, 1.9, t);
+
+      // PASS15: ceremony rays + audience foreground + wider yolk stage.
+      ctx.save(); ctx.translate(w / 2, 292); ctx.rotate(t / 9000);
+      ctx.fillStyle = 'rgba(253,224,71,.16)';
+      for (var ry = 0; ry < 12; ry++) { ctx.rotate(Math.PI / 6);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(620, -52); ctx.lineTo(620, 52); ctx.closePath(); ctx.fill(); }
+      ctx.restore();
+      ctx.fillStyle = 'rgba(245,158,11,.5)'; ell(w / 2, trayY + 26, 440, 44); ctx.fill();
+      // audience silhouettes with raised arms along the bottom
+      for (var au = 0; au < 11; au++) {
+        var ax = 48 + au * 94, ay = h - 6 + Math.abs(Math.sin(t / 240 + au * 1.4)) * -16;
+        ctx.fillStyle = au % 2 ? '#451a03' : '#581c0c';
+        ell(ax, ay, 40, 54); ctx.fill();
+        ell(ax, ay - 66, 27, 27); ctx.fill();
+        ctx.strokeStyle = au % 2 ? '#451a03' : '#581c0c'; ctx.lineWidth = 15; ctx.lineCap = 'round';
+        var wav = Math.sin(t / 200 + au * 2.1) * 14;
+        ctx.beginPath(); ctx.moveTo(ax - 30, ay - 30); ctx.lineTo(ax - 56, ay - 96 + wav); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ax + 30, ay - 30); ctx.lineTo(ax + 56, ay - 96 - wav); ctx.stroke();
+        ctx.fillStyle = ['#f472b6','#38bdf8','#4ade80','#facc15'][au % 4];
+        ell(ax, ay - 92, 28, 13); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(124,45,18,.45)'; ell(w / 2, 300, 230, 180); ctx.fill();
+      drawCrown(w / 2, 292, 2.7, t); /*PASS15 crown hero*/
     } else {
       // chain links + hook, swinging with the egg
       var hangX = eggX + Math.sin(sway + wob) * 230;

@@ -665,6 +665,45 @@ release:function(id){if(id&&api())api().release(id);}};})();
     poly([[0, 430], [150, 268], [300, 430]], 'rgba(49,36,84,.85)'); poly([[700, 430], [880, 240], [1040, 430]], 'rgba(49,36,84,.85)');
     poly([[150, 268], [186, 330], [150, 352], [118, 326]], 'rgba(255,240,220,.8)');
     poly([[880, 240], [922, 308], [880, 332], [842, 304]], 'rgba(255,240,220,.8)');
+    // PASS-19: pine-forest ridge + far keeps + crows (layered horizon)
+    (function () {
+      // far keep silhouettes on the horizon, both sides
+      [[64, .8], [952, 1]].forEach(function (kp) {
+        cx.fillStyle = 'rgba(43,32,74,.88)';
+        cx.fillRect(kp[0] - 34 * kp[1], 430 - 150 * kp[1], 68 * kp[1], 150 * kp[1]);
+        cx.fillRect(kp[0] - 52 * kp[1], 430 - 104 * kp[1], 30 * kp[1], 104 * kp[1]);
+        cx.fillRect(kp[0] + 24 * kp[1], 430 - 120 * kp[1], 30 * kp[1], 120 * kp[1]);
+        poly([[kp[0] - 42 * kp[1], 430 - 150 * kp[1]], [kp[0], 430 - 208 * kp[1]], [kp[0] + 42 * kp[1], 430 - 150 * kp[1]]], 'rgba(30,20,56,.92)');
+        circ(kp[0] - 12 * kp[1], 430 - 112 * kp[1], 5, 'rgba(253,224,171,.95)');
+        circ(kp[0] + 14 * kp[1], 430 - 76 * kp[1], 5, 'rgba(253,224,171,.8)');
+        line(kp[0], 430 - 208 * kp[1], kp[0], 430 - 236 * kp[1], 'rgba(30,20,56,.92)', 4);
+        poly([[kp[0], 430 - 236 * kp[1]], [kp[0] + 34 * kp[1], 430 - 228 * kp[1] + Math.sin(t * 0.008 + kp[0]) * 3], [kp[0], 430 - 218 * kp[1]]], 'rgba(185,28,28,.85)');
+      });
+      // pine forest ridge across the horizon behind the wall
+      cx.fillStyle = 'rgba(38,44,66,.9)';
+      cx.beginPath(); cx.moveTo(-20, 452);
+      for (var px = -20; px <= W + 20; px += 46) {
+        var ph = 58 + ((px * 37) % 44 + 44) % 44;
+        cx.lineTo(px + 23, 452 - ph); cx.lineTo(px + 46, 452);
+      }
+      cx.lineTo(W + 20, 470); cx.lineTo(-20, 470); cx.closePath(); cx.fill();
+      cx.fillStyle = 'rgba(52,64,52,.85)';
+      cx.beginPath(); cx.moveTo(-20, 478);
+      for (var px2 = -20; px2 <= W + 20; px2 += 58) {
+        var ph2 = 40 + ((px2 * 53) % 34 + 34) % 34;
+        cx.lineTo(px2 + 29, 478 - ph2); cx.lineTo(px2 + 58, 478);
+      }
+      cx.lineTo(W + 20, 492); cx.lineTo(-20, 492); cx.closePath(); cx.fill();
+      // crows circling the towers
+      cx.strokeStyle = 'rgba(18,12,28,.9)'; cx.lineWidth = 4; cx.lineCap = 'round';
+      for (var cw = 0; cw < 5; cw++) {
+        var ca = t * 0.00035 + cw * 1.26;
+        var cxx = (cw % 2 ? 922 : 118) + Math.cos(ca) * 128, cyy = 168 + Math.sin(ca) * 42 + cw * 9;
+        var flap = Math.sin(t * 0.016 + cw * 2.2) * 8;
+        cx.beginPath(); cx.moveTo(cxx - 16, cyy + flap); cx.quadraticCurveTo(cxx - 5, cyy - 8, cxx, cyy);
+        cx.quadraticCurveTo(cxx + 5, cyy - 8, cxx + 16, cyy + flap); cx.stroke();
+      }
+    })();
     // ground
     var gr = cx.createLinearGradient(0, 540, 0, H); gr.addColorStop(0, '#7a5a30'); gr.addColorStop(0.35, '#5f4626'); gr.addColorStop(1, '#33220f');
     cx.fillStyle = gr; cx.fillRect(-20, 540, W + 40, H - 520);
@@ -675,6 +714,49 @@ release:function(id){if(id&&api())api().release(id);}};})();
       line(gx2, gy2, gx2 - 4, gy2 - gs2, 'rgba(101,140,60,.8)', 3); line(gx2, gy2, gx2 + 4, gy2 - gs2 * 1.15, 'rgba(122,160,70,.8)', 3); }
     for (var ri2 = 0; ri2 < 26; ri2++) ell(rnd() * W, 580 + rnd() * 330, 8 + rnd() * 22, 4 + rnd() * 7, 'rgba(0,0,0,.18)');
     drawWall(t);
+    // PASS-19: siege ladders on the wall, hanging banners, ammo piles, torches
+    (function () {
+      // ladders leaning up both wall faces, slight sway
+      [[318, -1], [722, 1]].forEach(function (ld, li) {
+        var sway = Math.sin(t * 0.004 + li * 2) * 3;
+        line(ld[0] - 26, 560, ld[0] - 6 + sway, 316, '#8a5a2b', 11);
+        line(ld[0] + 26, 560, ld[0] + 46 + sway, 316, '#8a5a2b', 11);
+        for (var rung = 0; rung < 7; rung++) {
+          var ry = 536 - rung * 34, rx = ld[0] - 22 + rung * 3.4 + sway * (rung / 7);
+          line(rx, ry, rx + 50, ry, '#a16207', 8);
+        }
+        // climber silhouette partway up, bobbing
+        var cy2 = 452 + Math.sin(t * 0.006 + li * 3) * 12;
+        circ(ld[0] + 16, cy2 - 34, 15, '#c68642');
+        poly([[ld[0] + 2, cy2 - 20], [ld[0] + 30, cy2 - 20], [ld[0] + 34, cy2 + 26], [ld[0] - 2, cy2 + 26]], li ? '#1d4ed8' : '#b91c1c');
+        line(ld[0] + 6, cy2 - 12, ld[0] - 12, cy2 - 38, '#c68642', 8);
+        line(ld[0] + 28, cy2 - 12, ld[0] + 44, cy2 - 34, '#c68642', 8);
+      });
+      // long war banners hanging from the battlements
+      [[404, '#7f1d1d', '★'], [636, '#1e3a8a', '◆']].forEach(function (bn, bi) {
+        var wav = Math.sin(t * 0.007 + bi * 2.4) * 7;
+        poly([[bn[0] - 30, 322], [bn[0] + 30, 322], [bn[0] + 24 + wav, 452], [bn[0] + wav, 424], [bn[0] - 24 + wav, 452]], bn[1]);
+        cx.strokeStyle = 'rgba(251,191,36,.85)'; cx.lineWidth = 3.5;
+        cx.beginPath(); cx.moveTo(bn[0] - 30, 322); cx.lineTo(bn[0] - 24 + wav, 452); cx.stroke();
+        txt(bn[2], bn[0] + wav * 0.5, 372, 34, '#fde68a');
+        circ(bn[0] + wav * 0.7, 412, 7, '#fbbf24');
+      });
+      // catapult ammo: stacked stone shot piles by each machine
+      [[356, 812], [684, 812]].forEach(function (ap) {
+        ell(ap[0], ap[1] + 8, 62, 11, 'rgba(0,0,0,.4)');
+        [[-36, 0, 21], [0, 0, 24], [36, 0, 21], [-18, -30, 20], [18, -30, 20], [0, -58, 19]].forEach(function (st) {
+          circ(ap[0] + st[0], ap[1] + st[1], st[2], '#78716c');
+          circ(ap[0] + st[0] - 6, ap[1] + st[1] - 7, st[2] * 0.38, '#a8a29e');
+        });
+      });
+      // arrow bundles stuck in the turf, quiver by the catapult
+      for (var ab = 0; ab < 6; ab++) {
+        var ax = 118 + ab * 13, ay = 806 + (ab % 2) * 8;
+        line(ax, ay, ax + 10, ay - 58, '#d6c7ae', 4);
+        poly([[ax + 10, ay - 58], [ax + 2, ay - 44], [ax + 18, ay - 46]], '#e7e5e4');
+        poly([[ax, ay], [ax - 9, ay - 12], [ax + 3, ay - 14]], '#ef4444');
+      }
+    })();
     // camp tents + fire + barrels (sides, behind machines)
     [[86, 648], [954, 648]].forEach(function (tp, i) {
       poly([[tp[0] - 62, tp[1]], [tp[0], tp[1] - 104], [tp[0] + 62, tp[1]]], i ? '#365314' : '#713f12');
@@ -715,6 +797,50 @@ release:function(id){if(id&&api())api().release(id);}};})();
         nameTag(fx3, 922, m.name, m.officer); });
       if (roster.length > 14) txt('+' + (roster.length - 14) + ' more in the ranks', 520, 812, 24, '#fde68a');
     }
+    // PASS-19: foreground framing — palisade, torch posts, fallen shields
+    (function () {
+      // sharpened palisade stakes in both bottom corners
+      [[0, 1], [W, -1]].forEach(function (pc) {
+        for (var ps = 0; ps < 6; ps++) {
+          var px = pc[0] + pc[1] * (16 + ps * 30), ph = 118 - ps * 11;
+          poly([[px - 14, H + 6], [px - 14, H - ph + 26], [px, H - ph], [px + 14, H - ph + 26], [px + 14, H + 6]],
+            ps % 2 ? '#4a3220' : '#5b3f28');
+          line(px - 4, H - ph + 34, px - 4, H - 16, 'rgba(0,0,0,.35)', 3.5);
+        }
+        line(pc[0] + pc[1] * 4, H - 64, pc[0] + pc[1] * 178, H - 52, '#3a2817', 9);
+      });
+      // tall torch posts at the frame edges, flame + glow + sparks
+      [[58, 0], [W - 58, 2.2]].forEach(function (tp) {
+        line(tp[0], H - 40, tp[0], 668, '#4a3220', 15);
+        line(tp[0] - 20, 700, tp[0] + 20, 700, '#4a3220', 9);
+        poly([[tp[0] - 24, 668], [tp[0] + 24, 668], [tp[0] + 14, 634], [tp[0] - 14, 634]], '#292524');
+        var fl = Math.sin(t * 0.02 + tp[1]) * 7;
+        ell(tp[0], 606, 62, 52, 'rgba(249,115,22,.17)');
+        poly([[tp[0] - 19, 638], [tp[0] + fl, 560 - Math.abs(fl)], [tp[0] + 19, 638]], '#f97316');
+        poly([[tp[0] - 11, 638], [tp[0] + fl * 0.6, 588], [tp[0] + 11, 638]], '#facc15');
+        poly([[tp[0] - 5, 638], [tp[0] + fl * 0.3, 610], [tp[0] + 5, 638]], '#fff7ed');
+        for (var spk = 0; spk < 4; spk++) {
+          var sph = (t * 0.0006 + spk / 4 + tp[1]) % 1;
+          cx.globalAlpha = (1 - sph) * .9;
+          circ(tp[0] + Math.sin(sph * 9 + spk) * 18, 626 - sph * 96, 3.4, '#fdba74');
+        }
+        cx.globalAlpha = 1;
+        // hanging pennant under the torch
+        var wav = Math.sin(t * 0.009 + tp[1]) * 6;
+        poly([[tp[0], 706], [tp[0] + (tp[0] < W / 2 ? 52 : -52), 718 + wav], [tp[0], 736]], tp[0] < W / 2 ? '#b91c1c' : '#1d4ed8');
+      });
+      // fallen shields + a planted sword, bottom edges
+      [[196, '#b91c1c', .5], [848, '#1d4ed8', -.45]].forEach(function (sh) {
+        cx.save(); cx.translate(sh[0], H - 34); cx.rotate(sh[2]);
+        rr(-30, -42, 60, 84, 18); cx.fillStyle = sh[1]; cx.fill();
+        cx.lineWidth = 6; cx.strokeStyle = '#d6c7ae'; cx.stroke();
+        poly([[0, -30], [16, 0], [0, 30], [-16, 0]], 'rgba(255,255,255,.85)');
+        cx.restore();
+      });
+      line(262, H - 8, 252, H - 88, '#d6d3d1', 7);
+      poly([[252, H - 88], [244, H - 66], [260, H - 66]], '#e7e5e4');
+      line(236, H - 62, 268, H - 62, '#b45309', 8); circ(252, H - 50, 7, '#fbbf24');
+    })();
     // projectiles
     art.projs = art.projs.filter(function (p) { p.t += dt / 1000 / p.dur; if (p.t >= 1) { impact(p.x1, p.y1, p.kind === 'stone'); return false; } return true; });
     art.projs.forEach(function (p) { if (p.t < 0) return; var u = p.t;

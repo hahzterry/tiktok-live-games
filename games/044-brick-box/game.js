@@ -356,6 +356,34 @@
         ctx.fillStyle = '#93c5fd';
       });
       ctx.fillStyle = '#86c98f'; ctx.beginPath(); ctx.moveTo(0, 900); ctx.quadraticCurveTo(240, 838, 520, 892); ctx.quadraticCurveTo(800, 940, W, 884); ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+      // PASS-19: full city skyline behind the glass box + water tower + far crane
+      (function () {
+        var towers = [[196, 470, 86], [292, 392, 74], [376, 520, 92], [478, 428, 80], [568, 548, 96],
+                      [674, 408, 76], [760, 500, 88], [150, 580, 62], [842, 586, 58]];
+        towers.forEach(function (bd, i) {
+          ctx.fillStyle = i % 2 ? 'rgba(125,170,225,.85)' : 'rgba(147,197,253,.9)';
+          ctx.fillRect(bd[0], bd[1], bd[2], 900 - bd[1]);
+          ctx.fillStyle = 'rgba(59,110,180,.8)'; ctx.fillRect(bd[0], bd[1], bd[2], 12);
+          for (var wy = bd[1] + 30; wy < 884; wy += 46) for (var wx = bd[0] + 13; wx < bd[0] + bd[2] - 14; wx += 30) {
+            var lit = ((wx * 7 + wy * 13) % 5) < 2;
+            ctx.fillStyle = lit ? 'rgba(253,224,171,.95)' : 'rgba(255,255,255,.55)';
+            ctx.fillRect(wx, wy, 15, 21);
+          }
+        });
+        // water tower silhouette, centre-left skyline
+        limb(430, 560, 408, 452, 9, 'rgba(100,116,139,.9)'); limb(486, 560, 508, 452, 9, 'rgba(100,116,139,.9)');
+        ell(458, 438, 54, 40, '#b45309'); ctx.fillStyle = '#92400e';
+        ctx.beginPath(); ctx.moveTo(404, 424); ctx.lineTo(458, 384); ctx.lineTo(512, 424); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#fff7ed'; ctx.font = '900 21px system-ui'; ctx.textAlign = 'center'; ctx.fillText('BRICK', 458, 446);
+        // distant second crane, right skyline (slow slew)
+        var sway = Math.sin(t * .24) * 26;
+        limb(806, 640, 806, 300, 10, 'rgba(180,120,40,.75)');
+        limb(806, 300, 806 + 190 + sway, 282, 9, 'rgba(217,119,6,.75)');
+        limb(806, 300, 806 - 74, 292, 9, 'rgba(217,119,6,.75)');
+        limb(806 + 150 + sway, 286, 806 + 150 + sway, 392 + Math.sin(t * .9) * 10, 4, 'rgba(68,64,60,.8)');
+        rr(806 + 128 + sway, 392 + Math.sin(t * .9) * 10, 44, 30, 6); ctx.fillStyle = 'rgba(120,113,108,.9)'; ctx.fill();
+        circ(806, 292, 8, Math.sin(t * 4) > 0 ? '#ef4444' : '#991b1b');
+      })();
       // crane (left tower, jib over the box)
       var craneOn = now < art.craneUntil;
       ctx.strokeStyle = '#d97706'; ctx.lineWidth = 13; ctx.lineCap = 'round';
@@ -378,6 +406,37 @@
       ctx.strokeStyle = '#44403c'; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(hookX, hookY + 40, 15, 3.4, 6.0); ctx.stroke();
       if (craneOn) { limb(hookX, hookY + 48, hookX - 56, hookY + 92, 5, '#78716c'); limb(hookX, hookY + 48, hookX + 56, hookY + 92, 5, '#78716c');
         brickStack(hookX - 68, hookY + 128, 3, 2, .92); }
+      // PASS-19: scaffold towers flanking the box + festoon lights off the jib
+      (function () {
+        [158, 874].forEach(function (sx) {
+          limb(sx, 918, sx, 196, 11, '#78716c'); limb(sx + 44, 918, sx + 44, 196, 11, '#78716c');
+          ctx.strokeStyle = 'rgba(87,83,78,.85)'; ctx.lineWidth = 6;
+          for (var sy = 884; sy > 220; sy -= 92) {
+            ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 44, sy - 92);
+            ctx.moveTo(sx + 44, sy); ctx.lineTo(sx, sy - 92); ctx.stroke();
+            ctx.fillStyle = '#b45309'; ctx.fillRect(sx - 8, sy - 96, 60, 11);
+          }
+          // paint bucket + roller tray on the top plank
+          rr(sx + 2, 168, 30, 28, 5); ctx.fillStyle = '#2563eb'; ctx.fill();
+          ell(sx + 17, 168, 15, 6, '#93c5fd');
+        });
+        // festoon string lights: crane jib -> right scaffold, bulbs twinkle
+        for (var seg = 0; seg < 2; seg++) {
+          var x0 = seg ? 560 : 150, x1 = seg ? 896 : 560, y0 = 128, y1 = seg ? 196 : 150;
+          ctx.strokeStyle = 'rgba(68,64,60,.75)'; ctx.lineWidth = 4; ctx.beginPath();
+          for (var q = 0; q <= 20; q++) { var u = q / 20;
+            var qx = x0 + (x1 - x0) * u, qy = y0 + (y1 - y0) * u + Math.sin(u * Math.PI) * 54;
+            q ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy); }
+          ctx.stroke();
+          for (var bi = 1; bi < 10; bi++) { var bu = bi / 10;
+            var bx = x0 + (x1 - x0) * bu, by = y0 + (y1 - y0) * bu + Math.sin(bu * Math.PI) * 54;
+            var glow = .55 + .45 * Math.sin(t * 5 + bi * 1.7 + seg * 3);
+            ctx.globalAlpha = glow; circ(bx, by + 13, 13, 'rgba(253,224,71,.4)'); ctx.globalAlpha = 1;
+            circ(bx, by + 13, 7, ['#fde047', '#f472b6', '#38bdf8', '#4ade80'][bi % 4]);
+            limb(bx, by, bx, by + 7, 4, '#44403c');
+          }
+        }
+      })();
       // ground / dirt / platform
       ctx.fillStyle = '#d6a860'; ctx.fillRect(0, 906, W, 74);
       ctx.fillStyle = '#b98343'; for (var di = 0; di < 46; di++) ell((di * 173) % W, 920 + (di * 37) % 52, 16 + (di % 4) * 7, 5, 'rgba(120,72,20,.35)');
@@ -421,6 +480,66 @@
       ctx.fillStyle = '#1e3a8a'; ctx.font = '900 30px system-ui'; ctx.textAlign = 'center';
       ctx.fillText(say[0], 0, -6); ctx.fillText(say[1], 0, 32);
       ctx.restore();
+      // PASS-19: foreground yard — dump truck, material piles, barrow, dust motes
+      (function () {
+        // gravel + sand piles either side of centre
+        [[318, '#a8a29e', '#78716c'], [714, '#f0c46c', '#d6a860']].forEach(function (pl) {
+          ell(pl[0], 952, 104, 20, 'rgba(90,55,15,.3)');
+          ctx.fillStyle = pl[1]; ctx.beginPath();
+          ctx.moveTo(pl[0] - 96, 952); ctx.quadraticCurveTo(pl[0], 838, pl[0] + 96, 952); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = pl[2]; ctx.beginPath();
+          ctx.moveTo(pl[0], 856); ctx.quadraticCurveTo(pl[0] + 52, 906, pl[0] + 96, 952); ctx.lineTo(pl[0], 952); ctx.closePath(); ctx.fill();
+          for (var gi = 0; gi < 16; gi++) circ(pl[0] - 70 + (gi * 37) % 140, 952 - (gi * 23) % 62, 4 + gi % 3, 'rgba(255,255,255,.4)');
+          // shovel stuck in the pile
+          limb(pl[0] + 30, 880, pl[0] + 58, 816, 8, '#92400e');
+          ctx.fillStyle = '#64748b'; ctx.beginPath(); ctx.ellipse(pl[0] + 26, 892, 15, 20, .5, 0, 6.3); ctx.fill();
+        });
+        // little dump truck centre-bottom, idling bounce, load of bricks
+        var ty = 908 + Math.sin(t * 17) * 1.6;
+        ell(516, 968, 168, 17, 'rgba(90,55,15,.35)');
+        brickStack(428, ty - 96, 4, 2, .95);
+        ctx.fillStyle = '#b45309'; rr(408, ty - 84, 196, 62, 10); ctx.fill();
+        ctx.fillStyle = '#92400e'; rr(408, ty - 84, 196, 16, 8); ctx.fill();
+        ctx.strokeStyle = 'rgba(69,26,3,.6)'; ctx.lineWidth = 5;
+        for (var sl = 0; sl < 5; sl++) { ctx.beginPath(); ctx.moveTo(442 + sl * 38, ty - 80); ctx.lineTo(442 + sl * 38, ty - 26); ctx.stroke(); }
+        var cg = ctx.createLinearGradient(604, ty - 110, 700, ty);
+        cg.addColorStop(0, '#fbbf24'); cg.addColorStop(1, '#d97706');
+        ctx.fillStyle = cg; ctx.beginPath();
+        ctx.moveTo(604, ty - 22); ctx.lineTo(604, ty - 104); ctx.lineTo(652, ty - 104);
+        ctx.lineTo(696, ty - 52); ctx.lineTo(696, ty - 22); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#bae6fd'; rr(614, ty - 96, 34, 38, 7); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(654, ty - 96); ctx.lineTo(684, ty - 58); ctx.lineTo(654, ty - 58); ctx.closePath(); ctx.fill();
+        circ(632, ty - 76, 11, '#f2c094'); ctx.fillStyle = '#facc15';
+        ctx.beginPath(); ctx.ellipse(632, ty - 86, 14, 8, 0, 3.14, 6.3); ctx.fill();
+        circ(688, ty - 38, 9, '#fef9c3'); circ(688, ty - 38, 14, 'rgba(254,249,195,.4)');
+        ctx.fillStyle = '#44403c'; rr(402, ty - 26, 302, 18, 8); ctx.fill();
+        [[458], [648]].forEach(function (wh) {
+          circ(wh[0], ty + 2, 30, '#292524'); circ(wh[0], ty + 2, 17, '#78716c'); circ(wh[0], ty + 2, 7, '#d6d3d1');
+        });
+        // exhaust puffs
+        for (var ep = 0; ep < 3; ep++) {
+          var eph = (t * .7 + ep / 3) % 1;
+          ctx.globalAlpha = (1 - eph) * .5;
+          circ(404 - eph * 34, ty - 34 - eph * 52, 7 + eph * 13, '#e7e5e4');
+        }
+        ctx.globalAlpha = 1;
+        // wheelbarrow with bricks, left of truck
+        ctx.save(); ctx.translate(262, 936); ctx.rotate(Math.sin(t * 2) * .015);
+        limb(-52, 6, -78, 30, 8, '#57534e'); limb(30, 10, 44, 34, 8, '#57534e');
+        circ(-66, 34, 17, '#292524'); circ(-66, 34, 8, '#a8a29e');
+        ctx.fillStyle = '#16a34a'; ctx.beginPath();
+        ctx.moveTo(-78, -34); ctx.lineTo(72, -34); ctx.lineTo(44, 14); ctx.lineTo(-44, 14); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#15803d'; ctx.fillRect(-78, -40, 150, 12);
+        ctx.restore(); brickStack(216, 918, 2, 2, .8);
+        // ambient dust motes drifting in the sun
+        for (var dm = 0; dm < 20; dm++) {
+          var dxp = (dm * 149 + t * (10 + dm % 4 * 5)) % (W + 40) - 20;
+          var dyp = 240 + (dm * 83) % 640 + Math.sin(t * 1.8 + dm * 2.3) * 12;
+          ctx.globalAlpha = .18 + .3 * Math.abs(Math.sin(t * 2.4 + dm));
+          circ(dxp, dyp, 3 + dm % 3, '#fff7ed');
+        }
+        ctx.globalAlpha = 1;
+      })();
       builder(116, 656, t, mood, { hammer: false, phase: 1.4, skin: '#8d5524', skinL: '#c68642', shirt: '#0ea5e9', shirt2: '#0369a1', vest: '#facc15', pants: '#334155', pants2: '#1e293b', hat: '#38bdf8', hatD: '#0284c7', badge: 'B', beard: false });
       builder(928, 706, t, mood, { hammer: true, phase: 0, skin: '#e8a06a', skinL: '#ffe0bd', shirt: '#f97316', shirt2: '#c2410c', vest: '#a3e635', pants: '#1d4ed8', pants2: '#1e3a8a', hat: '#facc15', hatD: '#eab308', badge: '★', beard: true });
       // particles

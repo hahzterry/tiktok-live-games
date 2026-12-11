@@ -133,3 +133,6 @@
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #tw-cta{max-width:874px!important}
 
+
+/* PASS-15: warning card narrower/right so hero stays visible at left */
+#tw-warning{left:250px!important;right:90px!important;font-size:31px!important}

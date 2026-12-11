@@ -882,6 +882,42 @@
     }
     ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(290, 168); ctx.quadraticCurveTo(540, 238, 790, 168); ctx.stroke();
+    // PASS-19: slope cabins, centre stone stair, rocks/bushes (behind decks)
+    (function () {
+      // worn stone stair up the centre spine, decks overlay its edges
+      for (var st = 0; st < 9; st++) {
+        var sy = 872 - st * 62, sw = 150 - st * 7;
+        ctx.fillStyle = st % 2 ? '#a8a29e' : '#c9c2b4';
+        rr(540 - sw / 2, sy, sw, 30, 12); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.35)'; rr(540 - sw / 2 + 8, sy + 4, sw - 16, 8, 4); ctx.fill();
+      }
+      // tyre tracks curving up both slopes
+      ctx.strokeStyle = 'rgba(120,72,20,.34)'; ctx.lineWidth = 9; ctx.setLineDash([22, 16]);
+      [[120, 900, 300, 620, 452, 520], [960, 900, 780, 620, 628, 520],
+       [60, 760, 240, 700, 430, 668], [1020, 760, 840, 700, 650, 668]].forEach(function (tr) {
+        ctx.beginPath(); ctx.moveTo(tr[0], tr[1]); ctx.quadraticCurveTo(tr[2], tr[3], tr[4], tr[5]); ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      // little slope cabins with lit windows at both edges
+      [[86, 448, '#dc2626'], [994, 448, '#2563eb']].forEach(function (cb) {
+        ell(cb[0], cb[1] + 58, 62, 13, 'rgba(20,83,45,.4)');
+        ctx.fillStyle = '#fef3c7'; rr(cb[0] - 44, cb[1], 88, 58, 8); ctx.fill();
+        ctx.fillStyle = cb[2]; ctx.beginPath();
+        ctx.moveTo(cb[0] - 56, cb[1] + 4); ctx.lineTo(cb[0], cb[1] - 42); ctx.lineTo(cb[0] + 56, cb[1] + 4); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#92400e'; rr(cb[0] - 13, cb[1] + 22, 26, 36, 6); ctx.fill();
+        ctx.fillStyle = '#fde68a'; rr(cb[0] - 36, cb[1] + 14, 20, 20, 4); ctx.fill(); rr(cb[0] + 16, cb[1] + 14, 20, 20, 4); ctx.fill();
+        ctx.fillStyle = '#78716c'; ctx.fillRect(cb[0] + 26, cb[1] - 34, 14, 26);
+        circ(cb[0] + 33, cb[1] - 44, 8, 'rgba(255,255,255,.75)'); circ(cb[0] + 42, cb[1] - 58, 11, 'rgba(255,255,255,.55)');
+      });
+      // rocks + flowering bushes scattered on the slopes
+      for (var rb = 0; rb < 26; rb++) {
+        var rx = 36 + (rb * 197) % 1008, ry = 560 + (rb * 113) % 330;
+        if (rx > 440 && rx < 640) continue;
+        if (rb % 2) { ell(rx, ry, 20 + (rb % 3) * 6, 13, '#8a8f98'); ell(rx - 6, ry - 6, 13, 8, '#c3c9d1'); }
+        else { circ(rx - 14, ry, 17, '#15803d'); circ(rx + 13, ry - 4, 20, '#16a34a'); circ(rx, ry - 14, 16, '#22c55e');
+          circ(rx - 10, ry - 10, 4.5, '#f472b6'); circ(rx + 12, ry - 16, 4.5, '#fde047'); circ(rx + 2, ry - 2, 4, '#fff'); }
+      }
+    })();
     // decks (terraced ramps) + supports + push chevrons
     DECKS.forEach(function (dk) {
       var col = teamColor(dk.team);
@@ -940,6 +976,32 @@
       ctx.beginPath(); ctx.moveTo(bx - 15, by + flap); ctx.quadraticCurveTo(bx - 5, by - 7, bx, by);
       ctx.quadraticCurveTo(bx + 5, by - 7, bx + 15, by + flap); ctx.stroke();
     }
+    // PASS-19: team hot-air balloons + drifting pollen/butterflies (ambient)
+    (function () {
+      [[108, '#ef4444', 13, 0], [972, '#3b82f6', 9, 2.4]].forEach(function (bl) {
+        var bx = bl[0] + Math.sin(t * 0.11 + bl[3]) * 30, by = 306 + Math.sin(t * 0.5 + bl[3]) * 13;
+        ctx.strokeStyle = 'rgba(120,72,20,.8)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(bx - 22, by + 34); ctx.lineTo(bx - 13, by + 62);
+        ctx.moveTo(bx + 22, by + 34); ctx.lineTo(bx + 13, by + 62); ctx.stroke();
+        ctx.fillStyle = '#92400e'; rr(bx - 15, by + 60, 30, 24, 5); ctx.fill();
+        var bg = ctx.createLinearGradient(bx - 44, by, bx + 44, by);
+        bg.addColorStop(0, bl[1]); bg.addColorStop(0.5, '#ffffff'); bg.addColorStop(1, bl[1]);
+        ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(bx, by, 44, 50, 0, 0, 6.2832); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 3;
+        [-24, 0, 24].forEach(function (o) { ctx.beginPath(); ctx.ellipse(bx + o * 0.4, by, Math.abs(o) + 8, 48, 0, 0, 6.2832); ctx.stroke(); });
+        circ(bx, by - 6, 13, '#fbbf24'); circ(bx, by - 6, 8, '#fff7ed');
+      });
+      for (var pf = 0; pf < 22; pf++) {
+        var px = (pf * 167 + t * (14 + pf % 5 * 4)) % 1120 - 20;
+        var py = 420 + (pf * 89) % 430 + Math.sin(t * 2.2 + pf * 1.7) * 13;
+        if (pf % 4 === 0) { // butterfly
+          var fw = Math.abs(Math.sin(t * 11 + pf)) * 9 + 3;
+          ell(px - fw * 0.7, py, fw, 6, pf % 8 ? '#f472b6' : '#fbbf24');
+          ell(px + fw * 0.7, py, fw, 6, pf % 8 ? '#f9a8d4' : '#fde68a');
+          ell(px, py + 2, 3, 8, '#44403c');
+        } else circ(px, py, 3.2, 'rgba(255,247,200,.8)');
+      }
+    })();
     // clash flag sled at position
     var trackY = 252;
     var flagX = 540 + (state.position / 100) * 350;
@@ -1014,6 +1076,32 @@
         ctx.fillText('Type ' + teamName(team) + ' to join!', ex, 629);
       }
     });
+    // PASS-19: foreground framing — corner pines, pennant fence behind crowd
+    drawPine(-16, CH + 6, 2.0, t, true); drawPine(CW + 16, CH + 6, 2.0, t, true);
+    (function () {
+      ctx.strokeStyle = '#7c4a26'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(30, CH - 62); ctx.quadraticCurveTo(540, CH - 92, CW - 30, CH - 62); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(30, CH - 30); ctx.quadraticCurveTo(540, CH - 58, CW - 30, CH - 30); ctx.stroke();
+      for (var fp = 0; fp < 12; fp++) {
+        var fx = 52 + fp * 89, fy = CH - 64 - Math.sin(fp / 11 * Math.PI) * 16;
+        ctx.fillStyle = '#8a5a2b'; ctx.fillRect(fx - 5, fy - 8, 10, 62);
+        circ(fx, fy - 12, 7, '#a16207');
+        if (fp < 11) { // pennant between posts, team colours
+          var mx = fx + 44, my = fy + 8;
+          ctx.fillStyle = fp < 5 ? '#ef4444' : fp > 5 ? '#3b82f6' : '#f59e0b';
+          ctx.beginPath(); ctx.moveTo(mx - 17, my); ctx.lineTo(mx + 17, my);
+          ctx.lineTo(mx, my + 27 + Math.sin(t * 6 + fp) * 3); ctx.closePath(); ctx.fill();
+        }
+      }
+      // foreground grass + flowers along the very bottom
+      for (var fg = 0; fg < 44; fg++) {
+        var gx = (fg * 83) % CW, gy = CH - 4 - (fg % 3) * 7;
+        ctx.strokeStyle = fg % 2 ? '#14532d' : '#166534'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx - 6 + Math.sin(t * 2 + fg) * 3, gy - 24);
+        ctx.moveTo(gx + 7, gy); ctx.lineTo(gx + 13 + Math.cos(t * 2 + fg) * 3, gy - 20); ctx.stroke();
+        if (fg % 6 === 0) circ(gx + 16, gy - 16, 5, ['#f472b6', '#fde047', '#fff'][fg % 3]);
+      }
+    })();
     // foreground crowd
     ctx.fillStyle = 'rgba(20,83,45,.92)';
     ctx.beginPath(); ctx.moveTo(-20, CH + 10); ctx.quadraticCurveTo(540, CH - 66, CW + 20, CH + 10); ctx.closePath(); ctx.fill();

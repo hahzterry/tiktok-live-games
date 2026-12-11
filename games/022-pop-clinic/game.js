@@ -624,7 +624,73 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         rr(cx - 44, 1062, 88, 20, 9); ctx.fillStyle = '#1f7a6e'; ctx.fill();
         line(cx - 34, 1082, cx - 34, 1126, '#38635e', 9); line(cx + 34, 1082, cx + 34, 1126, '#38635e', 9);
       });
+      // PASS-19 scene density: waiting-room lower panel (chairs / desk / clock / posters / bubbles)
+      // wall clock centre-top of lower panel
+      circ(540, 1332, 62, '#f8fffc'); circ(540, 1332, 62, null);
+      ctx.beginPath(); ctx.arc(540, 1332, 62, 0, 6.2832); ctx.strokeStyle = '#2a7a72'; ctx.lineWidth = 11; ctx.stroke();
+      for (var ck = 0; ck < 12; ck++) { var ca = ck*Math.PI/6;
+        line(540+Math.cos(ca)*46, 1332+Math.sin(ca)*46, 540+Math.cos(ca)*54, 1332+Math.sin(ca)*54, '#2a7a72', 5); }
+      line(540, 1332, 540+Math.cos(t*.12-1.2)*32, 1332+Math.sin(t*.12-1.2)*32, '#134e4a', 8);
+      line(540, 1332, 540+Math.cos(t*1.4)*44, 1332+Math.sin(t*1.4)*44, '#ef476f', 5);
+      circ(540, 1332, 8, '#134e4a');
+      // framed posters flanking clock (tooth / heart chart / eye chart)
+      [[150,'#38bdf8'],[930,'#f497b6']].forEach(function(po, pi){
+        ctx.save(); ctx.translate(po[0], 1352); ctx.rotate(pi ? .025 : -.025);
+        rr(-104, -118, 208, 236, 16); ctx.fillStyle = '#f4fffb'; ctx.fill();
+        ctx.strokeStyle = po[1]; ctx.lineWidth = 9; ctx.stroke();
+        if (pi === 0) { heart(0, -34, 3.1, '#ef476f', .95);
+          line(-34, -52, 34, 8, '#fff', 9); line(-34, 8, 34, -52, 'rgba(255,255,255,.0)', 1);
+          [52, 80].forEach(function(yy,i){ rr(-64, yy, 128-i*36, 16, 8); ctx.fillStyle = '#bfe9df'; ctx.fill(); }); }
+        else { ['E','F P','T O Z'].forEach(function(row, ri){ ctx.fillStyle = '#134e4a';
+            ctx.font = '900 '+(52-ri*11)+'px system-ui'; ctx.textAlign = 'center'; ctx.fillText(row, 0, -42+ri*58); }); }
+        ctx.restore();
+      });
+      // reception desk centre with bell, tissue box, sign cross
+      rr(356, 1588, 368, 240, 22); ctx.fillStyle = '#1b7a6e'; ctx.fill();
+      rr(332, 1562, 416, 44, 16); ctx.fillStyle = '#e8f6f1'; ctx.fill();
+      rr(356, 1588, 368, 240, 22); ctx.strokeStyle = 'rgba(6,40,36,.55)'; ctx.lineWidth = 6; ctx.stroke();
+      rr(508, 1648, 64, 92, 10); ctx.fillStyle = '#ffffff'; ctx.fill();
+      rr(528, 1662, 24, 64, 6); ctx.fillStyle = '#ef476f'; ctx.fill();
+      rr(518, 1682, 44, 24, 6); ctx.fillStyle = '#ef476f'; ctx.fill();
+      ell(440, 1558, 34, 12, 'rgba(0,0,0,.25)'); ell(440, 1542, 27, 22, grad(430,1532,36,[[0,'#fff3a6'],[1,'#d97706']]));
+      circ(440, 1518+Math.sin(t*5)*1.5, 7, '#92400e');
+      rr(606, 1518, 86, 46, 10); ctx.fillStyle = '#7dd3fc'; ctx.fill();
+      ctx.beginPath(); ctx.moveTo(632, 1518); ctx.quadraticCurveTo(649, 1478+Math.sin(t*2.2)*5, 668, 1518); ctx.closePath();
+      ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill();
+      // waiting chairs row (cushions, legs, one wobbling magazine)
+      for (var wc = 0; wc < 5; wc++) {
+        var wx = 92 + wc*224, wob = Math.sin(t*1.6+wc*1.3)*2;
+        if (wc === 2) continue; // desk sits centre
+        rr(wx-72, 1668+wob, 144, 108, 24); ctx.fillStyle = ['#2a9d8f','#38bdf8','#f4b942','#f497b6','#2a9d8f'][wc]; ctx.fill();
+        rr(wx-72, 1762+wob, 144, 40, 16); ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fill();
+        line(wx-52, 1802, wx-60, 1872, '#0d3f3a', 13); line(wx+52, 1802, wx+60, 1872, '#0d3f3a', 13);
+        circ(wx-34, 1712+wob, 10, 'rgba(255,255,255,.55)'); circ(wx+34, 1712+wob, 10, 'rgba(255,255,255,.55)');
+      }
+      ctx.save(); ctx.translate(316, 1748); ctx.rotate(-.16+Math.sin(t*2)*.03);
+      rr(-42, -56, 84, 112, 8); ctx.fillStyle = '#fff7e0'; ctx.fill();
+      rr(-42, -56, 84, 34, 8); ctx.fillStyle = '#ef476f'; ctx.fill();
+      circ(0, 16, 20, '#ffd166'); star(0, 16, 13, '#fff', .95, t*.8); ctx.restore();
+      // planters + floor rug foreground
+      ell(540, 1908, 480, 52, 'rgba(20,120,110,.6)'); ell(540, 1904, 366, 36, 'rgba(94,234,212,.35)');
+      [64, 1016].forEach(function(px2, pi2){
+        rr(px2-44, 1822, 88, 84, 12); ctx.fillStyle = '#c65d3a'; ctx.fill();
+        rr(px2-54, 1804, 108, 26, 10); ctx.fillStyle = '#a34a2c'; ctx.fill();
+        for (var lf2 = 0; lf2 < 7; lf2++) { var la2 = -Math.PI/2 + (lf2-3)*.44 + Math.sin(t*1.8+lf2+pi2)*.05;
+          ell(px2+Math.cos(la2)*52, 1796+Math.sin(la2)*52, 14, 34, lf2%2?'#2f9e63':'#43b96e', la2+Math.PI/2); }
+      });
+      // drifting soap bubbles + sparkles (ambient, lower panel)
+      for (var bb = 0; bb < 18; bb++) {
+        var bx2 = (bb*167 + Math.sin(t*.8+bb*2.1)*30 + W) % W;
+        var by2 = 1880 - ((t*(26+bb%4*9) + bb*173) % 640);
+        var br = 9 + (bb%4)*6;
+        ctx.beginPath(); ctx.arc(bx2, by2, br, 0, 6.2832);
+        ctx.fillStyle = 'rgba(186,240,255,.14)'; ctx.fill();
+        ctx.strokeStyle = 'rgba(220,250,255,.5)'; ctx.lineWidth = 2.6; ctx.stroke();
+        circ(bx2-br*.35, by2-br*.35, br*.22, 'rgba(255,255,255,.85)');
+      }
+      for (var sp2 = 0; sp2 < 14; sp2++) star((sp2*211)%W, 1260+((sp2*157)%560), 8+(sp2%3)*4, '#a7f3ea', .35+.3*Math.abs(Math.sin(t*2+sp2)), t+sp2);
     }
+
 
     function drawSkin(t, skin) {
       // exam table under skin

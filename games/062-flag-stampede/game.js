@@ -704,7 +704,7 @@
     return { idx: idx, n: n, laneH: laneH,
       top: FS_TRACK_TOP + idx * laneH,
       ground: FS_TRACK_TOP + (idx + 1) * laneH - 16,
-      s: Math.min(0.88, laneH / 188) };
+      s: Math.min(0.98, laneH / 172) }; /* PASS-15 bigger actors */
   }
   function animalX(c) {
     return FS_X0 + Math.min(1, c.distance / SETTINGS.trackMeters) * (FS_X1 - FS_X0);
@@ -845,6 +845,12 @@
       fsX.fillText(flags[fi], 0, 0);
       fsX.restore();
     }
+    /* PASS-15: horizon dust band + extra acacias + waterhole glint */
+    fsX.fillStyle = 'rgba(254,243,199,.55)';
+    ell(260, 306, 240, 20); ell(760, 300, 280, 17);
+    drawAcacia(330, 322, 0.55); drawAcacia(700, 322, 0.48);
+    fsX.fillStyle = 'rgba(125,211,252,.8)'; ell(516, 318, 120, 10);
+    fsX.fillStyle = 'rgba(255,255,255,.85)'; ell(486, 315, 44, 4);
     // dirt track base
     var tg = fsX.createLinearGradient(0, FS_TRACK_TOP, 0, FS_TRACK_TOP + FS_TRACK_H);
     tg.addColorStop(0, '#d6a35c'); tg.addColorStop(0.55, '#c98a45'); tg.addColorStop(1, '#a86a2e');
@@ -919,6 +925,27 @@
       for (var di = 0; di < 16; di++) {
         circ((hashOf(code + di) % 1000) + 12, top + 12 + (hashOf(code + 'y' + di) % Math.max(20, laneH - 24)), 2.6);
       }
+      /* PASS-15: racing groove, hoofprint trail, grass tufts, lane medallion */
+      fsX.strokeStyle = 'rgba(146,90,32,.5)'; fsX.lineWidth = Math.max(10, laneH * .16);
+      fsX.setLineDash([34, 26]); fsX.beginPath();
+      fsX.moveTo(118, top + laneH * .72); fsX.lineTo(1010, top + laneH * .72); fsX.stroke(); fsX.setLineDash([]);
+      fsX.fillStyle = 'rgba(101,58,16,.55)';
+      for (var hp = 0; hp < 22; hp++) {
+        var hpx = 150 + hp * 40 + (hashOf(code + 'hp' + hp) % 14);
+        ell(hpx, top + laneH * .72 + (hp % 2 ? 9 : -9), 7, 4.6);
+      }
+      fsX.strokeStyle = 'rgba(77,124,15,.75)'; fsX.lineWidth = 3; fsX.lineCap = 'round';
+      for (var gt = 0; gt < 14; gt++) {
+        var gtx = 130 + ((hashOf(code + 'gt' + gt) % 880));
+        var gty = top + laneH - 8;
+        fsX.beginPath(); fsX.moveTo(gtx, gty); fsX.lineTo(gtx - 5, gty - 15);
+        fsX.moveTo(gtx + 6, gty); fsX.lineTo(gtx + 11, gty - 16); fsX.stroke();
+      }
+      fsX.fillStyle = c.def.color; circ(62, top + laneH / 2, 27);
+      fsX.strokeStyle = '#fff'; fsX.lineWidth = 4;
+      fsX.beginPath(); fsX.arc(62, top + laneH / 2, 27, 0, 6.2832); fsX.stroke();
+      fsX.fillStyle = '#fff'; fsX.font = '900 30px system-ui, sans-serif'; fsX.textAlign = 'center';
+      fsX.fillText(String(idx + 1), 62, top + laneH / 2 + 11);
     });
     // finish arch + checkered posts
     var fx = FS_X1 + 44;

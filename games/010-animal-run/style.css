@@ -129,3 +129,14 @@
 /* PASS-5: status duplicates hero/CTA, feed strip out; prompt clear of bottom UI */
 #ar-status,#ar-feed{display:none!important}
 #ar-bottom{padding-bottom:120px}
+
+/* PASS-15 scene: flat green void under the track. Grass speckle +
+   finish-line bunting strip along the bottom (decor only). */
+#stage{background:
+  radial-gradient(circle at 12% 92%,rgba(255,255,255,.35) 0 7px,transparent 8px),
+  radial-gradient(circle at 84% 88%,rgba(254,240,138,.55) 0 8px,transparent 9px),
+  repeating-radial-gradient(circle at 50% 118%,rgba(21,101,52,.20) 0 26px,transparent 26px 58px),
+  linear-gradient(180deg,#38bdf8 0%,#7dd3fc 26%,#86efac 58%,#22c55e 100%)}
+#stage::after{content:"🏁 🌼 🌿 🏆 🌿 🌼 🏁";position:absolute;left:0;right:0;bottom:170px;
+  text-align:center;font-size:76px;letter-spacing:20px;opacity:.95;pointer-events:none;
+  filter:drop-shadow(0 8px 10px rgba(8,47,73,.35))}

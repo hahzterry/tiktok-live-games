@@ -571,7 +571,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     spawnParts(cx, cy, 10 + (n || 5) * 4, ['#fbbf24', '#fde68a', '#38bdf8', '#f87171', '#a3e635', '#fff'], { sp: 210, size: 8 });
     if (!__tlF9.recap()) { var clb = __tlF9.claim(ecC, ecC.width, ecC.height, cx, cy - 30, 90, 80, 'native', emoji); if (!(clb && clb.merged)) ecFloats.push({ x: cx + (clb ? clb.dx : 0), y: cy - 30 + (clb ? clb.dy : 0), text: emoji, life: 0, max: 1.5, size: 64, tlId: clb && clb.id }); }
   }
-  function ecFloat(s, x, y, c, size) { if (__tlF9.recap()) return; var cl = __tlF9.claim(ecC, ecC.width, ecC.height, x, y, Math.max(140, s.length * 26), 54, 'native', s); if (cl && cl.merged) { var mf = ecFloats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = s + ' \u00d7' + cl.count; return; } ecFloats.push({ x: x + (cl ? cl.dx : 0), y: y + (cl ? cl.dy : 0), text: s, life: 0, max: 1.6, size: size || 40, color: c, tlId: cl && cl.id }); }
+  function ecFloat(s, x, y, c, size) { if (__tlF9.recap()) return; if (ecFloats.length >= 4) { var eo = ecFloats.shift(); if (eo) __tlF9.release(eo.tlId); } /* pass18 cap */ var cl = __tlF9.claim(ecC, ecC.width, ecC.height, x, y, Math.max(140, s.length * 26), 54, 'native', s); if (cl && cl.merged) { var mf = ecFloats.filter(function (f) { return f.tlId === cl.id; })[0]; if (mf) mf.text = s + ' \u00d7' + cl.count; return; } ecFloats.push({ x: x + (cl ? cl.dx : 0), y: y + (cl ? cl.dy : 0), text: s, life: 0, max: 1.6, size: size || 40, color: c, tlId: cl && cl.id }); }
 
   // ---- detailed character: faces, outfits, idle march, reactions ----
   function drawFighter(x, y, s, name, side, t, pose) {
@@ -1016,7 +1016,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }
         drawFighter(fx, fy, 0.74, name, side, t, poseFor(side));
         var p = state.players[name];
-        ecPlates.push([name + (p.ai ? '' : ' · ' + p.points), fx, fy + 28, side]);
+        ecPlates.push([(name.length > 8 ? name.slice(0, 8) : name) + (p.ai ? '' : ' · ' + p.points), Math.max(92, Math.min(940, fx)), fy + 24 + (col ? 40 : 0), side]); /* pass18: plate lanes */
       });
       if (!names.length) plate(side === 'guard' ? 'comment GUARD!' : 'comment BANDIT!',
         side === 'guard' ? 210 : 822, 660, 24, 'rgba(0,0,0,.6)', '#fde68a');
@@ -1041,7 +1041,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         ecParts.push({ x: cartX(ci) + (Math.random() < 0.5 ? -80 : 80) * cs, y: cy2 + 80 * cs, vx: (Math.random() - 0.5) * 60, vy: -16 - Math.random() * 30, g: -12, life: 0, max: 0.9, size: 9 + Math.random() * 10, color: 'rgba(214,168,96,.5)', shape: 'c', rot: 0, vr: 0 });
     }
     ecPlates.forEach(function (pl) {
-      plate(pl[0], pl[1], pl[2], 22, pl[3] === 'guard' ? 'rgba(30,58,138,.92)' : 'rgba(69,10,10,.92)');
+      plate(pl[0], pl[1], pl[2], 20, pl[3] === 'guard' ? 'rgba(30,58,138,.92)' : 'rgba(69,10,10,.92)');
     });
     // arrows in flight
     ecArrows = ecArrows.filter(function (a) { return a.p < 1; });
@@ -1211,9 +1211,9 @@ function burst(x,y,n,power){ for(var i=0;i<n;i++){var a=Math.random()*6.28,v=(0.
 function floatText(txt,x,y,big,color){ /* PASS-9 registry claim */
  if(__tlF9.recap())return;
  for(var i=0;i<floats.length;i++)if(floats[i].txt===txt){floats[i].life=1;return;}
- if(floats.length>=4){var old=floats.shift();if(old)__tlF9.release(old.tlId);}
+ if(floats.length>=3){var old=floats.shift(); /* PASS-15 cap 3 */if(old)__tlF9.release(old.tlId);}
  var used={},lane=0; floats.forEach(function(f){used[f.lane]=1;}); while(used[lane])lane++;
- var fy0=H*0.42-lane*64,cl=__tlF9.claim(cv,W,H,W/2,fy0,Math.max(180,txt.length*(big?27:19)),big?44:34,'juice',txt);
+ var fy0=H*0.44-lane*80, /* PASS-15 lane spacing */cl=__tlF9.claim(cv,W,H,W/2,fy0,Math.max(180,txt.length*(big?27:19)),big?44:34,'juice',txt);
  if(cl&&cl.merged){var mf=floats.filter(function(f){return f.tlId===cl.id;})[0];if(mf)mf.txt=txt+' \u00d7'+cl.count;return;}
  floats.push({txt:txt,x:W/2+(cl?cl.dx:0),y:fy0+(cl?cl.dy:0),lane:lane,life:1,big:!!big,color:color||'#fff',vy:CFG.gentle?-0.55:-1.15,tlId:cl&&cl.id}); }
 var gameCanvas=document.getElementById(CFG.canvas);

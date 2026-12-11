@@ -137,3 +137,6 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #zl-cta{max-width:874px!important}
+
+/* PASS-15: combo pill fully on-stage (was clipped at left edge in flood) */
+.p2-combo{left:18px!important;right:auto!important;top:168px!important;max-width:88%}

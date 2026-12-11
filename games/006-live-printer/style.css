@@ -268,3 +268,56 @@
 #pile-count{font-size:26px;margin-top:8px}
 #wall-clock{display:none!important} /* PASS-14: bottom-row now fills that wall */
 #idle-note{bottom:auto;top:1128px}
+
+/* PASS-15 scene: floor was a flat beige void below the lifted cluster.
+   Floorboards + rug + counter props fill the lower room (decor only). */
+#stage{background:
+  radial-gradient(ellipse 62% 9% at 50% 88%,rgba(194,65,12,.30),rgba(194,65,12,0) 70%),
+  repeating-linear-gradient(0deg,transparent 0 54px,rgba(120,72,20,.20) 54px 57px),
+  radial-gradient(ellipse at 50% 6%,#fff8e6,transparent 46%),
+  repeating-linear-gradient(90deg,transparent 0 118px,rgba(168,125,82,.13) 118px 121px),
+  linear-gradient(180deg,#fdf0d5 0%,#f9e3ba 52%,#f3d3a1 72%,#d9a86c 72.2%,#b57e42 100%)}
+#room-decor::after{content:"🖨️  📄  ✂️  📌  🧾";position:absolute;left:0;right:0;bottom:170px;
+  text-align:center;font-size:88px;letter-spacing:26px;opacity:.92;
+  filter:drop-shadow(0 10px 12px rgba(90,55,20,.35))}
+
+/* PASS-19 scene density: pinned poster wall, delivery counter, drifting paper planes.
+   Decor only, z0 under all HUD; band sits in the empty wall below the legend. */
+#room-decor::before{
+  content:"✈️        📄        ✈️        🧾        ✈️";
+  position:absolute;left:-40px;right:-40px;top:1246px;z-index:0;
+  font-size:54px;letter-spacing:34px;white-space:nowrap;text-align:center;opacity:.85;
+  filter:drop-shadow(0 8px 10px rgba(90,55,20,.35));
+  animation:p19-plane-drift 11s ease-in-out infinite alternate;
+  background:
+    /* pinned posters row */
+    linear-gradient(180deg,#c2410c,#c2410c) 54px 118px/168px 44px no-repeat,
+    linear-gradient(180deg,#0284c7,#0284c7) 262px 138px/150px 40px no-repeat,
+    linear-gradient(180deg,#db2777,#db2777) 668px 138px/150px 40px no-repeat,
+    linear-gradient(180deg,#16a34a,#16a34a) 858px 118px/168px 44px no-repeat,
+    radial-gradient(circle 13px at 138px 130px,#dc2626 96%,transparent),
+    radial-gradient(circle 13px at 337px 150px,#0284c7 96%,transparent),
+    radial-gradient(circle 13px at 743px 150px,#db2777 96%,transparent),
+    radial-gradient(circle 13px at 942px 130px,#16a34a 96%,transparent),
+    repeating-linear-gradient(0deg,rgba(124,74,30,.62) 0 7px,transparent 7px 26px) 78px 196px/120px 104px no-repeat,
+    repeating-linear-gradient(0deg,rgba(2,90,140,.62) 0 7px,transparent 7px 26px) 286px 210px/102px 88px no-repeat,
+    repeating-linear-gradient(0deg,rgba(160,30,90,.62) 0 7px,transparent 7px 26px) 692px 210px/102px 88px no-repeat,
+    repeating-linear-gradient(0deg,rgba(20,110,60,.62) 0 7px,transparent 7px 26px) 882px 196px/120px 104px no-repeat,
+    linear-gradient(160deg,#fff7e0,#ffe1a8) 54px 118px/168px 210px no-repeat,
+    linear-gradient(200deg,#e0f2fe,#bae6fd) 262px 138px/150px 186px no-repeat,
+    linear-gradient(160deg,#fce7f3,#fbcfe8) 668px 138px/150px 186px no-repeat,
+    linear-gradient(200deg,#dcfce7,#bbf7d0) 858px 118px/168px 210px no-repeat,
+    /* delivery counter + boxes + paper stacks along the floor line */
+    linear-gradient(180deg,#b57f4c,#7c5230) 0 452px/100% 26px no-repeat,
+    repeating-linear-gradient(90deg,rgba(255,255,255,.07) 0 90px,transparent 90px 180px) 0 452px/100% 26px no-repeat,
+    linear-gradient(180deg,#d9a86c,#b57e42) 96px 356px/150px 96px no-repeat,
+    linear-gradient(90deg,transparent 164px,rgba(90,55,20,.55) 164px 178px,transparent 178px) 96px 356px/150px 96px no-repeat,
+    linear-gradient(180deg,#e5bc82,#c68d4e) 826px 372px/140px 80px no-repeat,
+    linear-gradient(90deg,transparent 888px,rgba(90,55,20,.55) 888px 902px,transparent 902px) 826px 372px/140px 80px no-repeat,
+    repeating-linear-gradient(0deg,#fffdf6 0 9px,#d8c9a8 9px 12px) 300px 384px/110px 68px no-repeat,
+    repeating-linear-gradient(0deg,#fffdf6 0 9px,#c9d8e8 9px 12px) 672px 384px/110px 68px no-repeat,
+    radial-gradient(ellipse 46% 12% at 50% 100%,rgba(120,60,20,.35),transparent 70%);
+  height:560px;pointer-events:none;
+  box-shadow:inset 90px 0 90px -60px rgba(124,74,30,.45),inset -90px 0 90px -60px rgba(124,74,30,.45);
+}
+@keyframes p19-plane-drift{from{transform:translateX(-26px) translateY(0)}to{transform:translateX(26px) translateY(-18px)}}

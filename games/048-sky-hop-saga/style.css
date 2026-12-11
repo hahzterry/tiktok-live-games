@@ -74,3 +74,11 @@
 
 /* PASS-14: shorter CTA so lifted prompt clears moment line */
 #sh-cta{font-size:23px!important;line-height:1.25;padding:10px 16px!important}
+
+/* PASS-19: patterned sky wash so the lower stage is not flat gradient */
+#stage { background-image:
+  radial-gradient(circle at 8% 88%, rgba(244,114,182,.28), transparent 34%),
+  radial-gradient(circle at 94% 82%, rgba(253,224,71,.30), transparent 36%),
+  radial-gradient(rgba(255,255,255,.34) 2.4px, transparent 3.2px),
+  linear-gradient(180deg,#7dd3fc 0%,#bae6fd 32%,#fbcfe8 72%,#fde68a 100%);
+  background-size: auto, auto, 48px 48px, auto; }

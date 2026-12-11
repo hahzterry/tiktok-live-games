@@ -81,3 +81,22 @@
 #sr-buttons,#sr-feed,#sr-status{display:none!important}
 #sr-bottom{padding-bottom:120px}
 #sr-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+/* PASS-19 scene density: city continues below the canvas (was flat red void).
+   Layered skyline silhouettes + lit windows + street glow, behind all HUD. */
+#stage{background:
+  radial-gradient(ellipse 70% 10% at 50% 100%,rgba(249,115,22,.5),transparent 70%),
+  repeating-linear-gradient(90deg,rgba(253,224,71,.85) 0 9px,transparent 9px 46px) 12px 1786px/100% 12px repeat-x,
+  repeating-linear-gradient(90deg,rgba(186,230,253,.7) 0 8px,transparent 8px 58px) 34px 1832px/100% 11px repeat-x,
+  repeating-linear-gradient(90deg,rgba(253,224,71,.55) 0 8px,transparent 8px 52px) 20px 1878px/100% 11px repeat-x,
+  linear-gradient(180deg,#241a58,#241a58) 0 1722px/150px 198px no-repeat,
+  linear-gradient(180deg,#1c1445,#1c1445) 150px 1668px/120px 252px no-repeat,
+  linear-gradient(180deg,#2b1e66,#2b1e66) 270px 1758px/170px 162px no-repeat,
+  linear-gradient(180deg,#1c1445,#1c1445) 440px 1696px/130px 224px no-repeat,
+  linear-gradient(180deg,#241a58,#241a58) 570px 1766px/160px 154px no-repeat,
+  linear-gradient(180deg,#1c1445,#1c1445) 730px 1678px/125px 242px no-repeat,
+  linear-gradient(180deg,#2b1e66,#2b1e66) 855px 1748px/115px 172px no-repeat,
+  linear-gradient(180deg,#1c1445,#1c1445) 970px 1706px/110px 214px no-repeat,
+  radial-gradient(circle 7px at 210px 1652px,#ef4444 96%,transparent),
+  radial-gradient(circle 7px at 792px 1662px,#ef4444 96%,transparent),
+  linear-gradient(180deg,#17113f 0%,#4c1d95 42%,#9d174d 76%,#431407 100%)}

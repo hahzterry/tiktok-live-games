@@ -282,3 +282,15 @@ button.mb-bottle:focus-visible { outline: 3px solid #294e60; outline-offset: 5px
 
 /* PASS-14: footer/stat clearance */
 #mb-sand{translate:0 -412px;position:relative;z-index:3} /* PASS-14: bottle queue above chat zone */
+
+/* PASS-15 scene: empty teal sea + sand void. Sparkle/wave texture in
+   the sea, beach props along the bottom (decor only). */
+#mb-sea{background:
+  radial-gradient(circle at 18% 30%,rgba(255,255,255,.28) 0 6px,transparent 7px),
+  radial-gradient(circle at 72% 52%,rgba(255,255,255,.22) 0 8px,transparent 9px),
+  radial-gradient(circle at 44% 74%,rgba(255,209,102,.30) 0 7px,transparent 8px),
+  repeating-linear-gradient(178deg,transparent 0 64px,rgba(255,255,255,.07) 64px 70px),
+  linear-gradient(180deg,#2a9d8f 0%,#1d7a8c 55%,#15616e 100%)}
+#stage::after{content:"🏖️ 🐚 🦀 ⭐ 🪣";position:absolute;left:0;right:0;bottom:170px;
+  text-align:center;font-size:84px;letter-spacing:28px;opacity:.95;pointer-events:none;
+  filter:drop-shadow(0 8px 10px rgba(90,40,0,.35))}

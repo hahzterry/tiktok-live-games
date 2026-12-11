@@ -82,3 +82,16 @@
 #ch-steer,#ch-feed{display:none!important}
 #ch-bottom{padding-bottom:120px}
 #ch-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+/* PASS-15 scene: dark void below the lifted CTA. Starfield + pine/
+   peak silhouette strip along the bottom (decor only). */
+#stage{background:
+  radial-gradient(circle at 14% 84%,rgba(255,255,255,.8) 0 3px,transparent 4px),
+  radial-gradient(circle at 38% 90%,rgba(255,255,255,.6) 0 2px,transparent 3px),
+  radial-gradient(circle at 66% 82%,rgba(254,240,138,.8) 0 3px,transparent 4px),
+  radial-gradient(circle at 88% 92%,rgba(255,255,255,.65) 0 2px,transparent 3px),
+  radial-gradient(ellipse 90% 22% at 50% 112%,rgba(20,16,40,.85),rgba(20,16,40,0) 70%),
+  linear-gradient(180deg,#2e2a4a 0%,#4a4066 30%,#6b5b8f 62%,#2c2547 100%)}
+#stage::after{content:"⛰️ 🌲 ⛰️ 🌲 ⛰️";position:absolute;left:0;right:0;bottom:170px;
+  text-align:center;font-size:104px;letter-spacing:30px;opacity:.9;pointer-events:none;
+  filter:drop-shadow(0 10px 14px rgba(0,0,0,.5))}

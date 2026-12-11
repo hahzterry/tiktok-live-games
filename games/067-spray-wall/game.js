@@ -567,7 +567,7 @@
     var crowd = state.queue.slice(0, 5);
     crowd.forEach(function (e, i) {
       var cx = crowd.length === 1 ? 500 : 130 + i * (740 / Math.max(1, crowd.length - 1));
-      swViewer(cx, WALL_H - 66, 0.98, e.viewer.name, i);
+      swViewer(cx, WALL_H - 62, 1.22, e.viewer.name, i); /* PASS-15 bigger queue */
     });
     // painter on scaffold, gliding toward the active dot
     if (!swPainterPos) swPainterPos = { x: swTarget.x, y: swTarget.y };
@@ -1103,6 +1103,16 @@
       }
       ctx.closePath(); ctx.fill();
     }
+    /* PASS-15: faded mural sun + rays behind portraits, palette restraint
+       (one warm accent over brick instead of scattered tags) */
+    ctx.save(); ctx.globalAlpha = .16; ctx.fillStyle = '#fbbf24';
+    for (var mr = 0; mr < 12; mr++) {
+      ctx.save(); ctx.translate(500, 430); ctx.rotate(mr / 12 * 6.2832);
+      ctx.beginPath(); ctx.moveTo(120, -26); ctx.lineTo(430, 0); ctx.lineTo(120, 26);
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    swEll(500, 430, 118, 118, '#fde68a');
+    ctx.restore();
     // torn posters
     [[36, 470, '#fde68a', -0.06], [898, 520, '#bae6fd', 0.05]].forEach(function (po) {
       ctx.save(); ctx.translate(po[0], po[1]); ctx.rotate(po[3]);
@@ -1171,11 +1181,21 @@
       ctx.strokeStyle = 'rgba(255,255,255,.34)';
       swRR(gx, gy, 210, 210, 18); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.globalAlpha = .3;
-      swEll(gx + 105, gy + 108, 34, 38, '#f5d0fe');
-      ctx.fillStyle = '#f5d0fe';
-      ctx.beginPath(); ctx.moveTo(gx + 52, gy + 200); ctx.quadraticCurveTo(gx + 105, gy + 138, gx + 158, gy + 200);
+      /* PASS-15: ghost slot = faded mural portrait (halo, hair, shoulders,
+         spray dots) instead of blank dashed box */
+      var gc = ['#f472b6', '#38bdf8', '#fbbf24'][i % 3];
+      ctx.globalAlpha = .34;
+      ctx.strokeStyle = gc; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(gx + 105, gy + 112, 62, 0, 6.29); ctx.stroke();
+      swEll(gx + 105, gy + 108, 36, 40, '#f5d0fe');
+      ctx.fillStyle = gc;
+      ctx.beginPath(); ctx.arc(gx + 105, gy + 96, 38, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
+      swEll(gx + 70, gy + 112, 10, 26, gc); swEll(gx + 140, gy + 112, 10, 26, gc);
+      ctx.beginPath(); ctx.moveTo(gx + 48, gy + 202); ctx.quadraticCurveTo(gx + 105, gy + 140, gx + 162, gy + 202);
       ctx.closePath(); ctx.fill();
+      for (var gd = 0; gd < 14; gd++) {
+        swEll(gx + 30 + (gd * 53) % 150, gy + 56 + (gd * 37) % 130, 3.4, 3.4, gc);
+      }
       ctx.globalAlpha = 1;
       ctx.fillStyle = 'rgba(255,255,255,.75)';
       ctx.font = '900 27px system-ui'; ctx.textAlign = 'center';

@@ -8,7 +8,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = '1.3.0'; // pass-14: goalTarget knob (pass-12: roundSeconds, like gate)
+  var VERSION = '1.5.0'; // pass-16: PFP-head bodies, ceremony/collection/queue/speech/strip
 
   // ---------------------------------------------------------- host config
   // TikLive.config — host overrides applied LIVE (no restart) and persisted
@@ -33,6 +33,9 @@
       goalTarget: 0,       // host goal-target override; 0 = game default
                            // (games read TikLive.goalTarget(theirDefault);
                            //  no-op in games that never read it)
+      goalTargets: [],     // pass-15: explicit milestone list for goal-array
+                           // games (088/111/119); [] = scale by goalTarget
+                           // via TikLive.goalScale(theirDefaults)
       cooldowns: {
         commentDedupeMs: 1200, // same viewer + same text inside window = duplicate
         giftMs: 0,             // per-viewer gift gate, 0 = off
@@ -84,6 +87,13 @@
     cfg.keyword = String(cfg.keyword || '');
     cfg.roundSeconds = Math.max(0, Math.min(3600, Math.round(Number(cfg.roundSeconds) || 0)));
     cfg.goalTarget = Math.max(0, Math.min(1000000000, Math.round(Number(cfg.goalTarget) || 0)));
+    // pass-15 goalTargets: finite, >=0, strictly increasing (0 allowed as
+    // a base stage, e.g. 111 stages[0].at); anything else drops to [].
+    cfg.goalTargets = (Array.isArray(cfg.goalTargets) ? cfg.goalTargets : [])
+      .map(function (v) { return Math.round(Number(v)); })
+      .filter(function (v, i, a) {
+        return isFinite(v) && v >= 0 && v <= 1000000000 && (i === 0 || v > a[i - 1]);
+      }).slice(0, 32);
     if (['mask', 'block', 'off'].indexOf(cfg.profanity) < 0) cfg.profanity = 'mask';
     if (!Array.isArray(cfg.blockedWords)) cfg.blockedWords = [];
     if (!cfg.giftTierRemap || typeof cfg.giftTierRemap !== 'object') cfg.giftTierRemap = {};
@@ -266,6 +276,44 @@
   function goalTarget(defaultTarget) {
     var v = Number(cfg.goalTarget) || 0;
     return v > 0 ? v : defaultTarget;
+  }
+  // Pass-15 goal-array support (088 cityGoals, 111 stage thresholds,
+  // 119 stage goals): TikLive.goalScale(defaultsArray) returns a NEW
+  // array of the same length. Precedence: explicit config.goalTargets
+  // (host field accepts "100,300,600"; zipped by index, missing tail
+  // entries scale from the last explicit ratio) > config.goalTarget as
+  // the desired FIRST POSITIVE milestone (rest scale proportionally,
+  // ratios preserved, rounded, strictly increasing; a leading 0 base
+  // stage stays 0) > defaults unchanged. Defaults are never mutated,
+  // so goalScale(defaults) with no host override is identity-valued.
+  // Games read it at goal/stage reset like goalTarget().
+  function goalScale(defaults) {
+    if (!Array.isArray(defaults) || !defaults.length) return defaults;
+    var base = defaults.map(function (v) { return Number(v) || 0; });
+    var out = null;
+    var explicit = cfg.goalTargets || [];
+    if (explicit.length) {
+      var lastRatio = 1;
+      out = base.map(function (v, i) {
+        if (i < explicit.length) {
+          if (v > 0 && explicit[i] > 0) lastRatio = explicit[i] / v;
+          return explicit[i];
+        }
+        return Math.round(v * lastRatio);
+      });
+    } else if ((Number(cfg.goalTarget) || 0) > 0) {
+      var firstPos = base.filter(function (v) { return v > 0; })[0] || 0;
+      if (firstPos > 0) {
+        var ratio = (Number(cfg.goalTarget) || 0) / firstPos;
+        out = base.map(function (v) { return v > 0 ? Math.round(v * ratio) : v; });
+      }
+    }
+    if (!out) return base.slice();
+    // enforce strictly increasing positive milestones after rounding
+    for (var i = 1; i < out.length; i++) {
+      if (out[i] > 0 && out[i] <= out[i - 1]) out[i] = out[i - 1] + 1;
+    }
+    return out;
   }
 
   // ------------------------------------------------------- profanity / spam
@@ -748,6 +796,81 @@
     }
     return drewPhoto;
   }
+  // Pass-16 (army-live study): PFP-head character body. Draws a themed
+  // chibi body (torso in viewer/accent colour, belt, swinging arms/legs)
+  // with the viewer's photo as the head — identity as the character,
+  // beyond an avatar disc. (x,y) = feet centre, h = total height px.
+  // opts: {body, accent, walk (phase rad; omit = idle), flip, label}
+  // Returns true when the photo head was drawn.
+  function drawAvatarHead(ctx, viewer, x, y, h, opts) {
+    if (!ctx || !(h > 0)) return false;
+    opts = opts || {};
+    viewer = resolveViewer(viewer);
+    var name = (viewer && viewer.name) || 'Viewer';
+    var body = opts.body || (viewer && viewer.color) || colorFor(name);
+    var accent = opts.accent || '#ffd32a';
+    var swing = typeof opts.walk === 'number' ? Math.sin(opts.walk) : 0;
+    var headR = h * 0.21, headY = y - h + headR;
+    var torsoW = h * 0.42, torsoY = headY + headR * 0.82, torsoH = h * 0.34;
+    ctx.save();
+    if (opts.flip) { ctx.translate(x, 0); ctx.scale(-1, 1); ctx.translate(-x, 0); }
+    ctx.beginPath();
+    ctx.ellipse(x, y + h * 0.015, torsoW * 0.62, h * 0.035, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fill();
+    ctx.lineCap = 'round';
+    [-1, 1].forEach(function (side) {
+      var hipX = x + side * torsoW * 0.22;
+      var footX = hipX + swing * side * h * 0.09;
+      var footY = y - Math.max(0, swing * side) * h * 0.045;
+      ctx.beginPath(); ctx.moveTo(hipX, torsoY + torsoH - 2);
+      ctx.lineTo(footX, footY - h * 0.03);
+      ctx.lineWidth = h * 0.085; ctx.strokeStyle = '#2b3350'; ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(footX + h * 0.02, footY - h * 0.015, h * 0.055, h * 0.028, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#141824'; ctx.fill();
+    });
+    [-1, 1].forEach(function (side) {
+      var shX = x + side * torsoW * 0.5, shY = torsoY + torsoH * 0.16;
+      var handX = shX + side * h * 0.05 - swing * side * h * 0.06;
+      var handY = torsoY + torsoH * 0.92;
+      ctx.beginPath(); ctx.moveTo(shX, shY); ctx.lineTo(handX, handY);
+      ctx.lineWidth = h * 0.075; ctx.strokeStyle = body; ctx.stroke();
+      ctx.beginPath(); ctx.arc(handX, handY, h * 0.038, 0, Math.PI * 2);
+      ctx.fillStyle = '#f2c79b'; ctx.fill();
+    });
+    var tx = x - torsoW / 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(tx, torsoY, torsoW, torsoH, h * 0.09);
+    else ctx.rect(tx, torsoY, torsoW, torsoH);
+    ctx.fillStyle = body; ctx.fill();
+    ctx.lineWidth = Math.max(2, h * 0.014); ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.fillRect(tx + torsoW * 0.08, torsoY + torsoH * 0.30, torsoW * 0.84, h * 0.028);
+    ctx.fillStyle = 'rgba(0,0,0,.45)';
+    ctx.fillRect(tx, torsoY + torsoH * 0.80, torsoW, torsoH * 0.16);
+    ctx.fillStyle = accent;
+    ctx.fillRect(x - h * 0.035, torsoY + torsoH * 0.815, h * 0.07, torsoH * 0.13);
+    ctx.beginPath(); ctx.arc(x + torsoW * 0.28, torsoY + torsoH * 0.52, h * 0.032, 0, Math.PI * 2);
+    ctx.fillStyle = accent; ctx.fill();
+    ctx.restore();
+    var drew = drawAvatar(ctx, viewer, x, headY, headR, opts);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, headY, headR, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(2, h * 0.018); ctx.strokeStyle = accent; ctx.stroke();
+    if (opts.label) {
+      ctx.font = '800 ' + Math.round(h * 0.13) + 'px system-ui, sans-serif';
+      var tw = ctx.measureText(opts.label).width + h * 0.12;
+      var ly = headY - headR - h * 0.10;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x - tw / 2, ly - h * 0.085, tw, h * 0.17, h * 0.085);
+      else ctx.rect(x - tw / 2, ly - h * 0.085, tw, h * 0.17);
+      ctx.fillStyle = 'rgba(10,12,20,.72)'; ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(opts.label, x, ly + 1);
+    }
+    ctx.restore();
+    return drew;
+  }
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -1202,6 +1325,7 @@
       tally: tally,
       roundSeconds: roundSeconds,
       goalTarget: goalTarget,
+      goalScale: goalScale,
       gateStats: function () { return clone(gateStats); }
     };
   }
@@ -1295,7 +1419,7 @@
     { pri: 2, sel: '.p2-pill,.p2-toast,.p2-callout,[id*="-callout"],[class*="-callout"],#banner,[class*="-banner"],[id*="-banner"],.p2-tension,[class*="tension"],[id*="vote-panel"],[class*="vote-panel"],[id$="-vote"],[class$="-vote"],[id*="-showcase"],[class*="-showcase"],[id*="-verdict"],[class*="-verdict"],[id*="-announce"],[class*="-announce"],[id$="-crisis"],[class$="-crisis"],[id$="-votes"],[class$="-votes"]' },
     { pri: 1, sel: '.p2-combo,[id$="-combo"],[class*="-combo"]' }
   ];
-  var CARD_EXCLUDE = /attract|feed|leaderboard|-cta|-prompt|-join|-hero|float|mute|sim|window|-wind|-wins|-timer|-btn|-hud|votebar|gate-votes|door-votes/;
+  var CARD_EXCLUDE = /tl-fu-ceremony|attract|feed|leaderboard|-cta|-prompt|-join|-hero|float|mute|sim|window|-wind|-wins|-timer|-btn|-hud|votebar|gate-votes|door-votes/;
   var cardSeen = new WeakMap();
   var registeredCards = []; // [{el, pri}] via TikLive.registerCard
   function registerCard(el, pri) {
@@ -1354,18 +1478,25 @@
         } else {
           cardSeen.delete(c.el);
           c.el.classList.remove('tl-card-yielded');
-          if (c.el.style.translate) c.el.style.translate = '';
+          // pass-15: a features-ui safe-lift (data-tl-safe-lift) is not
+          // arbitration's to clear — clearing it dropped 019's vote
+          // panel back into the chat zone (footersClear false at flood)
+          if (c.el.style.translate && !c.el.dataset.tlSafeLift) c.el.style.translate = '';
           if (c.el.dataset.tlPad) { c.el.style.paddingBottom = ''; delete c.el.dataset.tlPad; }
         }
       });
       live.sort(function (a, b) {
-        return b.eff - a.eff || (now - b.age) - (now - a.age) ||
+        // pass-19: big-gift ceremony (pri2) beats other pri2 banners
+        // on ties; only pri3 modals/recaps make it queue-wait.
+        var ea = a.eff + (a.el.id === 'tl-fu-ceremony' ? 0.5 : 0);
+        var eb = b.eff + (b.el.id === 'tl-fu-ceremony' ? 0.5 : 0);
+        return eb - ea || (now - b.age) - (now - a.age) ||
           (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height);
       });
       var winner = live[0] || null;
       live.forEach(function (c, i) {
         c.el.classList.toggle('tl-card-yielded', i > 0);
-        if (i > 0 && c.el.style.translate) c.el.style.translate = '';
+        if (i > 0 && c.el.style.translate && !c.el.dataset.tlSafeLift) c.el.style.translate = '';
       });
       if (winner) guardCardZone(winner);
       // Pass-9 arbitration state for canvas/juice floats: body classes
@@ -1394,6 +1525,9 @@
   }
   function guardCardZone(winner) {
     var el = winner.el, r = winner.rect;
+    // pass-15: safe-lifted winner already sits clear of prompt/chat by
+    // features-ui layout; zone guard must not overwrite/clear its lift
+    if (el.dataset.tlSafeLift) return;
     var scale = el.offsetWidth ? r.width / el.offsetWidth : 1;
     if (!scale || !isFinite(scale)) scale = 1;
     var shift = 0, promptH = 0;
@@ -1712,6 +1846,7 @@
     avatarHTML: avatarHTML,
     avatarImage: avatarImage,
     drawAvatar: drawAvatar,
+    drawAvatarHead: drawAvatarHead,
     viewerPhoto: viewerPhoto,
     escapeHtml: escapeHtml,
     fmtNum: fmtNum,
@@ -1733,6 +1868,7 @@
     multiplier: function () { return cfg.multiplier; },
     roundSeconds: roundSeconds,
     goalTarget: goalTarget,
+      goalScale: goalScale,
     keyword: function () { return cfg.keyword; },
     gateStats: function () { return clone(gateStats); },
     registerGame: registerGame,

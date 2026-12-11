@@ -60,3 +60,6 @@
 
 /* PASS-14: shorter CTA so lifted prompt clears moment line */
 #bb-cta{font-size:23px!important;line-height:1.25;padding:10px 16px!important}
+
+/* PASS-15: prompt pill harmonised with sky scene, wider so it wraps less */
+.p2-prompt{background:linear-gradient(90deg,rgba(8,47,73,.92),rgba(3,105,161,.92))!important;border:3px solid #fbbf24!important;max-width:78%!important;left:43%!important}

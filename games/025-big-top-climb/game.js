@@ -288,7 +288,9 @@
   }
 
   // ------------------------------------------------------------ events
+  var lastActor = null; // pass-15 avatar tag (presentation only, not saved)
   TikLive.on('gift', function (ev) {
+    lastActor = ev.viewer;
     state.totalGifts++;
     if (!state.musicPlaying) {
       // Any gift while the music is stopped restarts it; larger gifts banish the clown longer.
@@ -306,8 +308,9 @@
       render();
     }
   });
-  TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
+  TikLive.on('like', function (ev) { lastActor = ev.viewer; likeMeter.add(ev.count || 1); });
   TikLive.on('comment', function (ev) {
+    lastActor = ev.viewer;
     var text = (ev.text || '').toLowerCase();
     if (SETTINGS.commentCountsTowardMeter && text.indexOf(SETTINGS.musicKeyword.toLowerCase()) !== -1) {
       if (!state.musicPlaying) {
@@ -324,15 +327,18 @@
     }
   });
   TikLive.on('follow', function (ev) {
+    lastActor = ev.viewer;
     state.musicMeter = Math.min(SETTINGS.musicMeterTarget, state.musicMeter + SETTINGS.followMeterValue);
     feed.push({ viewer: ev.viewer, text: '🎉 new follower — +' + SETTINGS.followMeterValue + ' beats to the music meter!' });
     if (!state.musicPlaying && state.musicMeter >= SETTINGS.musicMeterTarget) restartMusic('a new follower joined the band');
     render();
   });
   TikLive.on('share', function (ev) {
+    lastActor = ev.viewer;
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — the crowd grows!' });
   });
   TikLive.on('join', function (ev) {
+    lastActor = ev.viewer;
     feed.push({ viewer: ev.viewer, text: 'joined the big top — the band plays on! 🎪' });
   });
 
@@ -628,6 +634,12 @@
     } else if (t - btFallAt < 0.9) { mode = 'fall'; ply = cur2.y - 4 - Math.sin(Math.min(1, (t - btFallAt) / 0.9) * Math.PI) * 56; }
     bell(plx, cur2.y + 4, 42, 10, 'rgba(0,0,0,.32)');
     drawAcrobat(plx, ply, t, mode);
+    // pass-16: last actor as PFP-head character above the acrobat
+    if (lastActor && lastActor.name) {
+      var ax2 = Math.max(76, Math.min(BW - 76, plx + 132));
+      TikLive.drawAvatarHead(bx, lastActor, ax2, Math.max(190, ply - 92), 168,
+        { label: String(lastActor.name).slice(0, 12), walk: t * 7, accent: '#fbbf24' });
+    }
     if (!state.musicPlaying && !state.clownActive) { /* hush */ }
     // clown: full descent when active, peeking from curtain otherwise
     if (state.clownActive) {

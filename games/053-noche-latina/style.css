@@ -124,3 +124,11 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #nl-cta{max-width:874px!important}
+
+/* PASS-19: neon-dust pattern over the club gradient, lower stage included */
+#stage { background-image:
+  radial-gradient(circle at 5% 88%, rgba(236,72,153,.32), transparent 36%),
+  radial-gradient(circle at 97% 84%, rgba(45,212,191,.26), transparent 36%),
+  radial-gradient(rgba(249,168,212,.20) 2.2px, transparent 3px),
+  linear-gradient(180deg, #2e1065 0%, #701a3d 45%, #831843 75%, #1e1b4b 100%);
+  background-size: auto, auto, 46px 46px, auto; }

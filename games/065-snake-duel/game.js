@@ -459,7 +459,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     // Two home halves with mow stripes.
     for (var i = 0; i < 12; i++) {
       var x = (W / 12) * i, left = i < 6;
-      ctx.fillStyle = left ? (i % 2 ? '#166534' : '#15803d') : (i % 2 ? '#155e75' : '#0e7490');
+      ctx.fillStyle = left ? (i % 2 ? '#15803d' : '#16a34a') : (i % 2 ? '#0e7490' : '#0891b2'); /* PASS-15 brighter halves */
       ctx.fillRect(x, top, W / 12 + 1, H - top);
     }
     var glow = ctx.createRadialGradient(W / 2, H * 0.58, 60, W / 2, H * 0.58, 620);
@@ -495,6 +495,31 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ctx.moveTo(gx + 4, gy); ctx.lineTo(gx + 7, gy - 10);
       ctx.stroke();
     }
+    /* PASS-15: centre crest, side boards, foreground stand silhouettes —
+       lower pitch was empty stripes */
+    ctx.save(); ctx.globalAlpha = .5;
+    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(W / 2, (top + H) / 2, 86, 0, 6.29); ctx.stroke();
+    ctx.font = '92px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🐍', W / 2, (top + H) / 2 + 4);
+    ctx.restore();
+    [['#14532d', '💚 BRAZIL', 40], ['#0c4a6e', 'ARGENTINA 💙', W - 40]].forEach(function (bd) {
+      ctx.save(); ctx.translate(bd[2], H * .62); ctx.rotate(bd[2] < W / 2 ? -Math.PI / 2 : Math.PI / 2);
+      ctx.fillStyle = bd[0]; rr(-190, -26, 380, 52, 14); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 3; rr(-190, -26, 380, 52, 14); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = '900 30px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(bd[1], 0, 2); ctx.restore();
+    });
+    for (var fs2 = 0; fs2 < 30; fs2++) {
+      var fx3 = 24 + fs2 * 34, fy3 = H - 26 - Math.abs(Math.sin(now / 300 + fs2 * .8)) * 7;
+      ctx.fillStyle = fs2 % 2 ? 'rgba(22,101,52,.92)' : 'rgba(12,74,110,.92)';
+      rr(fx3 - 13, fy3 - 8, 26, 34, 9); ctx.fill();
+      ctx.fillStyle = ['#f2c79b', '#d99a63', '#a96b3f'][fs2 % 3];
+      ctx.beginPath(); ctx.arc(fx3, fy3 - 16, 10, 0, 6.29); ctx.fill();
+      if (fs2 % 4 === 0) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(fx3 - 11, fy3); ctx.lineTo(fx3 - 19, fy3 - 22);
+        ctx.moveTo(fx3 + 11, fy3); ctx.lineTo(fx3 + 19, fy3 - 22); ctx.stroke(); }
+    }
     // Ambient drifting confetti in team colours.
     for (var cf = 0; cf < 34; cf++) {
       var cx = (prand(cf + 500) * W + Math.sin(now / 900 + cf) * 18 + W) % W;
@@ -508,7 +533,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
 
   function drawOrb(o, now) {
     var pulse = 1 + Math.sin(now / 210 + o.x * 0.05) * 0.14;
-    var r = (o.golden ? 24 : 16) * pulse;
+    var r = (o.golden ? 30 : 21) * pulse; /* PASS-15 */
     var bobY = Math.sin(now / 340 + o.x) * 4;
     ctx.save(); ctx.translate(o.x, o.y + bobY);
     ctx.fillStyle = 'rgba(0,0,0,.30)';
@@ -620,14 +645,14 @@ release:function(id){if(id&&api())api().release(id);}};})();
     ctx.lineCap = 'round';
     for (var ti = pts.length - 2; ti >= 0; ti--) {
       ctx.strokeStyle = shade(c.color, 0.92);
-      ctx.lineWidth = Math.max(20, 52 - ti * 1.5);
+      ctx.lineWidth = Math.max(24, 62 - ti * 1.7); /* PASS-15 */
       ctx.beginPath(); ctx.moveTo(pts[ti + 1].x, pts[ti + 1].y);
       ctx.lineTo(pts[ti].x, pts[ti].y); ctx.stroke();
     }
     // Tapered segmented body, tail first.
     for (var bi = pts.length - 1; bi >= 0; bi--) {
       var bp = pts[bi];
-      var r = Math.max(11, 30 - bi * 0.85);
+      var r = Math.max(13, 36 - bi * 1.0); /* PASS-15 */
       var grad = ctx.createRadialGradient(bp.x - r * 0.35, bp.y - r * 0.4, r * 0.2, bp.x, bp.y, r);
       grad.addColorStop(0, shade(c.glow, 1.12));
       grad.addColorStop(0.6, bi % 2 ? shade(c.color, 1.05) : c.color);
@@ -661,7 +686,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var hg = ctx.createRadialGradient(hx - 14, hy - 16, 8, hx, hy, 42);
     hg.addColorStop(0, shade(c.glow, 1.18)); hg.addColorStop(0.65, c.glow); hg.addColorStop(1, shade(c.color, 0.8));
     ctx.fillStyle = hg;
-    ctx.beginPath(); ctx.ellipse(hx, hy, 40, 36, look, 0, 6.29); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx, hy, 47, 42, look, 0, 6.29); ctx.fill(); /* PASS-15 */
     ctx.restore();
     // Snout / muzzle.
     var mx = hx + ex * 30, my = hy + ey * 30;

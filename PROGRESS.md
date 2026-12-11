@@ -1,4 +1,4 @@
-# Progress — 120 TikTok LIVE games
+# Progress — 121 TikTok LIVE games
 
 Status: `not started` | `built` | `tested-pass` (harness PASS + screenshot).
 
@@ -152,3 +152,4 @@ the original smoke-test status below.
 | 118 | Chicken Cross | tested-pass |
 | 119 | Mya's Ice Cream Cart | tested-pass |
 | 120 | Mya's Driving School | tested-pass |
+| 121 | Pebbleton — Comment Your Rule | tested-pass |

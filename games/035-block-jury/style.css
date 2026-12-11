@@ -135,3 +135,14 @@
 
 /* PASS-7: one source per fact */
 #bj-status{display:none!important} /* hero + CTA carry it */
+
+/* PASS-15 scene: black void below the prompt. Velvet side curtains,
+   gold speckle, court props along the bottom (decor only). */
+#stage{background:
+  linear-gradient(90deg,rgba(127,29,29,.55) 0 54px,rgba(127,29,29,0) 120px,rgba(127,29,29,0) calc(100% - 120px),rgba(127,29,29,.55) calc(100% - 54px)),
+  radial-gradient(circle at 22% 88%,rgba(250,204,21,.35) 0 5px,transparent 6px),
+  radial-gradient(circle at 78% 92%,rgba(250,204,21,.30) 0 4px,transparent 5px),
+  radial-gradient(120% 60% at 50% 0%,#3b1d5e 0%,#1a1033 45%,#0c0a1d 100%)}
+#stage::after{content:"⚖️ 🏛️ ⚖️";position:absolute;left:0;right:0;bottom:170px;
+  text-align:center;font-size:96px;letter-spacing:44px;opacity:.92;pointer-events:none;
+  filter:drop-shadow(0 10px 16px rgba(0,0,0,.6))}

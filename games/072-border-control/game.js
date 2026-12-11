@@ -1003,18 +1003,18 @@ release:function(id){if(id&&api())api().release(id);}};})();
       g.strokeStyle = '#facc15'; g.lineWidth = 6; g.stroke(); }
     // --- checkpoint sign
     g.save(); g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 16; g.shadowOffsetY = 6;
-    g.fillStyle = '#facc15'; bcRR(216, 14, 600, 72, 18); g.fill(); g.restore();
+    g.fillStyle = '#facc15'; bcRR(256, 110, 520, 48, 16); g.fill(); g.restore(); /* pass18: below legend/MVP */
     g.strokeStyle = '#1e3a5f'; g.lineWidth = 6; g.setLineDash([16, 11]);
-    bcRR(216, 14, 600, 72, 18); g.stroke(); g.setLineDash([]);
-    bcText('🏳️ BORDER CHECKPOINT 🏳️', 516, 51, 37, '#1e3a5f');
-    g.fillStyle = '#1e3a5f'; bcRR(836, 22, 176, 56, 28); g.fill();
-    bcText('🎖️ ' + rankFor(state.score), 924, 51, 24, '#facc15');
+    bcRR(256, 110, 520, 48, 16); g.stroke(); g.setLineDash([]);
+    bcText('🏳️ BORDER CHECKPOINT 🏳️', 516, 135, 31, '#1e3a5f');
+    g.fillStyle = '#1e3a5f'; bcRR(836, 110, 176, 46, 23); g.fill();
+    bcText('🎖️ ' + rankFor(state.score), 924, 134, 22, '#facc15');
     // wall clock
-    bcCirc(88, 52, 36, '#fff'); g.strokeStyle = '#1e3a5f'; g.lineWidth = 6;
-    g.beginPath(); g.arc(88, 52, 36, 0, 7); g.stroke();
-    bcLine(88, 52, 88 + Math.cos(t * .5) * 22, 52 + Math.sin(t * .5) * 22, '#1e3a5f', 5);
-    bcLine(88, 52, 88 + Math.cos(t * 3) * 27, 52 + Math.sin(t * 3) * 27, '#dc2626', 4);
-    bcCirc(88, 52, 5, '#1e3a5f');
+    bcCirc(88, 128, 24, '#fff'); g.strokeStyle = '#1e3a5f'; g.lineWidth = 6;
+    g.beginPath(); g.arc(88, 128, 24, 0, 7); g.stroke();
+    bcLine(88, 128, 88 + Math.cos(t * .5) * 14, 128 + Math.sin(t * .5) * 14, '#1e3a5f', 5);
+    bcLine(88, 128, 88 + Math.cos(t * 3) * 18, 128 + Math.sin(t * 3) * 18, '#dc2626', 4);
+    bcCirc(88, 128, 5, '#1e3a5f');
 
     // --- wanted board (left)
     g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 14; g.shadowOffsetY = 6;
@@ -1218,13 +1218,14 @@ release:function(id){if(id&&api())api().release(id);}};})();
     bcText('🧍', 52, 806, 30, '#facc15');
     bcText('QUEUE', 60, 844, 17, '#facc15');
     if (!state.queue.length) bcText('empty — comment ME!', 250, 838, 24, '#bfdbfe');
+    var qNames = [];
     state.queue.slice(0, 5).forEach(function (q, i) {
       var qx = 122 + i * 66;
       bcPerson(qx, 866, .19, q.name, t + i * 1.3, q.vip ? 'wave' : 'idle',
         { bot: q.bot, vip: q.vip, mini: true });
       bcText(q.flag, qx + 25, 800, 20, '#fff');
-      var qn = q.name.length > 8 ? q.name.slice(0, 7) + '…' : q.name;
-      bcText(qn, qx, 880 - 6, 17, '#fff', 'center', 800);
+      var qn = q.name.length > 7 ? q.name.slice(0, 6) + '…' : q.name;
+      qNames.push([qn, qx]); /* pass18: names after rope */
     });
     if (state.queue.length > 5) bcText('+' + (state.queue.length - 5), 424, 838, 24, '#facc15');
     // rope posts in front of queue
@@ -1233,6 +1234,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       bcEll(rx, 886, 20, 7, '#92400e'); });
     g.strokeStyle = '#b91c1c'; g.lineWidth = 7; g.beginPath();
     g.moveTo(92, 840); g.quadraticCurveTo(260, 864, 428, 840); g.stroke();
+    qNames.forEach(function (qn2) { g.fillStyle = 'rgba(15,23,42,.85)'; bcRR(qn2[1] - 34, 862, 68, 22, 11); g.fill(); bcText(qn2[0], qn2[1], 874, 16, '#fff', 'center', 800); });
     // luggage pile + plant, foreground corners
     g.font = '52px system-ui, sans-serif'; g.textAlign = 'center';
     g.fillText('🧳', 972, 852); g.fillText('🎒', 918, 862);

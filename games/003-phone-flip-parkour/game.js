@@ -253,6 +253,7 @@ function completeCourse() {
 // ---------------------------------------------------------------- events
 TikLive.on('like', function (ev) {
   if (state.phase === 'celebrate') return;
+  lastActor = ev.viewer;
   var count = ev.count || 1;
   var name = ev.viewer.name;
   var total = (likeCounts.get(name) || 0) + count;
@@ -265,6 +266,7 @@ TikLive.on('like', function (ev) {
 });
 
 TikLive.on('comment', function (ev) {
+  lastActor = ev.viewer;
   var t = (ev.text || '').trim().toLowerCase();
   var dir = null;
   if (t === 'left' || t === 'l' || t.indexOf('⬅') !== -1 || t.indexOf('👈') !== -1) dir = 'left';
@@ -279,6 +281,7 @@ TikLive.on('comment', function (ev) {
 });
 
 TikLive.on('gift', function (ev) {
+  lastActor = ev.viewer;
   var tier = ev.tier || TikLive.tier(ev.coins);
   queue.push({ run: function () {
     if (state.phase === 'celebrate') { pushFeed(ev.viewer, '🎁 gift held — celebration in progress'); return; }
@@ -309,18 +312,21 @@ TikLive.on('gift', function (ev) {
 });
 
 TikLive.on('follow', function (ev) {
+  lastActor = ev.viewer;
   state.battery = Math.min(100, state.battery + SETTINGS.followBattery);
   TikLive.audio.pop();
   pushFeed(ev.viewer, '❤️ Followed! +' + SETTINGS.followBattery + '% battery');
   say('Thanks for following! ❤️', 2000); reactUntil = Date.now() + 2000; spawnFx('heart', 330, 620, 16, '#fb7185');
 });
 TikLive.on('share', function (ev) {
+  lastActor = ev.viewer;
   state.boostUntil = Date.now() + SETTINGS.shareBoostSec * 1000;
   TikLive.audio.pop();
   pushFeed(ev.viewer, '🚀 Shared! Speed boost!');
   say('ZOOM! 🚀', 1600); reactUntil = Date.now() + 1600; spawnFx('star', 330, 660, 16);
 });
 TikLive.on('join', function (ev) {
+  lastActor = ev.viewer;
   pushFeed(ev.viewer, '👋 Welcome to the parkour!');
   say('Hi ' + ev.viewer.name + '! 👋', 1600);
 });
@@ -351,6 +357,7 @@ setInterval(function () {
 var bubble = { text: '', until: 0 };
 var chargeGlowUntil = 0;
 var reactUntil = 0;
+var lastActor = null; // pass-15 avatar tag: last viewer who acted (presentation only)
 function say(text, ms) { bubble.text = text; bubble.until = Date.now() + (ms || 1800); }
 function spawnFx(kind, x, y, n, color) {
   if (visualMotion.matches) n = Math.min(n, 4);
@@ -1335,6 +1342,11 @@ function draw() {
   }
   drawBuddy(px, py, now);
   drawPhone(px, py, phoneRot, now, track);
+  // pass-16: last actor as PFP-head character beside the hero
+  if (lastActor && lastActor.name) {
+    TikLive.drawAvatarHead(ctx, lastActor, px + 176, py - 150, 176,
+      { label: String(lastActor.name).slice(0, 12), walk: now / 140 });
+  }
   drawBubble(px, py, now);
   drawParticles();
   // distance pill

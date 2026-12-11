@@ -144,3 +144,16 @@
 
 /* PASS-7: one source per fact */
 #mw-status{display:none!important} /* CTA carries it */
+
+/* PASS-15: top-attackers avatar strip — pass-14 added avatarHTML rows
+   but #mw-cols was display:none (pass-5), so avatars never rendered.
+   Resurface only the top col as one compact horizontal strip between
+   canvas and CTA; battle feed + controls stay hidden. */
+#mw-cols{display:block!important;margin:10px 24px 0}
+#mw-col-feed,#mw-top-title{display:none!important}
+#mw-top{display:flex;gap:12px;justify-content:center;min-height:56px}
+.mw-top-row{flex:0 1 auto;background:rgba(10,14,30,.72);border:1px solid rgba(253,230,138,.35);
+  border-radius:999px;padding:6px 16px 6px 10px;margin-top:0!important}
+.mw-top-name{flex:0 1 auto;max-width:150px}
+.mw-top-val{display:none} /* dmg already in HP/DPM header; strip is identity */
+.mw-top-empty{padding:14px 8px}

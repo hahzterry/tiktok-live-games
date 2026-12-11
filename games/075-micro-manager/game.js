@@ -46,6 +46,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
                 lines: ['“Status update. Now. In detail.”', '“Why isn’t this done? Walk me through it.”', '“I need a report on the report.”'],
                 dismiss: '🗣️ Give status update' }
     },
+    legend: { small: 'Quick question', medium: 'Meeting', large: 'THE MANAGER', likes: '10 likes' }, /* pass18: short legend, no truncation */
     meltdownThreshold: 3,         // ignored in a row -> meltdown ends run
     likesPerFocus: 10,            // like batch -> focus boost
     focusBoostMs: 4000,           // focus: work runs faster this long

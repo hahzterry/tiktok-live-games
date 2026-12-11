@@ -129,3 +129,8 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #ec-cta{max-width:874px!important}
+
+/* PASS-18 dense flood: prompt was pass4's 40px oval (equal-specificity
+   shrink lost to load order) burying cart HP plates; ID scope wins. */
+#ec-scene .p2-prompt{font-size:31px!important;max-width:60%!important;
+  padding:12px 24px!important;line-height:1.18!important}

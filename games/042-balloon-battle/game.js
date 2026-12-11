@@ -886,6 +886,25 @@
     }
     ridge(830, [[40, 640], [180, 520], [320, 660], [470, 560], [620, 680], [770, 540], [910, 660], [1040, 570]], 'rgba(125,211,252,.75)', true);
     ridge(880, [[-10, 740], [170, 650], [340, 760], [520, 670], [700, 770], [870, 660], [1040, 750], [1100, 700]], 'rgba(74,222,128,.6)', false);
+    /* PASS-15: village + patchwork valley layer (was bare ridge-to-field) */
+    [[70,756,'#fda4af','#be123c'],[210,742,'#fde68a','#b45309'],[360,758,'#bae6fd','#0369a1'],
+     [540,744,'#fecdd3','#9f1239'],[700,758,'#bbf7d0','#15803d'],[860,742,'#e9d5ff','#7e22ce'],
+     [985,756,'#fed7aa','#c2410c']].forEach(function (hs) {
+      ctx.fillStyle = hs[2]; ctx.fillRect(hs[0]-38, hs[1], 76, 62);
+      ctx.fillStyle = hs[3];
+      ctx.beginPath(); ctx.moveTo(hs[0]-48, hs[1]+4); ctx.lineTo(hs[0], hs[1]-38);
+      ctx.lineTo(hs[0]+48, hs[1]+4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff7cc'; ctx.fillRect(hs[0]-24, hs[1]+16, 17, 17); ctx.fillRect(hs[0]+8, hs[1]+16, 17, 17);
+      ctx.fillStyle = '#78350f'; ctx.fillRect(hs[0]-8, hs[1]+34, 16, 28);
+      circ(hs[0]+52, hs[1]+34, 20, '#22c55e'); circ(hs[0]+52, hs[1]+18, 15, '#4ade80');
+      ctx.fillStyle = '#7c4a26'; ctx.fillRect(hs[0]+48, hs[1]+44, 8, 20);
+    });
+    ctx.strokeStyle = 'rgba(125,211,252,.85)'; ctx.lineWidth = 17; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-20, 836); ctx.quadraticCurveTo(300, 800, 540, 838);
+    ctx.quadraticCurveTo(800, 872, 1100, 826); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 4; ctx.setLineDash([22,18]);
+    ctx.beginPath(); ctx.moveTo(-20, 836); ctx.quadraticCurveTo(300, 800, 540, 838);
+    ctx.quadraticCurveTo(800, 872, 1100, 826); ctx.stroke(); ctx.setLineDash([]);
     var field = ctx.createLinearGradient(0, 796, 0, CH);
     field.addColorStop(0, '#4ade80'); field.addColorStop(1, '#15803d');
     ctx.fillStyle = field;
@@ -981,19 +1000,29 @@
     var lead = leader();
     /* PASS-6: distant balloon fleet fills the sky (was a text box duplicating
        the prompt pill + hero, over empty negative space). */
-    [[150,300,54,'#ef4444'],[330,210,40,'#3b82f6'],[540,330,62,'#f59e0b'],
-     [740,220,42,'#22c55e'],[920,320,56,'#ec4899'],[450,520,38,'#8b5cf6'],
-     [660,540,44,'#06b6d4'],[240,560,36,'#f97316'],[850,560,34,'#eab308']
+    /* PASS-15: distant fleet = striped mini-balloons, smaller+fainter so
+       joined country balloons (detailed sprites) own the hierarchy */
+    [[150,300,40,'#ef4444'],[330,215,30,'#3b82f6'],[540,335,44,'#f59e0b'],
+     [740,225,31,'#22c55e'],[920,325,41,'#ec4899'],[450,525,28,'#8b5cf6'],
+     [660,545,32,'#06b6d4'],[240,565,27,'#f97316'],[850,565,26,'#eab308']
     ].forEach(function (fb, fi) {
       var fx2 = fb[0] + Math.sin(t * .35 + fi * 1.7) * 16;
       var fy2 = fb[1] + Math.sin(t * .6 + fi * 2.3) * 13, r = fb[2];
-      ctx.save(); ctx.globalAlpha = .82;
-      ell(fx2, fy2, r * .86, r, fb[3]);
-      ell(fx2 - r * .3, fy2 - r * .34, r * .24, r * .36, 'rgba(255,255,255,.45)');
-      ctx.strokeStyle = 'rgba(69,26,3,.75)'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(fx2 - r * .42, fy2 + r * .82); ctx.lineTo(fx2 - 13, fy2 + r + 26);
-      ctx.moveTo(fx2 + r * .42, fy2 + r * .82); ctx.lineTo(fx2 + 13, fy2 + r + 26); ctx.stroke();
-      ctx.fillStyle = '#92400e'; rr(fx2 - 15, fy2 + r + 24, 30, 22, 4); ctx.fill();
+      ctx.save(); ctx.globalAlpha = .62;
+      ctx.beginPath(); ctx.ellipse(fx2, fy2, r * .86, r, 0, 0, 6.2832); ctx.clip();
+      for (var gi = -2; gi <= 2; gi++) {
+        ctx.fillStyle = gi % 2 ? '#ffffff' : fb[3];
+        ctx.fillRect(fx2 + gi * r * .36 - r * .18, fy2 - r - 2, r * .36, r * 2 + 4);
+      }
+      ell(fx2 - r * .3, fy2 - r * .34, r * .2, r * .34, 'rgba(255,255,255,.5)');
+      ctx.restore();
+      ctx.save(); ctx.globalAlpha = .75;
+      ctx.strokeStyle = 'rgba(69,26,3,.8)'; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.moveTo(fx2 - r * .42, fy2 + r * .82); ctx.lineTo(fx2 - 11, fy2 + r + 22);
+      ctx.moveTo(fx2 + r * .42, fy2 + r * .82); ctx.lineTo(fx2 + 11, fy2 + r + 22); ctx.stroke();
+      circ(fx2, fy2 + r + 16, 7, '#f2c79b');
+      ctx.fillStyle = '#92400e'; rr(fx2 - 14, fy2 + r + 20, 28, 20, 4); ctx.fill();
+      ctx.fillStyle = '#b45309'; ctx.fillRect(fx2 - 14, fy2 + r + 20, 28, 6);
       ctx.restore();
     });
     for (var ci = 0; ci < 11; ci++) {

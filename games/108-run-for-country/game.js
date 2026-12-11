@@ -430,11 +430,42 @@
       rcX.fillStyle = '#fff'; rcX.font = '900 52px system-ui'; rcX.textAlign = 'center';
       rcX.fillText('🌍 THE WORLD IS READY', W / 2, 652);
       rcX.font = '64px system-ui'; rcX.fillText('🇧🇷  🇮🇳  🇺🇸  🇨🇦  🇲🇽', W / 2, 742);
+
+      // PASS15: lobby foreground — full track lanes, starting blocks, flags
+      // and big demo athletes so the wait state fills the frame.
+      for (var lane = 0; lane < 4; lane++) {
+        var ly2 = 806 + lane * 58;
+        var lg2 = rcX.createLinearGradient(0, ly2, 0, ly2 + 54);
+        lg2.addColorStop(0, lane % 2 ? '#b45309' : '#c2410c'); lg2.addColorStop(1, '#7c2d12');
+        rcX.fillStyle = lg2; rcX.fillRect(16, ly2, W - 32, 54);
+        rcX.strokeStyle = 'rgba(255,255,255,.85)'; rcX.lineWidth = 4; rcX.setLineDash([22, 16]);
+        rcX.beginPath(); rcX.moveTo(16, ly2 + 4); rcX.lineTo(W - 16, ly2 + 4); rcX.stroke(); rcX.setLineDash([]);
+        rcX.fillStyle = 'rgba(255,255,255,.5)'; rcX.font = '900 34px system-ui'; rcX.textAlign = 'center';
+        rcX.fillText(String(lane + 1), 62, ly2 + 40);
+        for (var k2 = 0; k2 < 4; k2++) { rcX.fillStyle = k2 % 2 ? '#111827' : '#fff';
+          rcX.fillRect(812, ly2 + 4 + k2 * 12, 15, 12); }
+        // starting blocks
+        rcX.fillStyle = '#334155'; rr2(196, ly2 + 30, 54, 14, 5); rcX.fill();
+        rcX.fillStyle = '#64748b'; rr2(204, ly2 + 14, 16, 20, 4); rcX.fill(); rr2(230, ly2 + 18, 16, 16, 4); rcX.fill();
+      }
+      // flag row over the panel
+      rcX.font = '54px system-ui'; rcX.textAlign = 'center';
+      SETTINGS.countries.slice(0, 8).forEach(function(ct, fi){
+        rcX.fillText(ct.flag, 110 + fi * 116, 548 + Math.sin(t * 3 + fi * 1.3) * 6); });
       var demo = [SETTINGS.countries[0], SETTINGS.countries[1], SETTINGS.countries[2]];
       demo.forEach(function (ct, i) {
-        athlete(300 + i * 215, 954, .92, { country: ct }, 'demo' + i, t, i === 1 ? 'cheer' : 'idle');
+        athlete(262 + i * 252, 1032, 1.42, { country: ct }, 'demo' + i, t, i === 1 ? 'cheer' : 'run'); /*PASS15 big lobby athletes*/
       });
     } else {
+
+      // PASS15: ghost lanes fill unused track height (1-2 team races)
+      for (var gl = 0; gl < 5; gl++) {
+        var gy3 = trackTop + gl * ((trackBot - trackTop) / 5);
+        rcX.fillStyle = gl % 2 ? 'rgba(154,52,18,.5)' : 'rgba(194,65,12,.5)';
+        rcX.fillRect(16, gy3 + 3, W - 32, (trackBot - trackTop) / 5 - 6);
+        rcX.strokeStyle = 'rgba(255,255,255,.35)'; rcX.lineWidth = 3; rcX.setLineDash([18, 14]);
+        rcX.beginPath(); rcX.moveTo(16, gy3 + 5); rcX.lineTo(W - 16, gy3 + 5); rcX.stroke(); rcX.setLineDash([]);
+      }
       var laneH = Math.min(168, (trackBot - trackTop) / teams.length);
       var usedH = laneH * teams.length, top0 = trackTop + (trackBot - trackTop - usedH) / 2;
       teams.forEach(function (team, i) {

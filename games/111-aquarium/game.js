@@ -189,10 +189,30 @@
     }
     return state.viewers[viewer.name];
   }
+  // PASS15 goal array host-configurable (per-game; no engine helper):
+  // config.goalTarget replaces the SHARK threshold (75) and every stage
+  // threshold scales proportionally (0 stays 0, strictly increasing).
+  // 0 = [0,6,18,40,75] exact.
+  function stageThresholds() {
+    var base = SETTINGS.stages.map(function (s) { return s.at; });
+    var anchor = base[base.length - 1];
+    var target = TikLive.goalTarget(anchor);
+    if (target === anchor) return base;
+    var factor = target / anchor, out = [], prev = -1;
+    base.forEach(function (at) {
+      var v = at === 0 ? 0 : Math.max(prev + 1, Math.round(at * factor));
+      out.push(v); prev = v;
+    });
+    return out;
+  }
+  function sharkThreshold() {
+    var t = stageThresholds();
+    return t[t.length - 1];
+  }
   function stageOf(fish) {
-    var s = 0;
-    for (var i = 0; i < SETTINGS.stages.length; i++) {
-      if (fish.growth >= SETTINGS.stages[i].at) s = i;
+    var th = stageThresholds(), s = 0;
+    for (var i = 0; i < th.length; i++) {
+      if (fish.growth >= th[i]) s = i;
     }
     return s;
   }
@@ -319,7 +339,7 @@
   function applyCredit(fish, dt) {
     if (fish.credit <= 0 || fish.respawnAt > now()) return;
     var move = Math.min(fish.credit, SETTINGS.growthApplyPerSec * dt);
-    var sharkAt = SETTINGS.stages[SETTINGS.stages.length - 1].at;
+    var sharkAt = sharkThreshold();
     var isShark = stageOf(fish) === SETTINGS.stages.length - 1;
     if (!isShark && fish.growth + move >= sharkAt &&
         sharkCount() >= SETTINGS.sharkCap) {
@@ -1955,10 +1975,10 @@
   function updateTensionAndPrompt(rows) {
     var tEl = $('aq-tension');
     var msg = '';
-    var sharkAt = SETTINGS.stages[SETTINGS.stages.length - 1].at;
+    var sharkAt = sharkThreshold();
     var hunter = state.fish.filter(function (f) { return f.target; })[0];
     var nearShark = rows.filter(function (r) {
-      return r.value >= sharkAt - 18 && r.value < sharkAt;
+      return r.value >= sharkAt - Math.max(2, Math.round(sharkAt * 0.24)) && r.value < sharkAt; /*PASS15 window scales, 18 at default*/
     })[0];
     if (state.phase === 'crowning') msg = '';
     else if (hunter) msg = '🦈 ' + hunter.name + ' is hunting ' + hunter.target + ' — gift to save them!';
@@ -2090,6 +2110,7 @@
         biggestGrowth: list.length ? Math.round(list[0].growth) : 0,
         biggestStage: list.length
           ? SETTINGS.stages[stageOf(list[0])].id : null,
+        stageThresholds: stageThresholds(),
         crownHolder: state.crownHolder,
         crownings: state.crownings,
         hunts: state.hunts,

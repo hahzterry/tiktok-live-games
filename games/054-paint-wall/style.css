@@ -124,3 +124,11 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #pw-cta{max-width:874px!important}
+
+/* PASS-19: spray-speckle pattern over the dusk gradient, lower stage included */
+#stage { background-image:
+  radial-gradient(circle at 6% 90%, rgba(219,39,119,.30), transparent 36%),
+  radial-gradient(circle at 96% 86%, rgba(34,211,238,.24), transparent 36%),
+  radial-gradient(rgba(253,224,71,.18) 2.2px, transparent 3px),
+  linear-gradient(180deg, #1e1b4b 0%, #7c2d12 45%, #292524 100%);
+  background-size: auto, auto, 44px 44px, auto; }

@@ -931,6 +931,69 @@
     c.quadraticCurveTo(300, 1678, 580, 1736); c.quadraticCurveTo(850, 1788, W, 1726); c.lineTo(W, H); c.closePath(); c.fill();
     c.fillStyle = 'rgba(147,197,253,.35)'; c.beginPath(); c.moveTo(0, H); c.lineTo(0, 1830); c.quadraticCurveTo(540, 1760, W, 1844); c.lineTo(W, H); c.closePath(); c.fill();
 
+
+    // PASS-19 scene density: garland lights, lampposts, snowman, foreground pines
+    // string lights sagging house-to-house (parallax with rooftops)
+    for (var gl = -1; gl < 4; gl++) {
+      var gx0 = gl*360 - scroll + 150, gy0 = 1406 + (gl%2===0 ? 26 : -14);
+      var gx1 = gx0 + 360, gy1 = 1406 + ((gl+1)%2===0 ? 26 : -14);
+      c.strokeStyle = 'rgba(15,23,42,.75)'; c.lineWidth = 4;
+      c.beginPath(); c.moveTo(gx0, gy0); c.quadraticCurveTo((gx0+gx1)/2, Math.max(gy0,gy1)+86, gx1, gy1); c.stroke();
+      for (var gb = 1; gb < 9; gb++) {
+        var gu = gb/9, gbx = gx0+(gx1-gx0)*gu;
+        var gby = (1-gu)*(1-gu)*gy0 + 2*(1-gu)*gu*(Math.max(gy0,gy1)+86) + gu*gu*gy1;
+        var gcol = ['#fbbf24','#ef4444','#38bdf8','#4ade80','#f472b6'][(gb+gl+9)%5];
+        c.save(); c.globalAlpha = .55+.45*Math.abs(Math.sin(t*3+gb*1.4+gl));
+        scirc(c, gbx, gby+13, 13, 'rgba(255,220,130,.35)'); scirc(c, gbx, gby+13, 7, gcol); c.restore();
+        sline(c, gbx, gby, gbx, gby+7, 'rgba(15,23,42,.8)', 3);
+      }
+    }
+    // glowing lampposts in the snow (foreground framing, edges)
+    [86, 994].forEach(function(lx2, li3){
+      sline(c, lx2, 1860, lx2, 1608, '#1e293b', 15);
+      sell(c, lx2, 1872, 44, 13, 'rgba(147,197,253,.5)');
+      var lg4 = c.createRadialGradient(lx2, 1584, 6, lx2, 1584, 130);
+      lg4.addColorStop(0, 'rgba(253,224,71,.75)'); lg4.addColorStop(1, 'rgba(253,224,71,0)');
+      c.fillStyle = lg4; c.fillRect(lx2-130, 1454, 260, 260);
+      c.fillStyle = '#1e293b'; srr(c, lx2-27, 1548, 54, 70, 12); c.fill();
+      c.fillStyle = '#fef08a'; srr(c, lx2-18, 1558, 36, 50, 8); c.fill();
+      sell(c, lx2, 1608, 8, 14, '#f59e0b');
+      spoly(c, [[lx2-38,1552],[lx2+38,1552],[lx2,1518]], '#f4f8ff');
+      sstar(c, lx2+52, 1540+Math.sin(t*2.4+li3)*6, 10, '#fef9c3', t+li3);
+    });
+    // snowman waving beside the right lamppost gap
+    var smx = 858, smy = 1836, smw = Math.sin(t*2.6)*10;
+    sell(c, smx, smy+16, 74, 17, 'rgba(147,197,253,.55)');
+    scirc(c, smx, smy-34, 56, '#f8fafc'); scirc(c, smx, smy-112, 40, '#ffffff'); scirc(c, smx, smy-172, 30, '#ffffff');
+    sline(c, smx-34, smy-118, smx-88, smy-158, '#5b3413', 9);
+    sline(c, smx+34, smy-118, smx+86, smy-172+smw, '#5b3413', 9);
+    scirc(c, smx-11, smy-180, 4.5, '#1e293b'); scirc(c, smx+11, smy-180, 4.5, '#1e293b');
+    spoly(c, [[smx, smy-172],[smx+34, smy-164],[smx, smy-158]], '#f97316');
+    c.fillStyle = '#dc2626'; srr(c, smx-30, smy-146, 60, 17, 8); c.fill();
+    srr(c, smx+16, smy-132, 17, 46+Math.sin(t*3)*4, 7); c.fill();
+    scirc(c, smx, smy-104, 6, '#1e293b'); scirc(c, smx, smy-76, 6, '#1e293b'); scirc(c, smx, smy-40, 6, '#1e293b');
+    c.fillStyle = '#1e293b'; srr(c, smx-27, smy-226, 54, 34, 6); c.fill(); srr(c, smx-40, smy-196, 80, 11, 5); c.fill();
+    sell(c, smx, smy-228, 30, 7, '#f4f8ff');
+    // big foreground pine silhouettes framing both bottom corners
+    [[-26,1],[1106,-1]].forEach(function(fp){
+      var fpx = fp[0], fdir = fp[1];
+      c.fillStyle = '#0b2e1f';
+      for (var ft = 0; ft < 4; ft++) {
+        var fw3 = 190-ft*36, fy3 = 1920-ft*118;
+        spoly(c, [[fpx-fw3, fy3],[fpx+fw3, fy3],[fpx+fdir*14, fy3-190]], ft%2?'#0e3a28':'#0b2e1f');
+        sell(c, fpx+fdir*8, fy3-128, fw3*.42, 11, 'rgba(244,248,255,.8)');
+      }
+      for (var fo = 0; fo < 9; fo++) {
+        var fox = fpx + ((fo*53)%150-75), foy = 1830-fo*44;
+        c.save(); c.globalAlpha = .6+.4*Math.abs(Math.sin(t*3.2+fo*1.7));
+        scirc(c, fox, foy, 7, ['#ef4444','#fbbf24','#38bdf8','#f472b6'][fo%4]); c.restore();
+      }
+      sstar(c, fpx+fdir*14, 1408, 15, '#fde047', t);
+    });
+    // footprints + sparkle drifts in the snow
+    for (var fpr = 0; fpr < 8; fpr++) sell(c, 240+fpr*66, 1846+Math.sin(fpr*1.4)*16+(fpr%2)*15, 15, 7, 'rgba(147,197,253,.55)');
+    for (var ssp = 0; ssp < 22; ssp++) sstar(c, (ssp*197)%W, 1760+((ssp*89)%140), 6+(ssp%3)*3, 'rgba(255,255,255,.85)', t+ssp);
+
     // --- the flight: reindeer ahead (right), sleigh behind (left)
     var bobY = Math.sin(t * 2.3) * 22, swayX = Math.sin(t * 1.1) * 18;
     var sleighX = 322 + swayX, sleighY = 912 + bobY;

@@ -121,14 +121,19 @@
 body.tl-fu-safe-on [data-tl-safe-lift]{outline:3px dashed rgba(123,237,159,.95);
   outline-offset:4px}
 
-/* Pass-14 prompt band: designed backdrop behind each lifted prompt/
-   footer/status cluster (features-ui.js updateBands). Stage child,
-   z-index 4: above scene art, below status/moment lines (z6-8 in the
-   101-118 generation), mascot (70) and prompt/CTA (80, pass4.css).
+/* Pass-14 prompt band, pass-15 z fix: designed backdrop behind each
+   lifted prompt/footer/status cluster (features-ui.js updateBands).
+   Stage child, z-index 24 (was 4: scene art at z>=5 painted over it).
+   24 sits above scene/canvas art and scene overlays (z<=20 across all
+   120 games) and below juice roots (z25), flashes (29), transient
+   cards/floats (30-61), mascot (70) and prompt/CTA (80, pass4.css;
+   lifted items pin z80 in the rule below). Actors behind the band
+   rect are dimmed by design — that rect is the prompt cluster's
+   designed space; cards/floats overlapping it stay on top.
    Deliberately NOT inside #tl-fu-root (z9990 would cover the prompt)
    and no backdrop-filter (it would blur any status text whose own
    stacking context sits below the band). pointer-events none. */
-.tl-fu-band{position:absolute;z-index:4;pointer-events:none;
+.tl-fu-band{position:absolute;z-index:24;pointer-events:none;
   border-radius:30px;border:1px solid rgba(255,255,255,.15);
   background:linear-gradient(180deg,rgba(8,10,18,.40),rgba(8,10,18,.60));
   box-shadow:0 14px 44px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.10)}
@@ -138,3 +143,164 @@ body.tl-fu-safe-on [data-tl-safe-lift]{outline:3px dashed rgba(123,237,159,.95);
 [data-tl-safe-lift]{z-index:80!important}
 /* Host goal-target label is longer than the fixed label column. */
 #tl-fu-host .tl-fu-row label.tl-fu-wide{flex-basis:292px;white-space:normal}
+
+/* ---- Pass-16 army-live layer (LIVE_STUDY_2026-12-11) ----
+   Bottom chat-zone band only (prompts/footers lifted above y1400 in
+   pass-12/14), clear of the right action rail. Ids/classes avoid
+   pass4 hide + arbitration selectors except ceremony data-tl-card=2. */
+/* (6) ambient marching strip along the very bottom edge */
+#tl-fu-strip{position:absolute;left:0;right:0;bottom:0;height:72px;
+  overflow:hidden;pointer-events:none;
+  background:linear-gradient(180deg,transparent,rgba(8,10,18,.55))}
+.tl-fu-fig{position:absolute;bottom:2px;left:-70px;width:40px;height:66px;
+  animation:tl-fu-march linear infinite}
+.tl-fu-fig i{display:block;margin:0 auto}
+.tl-fu-fig-head{width:17px;height:17px;border-radius:50%;
+  background:rgba(255,255,255,.85)}
+.tl-fu-fig-body{width:26px;height:24px;border-radius:8px 8px 4px 4px;margin-top:2px}
+.tl-fu-fig-legs{width:20px;height:14px;margin-top:1px;
+  background:linear-gradient(90deg,rgba(20,24,36,.9) 0 38%,transparent 38% 62%,rgba(20,24,36,.9) 62%)}
+@keyframes tl-fu-march{from{transform:translateX(0)}to{transform:translateX(1220px)}}
+/* (3) collection bar: roles seen / 12 + sequential No. */
+#tl-fu-collect{position:absolute;left:24px;bottom:80px;max-width:720px;
+  display:flex;align-items:center;gap:16px;white-space:nowrap;
+  background:rgba(16,22,14,.78);border:1px solid rgba(255,211,42,.4);
+  border-radius:16px;padding:11px 20px;font-size:25px;font-weight:800;
+  box-shadow:0 10px 30px rgba(0,0,0,.4)}
+#tl-fu-collect .tl-fu-col-h{color:#ffd32a;letter-spacing:1px}
+#tl-fu-collect .tl-fu-col-dots{display:inline-flex;gap:6px}
+#tl-fu-collect .tl-fu-col-dots i{width:15px;height:15px;border-radius:50%;
+  background:rgba(255,255,255,.22);display:block}
+#tl-fu-collect .tl-fu-col-dots i.on{background:#ffd32a;
+  box-shadow:0 0 10px rgba(255,211,42,.8)}
+#tl-fu-collect .tl-fu-col-no{opacity:.75;font-variant-numeric:tabular-nums}
+/* (4) queue walk-in path above the collection bar */
+#tl-fu-queue{position:absolute;left:0;right:170px;bottom:150px;height:190px;
+  pointer-events:none}
+.tl-fu-walker{position:absolute;bottom:0;left:-150px;width:128px;
+  text-align:center;animation:tl-fu-walkin 1.15s ease-out forwards}
+.tl-fu-walker.tl-fu-w-out{transition:opacity .7s,transform .7s;
+  opacity:0;transform:translateX(60px)}
+@keyframes tl-fu-walkin{from{left:-130px}to{left:var(--tl-walk-to,120px)}}
+.tl-fu-w-name{display:inline-block;max-width:104px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;background:rgba(10,12,20,.72);
+  border-radius:999px;padding:3px 12px;font-size:22px;font-weight:800;
+  margin-bottom:4px}
+.tl-fu-w-head{line-height:0}
+.tl-fu-w-head .tl-avatar,.tl-fu-w-head .tl-avatar-fallback{
+  border:3px solid #ffd32a;box-sizing:border-box}
+.tl-fu-w-body{position:relative;width:76px;height:62px;margin:-6px auto 0;
+  border-radius:16px 16px 8px 8px;border:2px solid rgba(0,0,0,.35)}
+.tl-fu-w-belt{position:absolute;left:0;right:0;bottom:8px;height:10px;
+  background:rgba(0,0,0,.45);display:block}
+.tl-fu-w-legs{display:flex;gap:14px;justify-content:center;margin-top:2px}
+.tl-fu-w-legs i{width:13px;height:30px;background:#2b3350;border-radius:6px;
+  display:block;transform-origin:top center;
+  animation:tl-fu-step .34s ease-in-out infinite alternate}
+.tl-fu-w-legs i:last-child{animation-delay:-.17s}
+@keyframes tl-fu-step{from{transform:rotate(17deg)}to{transform:rotate(-17deg)}}
+/* (2) numbered ceremony card with stamp */
+#tl-fu-ceremony{position:absolute;left:50%;top:520px;width:672px;
+  transform:translateX(-50%);background:linear-gradient(180deg,#f7efdb,#eadfc2);
+  color:#23202a;border-radius:26px;overflow:hidden;
+  box-shadow:0 30px 80px rgba(0,0,0,.55);border:3px solid #2e4a6b}
+#tl-fu-ceremony[hidden]{display:none!important}
+#tl-fu-ceremony.tl-fu-cer-in{animation:tl-fu-cerpop .38s cubic-bezier(.2,1.6,.4,1)}
+@keyframes tl-fu-cerpop{from{transform:translateX(-50%) scale(.7) rotate(-2deg);
+  opacity:0}to{transform:translateX(-50%) scale(1) rotate(0);opacity:1}}
+.tl-fu-cer-head{display:flex;justify-content:space-between;
+  background:#2e4a6b;color:#fff;font-size:31px;font-weight:900;
+  letter-spacing:1.5px;padding:16px 28px}
+.tl-fu-cer-body{display:flex;align-items:center;gap:26px;padding:26px 30px;
+  position:relative}
+.tl-fu-cer-body .tl-avatar,.tl-fu-cer-body .tl-avatar-fallback{
+  border:4px solid #2e4a6b;box-sizing:border-box}
+.tl-fu-cer-name{font-size:38px;font-weight:900;line-height:1.1}
+.tl-fu-cer-role{font-size:46px;font-weight:900;color:#b91c1c;
+  letter-spacing:1px;line-height:1.1}
+.tl-fu-cer-sub{font-size:28px;font-weight:700;opacity:.72}
+.tl-fu-cer-stamp{margin-left:auto;flex:0 0 auto;text-align:center;
+  color:#b91c1c;border:5px solid #b91c1c;border-radius:16px;
+  font-size:27px;font-weight:900;letter-spacing:1px;padding:10px 16px;
+  transform:rotate(-11deg);opacity:.92;
+  animation:tl-fu-stamp .3s .22s cubic-bezier(.2,2.2,.4,1) both}
+@keyframes tl-fu-stamp{from{transform:rotate(-11deg) scale(2.4);opacity:0}
+  to{transform:rotate(-11deg) scale(1);opacity:.92}}
+/* (5) mascot speech bubble */
+#tl-fu-speech{position:absolute;max-width:430px;background:#fff;color:#16181f;
+  font-size:36px;font-weight:900;border-radius:28px;padding:18px 28px;
+  box-shadow:0 16px 44px rgba(0,0,0,.45);pointer-events:none}
+#tl-fu-speech[hidden]{display:none!important}
+#tl-fu-speech:after{content:"";position:absolute;left:52px;bottom:-16px;
+  border:9px solid transparent;border-top:18px solid #fff;border-bottom:0}
+#tl-fu-speech.tl-fu-sp-in{animation:tl-fu-sppop .3s cubic-bezier(.2,1.6,.4,1)}
+@keyframes tl-fu-sppop{from{transform:scale(.6);opacity:0}
+  to{transform:scale(1);opacity:1}}
+
+/* ---- Pass-17 theming + walker/OBS fixes ---- */
+/* Collection bar fully inside rail (right edge <=910 stage px) so it
+   reads whole in real OBS (no sim panel) and in ?sim=1 shots. */
+#tl-fu-collect{left:20px;bottom:78px;max-width:860px;gap:13px;
+  padding:10px 18px;font-size:24px;overflow:hidden}
+#tl-fu-collect .tl-fu-col-dots{gap:5px}
+#tl-fu-collect .tl-fu-col-dots i{width:13px;height:13px}
+#tl-fu-collect[hidden],#tl-fu-queue[hidden],#tl-fu-strip[hidden]{display:none!important}
+/* Queue ground path: walkers always stand on a designed path band,
+   fixing short-canvas games where they floated in bottom void. */
+#tl-fu-queue{bottom:138px;height:228px}
+#tl-fu-queue:before{content:"";position:absolute;left:0;right:0;bottom:0;
+  height:44px;border-radius:22px 22px 0 0;
+  background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(8,10,18,.62));
+  border-top:3px dashed rgba(255,255,255,.45)}
+.tl-fu-walker{width:150px}
+.tl-fu-w-name{max-width:132px;font-size:24px}
+.tl-fu-w-body{width:92px;height:76px}
+.tl-fu-w-legs i{width:16px;height:38px}
+
+/* Pass-17 vision fixes: stamp inside card, walker labels fit slots */
+.tl-fu-cer-body{padding-right:22px}
+.tl-fu-cer-stamp{font-size:22px;padding:8px 12px;margin-right:10px;max-width:190px}
+.tl-fu-cer-role{font-size:42px}
+.tl-fu-w-name{max-width:100px;font-size:20px;padding:2px 9px}
+
+/* ---- Pass-18 walker label/legs (CSS only; JS slots stay 116px) ----
+   Full queue = 8 walkers at 116px pitch from left:28, so a walker
+   gets 112px of width, not 150: at 150 the last walker ran to
+   x990, 80px into the action-rail zone. translateX(-22px) reclaims
+   the slot row's left slack (first walker 28->6) so the last name
+   pill ends ~x930 instead of ~x965. Names wrap to two lines inside
+   a 110px pill instead of ellipsizing at ~5 chars: JS truncates to
+   12 chars, which fits 2 lines at 21px; the walker is bottom-
+   anchored, so a taller pill only raises the label, feet stay put.
+   Feet stand ON the 44px path band: walker bottom:14 puts the shoe
+   soles ~9px above the band's bottom edge with legs spanning
+   14..44 (exactly to the band top) instead of crossing through it
+   to the queue floor, and a shadow ellipse sits under the shoes. */
+.tl-fu-walker{width:112px;bottom:14px;transform:translateX(-22px)}
+.tl-fu-walker:after{content:"";position:absolute;left:50%;bottom:-9px;
+  transform:translateX(-50%);width:88px;height:18px;border-radius:50%;
+  background:radial-gradient(ellipse at center,rgba(0,0,0,.68) 0,
+    rgba(0,0,0,.40) 55%,rgba(0,0,0,0) 72%);z-index:-1}
+.tl-fu-w-name{max-width:110px;white-space:normal;overflow:visible;
+  text-overflow:clip;overflow-wrap:anywhere;word-break:break-word;
+  font-size:21px;line-height:1.08;letter-spacing:-.2px;
+  padding:4px 7px;border-radius:13px;
+  border:1px solid rgba(255,255,255,.28);
+  text-shadow:0 1px 3px rgba(0,0,0,.7)}
+.tl-fu-w-head .tl-avatar,.tl-fu-w-head .tl-avatar-fallback{
+  width:62px!important;height:62px!important}
+.tl-fu-w-head .tl-avatar-fallback{font-size:28px!important}
+.tl-fu-w-body{width:78px;height:68px;margin-top:-4px;
+  border-radius:18px 18px 10px 10px}
+.tl-fu-w-legs{gap:16px;margin-top:0}
+.tl-fu-w-legs i{position:relative;width:15px;height:30px}
+.tl-fu-w-legs i:after{content:"";position:absolute;left:50%;bottom:-5px;
+  transform:translateX(-50%);width:25px;height:10px;border-radius:999px;
+  background:#141927;border:1px solid rgba(255,255,255,.22)}
+#tl-fu-queue:before{height:46px;
+  background:linear-gradient(180deg,rgba(255,255,255,.30),
+    rgba(30,34,48,.42) 55%,rgba(8,10,18,.58))}
+
+/* ---- Pass-19 walker name word-boundary wrap ---- */
+.tl-fu-w-name{overflow-wrap:normal;word-break:normal;hyphens:none}
+.tl-fu-w-name.tl-fu-w-long{font-size:17px;letter-spacing:-.4px}

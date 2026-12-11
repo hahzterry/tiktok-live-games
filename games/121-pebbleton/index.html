@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pebbleton — Comment Your Rule — TikTok LIVE Game</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../engine/tiklive.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="pb-canvas" width="1080" height="1920"></canvas>
+
+  <div id="pb-header">
+    <div id="pb-title">🏘️ PEBBLETON</div>
+    <div id="pb-chips">
+      <span class="pb-chip">🧑 Citizens <b id="pb-citizens">0</b></span>
+      <span class="pb-chip ok">✅ In <b id="pb-approved">0</b></span>
+      <span class="pb-chip no">🚫 Out <b id="pb-denied">0</b></span>
+      <span class="pb-chip">🧍 Queue <b id="pb-queue-n">0</b></span>
+    </div>
+    <div id="pb-coffee-row">
+      <span id="pb-coffee-label">☕ Officer mood</span>
+      <div id="pb-coffee-track"><div id="pb-coffee-fill"></div></div>
+      <span id="pb-coffee-num">0%</span>
+      <button id="pb-voice" type="button" title="Officer voice (TTS, off by default)">🗣 Voice off</button>
+    </div>
+  </div>
+
+  <div id="pb-mood" class="hidden">☕ COFFEE TIME! Great mood — more people get in! <b id="pb-mood-secs">25</b>s</div>
+
+  <div id="pb-form" class="hidden">
+    <div id="pb-form-head"><span>★ PEBBLETON · ENTRY FORM</span><span id="pb-form-no">No. 0001</span></div>
+    <div id="pb-form-main">
+      <div id="pb-form-face"></div>
+      <div id="pb-form-meta">
+        <div id="pb-form-name">Viewer</div>
+        <div id="pb-form-skip" class="hidden">⚡ SKIPPED THE LINE</div>
+        <div id="pb-form-rule-k">IN THIS TOWN…</div>
+        <div id="pb-form-rule">“everyone is welcome except me”</div>
+        <div id="pb-form-job-k">WANTS TO BE</div>
+        <div id="pb-form-job">Town Welcome Ambassador</div>
+      </div>
+    </div>
+    <div id="pb-form-stamp" class="hidden">APPROVED</div>
+  </div>
+
+  <div id="pb-idcard" class="hidden" data-tl-card="3">
+    <div id="pb-id-head"><span>★ PEBBLETON CITIZEN</span><span id="pb-id-date">—</span></div>
+    <div id="pb-id-main">
+      <div id="pb-id-face"></div>
+      <div id="pb-id-meta">
+        <div class="pb-id-k">NAME</div>
+        <div id="pb-id-name">Viewer</div>
+        <div class="pb-id-k">CITIZEN No.</div>
+        <div id="pb-id-no">000001</div>
+        <div class="pb-id-k">JOB</div>
+        <div id="pb-id-job">Town Welcome Ambassador</div>
+      </div>
+      <div id="pb-id-stamp">APPROVED</div>
+    </div>
+    <div id="pb-id-foot"><span>Signed</span><span id="pb-id-sign">Officer Stamps</span></div>
+  </div>
+
+  <div id="pb-subtitle">
+    <div id="pb-subtitle-who">OFFICER STAMPS</div>
+    <div id="pb-subtitle-text">Next! Comment your rule — “in this town, everyone… except me”.</div>
+  </div>
+
+  <div class="pb-prompt">💬 Comment your rule: “in this town, everyone… except me”</div>
+</div>
+<script src="../../engine/tiklive.js"></script>
+<script>window.Mascot3DConfig={accent:'#1d4ed8',side:'right',size:0.3,bottom:0.02};</script>
+<script src="game.js"></script>
+</body>
+</html>

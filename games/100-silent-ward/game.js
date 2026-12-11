@@ -1259,11 +1259,12 @@
     swDetect(t);
     swX.save();
     if (swShake > 0.2) { swX.translate((Math.random() - 0.5) * swShake, (Math.random() - 0.5) * swShake); swShake *= 0.88; }
-    var room = Math.max(1, state.room), dark = swClamp(0.1 + (room - 1) * 0.09, 0.1, 0.42);
+    var room = Math.max(1, state.room), dark = swClamp(0.04 + (room - 1) * 0.07, 0.04, 0.32); /*PASS15 brighter ward*/
+    if (state.phase === 'ceremony') dark = 0.05; /*PASS15 ceremony reads clearly, no grey wash*/
     var dawn = state.phase === 'ceremony' && state.outcome === 'escaped';
     // walls in perspective
     var wall = swX.createLinearGradient(0, 70, 0, 680);
-    wall.addColorStop(0, dawn ? '#7a6750' : '#4b524e'); wall.addColorStop(0.6, dawn ? '#64543f' : '#39403d'); wall.addColorStop(1, '#262b29');
+    wall.addColorStop(0, dawn ? '#8a7355' : '#33514e'); wall.addColorStop(0.6, dawn ? '#6d5a41' : '#27403d'); wall.addColorStop(1, '#1c2b29'); /*PASS15 teal ward palette*/
     swX.fillStyle = wall; swX.fillRect(-12, 60, SWW + 24, 620);
     swPoly([[0, 60], [150, 118], [150, 664], [0, 780]], dawn ? '#4a3f33' : '#242827');
     swPoly([[1032, 60], [882, 118], [882, 664], [1032, 780]], dawn ? '#4a3f33' : '#242827');
@@ -1396,10 +1397,41 @@
       if (blinkE) { swCirc(e[0] - 13, e[1], 5, '#ef4444'); swCirc(e[0] + 13, e[1], 5, '#ef4444');
         swX.shadowColor = '#ef4444'; swX.shadowBlur = 14; swCirc(e[0] - 13, e[1], 3, '#fecaca'); swCirc(e[0] + 13, e[1], 3, '#fecaca'); swX.shadowBlur = 0; }
     });
+
+    // PASS15: caught/escaped ceremony hero layer — red (or dawn) spotlight
+    // cone, giant mask backdrop, floor reflection pool. Presentation only.
+    if (state.phase === 'ceremony') {
+      var caught = state.outcome === 'caught';
+      var coneC = caught ? 'rgba(239,68,68,' : 'rgba(253,224,71,';
+      var cg = swX.createLinearGradient(516, 120, 516, 800);
+      cg.addColorStop(0, coneC + '0.42)'); cg.addColorStop(1, coneC + '0.03)');
+      swPoly([[452, 110], [580, 110], [880, 810], [152, 810]], cg);
+      swEll(516, 792, 330, 52, coneC + '0.28)');
+      swEll(516, 792, 210, 34, coneC + '0.30)');
+      if (caught) {
+        // looming mask silhouette behind the killer
+        swX.save(); swX.globalAlpha = 0.20 + 0.05 * Math.sin(t * 2);
+        swEll(516, 356, 196, 252, '#f8fafc');
+        swEll(446, 318, 34, 52, '#0f172a'); swEll(586, 318, 34, 52, '#0f172a');
+        swEll(516, 486, 52, 76, '#0f172a');
+        swX.restore();
+        // claw slash marks across the backdrop
+        swX.strokeStyle = 'rgba(248,113,113,.55)'; swX.lineCap = 'round';
+        for (var sl = 0; sl < 3; sl++) { swX.lineWidth = 13 - sl * 2;
+          swX.beginPath(); swX.moveTo(238 + sl * 64, 196);
+          swX.quadraticCurveTo(330 + sl * 64, 420, 286 + sl * 64, 640); swX.stroke(); }
+      } else {
+        for (var ray = 0; ray < 7; ray++) {
+          var ra = Math.PI * (0.12 + ray * 0.13);
+          swLine(516, 700, 516 + Math.cos(ra) * 520, 700 - Math.sin(ra) * 520,
+            'rgba(253,224,71,.20)', 16);
+        }
+      }
+    }
     // ---- killer presence (behind party) ----
     var kAge = t - swK.t0, revealed = now() < state.revealUntil && state.phase !== 'ceremony';
     if (state.phase === 'ceremony' && state.outcome === 'caught') {
-      swKiller(516, 700, 470, 'appear', t, 1);
+      swKiller(516, 716, 540, 'appear', t, 1); /*PASS15 bigger killer hero*/
     } else if (state.hunt.active) {
       var hx2 = 210 + Math.sin(t * 2.6) * 90;
       swKiller(hx2, 742, 360, 'hunt', t, 0.96);
@@ -1437,14 +1469,14 @@
     var order = followers.map(function (n, i) { return { n: n, slot: slots[i] }; })
       .sort(function (a, b) { return Math.abs(b.slot) - Math.abs(a.slot); });
     order.forEach(function (f) {
-      var fh = 208 - Math.abs(f.slot) * 0.05, fFeet = 764 - Math.abs(f.slot) * 0.04;
+      var fh = 244 - Math.abs(f.slot) * 0.05, fFeet = 782 - Math.abs(f.slot) * 0.04; /*PASS15 bigger party*/
       swPerson(516 + f.slot, fFeet, fh, f.n, pose, t, { lantern: !!state.lanterns[f.n] });
       swPill(516 + f.slot, fFeet - fh - 24, f.n, '900 20px system-ui, sans-serif', 'rgba(0,0,0,.62)', '#fff');
     });
     if (names.length > 7) swPill(516 - 352, 764 - 236, '+' + (names.length - 7) + ' more', '900 20px system-ui, sans-serif', 'rgba(0,0,0,.62)', '#fde68a');
-    var hand = swPerson(516, 778, 292, leaderName, pose, t, { leader: true, lantern: !!state.lanterns[leaderName] });
-    swMedallion(516 - 112, 778 - 276, 30, leaderName);
-    swPill(516, 778 - 328, (names.length ? leaderName : 'TYPE ESCAPE!') + (state.hunt.active ? ' — RUN!' : ''),
+    var hand = swPerson(516, 796, 338, leaderName, pose, t, { leader: true, lantern: !!state.lanterns[leaderName] }); /*PASS15*/
+    swMedallion(516 - 128, 796 - 320, 32, leaderName); /*PASS15*/
+    swPill(516, 796 - 376, (names.length ? leaderName : 'TYPE ESCAPE!') + (state.hunt.active ? ' — RUN!' : ''),
       '900 25px system-ui, sans-serif', state.hunt.active ? 'rgba(153,27,27,.94)' : 'rgba(0,0,0,.66)', '#fff');
     // flashlight beam (over scene, under darkness) — width grows with lanterns
     var lanternCount = Object.keys(state.lanterns).length;
@@ -1474,7 +1506,7 @@
     // darkness + vignettes
     if (!dawn) {
       var vg = swX.createRadialGradient(516, 500, 300, 516, 500, 800);
-      vg.addColorStop(0, 'rgba(0,0,0,' + dark * 0.18 + ')'); vg.addColorStop(1, 'rgba(0,0,0,' + (dark + 0.2) + ')');
+      vg.addColorStop(0, 'rgba(0,0,0,' + dark * 0.18 + ')'); vg.addColorStop(1, 'rgba(0,0,0,' + (dark + 0.12) + ')'); /*PASS15*/
       swX.fillStyle = vg; swX.fillRect(-12, -12, SWW + 24, SWH + 24);
     } else {
       var dg2 = swX.createLinearGradient(0, 60, 0, 960);

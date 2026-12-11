@@ -642,6 +642,83 @@
       rfEll(x, y + 15, 8, 11, col); rfCirc(x - 2.5, y + 11, 2.6, 'rgba(255,255,255,.9)');
     }
   }
+
+  // PASS-19 scene density (draw only): sky lanterns, corner fireworks,
+  // bunting to the stage, vertical lantern strings; garland foreground.
+  function p19Back(t) {
+    // faint periodic firework bursts, top corners
+    [[148, 118], [884, 96], [516, 66]].forEach(function (fw, fi) {
+      var ph = (t * 0.16 + fi * 0.37) % 1, rad = 26 + ph * 96;
+      rctx.save(); rctx.globalAlpha = Math.max(0, 0.75 * (1 - ph));
+      for (var i = 0; i < 16; i++) { var a = i / 16 * 6.29;
+        rfCirc(fw[0] + Math.cos(a) * rad, fw[1] + Math.sin(a) * rad * 0.82, 3.6, ['#fbbf24', '#f472b6', '#2dd4bf'][fi % 3]);
+        rfLine(fw[0] + Math.cos(a) * rad * 0.55, fw[1] + Math.sin(a) * rad * 0.45, fw[0] + Math.cos(a) * rad * 0.9, fw[1] + Math.sin(a) * rad * 0.74, 2.6, ['#fde68a', '#f9a8d4', '#5eead4'][fi % 3]); }
+      rctx.restore();
+    });
+    // khom loi sky lanterns drifting up past the fair
+    for (var li = 0; li < 10; li++) {
+      var lx = 54 + ((li * 149 + Math.sin(t * 0.4 + li * 2.4) * 22) % 924);
+      var ly = 470 - ((t * 17 + li * 113) % 500);
+      var ls = 0.62 + (li % 3) * 0.24, flick = 0.8 + 0.2 * Math.sin(t * 5 + li * 3);
+      var grd = rctx.createRadialGradient(lx, ly, 3, lx, ly, 52 * ls);
+      grd.addColorStop(0, 'rgba(251,191,36,.55)'); grd.addColorStop(1, 'rgba(251,191,36,0)');
+      rctx.save(); rctx.globalAlpha = flick; rfCirc(lx, ly, 52 * ls, grd); rctx.restore();
+      rctx.beginPath(); rctx.moveTo(lx - 17 * ls, ly - 22 * ls); rctx.lineTo(lx + 17 * ls, ly - 22 * ls);
+      rctx.lineTo(lx + 12 * ls, ly + 20 * ls); rctx.lineTo(lx - 12 * ls, ly + 20 * ls); rctx.closePath();
+      rctx.fillStyle = li % 2 ? 'rgba(254,243,199,.94)' : 'rgba(253,224,171,.94)'; rctx.fill();
+      rfEll(lx, ly + 4 * ls, 6 * ls, 9 * ls, '#f59e0b'); rfCirc(lx, ly + 6 * ls, 3.4 * ls, '#fff7ed');
+    }
+    // bunting from stage top corners out to the frame edges
+    [[128, 306, -8, 196], [904, 306, RFW + 8, 196]].forEach(function (st, si) {
+      rctx.strokeStyle = 'rgba(20,12,30,.8)'; rctx.lineWidth = 3; rctx.beginPath();
+      rctx.moveTo(st[0], st[1]); rctx.quadraticCurveTo((st[0] + st[2]) / 2, (st[1] + st[3]) / 2 + 58, st[2], st[3]); rctx.stroke();
+      for (var i = 0; i < 6; i++) { var u = (i + 0.5) / 6;
+        var px = (1 - u) * (1 - u) * st[0] + 2 * (1 - u) * u * ((st[0] + st[2]) / 2) + u * u * st[2];
+        var py = (1 - u) * (1 - u) * st[1] + 2 * (1 - u) * u * ((st[1] + st[3]) / 2 + 58) + u * u * st[3];
+        var sway = Math.sin(t * 2.6 + i * 1.5 + si * 3) * 4;
+        rctx.beginPath(); rctx.moveTo(px - 15, py); rctx.lineTo(px + 15, py); rctx.lineTo(px + sway, py + 36); rctx.closePath();
+        rctx.fillStyle = ['#db2777', '#fbbf24', '#2dd4bf', '#fb7185', '#a78bfa'][i % 5]; rctx.fill(); }
+    });
+    // vertical paper-lantern strings at both edges
+    [36, RFW - 36].forEach(function (vx, vi) {
+      rfLine(vx, 150, vx + Math.sin(t * 1.6 + vi * 3) * 8, 548, 3, 'rgba(20,12,30,.8)');
+      for (var i = 0; i < 7; i++) { var ly2 = 182 + i * 54, lx2 = vx + Math.sin(t * 1.6 + vi * 3 + i * 0.5) * 8;
+        var col = ['#f472b6', '#fbbf24', '#2dd4bf', '#fb923c'][i % 4];
+        var g2 = rctx.createRadialGradient(lx2, ly2, 2, lx2, ly2, 34);
+        g2.addColorStop(0, col); g2.addColorStop(1, 'rgba(0,0,0,0)');
+        rctx.save(); rctx.globalAlpha = 0.42 + 0.16 * Math.sin(t * 3 + i * 1.8); rfCirc(lx2, ly2, 34, g2); rctx.restore();
+        rfEll(lx2, ly2, 15, 19, col); rfEll(lx2 - 4, ly2 - 6, 5, 8, 'rgba(255,255,255,.65)');
+        rctx.fillStyle = '#7c2d12'; rctx.fillRect(lx2 - 8, ly2 - 23, 16, 6); rctx.fillRect(lx2 - 8, ly2 + 17, 16, 6);
+        rfLine(lx2, ly2 + 23, lx2, ly2 + 36, 3, '#db2777'); }
+    });
+  }
+  function p19Front(t) {
+    // incense smoke curls above the side stalls
+    [96, RFW - 96].forEach(function (sx, si) {
+      for (var w = 0; w < 3; w++) {
+        rctx.save(); rctx.globalAlpha = 0.3 - w * 0.07;
+        rctx.strokeStyle = '#e7e5e4'; rctx.lineWidth = 6 - w; rctx.lineCap = 'round'; rctx.beginPath();
+        var baseY = 812 - w * 8;
+        rctx.moveTo(sx + (w - 1) * 16, baseY);
+        rctx.bezierCurveTo(sx - 26 + Math.sin(t * 1.8 + w) * 12, baseY - 44, sx + 28 + Math.cos(t * 1.5 + w) * 12, baseY - 82, sx + Math.sin(t * 1.2 + w * 2) * 20, baseY - 126);
+        rctx.stroke(); rctx.restore();
+      }
+    });
+    // marigold garland swags + offering bowls framing the bottom corners
+    [[8, 318], [RFW - 318, RFW - 8]].forEach(function (seg) {
+      for (var i = 0; i <= 22; i++) { var u = i / 22;
+        var gx = seg[0] + u * (seg[1] - seg[0]);
+        var gy = RFH - 26 + Math.sin(u * Math.PI) * 30 + Math.sin(t * 2.4 + i) * 2.4;
+        rfCirc(gx, gy, 11, i % 2 ? '#f59e0b' : '#fbbf24'); rfCirc(gx, gy, 5, i % 2 ? '#ea580c' : '#fef3c7');
+        if (i % 3 === 0) rfEll(gx + 9, gy + 8, 10, 5, '#15803d'); }
+    });
+    [72, RFW - 72].forEach(function (bx) {
+      rfEll(bx, RFH - 44, 46, 13, '#92400e'); rfEll(bx, RFH - 52, 40, 11, '#b45309');
+      for (var f = 0; f < 7; f++) rfCirc(bx - 30 + f * 10, RFH - 62 - (f % 2) * 8, 8.5, f % 2 ? '#f472b6' : '#fbbf24');
+      rfLine(bx, RFH - 66, bx, RFH - 96, 4, '#78350f'); rfCirc(bx, RFH - 102 + Math.sin(t * 6 + bx) * 2, 7, '#fde68a'); rfCirc(bx, RFH - 102, 3.4, '#fff7ed');
+    });
+  }
+
   function rfDraw(now) {
     var t = now / 1000;
     var lightCol = SETTINGS.lightColors[state.lightIdx % SETTINGS.lightColors.length];
@@ -678,6 +755,7 @@
       rctx.beginPath(); rctx.moveTo(px, 560); rctx.quadraticCurveTo(px + (pi ? -16 : 16), 430, px + (pi ? -30 : 30), 348); rctx.stroke();
       for (var f = 0; f < 7; f++) { var fa = -2.7 + f * .48 + (pi ? .5 : 0); rctx.lineWidth = 7; rctx.beginPath(); var tx = px + (pi ? -30 : 30); rctx.moveTo(tx, 348); rctx.quadraticCurveTo(tx + Math.cos(fa) * 62, 348 + Math.sin(fa) * 52 - 18, tx + Math.cos(fa) * 104, 348 + Math.sin(fa) * 66 + 26); rctx.stroke(); }
     });
+    p19Back(t); // PASS-19
     // stage backdrop
     var bx = 128, bw = RFW - 256, by = 292, bh = 372;
     var bg = rctx.createLinearGradient(0, by, 0, by + bh);
@@ -801,6 +879,7 @@
       rctx.beginPath(); rctx.ellipse(cx2, cy2 + 26, 44, 40, 0, Math.PI, 0); rctx.fill();
       if (ci % 2 === 0) { rfLine(cx2 + 30, cy2 - 6, cx2 + 52, cy2 - 66 + Math.sin(t * 4 + ci) * 9, 13, 'rgba(12,6,26,.92)'); rfCirc(cx2 + 53, cy2 - 70 + Math.sin(t * 4 + ci) * 9, 10, 'rgba(12,6,26,.92)'); }
     }
+    p19Front(t); // PASS-19
     // string lights (front layer)
     rfStringLights(26, 54, 13, t, ['#f472b6', '#fbbf24', '#2dd4bf', '#38bdf8', '#fb7185']);
     rfStringLights(96, 40, 11, t + 2, ['#fbbf24', '#fb7185', '#a78bfa', '#2dd4bf']);

@@ -67,3 +67,7 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #mm-cta{max-width:874px!important}
+
+/* PASS-15: recap clear of lifted prompt/CTA cluster */
+.p2-recap{bottom:372px!important;width:68%!important;left:52%!important;padding:14px 20px!important}
+.p2-recap-t{font-size:36px!important}

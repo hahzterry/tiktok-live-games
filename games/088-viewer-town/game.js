@@ -98,8 +98,22 @@
     });
     return t;
   }
+  // PASS15 goal array host-configurable (per-game; no engine helper):
+  // config.goalTarget replaces the FIRST city goal and the whole array
+  // scales proportionally (strictly increasing). 0 = [100,300,600] exact.
+  function scaledCityGoals() {
+    var base = SETTINGS.cityGoals;
+    var target = TikLive.goalTarget(base[0]);
+    if (target === base[0]) return base.slice();
+    var factor = target / base[0], out = [], prev = 0;
+    base.forEach(function (g) {
+      var v = Math.max(prev + 1, Math.round(g * factor));
+      out.push(v); prev = v;
+    });
+    return out;
+  }
   function goalAt(index) {
-    var goals = SETTINGS.cityGoals;
+    var goals = scaledCityGoals();
     if (index < goals.length) return goals[index];
     return goals[goals.length - 1] *
       Math.pow(2, index - goals.length + 1);
@@ -1150,7 +1164,7 @@
         waiting: state.waiting.map(function (w) {
           return { name: w.name, banked: w.banked };
         }),
-        cityGrowth: state.cityGrowth, nextGoal: nextGoal(),
+        cityGrowth: state.cityGrowth, nextGoal: nextGoal(), cityGoals: scaledCityGoals(),
         goalIndex: state.goalIndex, eventsFired: state.eventsFired,
         activeEvent: state.activeEvent ? state.activeEvent.type : null,
         lastEvent: state.lastEvent, lastTierUp: state.lastTierUp,

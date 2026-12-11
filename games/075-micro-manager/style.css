@@ -137,3 +137,17 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #mm-cta{max-width:874px!important}
+
+/* PASS-15: prompt+CTA smaller, less card burial at flood peak */
+.p2-prompt{max-width:40%!important;font-size:21px!important;padding:8px 16px!important}
+#mm-cta{font-size:23px!important;line-height:1.3!important;padding:10px 14px!important}
+
+/* PASS-18 dense flood: prompt ID-shrink (pass4 40px oval buried the
+   manager/desk), mood pill below engine MVP strip, popup cards capped
+   height so 3 active + queue card cannot swallow the scene. */
+#mm-scene .p2-prompt{font-size:30px!important;max-width:52%!important;
+  padding:11px 22px!important;line-height:1.18!important}
+#mm-scene .p2-mood{margin-top:64px}
+#mm-popups .mm-popup{max-height:300px;overflow:hidden}
+#mm-popups .mm-popup-body{display:-webkit-box;-webkit-line-clamp:3;
+  -webkit-box-orient:vertical;overflow:hidden}

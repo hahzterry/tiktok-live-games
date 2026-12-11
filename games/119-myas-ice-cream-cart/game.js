@@ -200,7 +200,28 @@
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
-  function stage() { return SETTINGS.stages[state.stageIndex]; }
+  // PASS15 goal array host-configurable (per-game; no engine helper):
+  // config.goalTarget replaces the FIRST stage goal (250 scoops) and all
+  // stage goals scale proportionally (strictly increasing).
+  // 0 = [250,1000,3000,10000] exact. likeGoals/followGoal untouched.
+  function stageGoals() {
+    var base = SETTINGS.stages.map(function (s) { return s.goal; });
+    var target = TikLive.goalTarget(base[0]);
+    if (target === base[0]) return base;
+    var factor = target / base[0], out = [], prev = 0;
+    base.forEach(function (g) {
+      var v = Math.max(prev + 1, Math.round(g * factor));
+      out.push(v); prev = v;
+    });
+    return out;
+  }
+  function stage() {
+    var s = SETTINGS.stages[state.stageIndex];
+    var copy = {};
+    for (var k in s) copy[k] = s[k];
+    copy.goal = stageGoals()[state.stageIndex];
+    return copy;
+  }
   function rememberViewer(viewer) {
     state.viewers[viewer.name] = { name: viewer.name,
       photoUrl: viewer.photoUrl || '', color: TikLive.colorFor(viewer.name) };
@@ -783,7 +804,7 @@
     $('ic-level').textContent = 'LEVEL ' + (state.stageIndex + 1) + ': ' +
       s.name.toUpperCase();
     var prevGoal = state.stageIndex > 0
-      ? SETTINGS.stages[state.stageIndex - 1].goal : 0;
+      ? stageGoals()[state.stageIndex - 1] : 0;
     progressBar.set(state.scoops - prevGoal, s.goal - prevGoal);
     progressBar.setValueText(TikLive.fmtNum(state.scoops) + ' / ' +
       TikLive.fmtNum(s.goal) + ' scoops');
@@ -796,8 +817,8 @@
     countUp($('ic-shares'), 'shares', state.totalShares);
     var toGo = s.goal - state.scoops;
     $('ic-goal-line').classList.toggle('ic-near-level',
-      !!s.next && toGo > 0 && toGo <= 50);
-    if (s.next && toGo > 0 && toGo <= 50)
+      !!s.next && toGo > 0 && toGo <= Math.max(1, Math.round(stageGoals()[0] * 0.2)) /*PASS15 near window scales, 50 at default*/);
+    if (s.next && toGo > 0 && toGo <= Math.max(1, Math.round(stageGoals()[0] * 0.2)) /*PASS15 near window scales, 50 at default*/)
       $('ic-goal-line').textContent = '🔥 ONLY ' + TikLive.fmtNum(toGo) +
         ' scoops until: ' + s.next + '!';
     freezeBar.set(state.freeze, SETTINGS.freezeGoal);
@@ -2226,7 +2247,7 @@
         scoops: state.scoops,
         level: state.stageIndex + 1,
         stage: s.name,
-        goal: s.goal,
+        goal: s.goal, stageGoals: stageGoals(),
         scoopsToGo: Math.max(0, s.goal - state.scoops),
         levelUps: state.levelUps,
         likes: state.likes,

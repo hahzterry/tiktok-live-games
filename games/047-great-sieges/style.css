@@ -62,3 +62,6 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #gs-cta{max-width:874px!important}
+
+/* PASS-15: prompt left, mascot corner clear */
+.p2-prompt{left:42%!important;max-width:64%!important}

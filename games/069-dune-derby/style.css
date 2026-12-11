@@ -134,3 +134,11 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #dd-cta{max-width:874px!important}
+
+/* PASS-19: sand-grain pattern over the desert gradient, lower stage included */
+#stage { background-image:
+  radial-gradient(circle at 6% 90%, rgba(220,38,38,.24), transparent 36%),
+  radial-gradient(circle at 96% 86%, rgba(8,145,178,.22), transparent 36%),
+  radial-gradient(rgba(255,251,235,.22) 2.2px, transparent 3px),
+  linear-gradient(180deg, #7c2d12 0%, #c2410c 26%, #f59e0b 52%, #92400e 100%);
+  background-size: auto, auto, 46px 46px, auto; }

@@ -1220,6 +1220,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
       mlTitan(516, 512, 0.52, t, { damage: dmg });
       mlGate(36, 252, 440, 372, 1, t, state.phase === 'run');
       mlGate(556, 252, 440, 372, 2, t, state.phase === 'run');
+      mlFormation(t, { lift: 44 });
+      /* pass18: vote bar drawn over back-row heads so labels stay readable */
       // split vote bar
       var v1 = state.votes['1'].length, v2 = state.votes['2'].length, tot = v1 + v2;
       var p1 = tot ? v1 / tot : 0.5;
@@ -1230,7 +1232,6 @@ release:function(id){if(id&&api())api().release(id);}};})();
       mlX.fillStyle = '#082f49'; mlX.textAlign = 'left'; mlX.fillText('1 · ' + Math.round(p1 * 100) + '% (' + v1 + ')', 140, 663);
       mlX.fillStyle = '#422006'; mlX.textAlign = 'right'; mlX.fillText('2 · ' + Math.round((1 - p1) * 100) + '% (' + v2 + ')', 892, 663);
       mlX.textAlign = 'center';
-      mlFormation(t, { lift: 44 });
     }
     // drop pods falling
     for (var di2 = mlPods.length - 1; di2 >= 0; di2--) { var pod = mlPods[di2];

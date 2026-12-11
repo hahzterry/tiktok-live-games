@@ -92,3 +92,7 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #fs-cta{max-width:874px!important}
+
+/* PASS-15: combo clear of flash banner row, smaller */
+.p2-combo{top:186px!important;font-size:26px!important;padding:6px 18px!important}
+#fs-flash{font-size:27px!important;padding:9px 24px!important}
