@@ -25,6 +25,18 @@ docs/           CONNECTOR.md — how a real TikTok LIVE connector plugs in
 PROGRESS.md     status table for all 121 games
 ```
 
+## Control panel (all 121, one place)
+
+Serve the root and open `panel.html`: browse/search/filter all 121 games,
+run the selected game in the stage (1080×1920, scaled), switch with
+prev/next or arrow keys, favorites + recent, global vs per-game settings
+(gift tiers/remap, presets, roundSeconds, goal targets, multiplier,
+cooldowns, TTS, safe-zone guide, sim mode), sim event buttons + flood,
+live status/event log, and clean OBS URL open/copy per game. Design:
+`PANEL_DESIGN.md`. Catalogue is generated from `games/` by
+`node tools/build-catalogue.mjs` (`--check` fails on drift); panel test:
+`node tests/panel.mjs`.
+
 ## Run a game
 
 Serve the project root over HTTP (plain `file://` works for the page, but

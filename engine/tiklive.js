@@ -1814,6 +1814,16 @@
     var fuiJs = document.createElement('script');
     fuiJs.src = '../../engine/features-ui.js';
     document.head.appendChild(fuiJs);
+    // Pass-20 united panel bridge: only when framed (panel.html stage)
+    // or explicitly ?panel=1 — standalone OBS sources never load it.
+    try {
+      var framed = global.parent && global.parent !== global;
+      if (framed || new URLSearchParams(global.location.search).get('panel') === '1') {
+        var bridgeJs = document.createElement('script');
+        bridgeJs.src = '../../engine/panel-bridge.js';
+        document.head.appendChild(bridgeJs);
+      }
+    } catch (e) { /* bridge is optional; game must never break for it */ }
     initStage();
     initSimPanel();
     initCardArbitration();

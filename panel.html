@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TikTok LIVE Games — Control Panel</title>
+<meta name="description" content="One united panel to browse, run, switch and manage all 121 TikTok LIVE games.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand"><span class="pink">TikTok</span> <span class="cyan">LIVE</span> Games <span class="brand-sub">CONTROL PANEL</span></div>
+  <div class="top-actions">
+    <span id="bridgeState" class="pill pill-wait">connecting…</span>
+    <a class="btn btn-ghost" href="index.html">Catalogue</a>
+  </div>
+</header>
+
+<main id="layout">
+  <!-- ======================= stage (first on phone) ======================= -->
+  <section id="stageCol" aria-label="Game stage">
+    <div id="stageBar">
+      <button id="btnPrev" class="btn" title="Previous game (←)" aria-label="Previous game">←</button>
+      <div id="nowPlaying">
+        <div id="nowTitle">—</div>
+        <div id="nowMeta">—</div>
+      </div>
+      <button id="btnFav" class="btn" title="Favorite" aria-label="Toggle favorite">☆</button>
+      <button id="btnNext" class="btn" title="Next game (→)" aria-label="Next game">→</button>
+    </div>
+    <div id="stageWrap">
+      <div id="stageScale">
+        <iframe id="stage" title="Game stage" width="1080" height="1920" allow="autoplay"></iframe>
+      </div>
+      <div id="stageOverlay" hidden>
+        <p id="overlayMsg">Loading…</p>
+        <div class="row">
+          <button id="btnRetry" class="btn">Retry</button>
+          <a id="overlayDirect" class="btn btn-ghost" target="_blank" rel="noopener">Open direct</a>
+        </div>
+      </div>
+    </div>
+    <div id="stageActions">
+      <button id="btnReload" class="btn">↻ Reload</button>
+      <button id="btnPause" class="btn">⏸ Pause</button>
+      <button id="btnReset" class="btn">Reset game</button>
+      <button id="btnFull" class="btn" title="Fullscreen stage (f)">⛶ Fullscreen</button>
+      <button id="btnObsOpen" class="btn btn-accent">Open OBS URL</button>
+      <button id="btnObsCopy" class="btn">Copy OBS link</button>
+    </div>
+    <div class="row wrap small">
+      <label><input type="checkbox" id="linkSim"> OBS link +sim</label>
+      <label><input type="checkbox" id="linkHost"> +host</label>
+      <label><input type="checkbox" id="linkSafe"> +safe</label>
+      <span id="copyMsg" role="status"></span>
+    </div>
+    <input id="copyFallback" readonly hidden aria-label="OBS link">
+  </section>
+
+  <!-- ======================= tabs (phone) / columns (desktop) ======================= -->
+  <nav id="tabs" aria-label="Panel sections">
+    <button data-tab="games" class="tab on">Games</button>
+    <button data-tab="manage" class="tab">Manage</button>
+    <button data-tab="status" class="tab">Status</button>
+  </nav>
+
+  <section id="gamesCol" class="col tabpane on" aria-label="Game browser">
+    <div class="search"><input id="q" type="search" placeholder="Search 121 games…  ( / )" aria-label="Search games"></div>
+    <div class="row">
+      <select id="familySel" aria-label="Family filter"></select>
+      <select id="sortSel" aria-label="Sort games">
+        <option value="num">Sort: number</option>
+        <option value="title">Sort: title</option>
+        <option value="fav">Sort: favorites first</option>
+        <option value="recent">Sort: recent first</option>
+      </select>
+    </div>
+    <p id="count" class="muted small"></p>
+    <div id="recentWrap" hidden>
+      <h3>Recent</h3>
+      <div id="recent" class="chips"></div>
+    </div>
+    <div id="gameList" role="listbox" aria-label="Games"></div>
+  </section>
+
+  <section id="manageCol" class="col tabpane" aria-label="Manage">
+    <h2>Settings</h2>
+    <div class="segmented" role="group" aria-label="Settings scope">
+      <button id="scopeGlobal" class="seg on">Global defaults</button>
+      <button id="scopeGame" class="seg">This game</button>
+    </div>
+    <p id="scopeNote" class="muted small"></p>
+    <div class="row">
+      <button id="btnClearOverrides" class="btn btn-danger" hidden>Clear this game's overrides</button>
+      <button id="btnResetGlobal" class="btn btn-ghost">Reset global to engine defaults</button>
+    </div>
+
+    <h3>Gift tiers &amp; mapping</h3>
+    <label class="field">Small ≤ coins <span class="badge" data-badge="smallMax" hidden>override</span>
+      <input id="f-smallMax" type="number" min="1" step="1"></label>
+    <label class="field">Medium ≤ coins <span class="badge" data-badge="mediumMax" hidden>override</span>
+      <input id="f-mediumMax" type="number" min="2" step="1"></label>
+    <label class="field">🌹 Small gift name <span class="badge" data-badge="remapSmall" hidden>override</span>
+      <input id="f-remapSmall" type="text" placeholder="Rose"></label>
+    <label class="field">🎁 Medium gift name <span class="badge" data-badge="remapMedium" hidden>override</span>
+      <input id="f-remapMedium" type="text" placeholder="Galaxy"></label>
+    <label class="field">🦁 Large gift name <span class="badge" data-badge="remapLarge" hidden>override</span>
+      <input id="f-remapLarge" type="text" placeholder="Lion"></label>
+    <div class="row wrap" aria-label="Multiplier">
+      <span class="muted small">Multiplier</span>
+      <button class="btn mult" data-mult="1">1×</button>
+      <button class="btn mult" data-mult="2">2×</button>
+      <button class="btn mult" data-mult="3">3× ⚡</button>
+      <span class="badge" data-badge="multiplier" hidden>override</span>
+    </div>
+
+    <h3>Round &amp; goals</h3>
+    <label class="field">⏱ Round seconds (0 = game default) <span class="badge" data-badge="roundSeconds" hidden>override</span>
+      <input id="f-roundSeconds" type="number" min="0" max="3600" step="5"></label>
+    <label class="field">🎯 Goal target / list (0, or 100,300,600) <span class="badge" data-badge="goal" hidden>override</span>
+      <input id="f-goal" type="text" inputmode="numeric" placeholder="0 = game default"></label>
+    <label class="field">💬 Join keyword <span class="badge" data-badge="keyword" hidden>override</span>
+      <input id="f-keyword" type="text" placeholder="JOIN"></label>
+
+    <h3>Cooldowns (seconds, 0 = off)</h3>
+    <label class="field">Comment dedupe <span class="badge" data-badge="cdComment" hidden>override</span>
+      <input id="f-cdComment" type="number" min="0" step="0.5"></label>
+    <label class="field">Gift <span class="badge" data-badge="cdGift" hidden>override</span>
+      <input id="f-cdGift" type="number" min="0" step="0.5"></label>
+    <label class="field">Like <span class="badge" data-badge="cdLike" hidden>override</span>
+      <input id="f-cdLike" type="number" min="0" step="0.5"></label>
+
+    <h3>Moderation &amp; display</h3>
+    <label class="field">Profanity <span class="badge" data-badge="profanity" hidden>override</span>
+      <select id="f-profanity"><option value="mask">Mask</option><option value="block">Block comment</option><option value="off">Off</option></select></label>
+    <label class="field">Blocked words (comma separated) <span class="badge" data-badge="blockedWords" hidden>override</span>
+      <input id="f-blockedWords" type="text"></label>
+    <label class="check"><input id="f-dedupe" type="checkbox"> Duplicate-comment suppression <span class="badge" data-badge="dedupe" hidden>override</span></label>
+    <label class="check"><input id="f-emojiSpam" type="checkbox"> Emoji-spam suppression <span class="badge" data-badge="emojiSpam" hidden>override</span></label>
+    <label class="field">Platform badges <span class="badge" data-badge="platformBadges" hidden>override</span>
+      <select id="f-platformBadges"><option value="non-tiktok">Non-TikTok only</option><option value="all">All</option><option value="off">Off</option></select></label>
+    <label class="check"><input id="f-tts" type="checkbox"> 🔊 TTS voice <span class="badge" data-badge="tts" hidden>override</span></label>
+    <label class="check"><input id="f-safe" type="checkbox"> Safe-zone guide <span class="badge" data-badge="safe" hidden>override</span></label>
+    <label class="check"><input id="f-sim" type="checkbox"> Simulator panel in stage (?sim=1) <span class="badge" data-badge="sim" hidden>override</span></label>
+
+    <h3>Presets <span class="muted small">(engine presets, shared with in-game host panel)</span></h3>
+    <div class="row">
+      <select id="presetSel" aria-label="Preset"></select>
+      <input id="presetName" type="text" placeholder="new preset name">
+    </div>
+    <div class="row">
+      <button id="btnPresetSave" class="btn">Save</button>
+      <button id="btnPresetLoad" class="btn">Load → global</button>
+      <button id="btnPresetDelete" class="btn btn-danger">Delete</button>
+    </div>
+    <p id="settingsMsg" class="muted small" role="status"></p>
+    <p class="muted small">Applied settings also persist in the engine, so a standalone OBS
+      source inherits the last applied set until the panel applies another.</p>
+
+    <h2>Simulate events</h2>
+    <div class="row">
+      <input id="simName" type="text" value="Ava" aria-label="Viewer name">
+      <input id="simText" type="text" value="A" aria-label="Comment text">
+    </div>
+    <div class="row wrap">
+      <button class="btn sim" data-sim="comment">💬 Comment</button>
+      <button class="btn sim" data-sim="like10">❤️ Like ×10</button>
+      <button class="btn sim" data-sim="like100">❤️ Like ×100</button>
+      <button class="btn sim" data-sim="join">Join</button>
+      <button class="btn sim" data-sim="follow">➕ Follow</button>
+      <button class="btn sim" data-sim="share">🔁 Share</button>
+    </div>
+    <div class="row wrap">
+      <button class="btn sim" data-sim="gift-small">🌹 Gift small</button>
+      <button class="btn sim" data-sim="gift-medium">🎁 Gift medium</button>
+      <button class="btn sim" data-sim="gift-large">🦁 Gift large</button>
+      <button class="btn sim btn-accent" data-sim="flood">🌊 Flood</button>
+    </div>
+    <p id="simMsg" class="muted small" role="status"></p>
+  </section>
+
+  <section id="statusCol" class="col tabpane" aria-label="Live status">
+    <h2>Live status</h2>
+    <dl id="statusList"></dl>
+    <h3>Collection</h3>
+    <p id="collectionInfo" class="small">—</p>
+    <h3>Game state</h3>
+    <pre id="stateInfo" class="small">—</pre>
+    <h3>Event log <span class="muted small">(newest first)</span></h3>
+    <div class="row"><button id="btnClearLog" class="btn btn-ghost">Clear log</button></div>
+    <ol id="eventLog" class="small"></ol>
+  </section>
+</main>
+
+<script src="catalogue.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>
