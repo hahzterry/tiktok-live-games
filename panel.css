@@ -1,4 +1,4 @@
-/* United control panel (pass 20). Desktop: browser | stage | manage/status.
+/* United control panel (pass 22). Desktop: browser | stage | manage/status.
    Phone (<=900px): stage first screen, then Games/Manage/Status tabs. */
 :root{--bg:#0e0e14;--panel:#171722;--panel2:#1f1f2e;--text:#f2f2f7;--muted:#a7a7ba;
   --accent:#fe2c55;--accent2:#25f4ee;--border:#2a2a3d;--ok:#22c55e;--warn:#f59e0b}
@@ -41,6 +41,7 @@ h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem
 #nowTitle{font-weight:800;font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #nowMeta{color:var(--muted);font-size:.82rem}
 #btnFav{font-size:1.2rem;line-height:1}
+#btnShuffle{font-size:1.05rem;line-height:1;padding:.5rem .55rem}
 #btnFav.on{color:#facc15;border-color:#facc15;background:var(--panel2)}
 #stageWrap{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
   background:#050508;border:1px solid var(--border);border-radius:.8rem;margin:.6rem 0;overflow:hidden}
@@ -50,8 +51,21 @@ h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem
 #stageOverlay{position:absolute;inset:0;display:flex;flex-direction:column;gap:1rem;
   align-items:center;justify-content:center;background:rgba(5,5,10,.82);text-align:center;padding:1rem}
 #stageOverlay[hidden]{display:none}
-#stageActions{display:flex;gap:.5rem;flex-wrap:wrap}
-#stageActions .btn{flex:1;white-space:nowrap}
+#stageWrap.actual{overflow:auto;align-items:flex-start;justify-content:flex-start}
+/* One line always: nowrap + bridge ellipsizes, other segments fixed.
+   (Pass 21 wrapped '1×' onto a second line at 390px.) */
+#statusStrip{display:flex;gap:.35rem;flex-wrap:nowrap;overflow:hidden;
+  margin:0 0 .5rem;font-size:.78rem}
+#statusStrip span{background:var(--panel);border:1px solid var(--border);
+  border-radius:2rem;padding:.16rem .5rem;white-space:nowrap;flex:none}
+#statusStrip #stripBridge{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#stripMult{font-weight:800;color:var(--accent2)}
+#stripBridge.ok{color:var(--ok);border-color:var(--ok)}
+#stripBridge.wait{color:var(--warn);border-color:var(--warn)}
+#stripBridge.err{color:#fca5a5;border-color:#7f1d1d}
+#stageActions{display:flex;gap:.45rem;flex-wrap:wrap}
+#stageActions .btn{flex:1 1 auto;white-space:nowrap;padding:.5rem .45rem;font-size:.9rem}
+#btnStageFit{flex:none;margin-left:auto;padding:.3rem .55rem;font-size:.85rem}
 #copyFallback{width:100%;margin-top:.4rem}
 
 /* browser */
@@ -92,6 +106,22 @@ h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem
 #eventLog{margin:.4rem 0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.25rem}
 #eventLog li{word-break:break-word}
 #eventLog .et{color:var(--accent2);font-weight:700}
+.logfilter{padding:.4rem .3rem;font-size:.85rem}
+#logCount{margin:.2rem 0}
+
+/* empty filter state + keyboard help */
+#emptyState{text-align:center;padding:1.2rem .5rem 2rem}
+#emptyState[hidden]{display:none}
+#btnHelp{padding:.35rem .6rem;font-weight:800}
+#helpOverlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;
+  justify-content:center;background:rgba(5,5,10,.78);padding:1rem}
+#helpOverlay[hidden]{display:none}
+.help-card{background:var(--panel);border:1px solid var(--border);border-radius:.9rem;
+  padding:1rem 1.2rem;max-width:22rem;width:100%}
+.help-card h2{margin-top:0}
+.help-keys{display:grid;grid-template-columns:auto 1fr;gap:.45rem .9rem;margin:0 0 1rem}
+.help-keys dt{font-weight:800;color:var(--accent2);white-space:nowrap}
+.help-keys dd{margin:0}
 
 /* wide desktop: status as 4th column */
 @media (min-width:1500px){
@@ -103,7 +133,7 @@ h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem
 @media (max-width:900px){
   #layout{display:flex;flex-direction:column;height:auto;min-height:calc(100dvh - 3.4rem)}
   #stageCol{order:1;padding:.5rem .6rem}
-  #stageWrap{flex:none;height:min(62dvh,150vw)}
+  #stageWrap{flex:none;height:min(58dvh,150vw)}
   #tabs{order:2;display:flex;border-top:1px solid var(--border);border-bottom:1px solid var(--border);
     background:var(--panel);position:sticky;top:0;z-index:5}
   .tab{flex:1;background:none;border:none;padding:.8rem;font-weight:800;cursor:pointer;color:var(--muted)}
@@ -113,8 +143,14 @@ h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem
   #statusCol{display:none}#statusCol.tabpane.on{display:block}
   #stageActions .btn{flex:1 1 30%}
   .brand-sub{display:none}
+  #bridgeState{display:none} /* status strip under stage carries it; keeps Catalogue on-screen */
   .brand{font-size:.95rem;white-space:nowrap}
   #topbar{padding:.55rem .6rem}
+  /* strip stays one line at 390px: compact + drop paused (the Pause
+     button label already carries it); bridge ellipsizes if needed */
+  #statusStrip{font-size:.72rem;gap:.3rem}
+  #statusStrip span{padding:.14rem .42rem}
+  #stripPaused{display:none}
 }
 /* mid widths: Manage/Status share the right column behind tabs */
 @media (min-width:901px) and (max-width:1499px){

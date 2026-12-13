@@ -304,3 +304,184 @@ body.tl-fu-safe-on [data-tl-safe-lift]{outline:3px dashed rgba(123,237,159,.95);
 /* ---- Pass-19 walker name word-boundary wrap ---- */
 .tl-fu-w-name{overflow-wrap:normal;word-break:normal;hyphens:none}
 .tl-fu-w-name.tl-fu-w-long{font-size:17px;letter-spacing:-.4px}
+
+/* ---- Pass-21: flood-compact ceremony / mood / skip / costumes ----
+   Compact card: higher (top 300 vs 520), narrower (540 vs 672),
+   smaller type/avatar, 1.6s dwell (JS) — flood peak stops burying
+   the stage centre. No size transition: retro-compact snaps, so a
+   queued card never spends frames at full size burying centre. */
+#tl-fu-ceremony.tl-fu-cer-compact{top:300px;width:540px;border-radius:20px}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-head{font-size:24px;
+  padding:10px 20px;letter-spacing:1px}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-body{gap:16px;padding:14px 20px}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-avatar,
+#tl-fu-ceremony.tl-fu-cer-compact .tl-avatar-fallback{
+  width:74px!important;height:74px!important}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-avatar-fallback{font-size:32px!important}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-name{font-size:28px}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-role{font-size:32px}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-sub{font-size:22px}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-meta{flex:1;min-width:0}
+#tl-fu-ceremony.tl-fu-cer-compact .tl-fu-cer-stamp{font-size:15px;
+  padding:5px 8px;max-width:118px;margin-right:6px;flex-shrink:0}
+
+/* Mood pill under the collection bar, over the ambient strip.
+   Likes fill it; full = gold MOOD HIGH + 25s countdown (JS). */
+#tl-fu-mood{position:absolute;left:20px;bottom:10px;width:356px;
+  display:flex;align-items:center;gap:12px;white-space:nowrap;
+  background:rgba(16,22,14,.82);border:1px solid rgba(255,255,255,.28);
+  border-radius:999px;padding:9px 16px;font-size:23px;font-weight:900;
+  letter-spacing:.5px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+#tl-fu-mood[hidden]{display:none!important}
+#tl-fu-mood .tl-fu-mood-track{flex:1;height:16px;border-radius:999px;
+  background:rgba(255,255,255,.20);overflow:hidden;display:block}
+#tl-fu-mood .tl-fu-mood-track i{display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,#ff5d8f,#ffd32a);
+  transition:width .35s ease}
+#tl-fu-mood.tl-fu-mood-hot{background:linear-gradient(90deg,#ffd32a,#ff9f43);
+  color:#2a1a00;border-color:#fff3c4;
+  animation:tl-fu-moodpulse 1.1s ease-in-out infinite}
+#tl-fu-mood.tl-fu-mood-hot .tl-fu-mood-track{background:rgba(0,0,0,.25)}
+#tl-fu-mood.tl-fu-mood-hot .tl-fu-mood-track i{background:#fff}
+@keyframes tl-fu-moodpulse{0%,100%{filter:brightness(1)}
+  50%{filter:brightness(1.16)}}
+
+/* Walker costumes: family hat over PFP head, held prop at the body,
+   themed trim (collar + belt in the family head colour) and a
+   pattern wash so bodies stop reading generic. */
+.tl-fu-w-head{position:relative;margin-top:16px}
+.tl-fu-w-hat{position:absolute;left:50%;top:-30px;z-index:3;
+  transform:translateX(-50%) rotate(-8deg);font-size:40px;line-height:1;
+  filter:drop-shadow(0 3px 4px rgba(0,0,0,.55));pointer-events:none}
+.tl-fu-w-prop{position:absolute;right:-27px;top:8px;z-index:3;
+  font-size:34px;line-height:1;transform:rotate(10deg);
+  filter:drop-shadow(0 3px 4px rgba(0,0,0,.55));pointer-events:none}
+.tl-fu-w-body{border-top:11px solid var(--tl-costume,#ffd32a)}
+.tl-fu-w-body:before{content:"";position:absolute;inset:0;
+  border-radius:inherit;pointer-events:none;
+  background:repeating-linear-gradient(45deg,rgba(255,255,255,.16) 0 8px,
+    transparent 8px 18px)}
+.tl-fu-w-belt{background:var(--tl-costume,#ffd32a);opacity:.92}
+.tl-fu-costume-sport .tl-fu-w-body:before,
+.tl-fu-costume-city .tl-fu-w-body:before{
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.22) 0 9px,
+    transparent 9px 22px)}
+.tl-fu-costume-food .tl-fu-w-body:before,
+.tl-fu-costume-romance .tl-fu-w-body:before,
+.tl-fu-costume-holiday .tl-fu-w-body:before{
+  background:radial-gradient(circle,rgba(255,255,255,.42) 3.5px,transparent 4.5px);
+  background-size:19px 19px}
+.tl-fu-costume-stage .tl-fu-w-body:before,
+.tl-fu-costume-art .tl-fu-w-body:before,
+.tl-fu-costume-arcade .tl-fu-w-body:before{
+  background:repeating-linear-gradient(0deg,rgba(255,211,42,.30) 0 5px,
+    transparent 5px 16px)}
+.tl-fu-costume-sea .tl-fu-w-body:before,
+.tl-fu-costume-nature .tl-fu-w-body:before{
+  background:repeating-radial-gradient(circle at 50% 130%,
+    rgba(255,255,255,.28) 0 6px,transparent 6px 15px)}
+
+/* Skip-the-line walker: gold trim + SKIP tag, front slot (JS). */
+.tl-fu-w-skiptag{display:inline-block;background:linear-gradient(90deg,#ffd32a,#ff9f43);
+  color:#2a1a00;font-size:21px;font-weight:900;letter-spacing:1px;
+  border:2px solid #fff3c4;border-radius:999px;padding:2px 14px;
+  margin-bottom:4px;box-shadow:0 0 18px rgba(255,211,42,.85);
+  animation:tl-fu-moodpulse 1s ease-in-out infinite}
+.tl-fu-w-skipw .tl-fu-w-name{background:#ffd32a;color:#2a1a00;
+  border-color:#fff3c4;text-shadow:none}
+.tl-fu-w-skipw .tl-fu-w-head .tl-avatar,
+.tl-fu-w-skipw .tl-fu-w-head .tl-avatar-fallback{
+  border:4px solid #ffd32a;box-shadow:0 0 20px rgba(255,211,42,.9)}
+.tl-fu-w-skipw .tl-fu-w-body{border:3px solid #ffd32a;
+  border-top:11px solid #ffd32a;
+  box-shadow:0 0 22px rgba(255,211,42,.75)}
+
+/* Mascot reaction hop/point-tilt on gift. Independent translate/
+   rotate properties so mascot3d's own transform is never clobbered. */
+.tl-mascot3d.tl-fu-mascot-hop{animation:tl-fu-hop .85s ease-in-out}
+@keyframes tl-fu-hop{0%{translate:0 0;rotate:0deg}
+  35%{translate:0 -48px;rotate:-4deg}
+  65%{translate:0 -10px;rotate:3deg}
+  100%{translate:0 0;rotate:0deg}}
+
+/* Speech subtitle readability: bigger, dark high-contrast pill,
+   clamped to 3 lines so long lines never swallow the stage. */
+#tl-fu-speech{max-width:480px;background:rgba(8,10,18,.93);color:#fff;
+  font-size:40px;line-height:1.16;letter-spacing:.2px;
+  border:2px solid rgba(255,211,42,.65);border-radius:24px;
+  padding:16px 24px;text-shadow:0 2px 6px rgba(0,0,0,.8);
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;
+  overflow:hidden}
+#tl-fu-speech[hidden]{display:none!important}
+#tl-fu-speech:after{border-top-color:rgba(8,10,18,.93)}
+
+/* ---- Pass-22: mood out of chat / hat clearance / walker arms /
+   differentiated mascot reactions / flood dim / speech tail ---- */
+/* Mood pill: left column under the legend/MVP stack (JS sets top).
+   w240 ends x264, clear of compact ceremony (x270) and the rail;
+   two rows (label + track) so MOOD HIGH + countdown stays readable
+   at that width. Fallback top sits under a minimal legend+no-MVP. */
+#tl-fu-mood{left:24px;bottom:auto;top:calc(var(--tl-safe-top) + 84px);
+  width:240px;flex-direction:column;align-items:stretch;gap:7px;
+  border-radius:20px;padding:10px 16px 12px;font-size:21px;
+  letter-spacing:.2px;
+  border-color:rgba(255,211,42,.45)}
+#tl-fu-mood .tl-fu-mood-track{flex:none;height:15px}
+/* Hat clearance: name pill and SKIP tag sit in their own band above
+   the hat (head margin 42 > hat rise 34 + glyph), hat paints over
+   the avatar only — zero overlap with either label. */
+.tl-fu-w-name{position:relative;z-index:1}
+.tl-fu-w-skiptag{position:relative;z-index:1}
+.tl-fu-w-head{margin-top:42px}
+.tl-fu-w-hat{top:-34px;z-index:5;font-size:38px}
+/* Walker arms: shoulder-pivot swing inside the 112px slot (body
+   x17..95, arms reach ~x1/x111). Prop drops to the right hand;
+   skip walkers raise that arm + prop in a front-of-queue wave. */
+.tl-fu-w-arm{position:absolute;top:12px;width:14px;height:46px;
+  border-radius:999px;background:inherit;
+  border:2px solid rgba(0,0,0,.35);box-sizing:border-box;z-index:0;
+  transform-origin:50% 6px;display:block;
+  animation:tl-fu-armswing .34s ease-in-out infinite alternate}
+.tl-fu-w-arm-l{left:-16px}
+.tl-fu-w-arm-r{right:-16px;animation-delay:-.17s}
+@keyframes tl-fu-armswing{from{transform:rotate(24deg)}
+  to{transform:rotate(-24deg)}}
+.tl-fu-w-prop{right:-26px;top:34px;z-index:4}
+.tl-fu-w-skipw .tl-fu-w-arm-r{animation:none;transform:rotate(148deg)}
+.tl-fu-w-skipw .tl-fu-w-prop{top:-40px;right:-36px}
+/* Family sash + icon badge on the chest, above the pattern wash. */
+.tl-fu-w-sash{position:absolute;left:5px;right:5px;top:30px;height:13px;
+  border-radius:999px;background:var(--tl-costume,#ffd32a);opacity:.95;
+  transform:rotate(-17deg);z-index:1;display:block;
+  box-shadow:0 2px 5px rgba(0,0,0,.35)}
+.tl-fu-w-badge{position:absolute;left:5px;top:13px;z-index:2;
+  width:29px;height:29px;border-radius:50%;background:rgba(255,255,255,.94);
+  border:2px solid var(--tl-costume,#ffd32a);box-sizing:border-box;
+  font-size:17px;line-height:26px;text-align:center;display:block}
+/* Differentiated mascot reactions. Independent translate/rotate/
+   scale so mascot3d's own transform is never clobbered. */
+.tl-mascot3d.tl-fu-mascot-wiggle{animation:tl-fu-wiggle .7s ease-in-out}
+@keyframes tl-fu-wiggle{0%,100%{translate:0 0;rotate:0deg}
+  25%{translate:0 -10px;rotate:-5deg}55%{translate:0 -4px;rotate:5deg}
+  80%{translate:0 -8px;rotate:-3deg}}
+.tl-mascot3d.tl-fu-mascot-wave{animation:tl-fu-wave .9s ease-in-out;
+  transform-origin:50% 100%}
+@keyframes tl-fu-wave{0%,100%{translate:0 0;rotate:0deg}
+  30%{translate:0 -14px;rotate:-8deg}60%{translate:0 -8px;rotate:5deg}}
+.tl-mascot3d.tl-fu-mascot-nod{animation:tl-fu-nod .65s ease-in-out}
+@keyframes tl-fu-nod{0%,100%{translate:0 0;rotate:0deg}
+  40%{translate:0 12px;rotate:2.5deg}70%{translate:0 4px;rotate:-1.5deg}}
+.tl-mascot3d.tl-fu-mascot-celebrate{animation:tl-fu-celebrate .95s ease-in-out}
+@keyframes tl-fu-celebrate{0%,100%{translate:0 0;rotate:0deg;scale:1}
+  30%{translate:0 -58px;rotate:-11deg;scale:1.07}
+  58%{translate:0 -22px;rotate:10deg;scale:1.05}
+  80%{translate:0 -40px;rotate:-6deg;scale:1.06}}
+/* Flood readability: ambient strip + non-skip walkers step back;
+   speech, collection and mood gain contrast instead. */
+#tl-fu-strip{transition:opacity .4s ease}
+#tl-fu-strip.tl-fu-flood-dim{opacity:.42}
+#tl-fu-queue.tl-fu-flood-dim .tl-fu-walker{filter:saturate(.82) brightness(.9)}
+#tl-fu-queue.tl-fu-flood-dim .tl-fu-w-skipw{filter:brightness(1.12)}
+#tl-fu-collect{border-color:rgba(255,211,42,.65)}
+/* Speech tail flips toward a right-side mascot. */
+#tl-fu-speech.tl-fu-sp-right:after{left:auto;right:52px}

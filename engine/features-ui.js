@@ -417,7 +417,8 @@
     var sig = JSON.stringify(rows);
     if (sig === mvpSig) return;
     mvpSig = sig;
-    if (!rows.length) { mvpEl.hidden = true; mvpEl.innerHTML = ''; return; }
+    if (!rows.length) { mvpEl.hidden = true; mvpEl.innerHTML = '';
+      p22PlaceMood(); return; }
     var tl = TL();
     mvpEl.innerHTML = '';
     mvpEl.appendChild(mk('span', 'tl-fu-mvp-h', '👑 MVP'));
@@ -436,6 +437,7 @@
     });
     mvpEl.hidden = false;
     shrinkToFit(mvpEl, 28, 20);
+    p22PlaceMood(); // MVP appeared: mood drops below it (pass-22)
   }
 
   // ------------------------------------------------------------ placement
@@ -1017,6 +1019,7 @@
     legendEl.style.top = Math.round(top) + 'px';
     var legendH = legendEl.offsetHeight || 66;
     mvpEl.style.top = Math.round(top + legendH + 10) + 'px';
+    p22PlaceMood(top); // pass-22: mood pill rides under legend/MVP
     registerObstacle('legend', legendEl, true);
     registerObstacle('mvp', mvpEl, !mvpEl.hidden);
     return top;
@@ -1748,6 +1751,92 @@
   var P16_ROLES = P17.roles;
   var P16_TOTAL = 12;
   var P16_LINES = P17.lines;
+  // Pass-21: flood-compact ceremony, mood meter (Pebbleton coffee
+  // meter folded engine-wide, visual only), skip-the-line large-gift
+  // walkers, per-family walker costumes, readable speech subtitles.
+  var P21_FAMILY = P17_FAMILY[p17GameNo()] || 'arcade';
+  var P21_COSTUMES = { // [hat, prop] per family
+    battle: ['🪖', '⚔️'], sport: ['🧢', '⚽'], food: ['🍦', '🥄'],
+    stage: ['🎩', '🎤'], nature: ['🍃', '🌻'], sea: ['🐚', '⚓'],
+    city: ['⛑️', '🧰'], fantasy: ['👑', '🪄'], art: ['🎭', '🖌️'],
+    spooky: ['🎃', '👻'], space: ['🪐', '🚀'], treasure: ['💎', '⛏️'],
+    romance: ['🎀', '🌹'], holiday: ['🦌', '🎁'], arcade: ['🎮', '🕹️']
+  };
+  var P21_COSTUME = P21_COSTUMES[P21_FAMILY] || P21_COSTUMES.arcade;
+  var P21_MOOD_PER_LIKE = 0.35; // Pebbleton coffeePerLike
+  var P21_MOOD_HIGH_MS = 25000; // Pebbleton coffeeWindowSec
+  function p21RecentWeight() {
+    if (!p16) return 0;
+    var cut = Date.now() - 4000;
+    p16.recent = (p16.recent || []).filter(function (r) { return r.t >= cut; });
+    return p16.recent.reduce(function (s, r) { return s + r.w; }, 0);
+  }
+  function p21Flood() {
+    if (!p16) return false;
+    return (p16.cerQueue && p16.cerQueue.length > 0) ||
+      p16.queue.children.length >= 5 || p21RecentWeight() >= 8;
+  }
+  // Pass-22 differentiated mascot reactions (independent translate/
+  // rotate/scale in CSS, mascot3d transform untouched): gift hop+tilt,
+  // like wiggle, join wave-tilt, comment nod, mood-high celebrate.
+  var P22_REACT = { gift: 'tl-fu-mascot-hop', like: 'tl-fu-mascot-wiggle',
+    join: 'tl-fu-mascot-wave', comment: 'tl-fu-mascot-nod',
+    mood: 'tl-fu-mascot-celebrate' };
+  function p22MascotReact(kind) {
+    try {
+      var cls = P22_REACT[kind];
+      if (!cls) return;
+      var now = Date.now();
+      // same-kind flood (like spam) must not restart the anim per event
+      if (p16 && p16.lastReactKind === kind && now - p16.lastReactAt < 700) return;
+      var m = document.querySelector('.tl-mascot3d');
+      if (!m) return;
+      Object.keys(P22_REACT).forEach(function (k) {
+        m.classList.remove(P22_REACT[k]);
+      });
+      void m.offsetWidth;
+      m.classList.add(cls);
+      if (p16) {
+        p16.lastMascotReaction = kind;
+        p16.lastReactKind = kind; p16.lastReactAt = now;
+        clearTimeout(p16.hopTimer);
+        p16.hopTimer = setTimeout(function () {
+          m.classList.remove(cls);
+        }, 980);
+      }
+    } catch (e) { /* visual only */ }
+  }
+  function p21MascotHop() { p22MascotReact('gift'); }
+  // Pass-22 mood placement: left column under the legend/MVP stack
+  // (x24, w240 in CSS) — out of the bottom chat zone entirely, and
+  // horizontally clear of the compact ceremony (x270..810). JS owns
+  // `top` because legend top is collision-shifted and MVP comes/goes.
+  function p22PlaceMood(stackTop) {
+    try {
+      if (!p16 || !p16.moodEl || p16.moodEl.hidden) return;
+      var top = typeof stackTop === 'number' ? stackTop
+        : (parseFloat(legendEl.style.top) || safeVar('--tl-safe-top', 150) + 6);
+      var legendH = legendEl.offsetHeight || 66;
+      var mvpH = mvpEl.hidden ? 0 : (mvpEl.offsetHeight || 59);
+      var y = top + legendH + (mvpH ? 10 + mvpH : 0) + 12;
+      y = clamp(Math.round(y), 162, 1310); // bottom stays above chat 1400
+      p16.moodEl.style.top = y + 'px';
+      p16.moodEl.style.bottom = 'auto';
+      p16.moodEl.style.left = '24px';
+      p16.moodTop = y;
+    } catch (e) { /* placement is best-effort */ }
+  }
+  // Pass-22 flood readability: ambient strip + walkers dim at flood
+  // peak so speech/ceremony/skip walker carry the frame.
+  function p22FloodDim() {
+    try {
+      if (!p16) return;
+      var dim = p21Flood();
+      p16.strip.classList.toggle('tl-fu-flood-dim', dim);
+      p16.queue.classList.toggle('tl-fu-flood-dim', dim);
+      p16.floodDim = dim;
+    } catch (e) { /* visual only */ }
+  }
   var p16 = null; // {ceremony, collect, queue, speech, strip, state, ...}
   function p16Key() { return 'tl16:' + global.location.pathname; }
   function p16Load() {
@@ -1793,11 +1882,32 @@
   // Pass-19 ceremony queue: big-gift cards queue (cap 3) behind a
   // showing card, and a card yielded to a game modal waits for the
   // modal to clear instead of expiring unseen.
+  function p16CerHide() {
+    p16.ceremony.hidden = true;
+    p16CerNext();
+  }
+  // Pass-21: a card that gains a queue behind it (or is shown into a
+  // flood) shrinks, rises and dwells shorter so flood-peak cards stop
+  // burying the centre of the stage.
+  function p21CompactCurrent() {
+    var card = p16.ceremony;
+    if (!p16.cerShowing || card.hidden ||
+        card.classList.contains('tl-fu-cer-compact')) return;
+    card.classList.add('tl-fu-cer-compact');
+    p16.cerCompact = true;
+    p16.cerDwell = 1600;
+    if (p16.cerPhase === 'dwell') {
+      var elapsed = Date.now() - (p16.cerDwellStart || Date.now());
+      clearTimeout(p16.cerTimer);
+      p16.cerTimer = setTimeout(p16CerHide, Math.max(650, 1600 - elapsed));
+    }
+  }
   function p16Ceremony(ev) {
     if (!p16.cerQueue) p16.cerQueue = [];
     if (p16.cerShowing || p16.cerQueue.length) {
       p16.cerQueue.push(ev);
       if (p16.cerQueue.length > 3) p16.cerQueue.shift();
+      p21CompactCurrent();
       return null;
     }
     return p16ShowCeremony(ev);
@@ -1831,6 +1941,11 @@
       esc(ev.giftName || (tier === 'large' ? 'Lion' : 'Gift')) +
       ' · ' + fmt(ev.coins || 0) + ' coins</div></div>' +
       '<div class="tl-fu-cer-stamp">' + esc(P17.icon) + '<br>' + esc(P17.stamp) + '</div></div>';
+    // Pass-21 compact when queued behind / shown into a flood.
+    p16.cerCompact = (p16.cerQueue && p16.cerQueue.length > 0) || p21Flood();
+    card.classList.toggle('tl-fu-cer-compact', !!p16.cerCompact);
+    p16.cerPhase = 'wait';
+    p16.cerDwell = p16.cerCompact ? 1600 : 2800;
     card.hidden = false;
     card.classList.remove('tl-fu-cer-in');
     void card.offsetWidth; // restart stamp/pop animation
@@ -1847,16 +1962,23 @@
         p16.cerTimer = setTimeout(tick, 250);
         return;
       }
-      p16.cerTimer = setTimeout(function () {
-        card.hidden = true;
-        p16CerNext();
-      }, 2800);
+      p16.cerPhase = 'dwell';
+      p16.cerDwellStart = Date.now();
+      p16.cerDwell = card.classList.contains('tl-fu-cer-compact') ? 1600 : 2800;
+      p16.cerTimer = setTimeout(p16CerHide, p16.cerDwell);
     };
     p16.cerTimer = setTimeout(tick, 400);
     return role;
   }
   // Queue walk-in: PFP-head DOM character walks the bottom path.
-  function p16Walker(ev) {
+  function p16Walker(ev, opts) {
+    var skip = !!(opts && opts.skip);
+    // Pass-21 skip-the-line: large-gift walkers jump the burst queue
+    // too — they spawn now, not 220ms-staggered behind the flood.
+    if (skip) {
+      setTimeout(function () { p16SpawnWalker(ev, true); }, 0);
+      return;
+    }
     // Pass-17: burst queue — flood events stagger in 220ms apart
     // instead of throttle-dropping to a single walker.
     if (p16.walkPending >= 8) return;
@@ -1865,15 +1987,16 @@
     p16.nextWalkAt = Date.now() + delay + 220;
     setTimeout(function () {
       p16.walkPending -= 1;
-      p16SpawnWalker(ev);
+      p16SpawnWalker(ev, false);
     }, delay);
   }
-  function p16SpawnWalker(ev) {
+  function p16SpawnWalker(ev, skip) {
     if (p16.queue.children.length >= 8) return;
     var tl = TL();
     var name = (ev.viewer && ev.viewer.name) || 'Viewer';
     var color = (tl && tl.colorFor) ? tl.colorFor(name) : '#888';
-    var w = mk('div', 'tl-fu-walker');
+    var w = mk('div', 'tl-fu-walker tl-fu-costume-' + P21_FAMILY +
+      (skip ? ' tl-fu-w-skipw' : ''));
     var wname = String(name);
     if (wname.length > 14) {
       var cut = wname.slice(0, 14);
@@ -1881,22 +2004,48 @@
       wname = (sp >= 5 ? cut.slice(0, sp) : cut).trim();
     }
     var longWord = wname.split(' ').some(function (p) { return p.length > 9; });
+    // Pass-21 costume: family hat over the PFP head + held prop, so
+    // walkers read as this game's characters, not generic bodies.
     w.innerHTML =
+      (skip ? '<div class="tl-fu-w-skiptag">⚡ SKIP</div>' : '') +
       '<div class="tl-fu-w-name' + (longWord ? ' tl-fu-w-long' : '') + '">' +
       esc(wname) + '</div>' +
-      '<div class="tl-fu-w-head">' +
+      '<div class="tl-fu-w-head"><span class="tl-fu-w-hat" aria-hidden="true">' +
+      P21_COSTUME[0] + '</span>' +
       (tl && tl.avatarHTML ? tl.avatarHTML(ev.viewer, 68) : '') + '</div>' +
-      '<div class="tl-fu-w-body" style="background:' + esc(color) + '">' +
-      '<i class="tl-fu-w-belt"></i></div>' +
+      '<div class="tl-fu-w-body" style="background:' + esc(color) +
+      ';--tl-costume:' + esc(P17.head) + '">' +
+      // pass-22 rigging: swinging arms (skip walker raises its prop
+      // arm), family sash + icon badge on the chest
+      '<i class="tl-fu-w-arm tl-fu-w-arm-l" aria-hidden="true"></i>' +
+      '<i class="tl-fu-w-arm tl-fu-w-arm-r" aria-hidden="true"></i>' +
+      '<i class="tl-fu-w-sash" aria-hidden="true"></i>' +
+      '<span class="tl-fu-w-badge" aria-hidden="true">' + P17.icon + '</span>' +
+      '<span class="tl-fu-w-prop" aria-hidden="true">' + P21_COSTUME[1] +
+      '</span><i class="tl-fu-w-belt"></i></div>' +
       '<div class="tl-fu-w-legs"><i></i><i></i></div>';
     // Pass-18: claim lowest free slot (children.length raced under
     // burst+removal, stacking walkers); pitch 108 keeps rail clear.
+    // Pass-21: skip walkers claim the FRONT slot (rightmost free,
+    // nearest the desk/rail end) — they walk past the whole queue.
     if (!p16.slots) p16.slots = [0,0,0,0,0,0,0,0];
-    var slot = p16.slots.indexOf(0);
+    var slot = -1;
+    if (skip) {
+      for (var si = 7; si >= 0; si--) if (!p16.slots[si]) { slot = si; break; }
+    } else {
+      slot = p16.slots.indexOf(0);
+    }
     if (slot < 0) return;
     p16.slots[slot] = 1;
+    w.dataset.slot = String(slot);
+    w.dataset.family = P21_FAMILY;
+    if (skip) {
+      w.dataset.skip = '1';
+      p16.lastSkipName = wname;
+      p16.lastSkipSlot = slot;
+    }
     w.style.setProperty('--tl-walk-to', (28 + slot * 108) + 'px');
-    w.style.zIndex = String(20 - slot);
+    w.style.zIndex = String(skip ? 40 : 20 - slot);
     p16.queue.appendChild(w);
     setTimeout(function () { w.classList.add('tl-fu-w-out'); }, 4600);
     setTimeout(function () {
@@ -1904,12 +2053,17 @@
       if (p16.slots) p16.slots[slot] = 0;
     }, 5500);
   }
-  function p16Speech(kind) {
+  function p16Speech(kind, forceLine, opts) {
     var now = Date.now();
-    if (now - p16.lastSpeech < 8000) return;
+    // Pass-22 speech priority: a locked (large-gift / mood-high) line
+    // cannot be overwritten by join/comment/like chatter for 2.6s.
+    if (!forceLine && now < (p16.speechLockUntil || 0)) return false;
+    if (!forceLine && now - p16.lastSpeech < 8000) return false;
     p16.lastSpeech = now;
+    p16.lastSpeechKind = (opts && opts.speechKind) || kind;
+    if (forceLine && opts && opts.lock) p16.speechLockUntil = now + 2600;
     var lines = P16_LINES[kind] || P16_LINES.comment;
-    var line = lines[Math.floor(Math.random() * lines.length)];
+    var line = forceLine || lines[Math.floor(Math.random() * lines.length)];
     var cfgM = global.Mascot3DConfig || {};
     var side = cfgM.side === 'right' ? 'right' : 'left';
     var size = typeof cfgM.size === 'number' ? cfgM.size : 0.34;
@@ -1917,10 +2071,16 @@
     var el = p16.speech;
     el.textContent = line;
     el.hidden = false;
-    // sit above the mascot's head, tail toward it
-    el.style.bottom = Math.round(bottom * 1920 + size * 1080 * 0.92) + 'px';
+    // sit above the mascot's head, tail toward it; pass-21 clamp so
+    // negative-bottom mascots (e.g. 119 bottom:-0.2) never push the
+    // subtitle off the bottom of the stage.
+    el.style.bottom = Math.max(330, Math.min(1450,
+      Math.round(bottom * 1920 + size * 1080 * 0.92))) + 'px';
     el.style.left = side === 'left' ? '36px' : 'auto';
     el.style.right = side === 'right' ? '196px' : 'auto';
+    // pass-22: tail points at the mascot's side of the stage
+    el.classList.toggle('tl-fu-sp-right', side === 'right');
+    p16.speechSide = side;
     el.classList.remove('tl-fu-sp-in');
     void el.offsetWidth;
     el.classList.add('tl-fu-sp-in');
@@ -1947,15 +2107,86 @@
     } catch (e) { /* placement is best-effort */ }
     clearTimeout(p16.spTimer);
     p16.spTimer = setTimeout(function () { el.hidden = true; }, 2600);
+    return true;
+  }
+  // Pass-21 mood meter: likes fill the pill by the collection bar;
+  // full = 25s MOOD HIGH window (pill + countdown + speech). Visual
+  // only — no scoring/mechanics hook anywhere.
+  function p21MoodSecsLeft() {
+    if (!p16 || !p16.moodHigh) return 0;
+    return Math.max(0, Math.ceil((p16.moodUntil - Date.now()) / 1000));
+  }
+  function p21MoodRender() {
+    if (!p16 || !p16.moodEl) return;
+    var pct = p16.moodHigh ? 100 : Math.round(p16.mood);
+    p16.moodEl.classList.toggle('tl-fu-mood-hot', !!p16.moodHigh);
+    p16.moodEl.innerHTML =
+      '<span class="tl-fu-mood-h">' + (p16.moodHigh
+        ? '☕ MOOD HIGH ' + p21MoodSecsLeft() + 's'
+        : '☕ MOOD ' + pct + '%') + '</span>' +
+      '<span class="tl-fu-mood-track"><i style="width:' + pct + '%"></i></span>';
+    p22PlaceMood();
+  }
+  function p21MoodLike(count) {
+    if (p16.moodHigh) return;
+    p16.mood = Math.min(100, p16.mood + (count || 1) * P21_MOOD_PER_LIKE);
+    if (p16.mood >= 100) {
+      p16.moodHigh = true;
+      p16.moodUntil = Date.now() + P21_MOOD_HIGH_MS;
+      p16Speech('like', P17.icon + ' MOOD HIGH! Great mood — keep tapping!',
+        { lock: true, speechKind: 'mood' });
+      p22MascotReact('mood');
+    }
+    p21MoodRender();
+  }
+  function p21MoodTick() {
+    if (!p16 || P17_SUPPRESSED) return;
+    p22FloodDim(); // flood dim clears itself as the burst decays
+    if (p16.moodHigh) {
+      if (Date.now() >= p16.moodUntil) {
+        p16.moodHigh = false;
+        p16.mood = 0;
+      }
+      p21MoodRender();
+    } else if (p16.mood > 0) {
+      p16.mood = Math.max(0, p16.mood - 0.5); // slow decay, 1%/s
+      p21MoodRender();
+    }
   }
   function p16OnEvent(ev) {
     try {
       if (!p16 || !ev || P17_SUPPRESSED) return;
+      var weight = ev.type === 'gift' ? 2
+        : ev.type === 'like' ? Math.min(4, Math.ceil((ev.count || 1) / 50))
+        : 1;
+      p16.recent.push({ t: Date.now(), w: weight });
+      p21RecentWeight();
+      p22FloodDim();
       if (ev.type === 'gift') {
-        p16Walker(ev);
-        if (ev.tier === 'large' || (ev.coins || 0) >= 500) {
+        var large = ev.tier === 'large' || (ev.coins || 0) >= 500;
+        p16Walker(ev, { skip: large });
+        p21MascotHop();
+        if (large) {
           p16Ceremony(ev);
-          p16Speech('gift');
+          var sname = trunc((ev.viewer && ev.viewer.name) || 'Viewer', 14);
+          // Pass-22: alternate bespoke family gift line / skip callout
+          // (starting bespoke) so the skip shout no longer shadows the
+          // per-game line on every large gift. Both lock speech 2.6s.
+          p16.giftSpeechFlip = !p16.giftSpeechFlip;
+          if (p16.giftSpeechFlip) {
+            var glines = P16_LINES.gift || P16_LINES.comment;
+            var gline = glines[Math.floor(Math.random() * glines.length)];
+            p16.lastGiftSpeechKind = 'bespoke';
+            p16.lastGiftSpeechLine = gline;
+            p16Speech('gift', gline, { lock: true, speechKind: 'bespoke' });
+          } else {
+            p16.lastGiftSpeechKind = 'skip';
+            p16.lastGiftSpeechLine = '⚡ SKIP THE LINE! ' + sname +
+              ' goes straight to the front!';
+            p16Speech('gift', p16.lastGiftSpeechLine,
+              { lock: true, speechKind: 'skip' });
+          }
+          p22FloodDim();
         } else if (ev.tier === 'medium') {
           // medium gifts still enrol: role + counter, no card
           var role = p16Role('medium', ev.viewer && ev.viewer.name);
@@ -1964,11 +2195,15 @@
           p16Save(); p16RenderCollect();
         }
       } else if (ev.type === 'join' || ev.type === 'follow') {
-        p16Walker(ev); p16Speech('join');
+        p16Walker(ev); p16Speech('join'); p22MascotReact('join');
       } else if (ev.type === 'comment') {
-        p16Walker(ev); p16Speech('comment');
-      } else if (ev.type === 'like' && (ev.count || 0) >= 50) {
-        p16Speech('like');
+        p16Walker(ev); p16Speech('comment'); p22MascotReact('comment');
+      } else if (ev.type === 'like') {
+        var wasHigh = p16.moodHigh;
+        p21MoodLike(ev.count || 1);
+        // mood-high celebrate (inside p21MoodLike) outranks the wiggle
+        if (!(p16.moodHigh && !wasHigh)) p22MascotReact('like');
+        if ((ev.count || 0) >= 50) p16Speech('like');
       }
     } catch (e) { /* pass-16 layer must never break a game */ }
   }
@@ -1988,6 +2223,7 @@
     }
     strip.innerHTML = figs;
     var collect = mk('div'); collect.id = 'tl-fu-collect';
+    var moodEl = mk('div'); moodEl.id = 'tl-fu-mood';
     var queue = mk('div'); queue.id = 'tl-fu-queue';
     var ceremony = mk('div'); ceremony.id = 'tl-fu-ceremony';
     ceremony.hidden = true;
@@ -1996,18 +2232,31 @@
     speech.hidden = true;
     if (P17_SUPPRESSED) {
       strip.hidden = true; queue.hidden = true; collect.hidden = true;
+      moodEl.hidden = true;
       ceremony.hidden = true; speech.hidden = true;
     }
     root.appendChild(strip);
     root.appendChild(queue);
     root.appendChild(collect);
+    root.appendChild(moodEl);
     root.appendChild(ceremony);
     root.appendChild(speech);
     p16 = {
       strip: strip, collect: collect, queue: queue, ceremony: ceremony,
-      speech: speech, state: p16Load(), lastWalk: 0, lastSpeech: 0,
-      cerTimer: null, spTimer: null, hooked: false, walkPending: 0, nextWalkAt: 0
+      speech: speech, moodEl: moodEl, state: p16Load(), lastWalk: 0,
+      lastSpeech: 0, cerTimer: null, spTimer: null, hooked: false,
+      walkPending: 0, nextWalkAt: 0, recent: [], cerQueue: [],
+      cerShowing: false, cerCompact: false, cerDwell: 2800,
+      mood: 0, moodHigh: false, moodUntil: 0,
+      lastSkipName: '', lastSkipSlot: -1,
+      // pass-22 state
+      giftSpeechFlip: false, lastGiftSpeechKind: '', lastGiftSpeechLine: '',
+      speechLockUntil: 0, lastSpeechKind: '', speechSide: 'left',
+      lastMascotReaction: '', lastReactKind: '', lastReactAt: 0,
+      moodTop: 0, floodDim: false
     };
+    p21MoodRender();
+    if (!P17_SUPPRESSED) setInterval(p21MoodTick, 500);
     var valid = P16_ROLES.small.concat(P16_ROLES.medium, P16_ROLES.large);
     p16.state.roles = p16.state.roles.filter(function (r) {
       return valid.indexOf(r) >= 0;
@@ -2039,7 +2288,52 @@
       collectText: p16.collect.textContent,
       ceremonyText: p16.ceremony.textContent,
       cerQueued: (p16.cerQueue || []).length,
-      speechBespoke: !!(P18_ROW && P18_ROW[5])
+      speechBespoke: !!(P18_ROW && P18_ROW[5]),
+      // Pass-21 fields (additive; older probes unaffected).
+      ceremonyCompact: p16.ceremony.classList.contains('tl-fu-cer-compact'),
+      ceremonyDwell: p16.cerDwell || 2800,
+      flood: p21Flood(), recentWeight: p21RecentWeight(),
+      mood: Math.round(p16.moodHigh ? 100 : p16.mood),
+      moodHigh: !!p16.moodHigh, moodSecsLeft: p21MoodSecsLeft(),
+      moodVisible: !!p16.moodEl && !p16.moodEl.hidden &&
+        p16.moodEl.getClientRects().length > 0,
+      moodText: p16.moodEl ? p16.moodEl.textContent : '',
+      skipWalkers: p16.queue.querySelectorAll('.tl-fu-w-skipw').length,
+      skipSlot: p16.lastSkipSlot, lastSkipName: p16.lastSkipName,
+      costumeFamily: P21_FAMILY, costumeHat: P21_COSTUME[0],
+      costumeProp: P21_COSTUME[1],
+      walkersCostumed: p16.queue.querySelectorAll('.tl-fu-w-hat').length,
+      speechText: p16.speech.textContent,
+      // Pass-22 fields (additive).
+      moodTop: p16.moodTop || 0,
+      moodRect: (function () {
+        var r = stageRect(p16.moodEl);
+        return { x: Math.round(r.x), y: Math.round(r.y),
+          w: Math.round(r.w), h: Math.round(r.h),
+          right: Math.round(r.right), bottom: Math.round(r.bottom) };
+      })(),
+      moodInChatZone: (function () {
+        var r = stageRect(p16.moodEl);
+        return r.bottom > CHAT_TOP && r.x < 760;
+      })(),
+      lastGiftSpeechKind: p16.lastGiftSpeechKind || '',
+      lastGiftSpeechLine: p16.lastGiftSpeechLine || '',
+      lastSpeechKind: p16.lastSpeechKind || '',
+      speechLocked: Date.now() < (p16.speechLockUntil || 0),
+      speechLockMsLeft: Math.max(0, (p16.speechLockUntil || 0) - Date.now()),
+      speechSide: p16.speechSide || 'left',
+      walkersArmed: p16.queue.querySelectorAll('.tl-fu-w-arm-l').length,
+      walkersBadged: p16.queue.querySelectorAll('.tl-fu-w-badge').length,
+      mascotReaction: p16.lastMascotReaction || '',
+      mascotReactionClass: (function () {
+        var m = document.querySelector('.tl-mascot3d');
+        if (!m) return '';
+        var hit = Object.keys(P22_REACT).filter(function (k) {
+          return m.classList.contains(P22_REACT[k]);
+        });
+        return hit.length ? P22_REACT[hit[0]] : '';
+      })(),
+      floodDim: !!p16.floodDim
     };
   }
 

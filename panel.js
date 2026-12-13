@@ -1,4 +1,4 @@
-// United control panel (pass 20) — browse/run/switch/manage all games.
+// United control panel (pass 22) — browse/run/switch/manage all games.
 // Catalogue: catalogue.js (generated, no hand list). Settings layers:
 // engine defaults -> global -> per-game override; effective applied to
 // the framed game via engine/panel-bridge.js postMessage protocol v1.
@@ -22,7 +22,7 @@
     };
   }
   var store = { global: defaults(), perGame: {}, favorites: [], recent: [],
-    last: null, ui: { sort: 'num', family: 'all' } };
+    last: null, ui: { sort: 'num', family: 'all', presetScope: 'global', logFilter: 'all', stageMode: 'fit' } };
   try {
     var raw = localStorage.getItem(STORE_KEY);
     if (raw) {
@@ -48,6 +48,10 @@
   var reqSeq = 0;
   var pending = {};        // id -> {resolve, reject, timer}
   var simSeq = 0;
+  var logFilter = ['all', 'gift', 'comment', 'system'].indexOf(store.ui.logFilter) >= 0
+    ? store.ui.logFilter : 'all';
+  var stageMode = store.ui.stageMode === 'actual' ? 'actual' : 'fit';
+  var settingsMsgSeq = 0; // newest settings action owns #settingsMsg
   var SIM_NAMES = ['Ava', 'Liam', 'Maya', 'Noah', 'Zoe', 'Ethan', 'Luna', 'Omar', 'Ivy', 'Kai', 'Ruby', 'Leo'];
 
   function bySlug(slug) { return CAT.find(function (g) { return g.slug === slug; }) || null; }
@@ -96,6 +100,8 @@
     var el = $('bridgeState');
     el.className = 'pill pill-' + state;
     el.textContent = text;
+    var strip = $('stripBridge');
+    if (strip) { strip.className = state; strip.textContent = 'bridge ' + text; }
   }
   function onReady(payload) {
     if (!current) return;
@@ -135,9 +141,10 @@
     if (opts.safe) q.push('safe=1');
     return 'games/' + g.slug + '/' + (q.length ? '?' + q.join('&') : '');
   }
-  function obsUrl(g) {
+  function obsUrl(g, forceSim) {
     return new URL(gameUrl(g, {
-      sim: $('linkSim').checked, host: $('linkHost').checked, safe: $('linkSafe').checked
+      sim: forceSim || $('linkSim').checked,
+      host: $('linkHost').checked, safe: $('linkSafe').checked
     }), location.href).href;
   }
   function loadGame(g, keepHash) {
@@ -149,8 +156,10 @@
     if (!keepHash) history.replaceState(null, '', '#' + g.slug);
     document.title = g.title + ' — Control Panel';
     $('nowTitle').textContent = String(g.num).padStart(3, '0') + ' · ' + g.title;
-    $('nowMeta').textContent = g.slug + ' · ' + g.family +
-      (hasOverrides(g.slug) ? ' · has overrides' : '');
+    syncNowMeta();
+    $('stripPaused').textContent = 'paused —';
+    $('stripTally').textContent = 'tally —';
+    $('stripMult').textContent = (effective(g.slug).multiplier || 1) + '×';
     syncFavBtn();
     renderList(); renderRecent(); renderFields();
     setBridge('wait', 'loading ' + g.slug + '…');
@@ -168,6 +177,33 @@
     }, 8000);
     stage.src = gameUrl(g, { panel: true, sim: !!effective(g.slug).sim });
   }
+  function syncNowMeta() {
+    if (!current) return;
+    $('nowMeta').textContent = current.slug + ' · ' + current.family +
+      (hasOverrides(current.slug) ? ' · has overrides' : '');
+  }
+  // Shuffle pool = currently visible/filtered list (search + family,
+  // incl. ★ Favorites), excluding current. Empty / current-only is a
+  // no-op with a status message, never a jump outside the filter.
+  function shuffle() {
+    var shown = filtered();
+    var pool = shown.filter(function (g) { return !current || g.slug !== current.slug; });
+    if (!pool.length) {
+      $('copyMsg').textContent = shown.length
+        ? 'Shuffle: only the current game matches the filter.'
+        : 'Shuffle: no games match the filter.';
+      return false;
+    }
+    $('copyMsg').textContent = '';
+    loadGame(pool[Math.floor(Math.random() * pool.length)]);
+    return true;
+  }
+  function syncShuffleBtn(shownCount) {
+    var b = $('btnShuffle');
+    var label = 'Random game from ' + shownCount + ' shown (r)';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+  }
   function step(dir) {
     if (!current) return;
     var i = CAT.indexOf(current);
@@ -177,11 +213,25 @@
     var wrap = $('stageWrap');
     var w = wrap.clientWidth, h = wrap.clientHeight;
     if (!w || !h) return;
-    var s = Math.min(w / 1080, h / 1920);
     var box = $('stageScale');
+    if (stageMode === 'actual') {
+      // True 1080x1920; wrap keeps its height and scrolls internally,
+      // so the phone first screen is unchanged.
+      wrap.classList.add('actual');
+      box.style.width = '1080px';
+      box.style.height = '1920px';
+      stage.style.transform = 'scale(1)';
+      return;
+    }
+    wrap.classList.remove('actual');
+    var s = Math.min(w / 1080, h / 1920);
     box.style.width = Math.floor(1080 * s) + 'px';
     box.style.height = Math.floor(1920 * s) + 'px';
     stage.style.transform = 'scale(' + s + ')';
+  }
+  function syncStageFitBtn() {
+    $('btnStageFit').textContent = stageMode === 'actual' ? 'Stage: actual ⤢' : 'Stage: fit';
+    $('btnStageFit').classList.toggle('on', stageMode === 'actual');
   }
   if (window.ResizeObserver) new ResizeObserver(fitStage).observe($('stageWrap'));
   window.addEventListener('resize', fitStage);
@@ -213,6 +263,8 @@
   function renderList() {
     var list = filtered();
     $('count').textContent = 'Showing ' + list.length + ' of ' + CAT.length + ' games';
+    syncShuffleBtn(list.length);
+    $('emptyState').hidden = list.length > 0;
     var box = $('gameList');
     box.innerHTML = '';
     list.forEach(function (g) {
@@ -224,7 +276,8 @@
       row.innerHTML = '<span class="num">' + String(g.num).padStart(3, '0') + '</span>' +
         '<span class="gt"><b></b><span>' + g.family + '</span></span>' +
         (hasOverrides(g.slug) ? '<span class="ovr">overrides</span>' : '') +
-        '<button class="star' + (fav ? ' on' : '') + '" aria-label="Favorite ' +
+        '<button class="star' + (fav ? ' on' : '') + '" aria-pressed="' + fav +
+        '" aria-label="Favorite ' +
         g.title.replace(/"/g, '') + '">' + (fav ? '★' : '☆') + '</button>';
       row.querySelector('b').textContent = g.title;
       row.addEventListener('click', function (e) {
@@ -257,6 +310,7 @@
     var fav = store.favorites.indexOf(current.slug) >= 0;
     $('btnFav').textContent = fav ? '★' : '☆';
     $('btnFav').classList.toggle('on', fav);
+    $('btnFav').setAttribute('aria-pressed', String(fav));
   }
 
   // ------------------------------------------------------------ settings UI
@@ -346,12 +400,16 @@
     });
     document.querySelectorAll('.mult').forEach(function (b) {
       b.classList.toggle('on', Number(b.dataset.mult) === eff.multiplier);
+      b.setAttribute('aria-pressed', String(Number(b.dataset.mult) === eff.multiplier));
     });
     var mb = document.querySelector('[data-badge="multiplier"]');
     if (mb) mb.hidden = !(scope === 'game' && 'multiplier' in ov);
     $('scopeGlobal').classList.toggle('on', scope === 'global');
     $('scopeGame').classList.toggle('on', scope === 'game');
+    $('scopeGlobal').setAttribute('aria-pressed', String(scope === 'global'));
+    $('scopeGame').setAttribute('aria-pressed', String(scope === 'game'));
     $('btnClearOverrides').hidden = scope !== 'game' || !hasOverrides(current.slug);
+    syncNowMeta();
     $('scopeNote').textContent = scope === 'global'
       ? 'Editing global defaults — applies to every game without an override.'
       : 'Editing overrides for ' + current.title + ' only. Badged fields override global; the rest inherit.';
@@ -371,9 +429,14 @@
     save(); renderFields(); renderList();
     var after = effective(current.slug);
     if (!!before.sim !== !!after.sim) { loadGame(current); return; }
+    var msgSeq = ++settingsMsgSeq, title = current.title, sc = scope;
     applyEffective().then(function () {
-      $('settingsMsg').textContent = 'Applied to ' + current.title + ' (' + scope + ').';
-    }).catch(function (e) { $('settingsMsg').textContent = 'Saved; apply pending: ' + e.message; });
+      if (msgSeq === settingsMsgSeq)
+        $('settingsMsg').textContent = 'Applied to ' + title + ' (' + sc + ').';
+    }).catch(function (e) {
+      if (msgSeq === settingsMsgSeq)
+        $('settingsMsg').textContent = 'Saved; apply pending: ' + e.message;
+    });
   }
   FIELDS.forEach(function (f) {
     $(f.id).addEventListener('change', function () { onFieldChange(f); });
@@ -404,7 +467,18 @@
     $('settingsMsg').textContent = 'Global reset to engine defaults.';
   });
 
-  // presets (engine-owned; load writes into global layer)
+  // presets (engine-owned; load target = global layer or this game's
+  // override layer, chosen in the UI. Bridge preset load applies the
+  // preset to the engine, configGet reads it back, panel stores it in
+  // the chosen layer, then applyEffective re-applies the effective set
+  // so the other layer still wins where it should.)
+  function syncPresetScopeBtn() {
+    $('btnPresetLoad').textContent = $('presetScope').value === 'game'
+      ? 'Load → this game' : 'Load → global';
+  }
+  $('presetScope').addEventListener('change', function () {
+    store.ui.presetScope = $('presetScope').value; save(); syncPresetScopeBtn();
+  });
   function refreshPresets() {
     if (!bridgeReady) return;
     bridge('preset', { verb: 'list' }).then(function (names) {
@@ -434,7 +508,10 @@
   });
   $('btnPresetLoad').addEventListener('click', function () {
     var name = presetName();
-    if (!name) { $('settingsMsg').textContent = 'Pick a preset first.'; return; }
+    if (!name || !current) { $('settingsMsg').textContent = 'Pick a preset first.'; return; }
+    var msgSeq = ++settingsMsgSeq;
+    var target = $('presetScope').value === 'game' ? 'game' : 'global';
+    var slug = current.slug, title = current.title;
     bridge('preset', { verb: 'load', name: name })
       .then(function (ok) {
         if (!ok) throw new Error('preset not found');
@@ -449,13 +526,37 @@
         });
         g.giftTierRemap = (cfg && cfg.giftTierRemap) || {};
         g.tts = !!(cfg && cfg.ttsEnabled);
-        g.safe = store.global.safe; g.sim = store.global.sim;
-        store.global = g;
-        save(); renderFields();
+        if (target === 'game') {
+          // Preset becomes this game's overrides; safe/sim are panel-only
+          // and keep whatever override (if any) the game already had.
+          var ov = {};
+          ['tierThresholds', 'giftTierRemap', 'keyword', 'roundSeconds',
+           'goalTarget', 'goalTargets', 'cooldowns', 'multiplier', 'profanity',
+           'blockedWords', 'dedupe', 'emojiSpam', 'platformBadges', 'tts'
+          ].forEach(function (k) { ov[k] = g[k]; });
+          var prev = overrides(slug);
+          if ('safe' in prev) ov.safe = prev.safe;
+          if ('sim' in prev) ov.sim = prev.sim;
+          store.perGame[slug] = ov;
+          scope = 'game';
+        } else {
+          g.safe = store.global.safe; g.sim = store.global.sim;
+          store.global = g;
+          scope = 'global';
+        }
+        save(); renderFields(); renderList();
         return applyEffective();
       })
-      .then(function () { $('settingsMsg').textContent = 'Preset "' + name + '" loaded into global.'; })
-      .catch(function (e) { $('settingsMsg').textContent = 'Preset load failed: ' + e.message; });
+      .then(function () {
+        if (msgSeq !== settingsMsgSeq) return;
+        $('settingsMsg').textContent = target === 'game'
+          ? 'Preset "' + name + '" loaded into this game (' + title + ') only; global unchanged.'
+          : 'Preset "' + name + '" loaded into global.';
+      })
+      .catch(function (e) {
+        if (msgSeq === settingsMsgSeq)
+          $('settingsMsg').textContent = 'Preset load failed: ' + e.message;
+      });
   });
   $('btnPresetDelete').addEventListener('click', function () {
     var name = presetName();
@@ -513,10 +614,37 @@
 
   // ------------------------------------------------------------ status + log
   var logCount = 0;
+  function logCategory(ev) {
+    if (ev.type === 'gift') return 'gift';
+    if (ev.type === 'comment') return 'comment';
+    return 'system'; // like/join/follow/share/anything else
+  }
+  function applyLogFilter() {
+    var shown = 0, items = $('eventLog').children;
+    for (var i = 0; i < items.length; i++) {
+      var show = logFilter === 'all' || items[i].dataset.cat === logFilter;
+      items[i].hidden = !show;
+      if (show) shown++;
+    }
+    document.querySelectorAll('.logfilter').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.logfilter === logFilter);
+      b.setAttribute('aria-pressed', String(b.dataset.logfilter === logFilter));
+    });
+    $('logCount').textContent = items.length
+      ? 'Showing ' + shown + ' of ' + items.length + ' (' + logFilter + ')'
+      : 'No events logged.';
+  }
+  document.querySelectorAll('.logfilter').forEach(function (b) {
+    b.addEventListener('click', function () {
+      logFilter = b.dataset.logfilter;
+      store.ui.logFilter = logFilter; save(); applyLogFilter();
+    });
+  });
   function logEvent(ev) {
     if (!ev) return;
     logCount++;
     var li = document.createElement('li');
+    li.dataset.cat = logCategory(ev);
     var bits = [ev.viewer || 'Viewer'];
     if (ev.type === 'comment') bits.push('"' + ev.text + '"');
     if (ev.type === 'gift') bits.push((ev.giftName || 'gift') + ' ' + ev.coins + ' coins' + (ev.tier ? ' (' + ev.tier + ')' : ''));
@@ -527,8 +655,11 @@
     var log = $('eventLog');
     log.insertBefore(li, log.firstChild);
     while (log.children.length > 50) log.removeChild(log.lastChild);
+    applyLogFilter();
   }
-  $('btnClearLog').addEventListener('click', function () { $('eventLog').innerHTML = ''; });
+  $('btnClearLog').addEventListener('click', function () {
+    $('eventLog').innerHTML = ''; logCount = 0; applyLogFilter();
+  });
   function refreshStatus() {
     if (!bridgeReady || !current) return Promise.resolve();
     return bridge('status', {}, 3000).then(function (st) {
@@ -556,6 +687,11 @@
         dd.textContent = rows[i][1];
       });
       $('btnPause').textContent = st.paused ? '▶ Resume' : '⏸ Pause';
+      $('stripPaused').textContent = st.paused ? 'paused yes' : 'paused no';
+      $('stripTally').textContent = st.tally
+        ? st.tally.totalGifts + (st.tally.totalGifts === 1 ? ' gift · ' : ' gifts · ') +
+          st.tally.totalCoins + ' coins' : 'tally —';
+      $('stripMult').textContent = (st.multiplier || 1) + '×';
       var c = st.collection;
       $('collectionInfo').textContent = c
         ? (c.collectLabel || c.themeTitle || 'Collection') + ': ' + c.rolesSeen + '/' + c.rolesTotal +
@@ -570,6 +706,12 @@
 
   // ------------------------------------------------------------ chrome
   $('btnPrev').addEventListener('click', function () { step(-1); });
+  $('btnShuffle').addEventListener('click', shuffle);
+  $('btnStageFit').addEventListener('click', function () {
+    stageMode = stageMode === 'actual' ? 'fit' : 'actual';
+    store.ui.stageMode = stageMode; save();
+    syncStageFitBtn(); fitStage();
+  });
   $('btnNext').addEventListener('click', function () { step(1); });
   $('btnFav').addEventListener('click', function () { if (current) toggleFav(current.slug); });
   $('btnReload').addEventListener('click', function () { if (current) loadGame(current); });
@@ -590,9 +732,7 @@
   $('btnObsOpen').addEventListener('click', function () {
     if (current) window.open(obsUrl(current), '_blank', 'noopener');
   });
-  $('btnObsCopy').addEventListener('click', function () {
-    if (!current) return;
-    var url = obsUrl(current);
+  function copyLink(url, msg) {
     function fallback() {
       var f = $('copyFallback');
       f.hidden = false; f.value = url; f.select();
@@ -601,17 +741,46 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(function () {
         $('copyFallback').hidden = true;
-        $('copyMsg').textContent = 'OBS link copied.';
+        $('copyMsg').textContent = msg;
       }).catch(fallback);
     } else fallback();
+  }
+  $('btnObsCopy').addEventListener('click', function () {
+    if (current) copyLink(obsUrl(current), 'OBS link copied.');
+  });
+  $('btnObsSimCopy').addEventListener('click', function () {
+    if (current) copyLink(obsUrl(current, true), 'OBS+sim link copied.');
+  });
+  $('btnClearFilters').addEventListener('click', function () {
+    $('q').value = '';
+    $('familySel').value = 'all';
+    store.ui.family = 'all'; save();
+    $('copyMsg').textContent = '';
+    renderList();
+    $('q').focus();
+  });
+  function toggleHelp(force) {
+    var el = $('helpOverlay');
+    el.hidden = typeof force === 'boolean' ? !force : !el.hidden;
+    $('btnHelp').setAttribute('aria-expanded', String(!el.hidden));
+    if (!el.hidden) $('btnHelpClose').focus();
+  }
+  $('btnHelp').addEventListener('click', function () { toggleHelp(); });
+  $('btnHelpClose').addEventListener('click', function () { toggleHelp(false); });
+  $('helpOverlay').addEventListener('click', function (e) {
+    if (e.target === $('helpOverlay')) toggleHelp(false);
   });
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !$('helpOverlay').hidden) { toggleHelp(false); return; }
     var t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
     else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+    else if (e.key === '?') toggleHelp();
     else if (e.key.toLowerCase() === 'f') $('btnFull').click();
+    else if (e.key.toLowerCase() === 'r') shuffle();
   });
   document.querySelectorAll('.tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
@@ -647,6 +816,8 @@
     famSel.value = store.ui.family || 'all';
     if (!famSel.value) famSel.value = 'all';
     $('sortSel').value = store.ui.sort || 'num';
+    $('presetScope').value = store.ui.presetScope === 'game' ? 'game' : 'global';
+    syncPresetScopeBtn(); syncStageFitBtn(); applyLogFilter();
     var start = bySlug((location.hash || '').slice(1)) || bySlug(store.last) || CAT[0];
     fitStage();
     if (start) loadGame(start, true);
@@ -657,7 +828,10 @@
       effective: effective, store: function () { return clone(store); },
       bridgeReady: function () { return bridgeReady; },
       loadGame: function (slug) { var g = bySlug(slug); if (g) loadGame(g); return !!g; },
-      bridge: bridge
+      bridge: bridge, shuffle: shuffle,
+      filtered: function () { return filtered().map(function (g) { return g.slug; }); },
+      stageMode: function () { return stageMode; },
+      logFilter: function () { return logFilter; }
     };
   })();
 })();

@@ -1,4 +1,4 @@
-# United control panel — design (pass 20, 2026-12-11)
+# United control panel — design (pass 21, 2026-12-12; pass 20 base 2026-12-11)
 
 One panel to browse, run, switch and manage all 121 games:
 `panel.html` (+ `panel.css`, `panel.js`, generated `catalogue.js`).
@@ -50,15 +50,31 @@ One panel to browse, run, switch and manage all 121 games:
 - **Browser:** search (number/title/slug/family), family filter with
   counts, sort (number, title, favorites first, recent first),
   favorite stars, recent strip. Counts always shown (`n of 121`).
-- **Stage bar:** prev/next (catalogue order), keyboard ←/→ (not while
-  typing), `/` focuses search, `f` fullscreen stage, favorite toggle,
-  reload game, open clean OBS URL, copy OBS link.
+- **Stage bar:** prev/next (catalogue order), 🎲 shuffle (random game,
+  never the current one), keyboard ←/→/`r` shuffle (not while typing,
+  modifiers ignored), `/` focuses search, `f` fullscreen stage,
+  favorite toggle, reload game, open clean OBS URL, copy OBS link,
+  copy OBS+sim link (`?sim=1` forced, +host/+safe checkboxes still apply).
+- **Compact status strip** directly under the stage, always visible at
+  every width (incl. the 901–1499px band where Status hides behind a
+  tab): bridge state, paused yes/no, tally (gifts · coins), multiplier.
+  Updated by the same 1.5s status poll; reset to `—` on game switch.
+- **Stage fit toggle:** `fit` (default, 1080×1920 scaled into the wrap)
+  vs `actual` (true 1080×1920, wrap keeps its height and scrolls
+  internally — phone first screen unchanged). Persisted in panel UI state.
 - **Manage:** scope switch; gift tiers + gift-name remap (presets are
   the engine's own `config.presets`, shared with in-game host panel);
   keyword; roundSeconds; goalTarget/goalTargets (`100,300,600` list);
   multiplier 1/2/3; cooldowns; profanity/dedupe/emoji-spam/badges;
   TTS; safe-zone guide; sim mode (reloads iframe with `?sim=1`);
-  pause/resume; reset game.
+  pause/resume; reset game. **Preset load scope** (pass 21, fixes
+  load-into-global-only): "Load into: Global defaults / This game only".
+  Bridge `preset load` applies the preset to the engine, `configGet`
+  reads it back, the panel stores it in the chosen layer (this-game =
+  that game's override set, panel-only safe/sim overrides preserved;
+  global untouched), switches the editing scope to the target, then
+  re-applies the effective set so the other layer still wins where it
+  should. Choice persists in panel UI state.
 - **Simulate:** viewer name + comment text; comment / like×10 / like×100
   / join / follow / share; gift small/medium/large (coins derived from
   effective thresholds); flood (3× large gifts + likes + comments).
@@ -66,7 +82,10 @@ One panel to browse, run, switch and manage all 121 games:
 - **Status:** current game, bridge state, paused/multiplier/TTS/safe,
   tally (gifts/coins/top), gate stats, collection probe
   (`featuresUI.pass16Probe()` when present), game state snapshot
-  (truncated), event log tail (last 50, newest first).
+  (truncated), event log tail (last 50, newest first) with filter
+  All / Gift / Comment / System (system = like/join/follow/share/any
+  other type), shown-of-total count, and Clear (also resets the
+  events-seen counter). Filter persists in panel UI state.
 
 ## Failure handling
 
@@ -84,5 +103,10 @@ errors; search + family counts; switch 001/040/111/119/121 via UI;
 sim gift reaches game (event log + tally); global setting persists
 across panel reload and applies to game (bridge readback); per-game
 override applies only to that game and clears; favorite + recent
-persist; keyboard next; OBS link value; screenshots desktop +
+persist; keyboard next; OBS link value; shuffle button + `r` (different game
+each time); preset save → load into this-game (override set, global
+untouched, applied readback) → load into global; log filter
+gift/comment/system/all + clear; status strip visible under stage
+(desktop + phone first screen); stage actual = 1080 wide + scrollable
+→ fit restored; copy OBS+sim link value; screenshots desktop +
 390×844. Full harness must stay 121/121.

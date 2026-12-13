@@ -1,7 +1,9 @@
-// United panel test (pass 20): catalogue drift, load, search/filter
+// United panel test (pass 22): catalogue drift, load, search/filter
 // counts, switch 001/040/111/119/121, sim gift reaches game, global
 // persist+apply, per-game override isolation, favorites/recent,
-// keyboard next, OBS link, screenshots desktop + 390x844.
+// keyboard next, OBS link, shuffle button + r, preset load scope
+// (global vs this-game), event-log filter + clear, stage fit/actual,
+// copy OBS+sim, compact status strip, screenshots desktop + 390x844.
 // Usage: node tests/panel.mjs
 import http from 'node:http';
 import fs from 'node:fs';
@@ -160,6 +162,251 @@ const clip = await page.evaluate(async () => {
 const fallbackVal = await page.evaluate(() => document.querySelector('#copyFallback').value);
 ok('OBS link correct', (clip || fallbackVal).endsWith('/games/121-pebbleton/'), clip || fallbackVal);
 
+// ---- pass 21: shuffle button + keyboard r (always a different game)
+await page.click('#btnShuffle');
+await page.waitForFunction(() => window.__tlPanel.current().slug !== '121-pebbleton' &&
+  window.__tlPanel.bridgeReady(), null, { timeout: 15000 });
+const shuffled1 = await page.evaluate(() => window.__tlPanel.current().slug);
+ok('shuffle button switches game', shuffled1 !== '121-pebbleton', shuffled1);
+await page.evaluate(() => document.body.focus());
+await page.keyboard.press('r');
+await page.waitForFunction((prev) => window.__tlPanel.current().slug !== prev &&
+  window.__tlPanel.bridgeReady(), shuffled1, { timeout: 15000 });
+const shuffled2 = await page.evaluate(() => window.__tlPanel.current().slug);
+ok('keyboard r shuffles again', shuffled2 !== shuffled1, shuffled1 + ' -> ' + shuffled2);
+await page.evaluate(() => window.__tlPanel.loadGame('121-pebbleton'));
+await page.waitForFunction(() => window.__tlPanel.bridgeReady() &&
+  window.__tlPanel.current().slug === '121-pebbleton', null, { timeout: 15000 });
+
+// ---- pass 21: preset load scope (this-game vs global)
+// Save a preset from the current effective set (global roundSeconds 77).
+await page.evaluate(() => {
+  document.querySelector('#scopeGlobal').click();
+  document.querySelector('#presetName').value = 'pass21-test';
+  document.querySelector('#btnPresetSave').click();
+});
+await page.waitForFunction(() =>
+  /saved/.test(document.querySelector('#settingsMsg').textContent) &&
+  [...document.querySelector('#presetSel').options].some((o) => o.value === 'pass21-test'),
+  null, { timeout: 8000 }).then(() => ok('preset saved', true)).catch(() => ok('preset saved', false));
+// Move global away from the preset, then load preset into THIS GAME only.
+await page.evaluate(() => {
+  document.querySelector('#presetSel').value = 'pass21-test';
+  const el = document.querySelector('#f-roundSeconds');
+  el.value = '33'; el.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await page.waitForFunction(async () =>
+  (await window.__tlPanel.bridge('configGet', {})).roundSeconds === 33, null, { timeout: 8000 });
+await page.evaluate(() => {
+  const sel = document.querySelector('#presetScope');
+  sel.value = 'game'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+});
+const loadLabel = await page.textContent('#btnPresetLoad');
+ok('preset load scope label = this game', /this game/.test(loadLabel), loadLabel.trim());
+await page.evaluate(() => document.querySelector('#btnPresetLoad').click());
+await page.waitForFunction(() => {
+  const st = window.__tlPanel.store();
+  return st.perGame['121-pebbleton'] && st.perGame['121-pebbleton'].roundSeconds === 77 &&
+    /loaded into this game/.test(document.querySelector('#settingsMsg').textContent);
+}, null, { timeout: 8000 }).catch(() => {});
+const presetGame = await page.evaluate(async () => {
+  const st = window.__tlPanel.store();
+  const cfg = await window.__tlPanel.bridge('configGet', {});
+  return { global: st.global.roundSeconds,
+    override: st.perGame['121-pebbleton'] && st.perGame['121-pebbleton'].roundSeconds,
+    applied: cfg.roundSeconds,
+    msg: document.querySelector('#settingsMsg').textContent };
+});
+ok('preset load this-game: override set, global untouched, applied',
+  presetGame.override === 77 && presetGame.global === 33 && presetGame.applied === 77 &&
+  /loaded into this game/.test(presetGame.msg),
+  JSON.stringify(presetGame));
+// Now load the same preset into GLOBAL.
+await page.evaluate(() => {
+  const sel = document.querySelector('#presetScope');
+  sel.value = 'global'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+  document.querySelector('#presetSel').value = 'pass21-test';
+  document.querySelector('#btnPresetLoad').click();
+});
+await page.waitForFunction(() => window.__tlPanel.store().global.roundSeconds === 77,
+  null, { timeout: 8000 }).then(() => ok('preset load global: global updated', true))
+  .catch(() => ok('preset load global: global updated', false));
+// Clean up: delete preset, clear 121 overrides, back to global scope.
+await page.evaluate(() => {
+  document.querySelector('#presetSel').value = 'pass21-test';
+  document.querySelector('#btnPresetDelete').click();
+  document.querySelector('#scopeGame').click();
+  const clear = document.querySelector('#btnClearOverrides');
+  if (!clear.hidden) clear.click();
+  document.querySelector('#scopeGlobal').click();
+});
+await page.waitForTimeout(600);
+
+// ---- pass 21: event log filter + clear (comment / gift / system)
+await page.evaluate(() => {
+  document.querySelector('[data-sim="comment"]').click();
+  document.querySelector('[data-sim="gift-small"]').click();
+  document.querySelector('[data-sim="follow"]').click();
+});
+await page.waitForFunction(() => {
+  const cats = [...document.querySelectorAll('#eventLog li')].map((li) => li.dataset.cat);
+  return cats.includes('comment') && cats.includes('gift') && cats.includes('system');
+}, null, { timeout: 8000 }).catch(() => {});
+for (const f of ['gift', 'comment', 'system']) {
+  await page.evaluate((name) =>
+    document.querySelector(`[data-logfilter="${name}"]`).click(), f);
+  const vis = await page.evaluate(() =>
+    [...document.querySelectorAll('#eventLog li')].filter((li) => !li.hidden)
+      .map((li) => li.dataset.cat));
+  ok('log filter ' + f + ' only', vis.length >= 1 && vis.every((c) => c === f), vis.join(','));
+}
+await page.evaluate(() => document.querySelector('[data-logfilter="all"]').click());
+const allVis = await page.evaluate(() => {
+  const items = [...document.querySelectorAll('#eventLog li')];
+  return { total: items.length, shown: items.filter((li) => !li.hidden).length,
+    count: document.querySelector('#logCount').textContent };
+});
+ok('log filter all shows everything', allVis.total >= 3 && allVis.shown === allVis.total,
+  JSON.stringify(allVis));
+
+// ---- pass 21: compact status strip under stage
+await page.waitForFunction(() =>
+  /[1-9]\d* gifts?/.test(document.querySelector('#stripTally').textContent),
+  null, { timeout: 8000 }).catch(() => {});
+const strip = await page.evaluate(() => {
+  const r = document.querySelector('#statusStrip').getBoundingClientRect();
+  const stage = document.querySelector('#stageWrap').getBoundingClientRect();
+  return { visible: r.height > 0 && r.width > 0, underStage: r.top >= stage.bottom - 2,
+    bridge: document.querySelector('#stripBridge').textContent,
+    paused: document.querySelector('#stripPaused').textContent,
+    tally: document.querySelector('#stripTally').textContent };
+});
+ok('status strip visible under stage w/ bridge+paused+tally',
+  strip.visible && strip.underStage && /bridge/.test(strip.bridge) &&
+  /paused (yes|no)/.test(strip.paused) && /gifts?/.test(strip.tally), JSON.stringify(strip));
+
+await page.evaluate(() => document.querySelector('#btnClearLog').click());
+const cleared = await page.evaluate(() => ({
+  items: document.querySelectorAll('#eventLog li').length,
+  count: document.querySelector('#logCount').textContent }));
+ok('log clear empties', cleared.items === 0, JSON.stringify(cleared));
+
+// ---- pass 21: stage fit toggle fit <-> actual (scrolls inside wrap)
+await page.click('#btnStageFit');
+const actual = await page.evaluate(() => {
+  const wrap = document.querySelector('#stageWrap');
+  return { mode: window.__tlPanel.stageMode(),
+    boxW: document.querySelector('#stageScale').getBoundingClientRect().width,
+    scrollable: wrap.scrollWidth > wrap.clientWidth,
+    label: document.querySelector('#btnStageFit').textContent };
+});
+ok('stage actual = 1080 wide + scrollable', actual.mode === 'actual' &&
+  Math.round(actual.boxW) === 1080 && actual.scrollable, JSON.stringify(actual));
+await page.click('#btnStageFit');
+const fit = await page.evaluate(() => ({
+  mode: window.__tlPanel.stageMode(),
+  boxW: document.querySelector('#stageScale').getBoundingClientRect().width }));
+ok('stage fit restored (scaled down)', fit.mode === 'fit' && fit.boxW < 1080, JSON.stringify(fit));
+
+// ---- pass 21: copy OBS+sim link
+await page.click('#btnObsSimCopy');
+await page.waitForTimeout(400);
+const simClip = await page.evaluate(async () => {
+  try { return await navigator.clipboard.readText(); } catch { return ''; }
+});
+const simFallback = await page.evaluate(() => document.querySelector('#copyFallback').value);
+ok('copy OBS+sim link', (simClip || simFallback).endsWith('/games/121-pebbleton/?sim=1'),
+  simClip || simFallback);
+await page.waitForTimeout(800);
+
+// ---- pass 22: shuffle respects the current filter (family subset)
+// Current game is 121-pebbleton (town), outside the arcade subset.
+await page.selectOption('#familySel', 'arcade');
+const subset = await page.evaluate(() => window.__tlPanel.filtered());
+ok('arcade subset enumerated', subset.length >= 2 && subset.length < 20, subset.join(','));
+const shuffleAria = await page.getAttribute('#btnShuffle', 'aria-label');
+ok('shuffle aria names shown count', shuffleAria.includes(subset.length + ' shown'), shuffleAria);
+const picks = [];
+let prevPick = await page.evaluate(() => window.__tlPanel.current().slug);
+for (let i = 0; i < 8; i++) {
+  if (i % 2 === 0) await page.click('#btnShuffle');
+  else { await page.evaluate(() => document.body.focus()); await page.keyboard.press('r'); }
+  const slug = await page.evaluate(() => window.__tlPanel.current().slug);
+  picks.push(slug);
+  if (slug === prevPick) picks.push('REPEAT');
+  prevPick = slug;
+  await page.waitForTimeout(350); // human pace; 8 instant iframe swaps starve the bridge
+}
+ok('shuffle x8 (button+r) stays in family subset, never repeats',
+  picks.every((s) => subset.includes(s)), picks.join(' -> '));
+// No bridgeReady wait on the random subset pick: games boot slowly
+// under parallel test load and the next shuffle supersedes it anyway;
+// bridge readiness is asserted on 121 right below.
+
+// search subset of 1: shuffle lands on it, then current-only = no-op
+// (family back to all first — 121 is town, arcade+pebbleton = empty)
+await page.selectOption('#familySel', 'all');
+await page.fill('#q', 'pebbleton');
+await page.click('#btnShuffle');
+await page.waitForFunction(() => window.__tlPanel.current().slug === '121-pebbleton' &&
+  window.__tlPanel.bridgeReady(), null, { timeout: 30000 });
+ok('shuffle search subset of 1 lands on it', true);
+await page.click('#btnShuffle');
+const onlyMsg = await page.evaluate(() => ({
+  slug: window.__tlPanel.current().slug,
+  msg: document.querySelector('#copyMsg').textContent }));
+ok('shuffle current-only filter = no-op + status msg',
+  onlyMsg.slug === '121-pebbleton' && /only the current game/.test(onlyMsg.msg),
+  JSON.stringify(onlyMsg));
+
+// empty filter: empty-state + clear button; shuffle no-op there too
+await page.fill('#q', 'zzzz-no-match');
+await page.waitForFunction(() => !document.querySelector('#emptyState').hidden);
+await page.click('#btnShuffle');
+const emptyMsg = await page.evaluate(() => ({
+  slug: window.__tlPanel.current().slug,
+  msg: document.querySelector('#copyMsg').textContent,
+  rows: document.querySelectorAll('#gameList .game').length }));
+ok('empty filter: shuffle no-op + status msg',
+  emptyMsg.slug === '121-pebbleton' && /no games match/.test(emptyMsg.msg) && emptyMsg.rows === 0,
+  JSON.stringify(emptyMsg));
+await page.click('#btnClearFilters');
+const clearedFilter = await page.evaluate(() => ({
+  q: document.querySelector('#q').value,
+  fam: document.querySelector('#familySel').value,
+  rows: document.querySelectorAll('#gameList .game').length,
+  emptyHidden: document.querySelector('#emptyState').hidden }));
+ok('clear filters restores 121 rows',
+  clearedFilter.q === '' && clearedFilter.fam === 'all' && clearedFilter.rows === 121 &&
+  clearedFilter.emptyHidden, JSON.stringify(clearedFilter));
+
+// keyboard ? help overlay, Esc closes (blur first: clear-filters left
+// focus in #q, where '?' correctly types into search instead)
+await page.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+await page.keyboard.press('?');
+const helpOpen = await page.evaluate(() => ({
+  hidden: document.querySelector('#helpOverlay').hidden,
+  expanded: document.querySelector('#btnHelp').getAttribute('aria-expanded'),
+  text: document.querySelector('#helpOverlay').textContent }));
+ok('? opens shortcuts help', !helpOpen.hidden && helpOpen.expanded === 'true' &&
+  /Shuffle within/.test(helpOpen.text), helpOpen.text.trim().slice(0, 60));
+await page.keyboard.press('Escape');
+const helpClosed = await page.evaluate(() => document.querySelector('#helpOverlay').hidden);
+ok('Esc closes help', helpClosed === true);
+
+// favorites + recent survive a reload (persistence check)
+await page.reload();
+await page.waitForFunction(() => window.__tlPanel && window.__tlPanel.bridgeReady(), null, { timeout: 15000 });
+const persisted2 = await page.evaluate(() => ({
+  fav: window.__tlPanel.store().favorites,
+  recent: window.__tlPanel.store().recent,
+  current: window.__tlPanel.current().slug,
+  favPressed: document.querySelector('#btnFav').getAttribute('aria-pressed') }));
+ok('fav+recent persist after reload',
+  persisted2.fav.includes('001-team-clash') && persisted2.recent.includes('121-pebbleton') &&
+  persisted2.current === '121-pebbleton', JSON.stringify(persisted2));
+await page.waitForTimeout(800);
+
 // screenshots desktop + phone
 await page.screenshot({ path: path.join(SHOTS, 'panel-desktop.png') });
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -173,6 +420,33 @@ const stageBox = await pp.evaluate(() => {
   return { top: r.top, bottom: r.bottom, h: r.height };
 });
 ok('phone stage in first screen', stageBox.top < 844 && stageBox.h > 300, JSON.stringify(stageBox));
+const phoneStrip = await pp.evaluate(() => {
+  const r = document.querySelector('#statusStrip').getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, text: document.querySelector('#statusStrip').textContent.trim() };
+});
+ok('phone status strip in first screen', phoneStrip.bottom < 844 && /bridge/.test(phoneStrip.text),
+  JSON.stringify(phoneStrip));
+// pass 22: strip is ONE line at 390px — every visible segment (incl.
+// '1×') shares the same top, nothing overflows the strip box.
+const stripLine = await pp.evaluate(() => {
+  const strip = document.querySelector('#statusStrip');
+  const sr = strip.getBoundingClientRect();
+  const segs = [...strip.children]
+    .filter((el) => getComputedStyle(el).display !== 'none')
+    .map((el) => { const r = el.getBoundingClientRect();
+      return { id: el.id, top: r.top, left: r.left, right: r.right, text: el.textContent }; });
+  return { segs, stripH: sr.height, stripRight: sr.right,
+    scrollH: strip.scrollHeight, clientH: strip.clientHeight,
+    pausedHidden: getComputedStyle(document.querySelector('#stripPaused')).display === 'none' };
+});
+const segTops = stripLine.segs.map((s) => s.top);
+ok('phone strip one line, 1x inline, no overflow',
+  stripLine.segs.length >= 3 &&
+  Math.max(...segTops) - Math.min(...segTops) <= 2 &&
+  stripLine.segs.every((s) => s.right <= stripLine.stripRight + 1) &&
+  stripLine.segs.some((s) => s.id === 'stripMult' && /×/.test(s.text)) &&
+  stripLine.scrollH <= stripLine.clientH + 1 && stripLine.stripH < 40,
+  JSON.stringify(stripLine));
 await pp.screenshot({ path: path.join(SHOTS, 'panel-phone.png') });
 
 ok('zero console/page errors', errors.length === 0, errors.slice(0, 3).join(' | '));

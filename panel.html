@@ -6,13 +6,14 @@
 <title>TikTok LIVE Games — Control Panel</title>
 <meta name="description" content="One united panel to browse, run, switch and manage all 121 TikTok LIVE games.">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="panel.css">
+<link rel="stylesheet" href="panel.css?v=22">
 </head>
 <body>
 <header id="topbar">
   <div class="brand"><span class="pink">TikTok</span> <span class="cyan">LIVE</span> Games <span class="brand-sub">CONTROL PANEL</span></div>
   <div class="top-actions">
     <span id="bridgeState" class="pill pill-wait">connecting…</span>
+    <button id="btnHelp" class="btn btn-ghost" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
     <a class="btn btn-ghost" href="index.html">Catalogue</a>
   </div>
 </header>
@@ -26,7 +27,8 @@
         <div id="nowTitle">—</div>
         <div id="nowMeta">—</div>
       </div>
-      <button id="btnFav" class="btn" title="Favorite" aria-label="Toggle favorite">☆</button>
+      <button id="btnFav" class="btn" title="Favorite" aria-label="Toggle favorite" aria-pressed="false">☆</button>
+      <button id="btnShuffle" class="btn" title="Random game from shown list (r)" aria-label="Random game from shown list">🎲</button>
       <button id="btnNext" class="btn" title="Next game (→)" aria-label="Next game">→</button>
     </div>
     <div id="stageWrap">
@@ -41,19 +43,27 @@
         </div>
       </div>
     </div>
+    <div id="statusStrip" aria-label="Compact status">
+      <span id="stripBridge">bridge …</span>
+      <span id="stripPaused">paused —</span>
+      <span id="stripTally">tally —</span>
+      <span id="stripMult">1×</span>
+    </div>
     <div id="stageActions">
       <button id="btnReload" class="btn">↻ Reload</button>
       <button id="btnPause" class="btn">⏸ Pause</button>
-      <button id="btnReset" class="btn">Reset game</button>
-      <button id="btnFull" class="btn" title="Fullscreen stage (f)">⛶ Fullscreen</button>
-      <button id="btnObsOpen" class="btn btn-accent">Open OBS URL</button>
-      <button id="btnObsCopy" class="btn">Copy OBS link</button>
+      <button id="btnReset" class="btn">Reset</button>
+      <button id="btnFull" class="btn" title="Fullscreen stage (f)">⛶ Full</button>
+      <button id="btnObsOpen" class="btn btn-accent">Open OBS</button>
+      <button id="btnObsCopy" class="btn">Copy OBS</button>
+      <button id="btnObsSimCopy" class="btn" title="Copy clean OBS link with ?sim=1">Copy OBS+sim</button>
     </div>
     <div class="row wrap small">
       <label><input type="checkbox" id="linkSim"> OBS link +sim</label>
       <label><input type="checkbox" id="linkHost"> +host</label>
       <label><input type="checkbox" id="linkSafe"> +safe</label>
       <span id="copyMsg" role="status"></span>
+      <button id="btnStageFit" class="btn btn-ghost" title="Toggle stage fit / actual 1080×1920 (scrolls inside stage)">Stage: fit</button>
     </div>
     <input id="copyFallback" readonly hidden aria-label="OBS link">
   </section>
@@ -82,6 +92,10 @@
       <div id="recent" class="chips"></div>
     </div>
     <div id="gameList" role="listbox" aria-label="Games"></div>
+    <div id="emptyState" hidden>
+      <p class="muted">No games match this search / filter.</p>
+      <button id="btnClearFilters" class="btn">Clear filters</button>
+    </div>
   </section>
 
   <section id="manageCol" class="col tabpane" aria-label="Manage">
@@ -150,6 +164,13 @@
       <input id="presetName" type="text" placeholder="new preset name">
     </div>
     <div class="row">
+      <label class="muted small" for="presetScope">Load into</label>
+      <select id="presetScope" aria-label="Preset load scope">
+        <option value="global">Global defaults</option>
+        <option value="game">This game only</option>
+      </select>
+    </div>
+    <div class="row">
       <button id="btnPresetSave" class="btn">Save</button>
       <button id="btnPresetLoad" class="btn">Load → global</button>
       <button id="btnPresetDelete" class="btn btn-danger">Delete</button>
@@ -188,12 +209,34 @@
     <h3>Game state</h3>
     <pre id="stateInfo" class="small">—</pre>
     <h3>Event log <span class="muted small">(newest first)</span></h3>
-    <div class="row"><button id="btnClearLog" class="btn btn-ghost">Clear log</button></div>
+    <div class="row wrap" role="group" aria-label="Event log filter">
+      <button class="btn logfilter on" data-logfilter="all">All</button>
+      <button class="btn logfilter" data-logfilter="gift">Gift</button>
+      <button class="btn logfilter" data-logfilter="comment">Comment</button>
+      <button class="btn logfilter" data-logfilter="system">System</button>
+      <button id="btnClearLog" class="btn btn-ghost">Clear</button>
+    </div>
+    <p id="logCount" class="muted small"></p>
     <ol id="eventLog" class="small"></ol>
   </section>
 </main>
 
+<div id="helpOverlay" hidden role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+  <div class="help-card">
+    <h2>Keyboard shortcuts</h2>
+    <dl class="help-keys">
+      <dt>← / →</dt><dd>Previous / next game</dd>
+      <dt>r</dt><dd>Shuffle within the current filter</dd>
+      <dt>/</dt><dd>Search games</dd>
+      <dt>f</dt><dd>Fullscreen stage</dd>
+      <dt>?</dt><dd>This help</dd>
+      <dt>Esc</dt><dd>Close help</dd>
+    </dl>
+    <button id="btnHelpClose" class="btn btn-accent">Close</button>
+  </div>
+</div>
+
 <script src="catalogue.js"></script>
-<script src="panel.js"></script>
+<script src="panel.js?v=22"></script>
 </body>
 </html>
