@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Starlight Café — Gigi Live! — TikTok LIVE Game</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../engine/tiklive.css">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "../../engine/lib/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="sc-scene" width="1080" height="1920"></canvas>
+  <canvas id="sc-avatar" width="1080" height="1920"></canvas>
+  <canvas id="sc-fx" width="1080" height="1920"></canvas>
+
+  <div id="sc-header">
+    <div id="sc-title">⭐ STARLIGHT CAFÉ</div>
+    <div id="sc-sub">Gigi Live! — your VTuber host reads chat &amp; takes requests</div>
+    <div id="sc-chips">
+      <span class="sc-chip">🎤 Songs <b id="sc-songs">0</b></span>
+      <span class="sc-chip">💃 Dances <b id="sc-dances">0</b></span>
+      <span class="sc-chip">🎁 Gifts <b id="sc-gifts">0</b></span>
+      <span class="sc-chip gold">👑 VIPs <b id="sc-vips">0</b></span>
+    </div>
+    <div id="sc-star-row">
+      <span id="sc-star-label">⭐ Star meter</span>
+      <div id="sc-star-track"><div id="sc-star-fill"></div></div>
+      <span id="sc-star-num">0%</span>
+    </div>
+    <div id="sc-tip-row">
+      <span id="sc-tip-label">🫙 Tip jar</span>
+      <div id="sc-tip-track"><div id="sc-tip-fill"></div></div>
+      <span id="sc-tip-num">0 / 500</span>
+      <span id="sc-combo" class="hidden">🔥 Combo ×2</span>
+      <span id="sc-hype" title="Chat activity builds hype — points multiply at HYPE">🔥 Hype 0%</span>
+      <span id="sc-theme-label">🌌 Starlight</span>
+    </div>
+    <div id="sc-controls">
+      <button id="sc-voice" type="button" title="Gigi voice (TTS, off by default)">🗣 Voice</button>
+      <button id="sc-mic" type="button" title="Host mic → AssemblyAI streaming transcript">🎙 Mic</button>
+      <button id="sc-avatar-btn" type="button" title="Load your own .vrm avatar">🧍 Avatar</button>
+      <button id="sc-theme-btn" type="button" title="Cycle stage theme (T)">🎨 Theme</button>
+      <button id="sc-game-btn" type="button" title="Start a chat mini-game (G)">🎲 Game</button>
+      <button id="sc-sound-btn" type="button" title="Café jazz + synth SFX (S)">🔊 Sound</button>
+      <button id="sc-cc-btn" type="button" title="Caption size / contrast (C)">CC</button>
+      <button id="sc-photo-btn" type="button" title="Photo mode countdown (P)">📸 Photo</button>
+      <button id="sc-board-btn" type="button" title="Regulars leaderboard (B)">🏆 Board</button>
+      <button id="sc-finale-btn" type="button" title="Grand finale countdown (F)">🎆 Finale</button>
+      <input id="sc-avatar-file" type="file" accept=".vrm" class="hidden">
+    </div>
+  </div>
+
+  <div id="sc-encore" class="hidden">🌟 ENCORE! Dance party! <b id="sc-encore-secs">25</b>s</div>
+  <div id="sc-transcript" class="hidden"><span id="sc-transcript-who">🎙 HOST</span> <span id="sc-transcript-text"></span></div>
+
+  <div id="sc-queue" class="hidden"><span id="sc-queue-label">🎟 NEXT UP</span> <span id="sc-queue-list"></span></div>
+  <div id="sc-duet" class="hidden">
+    <div id="sc-duet-top"><span>🎤 DUET METER — chat SING!</span><span id="sc-duet-num">0%</span></div>
+    <div id="sc-duet-track"><div id="sc-duet-fill"></div><div id="sc-duet-note">♪</div></div>
+    <div id="sc-lyric"></div>
+  </div>
+  <div id="sc-vote" class="hidden">
+    <div id="sc-vote-title">🗳 SETLIST VOTE — comment 1 or 2!</div>
+    <div class="sc-vote-row"><span class="sc-vote-key">1</span><span id="sc-vote-a" class="sc-vote-name"></span><span id="sc-vote-va" class="sc-vote-count">0</span></div>
+    <div class="sc-vote-bar"><div id="sc-vote-bar-a"></div></div>
+    <div class="sc-vote-row"><span class="sc-vote-key">2</span><span id="sc-vote-b" class="sc-vote-name"></span><span id="sc-vote-vb" class="sc-vote-count">0</span></div>
+    <div class="sc-vote-bar"><div id="sc-vote-bar-b"></div></div>
+    <div id="sc-vote-secs"></div>
+  </div>
+  <div id="sc-mini" class="hidden">
+    <div id="sc-mini-title">🎲 MINI-GAME</div>
+    <div id="sc-mini-body"></div>
+    <div id="sc-mini-secs"></div>
+  </div>
+  <div id="sc-story" class="hidden"></div>
+  <div id="sc-event" class="hidden"></div>
+  <div id="sc-accessory" class="hidden" aria-hidden="true"></div>
+  <div id="sc-board" class="hidden">
+    <div id="sc-board-title">🏆 CAFÉ LEADERBOARD</div>
+    <div id="sc-board-rows"></div>
+    <div id="sc-board-foot">Chat, gifts, games &amp; streaks earn points</div>
+  </div>
+  <div id="sc-help" class="hidden">
+    <div id="sc-help-title">❓ CAFÉ COMMANDS</div>
+    <div class="sc-help-row">🎤 <b>SONG</b> jazz/pop · <b>SONG FOR</b> name</div>
+    <div class="sc-help-row">💃 <b>DANCE</b> · 😂 <b>JOKE</b> · 🦉 <b>FORTUNE</b></div>
+    <div class="sc-help-row">☕ <b>ORDER</b> · 🎲 <b>GAME</b> · 🗳 <b>POLL</b> 1/2</div>
+    <div class="sc-help-row">🌟 <b>SOLO MOCHI</b> · <b>SPOTLIGHT</b></div>
+    <div class="sc-help-row">🎨 <b>THEME</b> sakura · 👑 <b>OUTFIT</b></div>
+    <div class="sc-help-row">📸 <b>PHOTO</b> · 🏆 <b>BOARD</b> · 🎁 <b>CLAIM</b></div>
+    <div class="sc-help-row">🎆 <b>FINALE</b> · ❓ <b>HELP</b> anytime</div>
+    <div id="sc-help-foot">Gifts summon the band · chat builds 🔥 HYPE for ×2–×3 points!</div>
+  </div>
+  <div id="sc-cd" class="hidden"></div>
+  <div id="sc-photo" class="hidden"><div id="sc-photo-caption">⭐ Starlight Café · Gigi Live!</div></div>
+  <div id="sc-flash" class="hidden"></div>
+  <div id="sc-cast"></div>
+  <div id="sc-feed"></div>
+
+  <div id="sc-vip" class="hidden" data-tl-card="3">
+    <div id="sc-vip-head"><span>★ STARLIGHT CAFÉ · VIP FAN CARD</span><span id="sc-vip-no">No. 0001</span></div>
+    <div id="sc-vip-main">
+      <div id="sc-vip-face"></div>
+      <div id="sc-vip-meta">
+        <div class="sc-vip-k">FAN</div><div id="sc-vip-name">Viewer</div>
+        <div class="sc-vip-k">TITLE</div><div id="sc-vip-title">Superstar Patron</div>
+        <div class="sc-vip-k">GIFT</div><div id="sc-vip-gift">Galaxy</div>
+      </div>
+      <div id="sc-vip-stamp">ENCORE!</div>
+    </div>
+    <div id="sc-vip-foot"><span>Signed</span><span id="sc-vip-sign">Gigi ⭐</span></div>
+  </div>
+
+  <div id="sc-subtitle" aria-live="polite">
+    <div id="sc-subtitle-who">GIGI ⭐</div>
+    <div id="sc-subtitle-text">Welcome to Starlight Café! Comment SONG, DANCE, JOKE, FORTUNE or ORDER — or just chat, I read everything!</div>
+  </div>
+
+  <div class="sc-prompt">💬 SONG · GAME · POLL · HELP · FINALE</div>
+  <div id="sc-credit">Avatar: Godette © SirRichard94 / Lyuma (CC-BY) · three-vrm MIT</div>
+</div>
+<script src="../../engine/tiklive.js"></script>
+<script>window.Mascot3DConfig={accent:'#db2777',side:'left',size:0.24,bottom:0.02};</script>
+<script type="module" src="lib/avatar.js"></script>
+<script src="lib/voice.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

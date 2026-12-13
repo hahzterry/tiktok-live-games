@@ -56,11 +56,11 @@ page.on('pageerror', (e) => errors.push(String(e)));
 await page.goto(base + '/panel.html#001-team-clash');
 await page.waitForFunction(() => window.__tlPanel && window.__tlPanel.bridgeReady(), null, { timeout: 15000 });
 const catLen = await page.evaluate(() => window.__tlPanel.catalogue.length);
-ok('catalogue enumerated', catLen === 121, String(catLen));
+ok('catalogue enumerated', catLen === 122, String(catLen));
 const countText = await page.textContent('#count');
-ok('browser count', countText.includes('121 of 121'), countText.trim());
+ok('browser count', countText.includes('122 of 122'), countText.trim());
 const rows = await page.locator('#gameList .game').count();
-ok('121 rows rendered', rows === 121, String(rows));
+ok('122 rows rendered', rows === 122, String(rows));
 
 // search + family filter counts
 await page.fill('#q', 'pebbleton');
@@ -75,7 +75,7 @@ ok('family filter battle', battleRows === battleExpected, battleRows + '/' + bat
 await page.selectOption('#familySel', 'all');
 
 // switch sample games through the UI list
-for (const slug of ['040-love-stage', '111-aquarium', '119-myas-ice-cream-cart', '121-pebbleton', '001-team-clash']) {
+for (const slug of ['040-love-stage', '111-aquarium', '119-myas-ice-cream-cart', '121-pebbleton', '122-starlight-cafe', '001-team-clash']) {
   const exists = await page.evaluate((s) => window.__tlPanel.catalogue.some((g) => g.slug === s), slug);
   if (!exists) { ok('switch ' + slug, false, 'not in catalogue'); continue; }
   await page.evaluate((s) => {
@@ -376,8 +376,8 @@ const clearedFilter = await page.evaluate(() => ({
   fam: document.querySelector('#familySel').value,
   rows: document.querySelectorAll('#gameList .game').length,
   emptyHidden: document.querySelector('#emptyState').hidden }));
-ok('clear filters restores 121 rows',
-  clearedFilter.q === '' && clearedFilter.fam === 'all' && clearedFilter.rows === 121 &&
+ok('clear filters restores 122 rows',
+  clearedFilter.q === '' && clearedFilter.fam === 'all' && clearedFilter.rows === 122 &&
   clearedFilter.emptyHidden, JSON.stringify(clearedFilter));
 
 // keyboard ? help overlay, Esc closes (blur first: clear-filters left

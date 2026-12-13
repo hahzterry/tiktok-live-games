@@ -1,0 +1,279 @@
+/* Starlight Café — VTuber host stage. Layout law: prompt bottom <=1400
+   (above TikTok chat), right edge clear of action rail. */
+#stage { background: #1b1035; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#sc-scene, #sc-avatar { position: absolute; inset: 0; width: 1080px; height: 1920px; }
+#sc-avatar { z-index: 5; pointer-events: none; }
+.hidden { display: none !important; }
+
+#sc-header { position: absolute; left: 0; right: 0; top: 0; z-index: 20; text-align: center;
+  padding: 14px 24px 8px;
+  background: linear-gradient(180deg, rgba(27,16,53,.92), rgba(27,16,53,.55) 78%, rgba(27,16,53,0)); }
+#sc-title { font-size: 66px; font-weight: 900; letter-spacing: 3px; color: #fff; line-height: 1.05;
+  text-shadow: 0 4px 0 #831843, 0 8px 26px rgba(0,0,0,.5); }
+#sc-sub { font-size: 27px; font-weight: 700; color: #fbcfe8; margin-top: 2px;
+  text-shadow: 0 2px 8px rgba(0,0,0,.7); }
+#sc-chips { display: flex; justify-content: center; gap: 10px; margin-top: 8px; flex-wrap: nowrap; }
+.sc-chip { font-size: 26px; font-weight: 800; color: #ede9fe; white-space: nowrap;
+  background: rgba(49,24,94,.85); border: 3px solid rgba(255,255,255,.35);
+  border-radius: 999px; padding: 5px 16px; }
+.sc-chip b { color: #fff; font-size: 29px; }
+.sc-chip.gold { border-color: #f59e0b; color: #fde68a; }
+#sc-star-row { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 10px; }
+#sc-star-label { font-size: 27px; font-weight: 900; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#sc-star-track { width: 380px; height: 30px; border-radius: 999px; overflow: hidden;
+  background: rgba(20,10,45,.8); border: 3px solid rgba(255,255,255,.6); }
+#sc-star-fill { height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, #db2777, #f59e0b 60%, #facc15); transition: width .35s ease; }
+#sc-star-num { font-size: 27px; font-weight: 900; color: #fde68a; min-width: 72px; text-align: left; }
+#sc-controls { display: flex; justify-content: center; gap: 10px; margin-top: 10px; }
+#sc-controls button { font-size: 23px; font-weight: 900; font-family: inherit; color: #831843;
+  background: rgba(255,255,255,.92); border: 3px solid rgba(219,39,119,.5);
+  border-radius: 999px; padding: 5px 16px; cursor: pointer; white-space: nowrap; }
+#sc-controls button.on { background: #fbcfe8; border-color: #db2777; }
+
+#sc-encore { position: absolute; left: 50%; top: 330px; transform: translateX(-50%); z-index: 25;
+  font-size: 34px; font-weight: 900; color: #451a03; white-space: nowrap;
+  background: linear-gradient(90deg, #facc15, #f59e0b); border: 4px solid #fff;
+  border-radius: 999px; padding: 10px 30px; box-shadow: 0 10px 34px rgba(0,0,0,.45); }
+#sc-transcript { position: absolute; left: 36px; top: 400px; z-index: 24; max-width: 700px;
+  font-size: 28px; font-weight: 700; color: #e0f2fe; background: rgba(8,47,73,.88);
+  border: 3px solid rgba(125,211,252,.7); border-radius: 18px; padding: 10px 18px; }
+#sc-transcript-who { color: #7dd3fc; font-weight: 900; }
+
+#sc-cast { position: absolute; left: 28px; top: 742px; z-index: 15; display: flex;
+  flex-direction: column; gap: 8px; }
+.sc-cast-chip { font-size: 25px; font-weight: 800; color: #ede9fe; white-space: nowrap;
+  background: rgba(49,24,94,.78); border: 3px solid rgba(255,255,255,.3);
+  border-radius: 999px; padding: 4px 16px; opacity: .45; transition: opacity .3s, transform .3s; }
+.sc-cast-chip.live { opacity: 1; border-color: #facc15; transform: scale(1.06); }
+
+#sc-feed { position: absolute; left: 286px; top: 356px; z-index: 14; width: 540px;
+  display: flex; flex-direction: column; gap: 7px; }
+.sc-feed-row { font-size: 25px; font-weight: 700; color: #fff; background: rgba(10,6,30,.62);
+  border-radius: 14px; padding: 7px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-feed-row b { color: #f9a8d4; }
+
+#sc-vip { position: absolute; left: 50%; top: 470px; transform: translateX(-50%) rotate(-2deg);
+  z-index: 30; width: 760px; color: #451a03; border-radius: 26px; padding: 22px 28px;
+  background: linear-gradient(135deg, #fef3c7, #fde68a 55%, #f59e0b);
+  border: 6px solid #fff; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+#sc-vip-head { display: flex; justify-content: space-between; font-size: 27px; font-weight: 900; letter-spacing: 1px; }
+#sc-vip-main { display: flex; gap: 22px; margin-top: 14px; align-items: center; position: relative; }
+#sc-vip-face { width: 150px; height: 150px; border-radius: 50%; overflow: hidden; flex: none;
+  border: 5px solid #fff; background: #831843; display: flex; align-items: center; justify-content: center; }
+#sc-vip-meta { flex: 1; min-width: 0; }
+.sc-vip-k { font-size: 21px; font-weight: 900; letter-spacing: 2px; color: #92400e; }
+#sc-vip-name { font-size: 44px; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sc-vip-title { font-size: 34px; font-weight: 800; }
+#sc-vip-gift { font-size: 30px; font-weight: 700; }
+#sc-vip-stamp { position: absolute; right: 6px; bottom: -6px; font-size: 40px; font-weight: 900;
+  color: #be123c; border: 5px solid #be123c; border-radius: 12px; padding: 2px 14px;
+  transform: rotate(-9deg); background: rgba(255,255,255,.35); }
+#sc-vip-foot { display: flex; justify-content: space-between; margin-top: 12px;
+  font-size: 26px; font-weight: 700; color: #78350f; }
+#sc-vip-sign { font-style: italic; font-weight: 900; }
+
+#sc-subtitle { position: absolute; left: 28px; top: 1096px;
+  z-index: 22; width: 820px; text-align: center; background: rgba(10,6,30,.78);
+  border: 3px solid rgba(249,168,212,.65); border-radius: 22px; padding: 14px 26px 16px; }
+#sc-subtitle-who { font-size: 24px; font-weight: 900; letter-spacing: 3px; color: #f9a8d4; }
+#sc-subtitle-text { font-size: 33px; font-weight: 800; color: #fff; line-height: 1.25; margin-top: 2px; }
+
+.sc-prompt { position: absolute; left: 28px; top: 1292px; width: 820px; text-align: center;
+  z-index: 21; font-size: 30px; font-weight: 900; color: #fff; white-space: nowrap;
+  background: linear-gradient(90deg, #db2777, #7c3aed); border: 4px solid rgba(255,255,255,.75);
+  border-radius: 999px; padding: 10px 30px; box-shadow: 0 12px 34px rgba(0,0,0,.45);
+  animation: sc-pulse 1.6s ease-in-out infinite; }
+@keyframes sc-pulse { 0%,100% { filter: brightness(1); }
+  50% { filter: brightness(1.15); } }
+#sc-credit { position: absolute; right: 24px; top: 342px; z-index: 10;
+  font-size: 19px; font-weight: 600; color: rgba(255,255,255,.55); }
+
+/* ---- deep pass: tip jar, queue, duet, vote, mini-game, captions ---- */
+#sc-tip-row{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:8px}
+#sc-tip-label{font-size:25px;font-weight:900;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.6)}
+#sc-tip-track{width:300px;height:24px;border-radius:999px;overflow:hidden;background:rgba(20,10,45,.8);border:3px solid rgba(255,255,255,.55)}
+#sc-tip-fill{height:100%;width:0%;background:linear-gradient(90deg,#f59e0b,#fde68a,#fff7cc);transition:width .35s ease}
+#sc-tip-num{font-size:24px;font-weight:900;color:#fde68a;min-width:118px;text-align:left}
+#sc-combo{font-size:24px;font-weight:900;color:#451a03;background:linear-gradient(90deg,#fb923c,#facc15);border:3px solid #fff;border-radius:999px;padding:2px 14px;animation:sc-pulse 1s ease-in-out infinite}
+#sc-theme-label{font-size:24px;font-weight:900;color:#fbcfe8;background:rgba(49,24,94,.8);border:3px solid rgba(255,255,255,.35);border-radius:999px;padding:2px 14px}
+#sc-controls{flex-wrap:wrap;max-width:980px;margin-left:auto;margin-right:auto}
+#sc-controls button{font-size:21px;padding:4px 13px}
+#sc-queue{position:absolute;left:50%;top:392px;transform:translateX(-50%);z-index:18;max-width:860px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:26px;font-weight:800;color:#ede9fe;background:rgba(20,10,45,.82);border:3px solid rgba(250,204,21,.65);border-radius:999px;padding:7px 22px}
+#sc-queue-label{color:#fde68a;font-weight:900}
+#sc-feed{top:452px}
+#sc-duet{position:absolute;left:28px;top:962px;z-index:19;width:820px;background:rgba(10,6,30,.8);border:3px solid rgba(103,232,249,.7);border-radius:20px;padding:10px 22px 12px}
+#sc-duet-top{display:flex;justify-content:space-between;font-size:26px;font-weight:900;color:#a5f3fc}
+#sc-duet-track{position:relative;height:28px;border-radius:999px;background:rgba(255,255,255,.14);border:3px solid rgba(255,255,255,.5);margin-top:6px}
+#sc-duet-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#22d3ee,#f472b6,#facc15);transition:width .3s ease}
+#sc-duet-note{position:absolute;top:-14px;left:0%;font-size:36px;color:#fff;text-shadow:0 2px 8px #000;transition:left .3s ease}
+#sc-lyric{font-size:27px;font-weight:800;color:#fff;text-align:center;margin-top:6px;min-height:34px}
+#sc-lyric .done{color:#fde68a}
+#sc-vote,#sc-mini{position:absolute;left:50%;top:500px;transform:translateX(-50%) rotate(-1deg);z-index:28;width:720px;background:linear-gradient(160deg,rgba(49,24,94,.96),rgba(131,24,67,.96));border:5px solid #facc15;border-radius:26px;padding:20px 30px 16px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#fff}
+#sc-vote-title,#sc-mini-title{font-size:34px;font-weight:900;text-align:center;color:#fde68a}
+.sc-vote-row{display:flex;align-items:center;gap:14px;margin-top:14px;font-size:31px;font-weight:900}
+.sc-vote-key{background:#facc15;color:#451a03;border-radius:12px;padding:2px 16px}
+.sc-vote-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-vote-count{color:#f9a8d4;min-width:56px;text-align:right}
+.sc-vote-bar{height:20px;border-radius:999px;background:rgba(255,255,255,.16);margin-top:6px;overflow:hidden}
+.sc-vote-bar>div{height:100%;width:0%;background:linear-gradient(90deg,#f472b6,#facc15);transition:width .3s ease}
+#sc-vote-secs,#sc-mini-secs{text-align:center;font-size:25px;font-weight:800;color:#fbcfe8;margin-top:12px}
+#sc-mini-body{font-size:32px;font-weight:800;text-align:center;line-height:1.35;margin-top:12px}
+#sc-story{position:absolute;left:50%;top:338px;transform:translateX(-50%);z-index:27;white-space:nowrap;font-size:32px;font-weight:900;color:#fff;background:linear-gradient(90deg,#7c3aed,#db2777);border:4px solid #fff;border-radius:999px;padding:10px 30px;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+#sc-subtitle{width:800px}
+.sc-prompt{width:800px;font-size:27px}
+#sc-subtitle.cc-large #sc-subtitle-text{font-size:42px}
+#sc-subtitle.cc-contrast{background:#000;border-color:#fff}
+#sc-subtitle.cc-contrast #sc-subtitle-text{color:#ffff00}
+#sc-subtitle.cc-contrast #sc-subtitle-who{color:#fff}
+
+/* ---- deep pass layout arbitration (vision fixes) ---- */
+#sc-title{font-size:56px}
+#sc-sub{font-size:24px}
+.sc-chip{font-size:23px;padding:4px 13px}.sc-chip b{font-size:25px}
+#sc-star-label,#sc-tip-label{font-size:23px}
+#sc-star-track{height:24px}#sc-tip-track{height:20px}
+#sc-star-num,#sc-tip-num{font-size:22px}
+#sc-theme-label,#sc-combo{font-size:21px}
+#sc-controls{flex-wrap:nowrap;max-width:1040px;gap:7px;margin-top:7px}
+#sc-controls button{font-size:19px;padding:4px 11px}
+#sc-cast{left:50%;transform:translateX(-50%);top:448px;flex-direction:row;gap:7px}
+.sc-cast-chip{font-size:21px;padding:3px 12px}
+#sc-queue{top:502px;font-size:24px;padding:6px 20px}
+#sc-feed{left:300px;top:560px;width:520px}
+#sc-transcript{left:28px;top:560px;max-width:252px;font-size:23px}
+#sc-encore{top:662px}
+#sc-story{top:662px}
+#sc-vote,#sc-mini{top:712px;width:680px}
+#sc-duet{top:962px;padding:8px 20px 9px}
+#sc-lyric{font-size:23px;min-height:29px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sc-subtitle{top:1092px;padding:11px 24px 13px}
+#sc-subtitle-text{font-size:31px}
+.sc-prompt{top:1256px;font-size:26px;padding:9px 24px;white-space:normal}
+#sc-vip-gift{font-size:27px}
+#sc-controls button{font-size:17px;padding:3px 8px}
+.sc-cast-chip{font-size:20px;padding:3px 10px}
+#sc-vote,#sc-mini{top:690px}
+#sc-controls{display:grid;grid-template-columns:repeat(4,1fr);width:780px;max-width:780px;gap:7px}
+#sc-controls button{font-size:20px;padding:5px 6px;width:100%}
+#sc-cast{top:512px}
+#sc-queue{top:564px}
+#sc-feed{top:622px}
+#sc-transcript{top:622px}
+
+/* ---- pass 3: weak-spot layout fixes + new systems ---- */
+/* controls: 10 buttons, 5x2, header stays compact */
+#sc-controls{grid-template-columns:repeat(5,1fr);width:900px;max-width:900px}
+#sc-controls button{font-size:19px;padding:5px 4px}
+/* menu board moved in game.js below engine legend; feed -> right rail column,
+   clear of Gigi's hair (was crossing it centre-stage) */
+#sc-feed{left:auto;right:18px;top:612px;width:248px}
+.sc-feed-row{font-size:20px;white-space:normal;line-height:1.2;padding:6px 11px}
+/* vote / mini / board -> left column card, Gigi's torso stays clear */
+#sc-vote,#sc-mini,#sc-board{left:24px;top:806px;transform:rotate(-1deg);width:408px;
+  padding:16px 22px 13px;z-index:28}
+#sc-vote-title,#sc-mini-title,#sc-board-title{font-size:27px}
+.sc-vote-row{font-size:24px;margin-top:10px}
+.sc-vote-key{padding:1px 12px}
+#sc-mini-body{font-size:25px}
+#sc-vote-secs,#sc-mini-secs{font-size:21px}
+#sc-board{position:absolute;background:linear-gradient(160deg,rgba(49,24,94,.96),rgba(120,53,15,.96));
+  border:5px solid #facc15;border-radius:26px;box-shadow:0 24px 60px rgba(0,0,0,.55);color:#fff}
+#sc-board-title{font-weight:900;text-align:center;color:#fde68a}
+.sc-board-row{display:flex;gap:10px;align-items:center;font-size:24px;font-weight:800;margin-top:9px}
+.sc-board-row .rank{width:44px;text-align:center}
+.sc-board-row .who{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-board-row .pts{color:#fde68a}
+.sc-board-row .badges{font-size:19px}
+#sc-board-foot{text-align:center;font-size:19px;font-weight:700;color:#fbcfe8;margin-top:11px}
+/* seasonal event chip under cast row */
+#sc-event{position:absolute;left:50%;top:556px;transform:translateX(-50%);z-index:17;
+  white-space:nowrap;font-size:23px;font-weight:900;color:#451a03;
+  background:linear-gradient(90deg,#bae6fd,#fbcfe8,#fde68a);border:3px solid #fff;
+  border-radius:999px;padding:4px 20px;box-shadow:0 8px 26px rgba(0,0,0,.4)}
+#sc-queue{top:606px}
+/* gift-unlocked accessory worn by Gigi (DOM overlay above avatar canvas) */
+#sc-accessory{position:absolute;left:618px;top:548px;z-index:9;font-size:104px;
+  transform:rotate(14deg);filter:drop-shadow(0 8px 14px rgba(0,0,0,.45));
+  animation:sc-acc-bob 2.2s ease-in-out infinite;pointer-events:none}
+@keyframes sc-acc-bob{0%,100%{margin-top:0}50%{margin-top:-14px}}
+/* finale / photo countdown, left column so face+torso stay clear */
+#sc-cd{position:absolute;left:24px;top:806px;z-index:29;width:408px;text-align:center;
+  font-size:150px;font-weight:900;color:#fff;line-height:1.05;
+  text-shadow:0 6px 0 #831843,0 14px 44px rgba(0,0,0,.65)}
+#sc-cd small{display:block;font-size:30px;color:#fde68a;letter-spacing:2px}
+/* photo mode frame + flash */
+#sc-photo{position:absolute;inset:26px;z-index:26;border:10px solid rgba(255,255,255,.92);
+  border-radius:34px;pointer-events:none;box-shadow:inset 0 0 0 4px rgba(219,39,119,.65)}
+#sc-photo-caption{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);
+  white-space:nowrap;font-size:31px;font-weight:900;color:#fff;
+  background:rgba(20,10,45,.82);border:3px solid #facc15;border-radius:999px;padding:7px 26px}
+#sc-flash{position:absolute;inset:0;z-index:40;background:#fff;pointer-events:none;
+  animation:sc-flash-anim .55s ease-out forwards}
+@keyframes sc-flash-anim{from{opacity:.95}to{opacity:0}}
+
+/* pass 3 vision fixes round 2 */
+#sc-vote,#sc-mini,#sc-board{top:772px}
+#sc-cd{top:772px}
+.sc-prompt{font-size:25px;white-space:nowrap;padding:9px 18px}
+#sc-accessory{left:648px;top:586px}
+#sc-photo-caption{font-size:26px;bottom:150px;max-width:940px;overflow:hidden;text-overflow:ellipsis}
+.sc-board-row{margin-top:7px}
+
+#sc-fx{position:absolute;inset:0;width:1080px;height:1920px;z-index:6;pointer-events:none}
+.sc-prompt{font-size:22px;width:820px;letter-spacing:0}
+
+.sc-prompt{font-size:27px}
+
+/* ---- pass 4: weak-spot layout arbitration + hype/help ----
+   Measured pass-3 geometry: MVP strip x352-727 y505-564 sat exactly on the
+   cast-chip row (y511-552); countdown x24-432 y772-961 covered Mochi
+   (centre 192,905); feed x814 crossed the hair bun's right edge under
+   camera punch; engine pass4.css forced the prompt to 40px/2 lines. */
+/* cast chips -> right rail 2x2 grid, clear of the centred MVP strip */
+#sc-cast{left:auto;right:18px;transform:none;top:512px;display:grid;
+  grid-template-columns:1fr 1fr;gap:6px;width:236px}
+.sc-cast-chip{font-size:18px;padding:3px 8px;text-align:center;overflow:hidden;
+  text-overflow:ellipsis}
+.sc-cast-chip.live{transform:scale(1.04)}
+/* event chip drops below MVP bottom edge; queue below it, capped clear of feed */
+#sc-event{top:570px}
+#sc-queue{top:624px;max-width:560px}
+/* feed: narrower, further right, denser backing — off Gigi's hair */
+#sc-feed{right:10px;top:624px;width:236px}
+.sc-feed-row{font-size:19px;background:rgba(10,6,30,.8)}
+/* countdown over the menu board (priority moment), Mochi fully clear */
+#sc-cd{left:20px;top:548px;width:220px;font-size:108px;padding:14px 6px 12px;
+  background:rgba(20,10,45,.82);border:5px solid #facc15;border-radius:28px;
+  box-shadow:0 18px 48px rgba(0,0,0,.55)}
+#sc-cd small{font-size:23px;line-height:1.25}
+body.sc-counting #sc-transcript{opacity:.25}
+/* prompt back to designed one line (beat engine pass4 40px !important) */
+#stage .sc-prompt{font-size:27px!important;padding:9px 18px!important;
+  white-space:nowrap!important;line-height:1.2}
+/* hype chip in tip row; tip track shrinks to make room */
+#sc-tip-track{width:238px}
+#sc-hype{font-size:21px;font-weight:900;color:#fed7aa;white-space:nowrap;
+  background:rgba(67,20,7,.85);border:3px solid rgba(251,146,60,.65);
+  border-radius:999px;padding:2px 13px;transition:transform .25s}
+#sc-hype.hot{color:#451a03;background:linear-gradient(90deg,#fb923c,#facc15);
+  border-color:#fff;transform:scale(1.08);animation:sc-pulse 1s ease-in-out infinite}
+/* HELP command card, left column like vote/mini/board */
+#sc-help{position:absolute;left:24px;top:772px;transform:rotate(-1deg);width:408px;
+  padding:16px 22px 13px;z-index:28;color:#fff;border-radius:26px;
+  background:linear-gradient(160deg,rgba(49,24,94,.97),rgba(8,47,73,.97));
+  border:5px solid #67e8f9;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+#sc-help-title{font-size:27px;font-weight:900;text-align:center;color:#a5f3fc}
+.sc-help-row{font-size:21px;font-weight:700;line-height:1.35;margin-top:8px}
+.sc-help-row b{color:#fde68a}
+#sc-help-foot{font-size:18px;font-weight:700;color:#fbcfe8;margin-top:10px;line-height:1.3}
+
+/* pass 4 vision round 2 */
+#sc-cast{grid-template-columns:1fr 1.32fr}
+.sc-cast-chip{font-size:17px}
+#sc-encore{top:566px;font-size:32px;padding:8px 26px}
+#sc-help{top:668px;width:452px}
+.sc-help-row{font-size:20px;margin-top:6px;white-space:nowrap}
+#sc-help-foot{font-size:18px}
+#sc-cast{right:10px;width:252px;grid-template-columns:1fr 1.15fr}
+.sc-cast-chip{font-size:16px;letter-spacing:-.5px}

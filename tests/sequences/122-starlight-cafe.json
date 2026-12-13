@@ -1,0 +1,9 @@
+[{"delayMs":400,"event":{"type":"join","viewer":{"name":"Ava","photoUrl":""}}},
+{"delayMs":500,"event":{"type":"comment","viewer":{"name":"Maya","photoUrl":""},"text":"SONG please Gigi!"}},
+{"delayMs":500,"event":{"type":"like","viewer":{"name":"Leo","photoUrl":""},"count":200}},
+{"delayMs":500,"event":{"type":"comment","viewer":{"name":"Zahra","photoUrl":""},"text":"DANCE dance dance!"}},
+{"delayMs":500,"event":{"type":"gift","viewer":{"name":"Kenji","photoUrl":""},"coins":30,"giftName":"Rose"}},
+{"delayMs":500,"event":{"type":"comment","viewer":{"name":"Priya","photoUrl":""},"text":"FORTUNE for me please"}},
+{"delayMs":500,"event":{"type":"gift","viewer":{"name":"Luna","photoUrl":""},"coins":999,"giftName":"Lion"}},
+{"delayMs":500,"event":{"type":"comment","viewer":{"name":"Noor","photoUrl":""},"text":"ORDER a rainbow latte"}},
+{"delayMs":500,"event":{"type":"follow","viewer":{"name":"Tara","photoUrl":""}}}]

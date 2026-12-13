@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TikTok LIVE Games — 121 browser-source games</title>
-<meta name="description" content="121 standalone TikTok LIVE games, 1080x1920, built for OBS / TikTok LIVE Studio browser sources. Each game runs on simulated events with a ?sim=1 dev panel.">
+<title>TikTok LIVE Games — 122 browser-source games</title>
+<meta name="description" content="122 standalone TikTok LIVE games, 1080x1920, built for OBS / TikTok LIVE Studio browser sources. Each game runs on simulated events with a ?sim=1 dev panel.">
 <style>
   :root{--bg:#0e0e14;--panel:#171722;--panel2:#1f1f2e;--text:#f2f2f7;--muted:#a7a7ba;--accent:#fe2c55;--accent2:#25f4ee;--border:#2a2a3d}
   *{box-sizing:border-box}
@@ -36,10 +36,10 @@
 <body>
 <header>
   <h1><span class="pink">TikTok</span> <span class="cyan">LIVE</span> Games</h1>
-  <p class="intro">121 standalone TikTok LIVE games, each a 1080×1920 page built to run as an OBS / TikTok LIVE Studio browser source. No backend and no live TikTok connection out of the box — games run on simulated events. Open any game with <code>?sim=1</code> for the simulator panel: inject comments, likes, gifts, follows and shares by hand.</p>
-  <p style="margin:1.2rem 0 0"><a href="panel.html" style="display:inline-block;background:var(--accent);color:#fff;text-decoration:none;font-weight:700;padding:.8rem 1.6rem;border-radius:.8rem">🎛 Open the united control panel — browse, run, switch &amp; manage all 121</a></p>
-  <div class="search"><input id="q" type="search" placeholder="Search 121 games…" aria-label="Search games"></div>
-  <p class="count" id="count">Showing 121 of 121 games</p>
+  <p class="intro">122 standalone TikTok LIVE games, each a 1080×1920 page built to run as an OBS / TikTok LIVE Studio browser source. No backend and no live TikTok connection out of the box — games run on simulated events. Open any game with <code>?sim=1</code> for the simulator panel: inject comments, likes, gifts, follows and shares by hand.</p>
+  <p style="margin:1.2rem 0 0"><a href="panel.html" style="display:inline-block;background:var(--accent);color:#fff;text-decoration:none;font-weight:700;padding:.8rem 1.6rem;border-radius:.8rem">🎛 Open the united control panel — browse, run, switch &amp; manage all 122</a></p>
+  <div class="search"><input id="q" type="search" placeholder="Search 122 games…" aria-label="Search games"></div>
+  <p class="count" id="count">Showing 122 of 122 games</p>
 </header>
 <main>
   <div class="grid" id="grid">
@@ -648,6 +648,11 @@
         <h2>Pebbleton — Comment Your Rule</h2>
         <div class="links"><a href="games/121-pebbleton/">Play</a><a class="sim" href="games/121-pebbleton/?sim=1">Simulator</a></div>
       </article>
+      <article class="card" data-name="122 starlight cafe gigi live vtuber avatar">
+        <div class="num">122</div>
+        <h2>Starlight Café — Gigi Live!</h2>
+        <div class="links"><a href="games/122-starlight-cafe/">Play</a><a class="sim" href="games/122-starlight-cafe/?sim=1">Simulator</a></div>
+      </article>
   </div>
 </main>
 <footer>
@@ -659,7 +664,7 @@
   q.addEventListener('input',()=>{
     const needle=q.value.trim().toLowerCase();let shown=0;
     for(const c of cards){const hit=!needle||c.dataset.name.includes(needle);c.classList.toggle('hidden',!hit);if(hit)shown++;}
-    count.textContent='Showing '+shown+' of 121 games';
+    count.textContent='Showing '+shown+' of 122 games';
   });
 </script>
 </body>

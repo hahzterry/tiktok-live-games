@@ -1,9 +1,10 @@
 # TikTok LIVE Games
 
-121 TikTok LIVE games as standalone web games, including three originals in
+122 TikTok LIVE games as standalone web games, including four originals in
 studied live formats: 119 Mya's Ice Cream Cart (interactive tycoon),
-120 Mya's Driving School (comment-judging licence review), and
-121 Pebbleton (comment-your-rule town gate). Each game is a
+120 Mya's Driving School (comment-judging licence review),
+121 Pebbleton (comment-your-rule town gate), and 122 Starlight Café
+(VRM VTuber host Gigi reads chat, takes requests, AssemblyAI voice path). Each game is a
 1080×1920 (9:16) page meant to run as an OBS / TikTok LIVE Studio browser
 source. Zero backend, zero live TikTok connection out of the box — games run
 on simulated events, with a documented hook for a real connector (see
@@ -22,12 +23,12 @@ games/          one folder per game: 001-team-clash, 002-vault-vacuum, ...
 tests/          Playwright harness (harness.mjs), run-all.sh, sequences,
                 screenshots/
 docs/           CONNECTOR.md — how a real TikTok LIVE connector plugs in
-PROGRESS.md     status table for all 121 games
+PROGRESS.md     status table for all 122 games
 ```
 
-## Control panel (all 121, one place)
+## Control panel (all 122, one place)
 
-Serve the root and open `panel.html`: browse/search/filter all 121 games,
+Serve the root and open `panel.html`: browse/search/filter all 122 games,
 run the selected game in the stage (1080×1920, scaled), switch with
 prev/next or arrow keys, favorites + recent, global vs per-game settings
 (gift tiers/remap, presets, roundSeconds, goal targets, multiplier,

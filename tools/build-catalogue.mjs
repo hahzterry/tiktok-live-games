@@ -46,7 +46,7 @@ const catalogue = dirs.map((slug) => {
   return {
     num, slug,
     title: card ? card.title : slug.slice(4).replace(/-/g, ' '),
-    family: num === 121 ? 'town' : (family.get(num) || 'arcade'),
+    family: num === 121 ? 'town' : num === 122 ? 'stage' : (family.get(num) || 'arcade'),
   };
 });
 for (const slug of cards.keys()) {

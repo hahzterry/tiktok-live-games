@@ -1614,7 +1614,7 @@
     var m = /\/games\/(\d{3})-/.exec(global.location.pathname || '');
     return m ? Number(m[1]) : 0;
   }
-  var P17_SUPPRESSED = p17GameNo() === 121;
+  var P17_SUPPRESSED = p17GameNo() === 121 || p17GameNo() === 122; // 122: own VIP card/subtitles/star meter
   var P17 = P17_THEMES[P17_FAMILY[p17GameNo()] || 'arcade'];
   // Pass-18 bespoke per-game ceremony/collection (121 suppressed).
   // [icon,title,collect,stamp,roles12 small/med/large,speech?]
