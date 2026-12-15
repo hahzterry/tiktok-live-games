@@ -123,8 +123,12 @@
     try {
       t.config.onChange(function (cfg, key) { send('config', { key: key, config: cfg }); });
     } catch (e) { /* config events optional */ }
-    send('ready', status());
-    // Game registers after engine boot; re-announce once it has an id.
+    // A second ready event would reapply the panel's defaults in the
+    // middle of a preset load. Module games can register after boot.
+    if (pub() && pub().gameId) {
+      send('ready', status());
+      return;
+    }
     var tries = 0;
     var iv = setInterval(function () {
       tries++;

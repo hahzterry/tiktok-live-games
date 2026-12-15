@@ -89,7 +89,7 @@ for (const slug of ['040-love-stage', '111-aquarium', '119-myas-ice-cream-cart',
 }
 
 // sim gift reaches game (event log + tally)
-await page.click('[data-tab="manage"]').catch(() => {});
+if (await page.isVisible('[data-tab="manage"]')) await page.click('[data-tab="manage"]');
 await page.evaluate(() => document.querySelector('[data-sim="gift-large"]').click());
 await page.waitForFunction(() => document.querySelectorAll('#eventLog li').length >= 1, null, { timeout: 8000 });
 const logText = await page.textContent('#eventLog');
@@ -395,6 +395,12 @@ const helpClosed = await page.evaluate(() => document.querySelector('#helpOverla
 ok('Esc closes help', helpClosed === true);
 
 // favorites + recent survive a reload (persistence check)
+await page.addInitScript(() => {
+  window.readyGames = [];
+  window.addEventListener('message', e => {
+    if (e.data?.tlPanel === 1 && e.data.event === 'ready') window.readyGames.push(e.data.payload.gameId);
+  });
+});
 await page.reload();
 await page.waitForFunction(() => window.__tlPanel && window.__tlPanel.bridgeReady(), null, { timeout: 15000 });
 const persisted2 = await page.evaluate(() => ({
@@ -406,6 +412,9 @@ ok('fav+recent persist after reload',
   persisted2.fav.includes('001-team-clash') && persisted2.recent.includes('121-pebbleton') &&
   persisted2.current === '121-pebbleton', JSON.stringify(persisted2));
 await page.waitForTimeout(800);
+const readyGames = await page.evaluate(() => window.readyGames);
+ok('one ready message after game registration',
+  readyGames.length === 1 && readyGames[0] === '121-pebbleton', JSON.stringify(readyGames));
 
 // screenshots desktop + phone
 await page.screenshot({ path: path.join(SHOTS, 'panel-desktop.png') });

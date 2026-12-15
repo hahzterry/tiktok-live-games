@@ -104,7 +104,7 @@
     if (strip) { strip.className = state; strip.textContent = 'bridge ' + text; }
   }
   function onReady(payload) {
-    if (!current) return;
+    if (!current || (payload && payload.gameId && payload.gameId !== current.slug)) return;
     bridgeReady = true;
     clearTimeout(readyTimer);
     $('stageOverlay').hidden = true;
