@@ -1,0 +1,140 @@
+/* Pass-11 features UI: action legend, MVP strip, safe-zone guide, host
+   panel. Loaded by tiklive.js boot (Worker A) alongside pass4.css.
+   All sizes are STAGE px (1080x1920, scaled by the engine transform),
+   so 30px here reads ~15px in a 540x960 OBS preview.
+   Class/id names use the tl-fu- prefix and deliberately avoid pass4's
+   hide selectors (-feed, -leaderboard, -controls, -chat, -ticker, ...)
+   and the card-arbitration / float selectors (-banner, -prompt, -cta,
+   -float, ...): none of these elements may be hidden, yielded or nudged. */
+
+/* TikTok LIVE safe zones, in stage px. Also declared in pass4.css so
+   per-game CSS can use them; identical values, either load order wins
+   the same. Chat = comment column + input row, bottom-left. Rail =
+   like/comment/share icon column, bottom-right. Top = LIVE header. */
+:root{
+  --tl-safe-top:150px;      /* LIVE header / title zone height */
+  --tl-safe-bottom:520px;   /* chat column + input row height */
+  --tl-safe-chat-w:760px;   /* chat column width */
+  --tl-safe-chat-h:520px;
+  --tl-safe-rail-w:170px;   /* action-rail width */
+  --tl-safe-rail-h:900px;   /* action-rail height from bottom */
+  --tl-safe-left:24px;
+  --tl-safe-right:170px;    /* keep clear of the rail */
+}
+
+#tl-fu-root{position:absolute;inset:0;z-index:9990;pointer-events:none;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff}
+#tl-fu-root.tl-fu-nostage{position:fixed;left:0;top:0;width:1080px;height:1920px;
+  transform-origin:0 0}
+
+/* ---- 2) action legend: one glass line under the game header ---- */
+#tl-fu-legend{position:absolute;left:50%;transform:translateX(-50%);
+  top:calc(var(--tl-safe-top) + 6px); /* JS refines below the real header */
+  max-width:1032px;white-space:nowrap;overflow:hidden;
+  display:flex;align-items:center;gap:11px;
+  background:rgba(10,12,20,.55);border:1px solid rgba(255,255,255,.16);
+  border-radius:999px;padding:10px 20px;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  box-shadow:0 8px 28px rgba(0,0,0,.35);
+  font-size:29px;font-weight:800;line-height:1.2;letter-spacing:.2px}
+#tl-fu-legend .tl-fu-seg{display:inline-flex;align-items:center;gap:8px}
+#tl-fu-legend .tl-fu-dot{opacity:.45;font-weight:400}
+#tl-fu-legend .tl-fu-kw{color:#ffd32a}
+
+/* ---- 4) MVP strip: top-3 gifters, hidden until the first gift ---- */
+#tl-fu-mvp{position:absolute;left:50%;transform:translateX(-50%);
+  top:calc(var(--tl-safe-top) + 84px); /* JS refines below the legend */
+  max-width:1032px;white-space:nowrap;overflow:hidden;
+  display:flex;align-items:center;gap:11px;
+  background:rgba(10,12,20,.55);border:1px solid rgba(255,211,42,.35);
+  border-radius:999px;padding:8px 20px;
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  box-shadow:0 8px 28px rgba(0,0,0,.35);
+  font-size:28px;font-weight:800;line-height:1.2}
+#tl-fu-mvp[hidden]{display:none!important}
+#tl-fu-mvp .tl-fu-mvp-h{color:#ffd32a;letter-spacing:1px}
+#tl-fu-mvp .tl-fu-mvp-row{display:inline-flex;align-items:center;gap:9px}
+#tl-fu-mvp .tl-fu-mvp-name{max-width:175px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+#tl-fu-mvp .tl-fu-mvp-coins{color:#ffd32a}
+#tl-fu-mvp .tl-fu-mvp-streak{color:#ff9f43;font-size:27px}
+
+/* ---- 3) safe-zone guide (?safe=1, or host-panel toggle) ---- */
+#tl-fu-safe{position:absolute;inset:0;pointer-events:none}
+#tl-fu-safe[hidden]{display:none!important}
+#tl-fu-safe .tl-fu-zone{position:absolute;box-sizing:border-box;
+  background:rgba(255,45,85,.20);border:3px dashed rgba(255,45,85,.85)}
+#tl-fu-safe .tl-fu-zone b{position:absolute;left:14px;top:10px;
+  font-size:30px;font-weight:900;letter-spacing:2px;color:#fff;
+  text-shadow:0 2px 8px rgba(0,0,0,.8)}
+#tl-fu-safe .tl-fu-zone-top{left:0;top:0;width:100%;height:var(--tl-safe-top)}
+#tl-fu-safe .tl-fu-zone-a{left:0;bottom:0;
+  width:var(--tl-safe-chat-w);height:var(--tl-safe-chat-h)}
+#tl-fu-safe .tl-fu-zone-b{right:0;bottom:0;
+  width:var(--tl-safe-rail-w);height:var(--tl-safe-rail-h);
+  background:rgba(255,159,67,.20);border-color:rgba(255,159,67,.9)}
+#tl-fu-safe .tl-fu-zone-b b{left:auto;right:10px;writing-mode:vertical-rl}
+
+/* ---- 5+9) host panel (?host=1 or H key; hidden in OBS by default) ---- */
+#tl-fu-host{position:absolute;right:24px;top:calc(var(--tl-safe-top) + 6px);
+  width:492px;max-height:calc(100% - var(--tl-safe-top) - 36px);
+  overflow-y:auto;pointer-events:auto;
+  background:rgba(10,12,20,.93);border:1px solid rgba(255,255,255,.22);
+  border-radius:28px;padding:26px 28px 30px;
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  box-shadow:0 18px 60px rgba(0,0,0,.55);
+  font-size:28px;line-height:1.3}
+#tl-fu-host[hidden]{display:none!important}
+#tl-fu-host h2{font-size:32px;font-weight:900;letter-spacing:1.5px;
+  margin:0 0 4px;display:flex;justify-content:space-between;align-items:center}
+#tl-fu-host h3{font-size:24px;font-weight:900;letter-spacing:2px;
+  color:rgba(255,255,255,.62);margin:24px 0 10px}
+#tl-fu-host .tl-fu-note{font-size:23px;color:rgba(255,255,255,.62)}
+#tl-fu-host .tl-fu-row{display:flex;gap:12px;align-items:center;margin:0 0 12px}
+#tl-fu-host .tl-fu-row label{flex:0 0 196px;font-weight:700;font-size:26px;white-space:nowrap}
+#tl-fu-host input[type="text"],#tl-fu-host input[type="number"],
+#tl-fu-host select{flex:1;min-width:0;background:rgba(255,255,255,.09);
+  border:1px solid rgba(255,255,255,.25);border-radius:14px;color:#fff;
+  font-size:28px;padding:10px 14px;outline:none}
+#tl-fu-host select option{color:#111}
+#tl-fu-host input:focus,#tl-fu-host select:focus{border-color:#ffd32a}
+#tl-fu-host input[type="checkbox"]{width:34px;height:34px;accent-color:#ffd32a}
+/* specificity beats pass4's "#stage button" sizing */
+#stage #tl-fu-host button,#tl-fu-host button{flex:1;cursor:pointer;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.28);
+  border-radius:999px;color:#fff;font-size:27px;font-weight:800;
+  padding:11px 10px;line-height:1.2}
+#tl-fu-host button:hover{background:rgba(255,255,255,.22)}
+#tl-fu-host button.tl-fu-on{background:#ffd32a;border-color:#ffd32a;color:#191200}
+#tl-fu-host button.tl-fu-danger{border-color:rgba(255,71,87,.7);color:#ff8f9a}
+#tl-fu-host .tl-fu-x{flex:0 0 auto!important;width:56px;height:56px;
+  padding:0!important;font-size:30px!important}
+#tl-fu-host .tl-fu-status{min-height:34px;font-size:24px;font-weight:700;
+  color:#7bed9f;margin-top:16px;overflow-wrap:break-word}
+#tl-fu-host .tl-fu-status.tl-fu-err{color:#ff8f9a}
+#tl-fu-host [data-m="3"]{flex:1.8;font-size:25px;white-space:nowrap}
+
+/* Pass-12: prompt/CTA lifted above the chat inset by layout arbitration
+   (features-ui.js, independent `translate` property). With the safe
+   guide on (?safe=1 / host toggle) lifted prompts get a green dashed
+   outline so the host can see at a glance they clear the CHAT zone. */
+body.tl-fu-safe-on [data-tl-safe-lift]{outline:3px dashed rgba(123,237,159,.95);
+  outline-offset:4px}
+
+/* Pass-14 prompt band: designed backdrop behind each lifted prompt/
+   footer/status cluster (features-ui.js updateBands). Stage child,
+   z-index 4: above scene art, below status/moment lines (z6-8 in the
+   101-118 generation), mascot (70) and prompt/CTA (80, pass4.css).
+   Deliberately NOT inside #tl-fu-root (z9990 would cover the prompt)
+   and no backdrop-filter (it would blur any status text whose own
+   stacking context sits below the band). pointer-events none. */
+.tl-fu-band{position:absolute;z-index:4;pointer-events:none;
+  border-radius:30px;border:1px solid rgba(255,255,255,.15);
+  background:linear-gradient(180deg,rgba(8,10,18,.40),rgba(8,10,18,.60));
+  box-shadow:0 14px 44px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.10)}
+/* Lifted footer/status elements have no pass4 z rule; their translate
+   creates a stacking context, so pin them with the prompt zone (80)
+   while lifted, clear of the band. Removed with the lift. */
+[data-tl-safe-lift]{z-index:80!important}
+/* Host goal-target label is longer than the fixed label column. */
+#tl-fu-host .tl-fu-row label.tl-fu-wide{flex-basis:292px;white-space:normal}

@@ -1,3 +1,8 @@
+import {parseCommand,colors} from '../../engine/commands.js';
+import {drawParty,drawTrail,drawCheers,fishColor} from './party.js';
+import {idleMs,warnMs,netMs,towMs,releaseMs,clamp,touch,trimQueue,patrolStep,patrolPose,jawAt,
+  held,canCatch,castStep,restrain,resolveNet} from './encounters.js';
+
 /* Aquarium — every viewer gets their own fish. Gifts grow it from
    goldfish to shark; big fish hunt small ones; eaten fish respawn.
    Continuous ecosystem with periodic feeding frenzies and a biggest-
@@ -11,7 +16,7 @@
   // release() at death, spawn/draw yield while a recap card is up.
   function tl9Recap() { return !!(window.TikLive && TikLive.floats && TikLive.floats.recapUp()); }
   function tl9Fade() { return (window.TikLive && TikLive.floats && TikLive.floats.fadeFactor) ? TikLive.floats.fadeFactor() : 1; } /*PASS10*/
-  function tl9Canvas() { return document.querySelector('#stage canvas'); }
+  function tl9Canvas() { return canvas; }
   function tl9Rect(f, yOverride) {
     var c = tl9Canvas();
     var w = Math.max(170, Math.min(780, String(f.text || '').length * (f.size || 40) * 0.6));
@@ -78,13 +83,13 @@
     huntEnabled: true,
     huntStageGap: 2,              // prey must be 2+ stages smaller
     huntMinStage: 3,              // turtle and shark can hunt
-    huntCooldownMs: 6000,         // TEST-SHORTENED (real: 20000)
+    huntCooldownMs: 15000,
     respawnMs: 3000,              // TEST-SHORTENED (real: 10000)
     eatGrowth: 6,                 // predator growth per meal
     sharkCap: 3,                  // max sharks; extra growth banks
     // Tank population.
     tankCap: 40,                  // viewer fish on screen; rest queue
-    ambientFish: 5,               // AI fish so the tank is never empty
+    ambientFish: 6,               // AI fish so the tank is never empty
     // Food (suggested defaults: likes/share feed the tank).
     likesPerFoodDrop: 100,
     pelletsPerLikeDrop: 6,
@@ -95,25 +100,35 @@
     // keys pre-empt them; gifts never trigger them. autoEvents:false
     // = streamer-only.
     autoEvents: true,
-    frenzyIntervalMs: 8000,       // TEST-SHORTENED (real: 900000 = 15 min)
-    frenzyMs: 3500,               // TEST-SHORTENED (real: 60000)
-    crownIntervalMs: 13500,       // TEST-SHORTENED (real: 3600000 = hourly)
+    frenzyIntervalMs: 60000,
+    frenzyMs: 12000,
+    crownIntervalMs: 90000,
     ceremonyMs: 4500,             // TEST-SHORTENED (real: 15000)
     trickCooldownMs: 30000,       // comment trick, once per 30 s
     leaderboardRows: 5,
     rngSeed: 111,
-    saveIntervalMs: 30000
+    saveIntervalMs: 8000
   };
 
   // ------------------------------------------------------------ state
+  var params = new URLSearchParams(location.search);
+  var standalone = !document.documentElement.hasAttribute('data-reef-live') || params.has('sim') || params.has('offline');
+  var owner = standalone, room = '', link, lastSync = 0, lastSequence = 0;
+  let liveReady=false, disconnectedAt=0;
+  var sprites = new Image();
+  sprites.src = 'swimmers.png';
   var state = freshState();
   function freshState() {
     var t = Date.now();
     return {
       phase: 'swim',              // swim -> crowning -> swim …
       cycle: 1,
+      pearls: [{x:255,y:375}, {x:747,y:630}, {x:508,y:755}],
+      treasure: {keys:0, opened:0, hitAt:0, openedAt:0, readyAt:0, bonus:0},
+      catches: 0, dashes: 0, notice: '', noticeUntil: 0, foodUntil: 0,
       fish: [],                   // viewer + ambient fish
-      byName: {},                 // viewer name -> fish
+      byName: Object.create(null),                 // viewer name -> fish
+      resting: Object.create(null),
       waiting: [],                // {name, photoUrl, credit} over cap
       pellets: [],                // {x, y, vy}
       crownHolder: null,          // name of biggest-fish winner
@@ -122,18 +137,23 @@
       nextFrenzyAt: t + SETTINGS.frenzyIntervalMs,
       nextCrownAt: t + SETTINGS.crownIntervalMs,
       ceremonyEndsAt: 0,
-      likeProgress: 0,
+      likeProgress: 0, pendingLikes: 0, likeAt: 0,
       giftQueue: [], nextGiftAt: 0,
-      gifters: {}, viewers: {},
+      combo: 0, comboUntil: 0,
+      raid:null, raids:0, deferred:[],
+      patrol:null,patrolMeals:0,encounters:1,
+      likeDrops:0, pendingDrops:0, nextDrop:0, buffetUntil:0, bites:0,
+      personal:Object.create(null), topFeeder:null, fedAt:0,
+      chat:{votes:[],voteEnd:0,partyEnd:0,nextParty:0,helpAt:0,cheers:[],cheerCount:0,parties:0},
+      gifters: Object.create(null), viewers: Object.create(null),
       hunts: 0, foodDrops: 0, tricks: 0,
       lastEvent: null,
       rngState: SETTINGS.rngSeed,
       totalLikes: 0, totalGifts: 0, totalComments: 0,
-      totalShares: 0, totalFollows: 0, totalJoins: 0,
-      cooldowns: TikLive.createCooldowns()
+      totalShares: 0, totalFollows: 0, totalJoins: 0
     };
   }
-  var store = TikLive.createStore(SETTINGS.gameId);
+  var store = TikLive.createStore(SETTINGS.gameId + (standalone ? '-sim' : '-practice'));
   var feed = TikLive.feed(5);
   var board = TikLive.leaderboard(SETTINGS.leaderboardRows);
   var gifterBoard = TikLive.leaderboard(SETTINGS.leaderboardRows);
@@ -147,14 +167,28 @@
   $('aq-frenzy-bar').appendChild(frenzyBar.root);
   var canvas = $('aq-canvas');
   var ctx = canvas.getContext('2d');
+  var art = createReefArt(ctx, $('lagoon'));
+  var sharkKing=createSharkKing(ctx,drawSprite);
+  var speaker=createSpeaker();
+  var sharkRules={shark:true,threshold:1000};
+  let needsGesture=false;
+  function showAudioPrompt(){
+    // Host setup only. Never put a permission prompt over a connected LIVE.
+    $('unlockVoice').hidden=!(owner && !room && needsGesture && sharkRules.voice);
+  }
+  async function checkAudio(){
+    if(!owner)return;
+    const blocked=await speaker.check();
+    if(blocked!==undefined)needsGesture=blocked;
+    showAudioPrompt();
+  }
+  document.addEventListener('click',()=>{if(needsGesture)checkAudio()});
   var photoCache = {};            // name -> Image (profile photo)
   // Pass-2 juice state (presentation only; never feeds scoring).
-  var shakeUntil = 0, shakeAmp = 0, hitStopUntil = 0;
-  var combo = 0, comboUntil = 0, lastGiftAt = 0;
+  var shakeUntil = 0, shakeAmp = 0;
   var canvasFloats = [];          // {x,y,vy,text,color,born,life,size}
   var prevBoardOrder = [];
   var shownBoardVals = {};        // name -> displayed (count-up) value
-  var attractStep = 0, lastAttractAt = 0;
   function addShake(amp, ms) { shakeAmp = Math.max(shakeAmp, amp); shakeUntil = now() + ms; }
   function canvasFloat(text, x, y, color, size) { if (tl9Recap()) return; /*PASS9 recap-yield*/
     canvasFloats = canvasFloats.filter(function (f) { if (f.text === text) { tl9Release(f); return false; } return true; }); /*PASS9*/ for(var _l8=0;_l8<3;_l8++){var _hit8=false;for(var _j8=0;_j8<canvasFloats.length;_j8++){if(Math.abs(canvasFloats[_j8].y-y)<56&&Math.abs(canvasFloats[_j8].x-x)<460){_hit8=true;break;}}if(!_hit8)break;y-=58;} /*PASS8 lane*/ // PASS6
@@ -178,6 +212,11 @@
     var b = $('aq-banner');
     b.textContent = t;
     b.className = cls || '';
+  }
+  // Refresh presence on receipt, even for commands that do not spawn fish.
+  // Applying an old queued gift or restoring a save is not new activity.
+  for(const type of ['comment','like','gift','join','follow','share']){
+    TikLive.on(type,ev=>touch(state,ev.viewer.name,now()));
   }
   function rememberViewer(viewer) {
     state.viewers[viewer.name] = { name: viewer.name,
@@ -252,7 +291,7 @@
   // ------------------------------------------------------------ fish life
   function spawnFish(name, photoUrl, ambient, credit) {
     var fish = {
-      name: name, photoUrl: photoUrl || '', ambient: !!ambient,
+      name: name, photoUrl: photoUrl || '', ambient: !!ambient, lastActive: now(),
       x: 120 + rng() * 790, y: 220 + rng() * 520,
       vx: (rng() < 0.5 ? -1 : 1) * (30 + rng() * 40), vy: 0,
       dir: 1, growth: 0, credit: credit || 0,
@@ -266,7 +305,7 @@
     if (!ambient) state.byName[name] = fish;
     return fish;
   }
-  function ensureFish(viewer, via) {
+  function ensureFish(viewer, via, receivedAt=now()) {
     rememberViewer(viewer);
     var existing = state.byName[viewer.name];
     if (existing) return existing;
@@ -275,7 +314,7 @@
     })[0];
     if (queued) return null;
     if (viewerFish().length >= SETTINGS.tankCap) {
-      state.waiting.push({ name: viewer.name,
+      state.waiting.push({ name: viewer.name, lastActive:receivedAt,
         photoUrl: viewer.photoUrl || '', credit: 0 });
       setStatus('⏳ Tank full — ' + viewer.name +
         ' is waiting to swim in (' + state.waiting.length + ' waiting).');
@@ -283,8 +322,11 @@
       render();
       return null;
     }
-    var fish = spawnFish(viewer.name, viewer.photoUrl, false, 0);
+    var fish = spawnFish(viewer.name, viewer.photoUrl, false, state.resting[viewer.name] || 0);
+    fish.lastActive=receivedAt;
+    delete state.resting[viewer.name];
     fish.sparkleUntil = now() + 1800;
+    fish.arrived = now();
     state.lastEvent = 'spawn:' + viewer.name;
     setStatus('🐠 ' + viewer.name + '’s fish swims in! Gift to grow it toward 🦈.');
     feed.push({ viewer: viewer, text: '🐠 fish claimed' + (via ? ' (' + via + ')' : '') });
@@ -296,7 +338,10 @@
     while (state.waiting.length &&
            viewerFish().length < SETTINGS.tankCap) {
       var w = state.waiting.shift();
-      var fish = spawnFish(w.name, w.photoUrl, false, w.credit);
+      var fish = spawnFish(w.name, w.photoUrl, false, w.credit+(state.resting[w.name]||0));
+      fish.lastActive=w.lastActive||now();
+      fish.arrived = now();
+      delete state.resting[w.name];
       fish.sparkleUntil = now() + 1800;
       feed.push({ text: '🐠 ' + w.name + ' swam in from the waiting list!' });
       setStatus('🐠 ' + w.name + ' finally swims in — banked growth applied!');
@@ -310,6 +355,8 @@
   }
   function onStageUp(fish, from, to) {
     var st = SETTINGS.stages[to];
+    if (fish.ambient) return;
+    fish.evolvedAt = now();
     state.lastEvent = 'stage:' + fish.name + ':' + st.id;
     if (to === SETTINGS.stages.length - 1) {
       setBanner('🦈 ' + fish.name.toUpperCase() + ' IS A SHARK! 🦈', 'frenzy');
@@ -333,7 +380,7 @@
     fish.squashAt = now();
     canvasFloat(st.emoji + ' ' + st.name.toUpperCase() + '!', fish.x, fish.y - 90,
       to === SETTINGS.stages.length - 1 ? '#fde047' : '#bae6fd', 46);
-    if (to === SETTINGS.stages.length - 1) { addShake(14, 500); hitStopUntil = now() + 110; }
+    if (to === SETTINGS.stages.length - 1) addShake(8, 320);
     render();
   }
   function applyCredit(fish, dt) {
@@ -357,9 +404,12 @@
   function dropFood(n, why) {
     n += (typeof depthDelta === 'function' ? depthDelta().pelletBonus : 0); // depth FEAST
     for (var i = 0; i < n; i++) {
-      state.pellets.push({ x: 90 + rng() * 850, y: 120 + rng() * 60,
-        vy: 26 + rng() * 30 });
+      const lane=why==='100 likes';
+      state.pellets.push({ x: lane?70+(i+rng()*.64)*900/n:90+rng()*850, y: 120 + rng() * 60,
+        vy: (lane?67:26) + rng() * 30, gold:now()<state.buffetUntil });
     }
+    if (state.pellets.length > 120) state.pellets.splice(0, state.pellets.length - 120);
+    state.foodUntil = now() + 2000;
     state.foodDrops++;
     state.lastEvent = 'food:' + why;
     setMoment('🍽️ Food drop (' + why + ') — fastest fish nibbles +' +
@@ -404,6 +454,7 @@
     state.ceremonyEndsAt = now() + SETTINGS.ceremonyMs;
     var winner = list[0];
     state.crownHolder = winner.name;
+    state.champion = {stage:stageOf(winner), growth:Math.round(winner.growth)};
     var st = SETTINGS.stages[stageOf(winner)];
     $('aq-ceremony-emoji').textContent = '👑' + st.emoji + '🎉';
     $('aq-ceremony-sub').textContent = winner.name + ' the ' + st.name +
@@ -446,7 +497,7 @@
   function eatFish(predator, prey) {
     prey.timesEaten++;
     prey.growth = 0;
-    prey.credit = 0;
+    // Pending gift credit survives a respawn.
     prey.stage = 0;
     prey.respawnAt = now() + SETTINGS.respawnMs;
     prey.x = 100 + rng() * 830;
@@ -464,7 +515,7 @@
       ' (' + prey.timesEaten + '× eaten)' });
     floatText('🦈 GULP! ' + prey.name + ' eaten!', prey.x / 10.32, prey.y / 10.2);
     predator.squashAt = now();
-    addShake(11, 380); hitStopUntil = now() + 90;
+    addShake(6, 275);
     canvasFloat('GULP! +' + SETTINGS.eatGrowth, predator.x, predator.y - 80, '#fda4af', 44);
     bubbleBurst(10);
     if (typeof checkComeback === 'function') checkComeback(); // depth RESCUE watch
@@ -480,7 +531,14 @@
     var growth = SETTINGS.growthByTier[g.tier] +
       Math.floor(g.coins / SETTINGS.growthPerCoins) +
       (typeof depthDelta === 'function' ? depthDelta().giftBonus : 0); // depth GROW
-    var fish = ensureFish(viewer, 'gift');
+    var fish = ensureFish(viewer, 'gift', g.receivedAt);
+    advanceTreasure(1);
+    if (fish) {
+      fish.aura = g.tier;
+      fish.auraUntil = now() + 4500;
+      fish.shieldUntil = Math.max(fish.shieldUntil, now() + 4500);
+      spawnFx(fish.x,fish.y,28,FX_COLORS,220);
+    }
     state.lastEvent = 'gift:' + g.tier + ':' + viewer.name;
     if (!fish) {
       // Over tank cap: growth banks on the waiting entry, never drops.
@@ -493,6 +551,7 @@
       feed.push({ viewer: viewer, text: '🎁 ' + g.coins + ' coins (banked)' });
     } else {
       var total = addCredit(fish, growth, 'gift');
+      announceReef(viewer.name + '  +' + total + ' growth', 2500);
       setStatus('🎁 ' + viewer.name + ' gifted ' + g.coins + ' — +' +
         Math.round(total) + ' growth' + (frenzyActive() ? ' (frenzy ×2!)' : '') + '!');
       feed.push({ viewer: viewer, text: '🎁 ' + g.coins + ' coins → +' +
@@ -502,14 +561,14 @@
       fish.squashAt = now();
       canvasFloat('+' + Math.round(total) + ' growth', fish.x, fish.y - 70,
         g.tier === 'large' ? '#fde047' : '#a7f3d0', g.tier === 'large' ? 48 : 38);
-      combo = (now() - lastGiftAt < 4000) ? combo + 1 : 1;
-      lastGiftAt = now(); comboUntil = now() + 4000;
-      if (combo >= 3) canvasFloat('🔥 COMBO x' + combo, 516, 210, '#fdba74', 54);
+      state.combo = now() < state.comboUntil ? state.combo+1 : 1;
+      state.comboUntil = now()+4000;
+      if (state.combo >= 3) canvasFloat('COMBO ×' + state.combo, 516, 210, '#fdba74', 54);
       if (g.tier === 'large') {
         TikLive.audio.chaChing();
         TikLive.audio.beep(1047, 240); addShake(7, 300);
       } else if (g.tier === 'medium') TikLive.audio.chaChing();
-      else TikLive.audio.beep(700 + Math.min(combo, 8) * 60, 150);
+      else TikLive.audio.beep(700 + Math.min(state.combo, 8) * 60, 150);
     }
     render();
     save();
@@ -548,7 +607,7 @@
      and never triggers the flip trick by itself (only a successful
      SURGE/SHELL benefit auto-claims, like a gift); inactive
      SNIP/RESCUE/SHELL are no-ops with no XP. ---- */
-  var CREW_KEY = '111-aquarium-crew';
+  var CREW_KEY = standalone ? '111-aquarium-crew' : 'reef-crew-practice';
   var D = { charge: 0, surgeClaims: 0, overflows: 0, overflowUntil: 0,
     growVotes: 0, feastVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, snip: null,
@@ -626,9 +685,14 @@
   }
   function startHazard(caller) {
     var t = Date.now();
-    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    if(!viewerFish().some(f=>canCatch(f,t))){
+      D.chantBy={};D.chantVotes=0;
+      announceReef('No exposed fish to net',2100);
+      return;
+    }
+    D.lastHazardAt = t; D.hazardUntil = t + netMs; D.hazards++;
     D.nextHazardAt = t + 50000;
-    D.snip = { by: {}, count: 0 };
+    D.snip = { by: Object.create(null), count: 0, caught: 0 };
     D.chantBy = {}; D.chantVotes = 0;
     setStatus('🥅 A NET drops over the tank! Chat SNIP x3 in 8s!');
     feed.push({ text: '🥅 NET' +
@@ -637,18 +701,24 @@
     renderDepth();
   }
   function hazardBite() {
+    const caught=resolveNet(state,D,now(),false);
     D.snip = null; D.hazardWins++;
+    if(!caught){
+      setStatus('All swimmers dodged the net!');
+      render();return;
+    }
     D.charge = Math.max(0, D.charge - 15);
     var scooped = state.pellets.length;
     state.pellets = [];
     var big = spookBiggest();
     setStatus('🥅 The net scoops — tide -15, ' + scooped + ' pellets gone' +
       (big ? ', ' + big.name + ' spooked' : '') + '! Growth safe.');
-    feed.push({ text: '🥅 Net bite: tide -15 (floored at 0), pellets scooped, biggest fish spooked. Paid growth safe.' });
+    feed.push({ text: '🥅 Net caught '+caught+' for 5s. Tide -15, pellets scooped. Growth safe.' });
     TikLive.audio.sad();
     render();
   }
-  function resetDepthAll() {
+  function resetDepthAll(keepCrew) {
+    D.netCutAt = 0;D.hauledAt=0;D.lastCatch=0;
     D.charge = 0; D.surgeClaims = 0; D.overflows = 0; D.overflowUntil = 0;
     D.growVotes = 0; D.feastVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
     D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.snip = null;
@@ -657,7 +727,7 @@
     D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
     D.goldenPending = 0; D.shellClaims = 0; D.giftsSeen = 0;
     D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.surgeAt = {};
-    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    if (!keepCrew) try { localStorage.removeItem(CREW_KEY); } catch (e) {}
     renderDepth();
   }
   var dEls = { surge: document.getElementById('d-surge'), vote: document.getElementById('d-vote'),
@@ -739,18 +809,22 @@
     } else if (word === 'NET') {
       if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
         feed.push({ viewer: ev.viewer, text: '🥅 the tank stays safe — no net right now.' });
-      else if (!D.chantBy[name]) {
+      else if (!Object.hasOwn(D.chantBy,name)) {
         D.chantBy[name] = 1; D.chantVotes++;
         if (D.chantVotes >= 3) startHazard(name);
         else feed.push({ viewer: ev.viewer, text: '🥅 NET ' + D.chantVotes +
           '/3 — a shadow falls over the tank…' });
       }
     } else if (word === 'SNIP') {
-      if (Date.now() < D.hazardUntil && D.snip && !D.snip.by[name]) {
+      if (Date.now() < D.hazardUntil && D.snip && !Object.hasOwn(D.snip.by,name)) {
         D.snip.by[name] = 1; D.snip.count++;
         awardXP(ev.viewer, 5);
         if (D.snip.count >= 3) {
+          D.netCutAt = now();
+          resolveNet(state,D,D.netCutAt,true);
           D.hazardUntil = 0; D.snip = null; D.snipWins++;
+          spawnFx(516,320,34,['#dbffa1','#63ffdd','#fff'],395);
+          TikLive.audio.beep(820,180);
           setStatus('✂️ SNIP — the net is cut, tank is safe!');
           feed.push({ text: '✂️ SNIP — chat cuts the net, +10 tide charge.' });
           addCharge(10);
@@ -815,29 +889,134 @@
   renderDepth();
   // depth: periodic net, hazard expiry, mode expiry, comeback watch
   setInterval(function () {
-    if (!TikLive.isConnected()) return;
+    if (!owner || state.raid || !TikLive.isConnected()) return;
     var t = Date.now();
-    if (state.phase === 'swim' && viewerFish().length >= 2 &&
+    if (state.phase === 'swim' && !state.patrol && !D.snip && viewerFish().length >= 2 &&
+        state.fish.some(f=>canCatch(f,t)) &&
         t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
-    if (D.snip && t >= D.hazardUntil) hazardBite();
     if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
     checkComeback();
     renderDepth();
   }, 250);
 
   // ------------------------------------------------------------ events
+  function handleSocial({command,arg},fish) {
+    const t=now(), chat=state.chat;
+    if (command==='rank') {
+      if(fish.rankUntil>t)return;
+      fish.rankUntil=t+5500;
+      fish.sparkleUntil=t+950;
+      return;
+    }
+    if (command==='color') {
+      if(!arg){announceReef('Try COLOR pink or COLOR blue',3000);return}
+      if(fish.nextColor>t && arg!=='off')return;
+      fish.nextColor=t+2600;
+      fish.trail=colors[arg];
+      fish.squashAt=t;
+      spawnFx(fish.x,fish.y,15,[fishColor(fish,t)||'#8fffff','#fff'],140);
+      return;
+    }
+    if (command==='cheer') {
+      if(fish.nextCheer>t)return;
+      const others=viewerFish().filter(f=>f!==fish);
+      const target=arg?others.find(f=>f.name.toLowerCase()===arg):
+        others.sort((a,b)=>(a.growth+a.credit)-(b.growth+b.credit))[0];
+      if(!target){
+        if(!(chat.hintUntil>t)){
+          chat.hintUntil=t+6000;
+          announceReef('CHEER another player in the reef',2100);
+        }
+        return;
+      }
+      fish.nextCheer=t+15000;
+      fish.squashAt=t;
+      addCredit(fish,1,'cheer');
+      const amount=addCredit(target,3,'cheer');
+      target.sparkleUntil=t+2400;
+      target.cheeredUntil=t+3400;
+      awardXP(fish,1);
+      chat.cheerCount++;
+      chat.cheers=chat.cheers.filter(a=>t-a.start<1400).slice(-11);
+      chat.cheers.push({x:fish.x,y:fish.y,to:target.name,start:t});
+      canvasFloat('♥ +'+amount,target.x,target.y-46,'#ffbada',44);
+      TikLive.audio.pop();
+      return;
+    }
+    if (command==='dance') {
+      if(chat.partyEnd>t) {
+        if(!(fish.trickUntil>t))fish.trickUntil=t+1400;
+        return;
+      }
+      if(chat.nextParty>t)return;
+      if(chat.voteEnd<=t){chat.votes=[];chat.voteEnd=t+20000}
+      const voter=fish.name.toLowerCase();
+      if(chat.votes.includes(voter))return;
+      chat.votes.push(voter);
+      fish.trickUntil=t+1400;
+      TikLive.audio.beep(420+chat.votes.length*130,115);
+      if(chat.votes.length<3)return;
+      chat.partyEnd=t+12000;
+      chat.nextParty=chat.partyEnd+30000;
+      chat.parties++;
+      for(const f of viewerFish()){
+        const dancer=chat.votes.includes(f.name.toLowerCase());
+        addCredit(f,dancer?4:2,'dance');
+        f.sparkleUntil=t+1550;
+        if(dancer)awardXP(f,2);
+      }
+      chat.votes=[];chat.voteEnd=0;
+      TikLive.audio.fanfare();
+    }
+  }
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
-    var depthWord = String(ev.text || '').trim().toUpperCase();
+    const action=parseCommand(ev.text);
+    var depthWord = action?.command.toUpperCase() || '';
     // depth words exact-match, intercepted BEFORE ensureFish/trick, so a
     // depth word never spawns a fish or triggers the flip by itself
     if (['SURGE', 'GROW', 'FEAST', 'NET', 'SNIP', 'RESCUE', 'SHELL'].indexOf(depthWord) >= 0) {
       handleDepthWord(ev, depthWord); render(); return;
     }
-    var text = (ev.text || '').trim().toLowerCase();
+    var text = action?.command || '';
+    if(text==='help') {
+      if(now()-state.chat.helpAt>15000)state.chat.helpAt=now();
+      render();
+      return;
+    }
     var hadFish = !!state.byName[viewer.name];
     var fish = ensureFish(viewer, 'comment');
+    if(action && ['rank','dance','cheer','color'].includes(text)) {
+      if(fish)handleSocial(action,fish);
+      render();
+      return;
+    }
+    if(text==='bite' && fish) {
+      const t=now();
+      if(t<state.buffetUntil && !(fish.nextBite>t)) {
+        fish.nextBite=t+3000;
+        fish.biteAt=t;
+        fish.sparkleUntil=t+1100;
+        fish.shieldUntil=Math.max(fish.shieldUntil,t+2000);
+        state.bites++;
+        const value=addCredit(fish,6,'buffet');
+        canvasFloat('+'+value+' BITE!',fish.x,fish.y-70,'#ffea71',42);
+        TikLive.audio.beep(760,140);
+      }
+      render();
+      return;
+    }
+    if (text === 'open') {
+      if (fish) advanceTreasure(1, fish);
+      render();
+      return;
+    }
+    if (text === 'dash' && fish) {
+      startDash(fish);
+      render();
+      return;
+    }
     if (text === 'fish' || text === 'me') {
       if (!hadFish && fish) awardXP(viewer, 2); // depth crew XP
       state.lastEvent = 'claim:' + viewer.name;
@@ -849,7 +1028,8 @@
         D.chatAt[viewer.name] = Date.now(); awardXP(viewer, 1); addCharge(3);
       }
       // Later comments: a trick, once per cooldown.
-      if (state.cooldowns.check('trick:' + viewer.name, SETTINGS.trickCooldownMs)) {
+      if (!(fish.nextTrick > now())) {
+        fish.nextTrick = now() + SETTINGS.trickCooldownMs;
         fish.trickUntil = now() + 1400;
         state.tricks++;
         state.lastEvent = 'trick:' + viewer.name;
@@ -868,26 +1048,66 @@
     }
     render();
   });
-  var likeMeter = TikLive.createLikeMeter(500, function (batch) {
+  function flushLikes() {
+    var batch=state.pendingLikes;
+    if (!batch) return;
+    state.pendingLikes=0;
     state.totalLikes += batch;
     addCharge(Math.floor(batch / 10)); // depth: likes raise tide charge
     state.likeProgress += batch;
-    while (state.likeProgress >= SETTINGS.likesPerFoodDrop) {
-      state.likeProgress -= SETTINGS.likesPerFoodDrop;
-      dropFood(SETTINGS.pelletsPerLikeDrop, '100 likes');
-      feed.push({ text: '❤️ likes fed the tank!' });
+    for (var i = 0; i < Math.min(18, Math.ceil(batch / 5)); i++) {
+      hearts.push({ x: 100 + rng()*820, born: now() + i*45 });
     }
+    hearts = hearts.slice(-32);
+    var drops = Math.floor(state.likeProgress / SETTINGS.likesPerFoodDrop);
+    state.likeProgress %= SETTINGS.likesPerFoodDrop;
+    if (drops) advanceTreasure(drops);
+    state.pendingDrops+=drops;
     render();
-  });
+  }
+  function feedWave(t) {
+    state.pendingDrops--;
+    state.nextDrop=t+(state.pendingDrops>8 ? 350 : 900);
+    state.likeDrops++;
+    state.fedAt=t;
+    if (state.likeDrops%5===0) {
+      state.buffetUntil=Math.max(t,state.buffetUntil)+15000;
+      TikLive.audio.fanfare();
+    }
+    dropFood(SETTINGS.pelletsPerLikeDrop, '100 likes');
+    spawnFx(516,159,28,['#ffcb58','#ff5d87','#fff8ba'],360);
+    feed.push({text:'100 likes! Food wave '+state.likeDrops});
+    render();
+  }
   TikLive.on('like', function (ev) {
-    ensureFish(ev.viewer, 'like');
-    likeMeter.add(ev.count || 1);
+    const fish=ensureFish(ev.viewer, 'like');
+    const name=ev.viewer.name, key='id:'+(ev.viewer.id||name);
+    const prev=state.personal[key]||0;
+    const total=ev.personLikes??(prev+(ev.count||1));
+    const milestones=ev.milestones??(Math.floor(total/100)-Math.floor(prev/100));
+    if(ev.personLikes==null)state.personal[key]=total;
+    if(total>(state.topFeeder?.likes||0))state.topFeeder={name,likes:total};
+    if(milestones>0) {
+      const growth=5*milestones;
+      if(fish) {
+        const bonus=addCredit(fish,growth,'likes');
+        fish.sparkleUntil=now()+2100;
+        fish.squashAt=now();
+        canvasFloat('+'+bonus+' likes bonus',fish.x,fish.y-60,'#ffb6e1',39);
+      } else bankWaiting(name,growth);
+    }
+    if (!state.pendingLikes) state.likeAt=now()+500;
+    state.pendingLikes+=ev.count||1;
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     rememberViewer(ev.viewer);
+    if(ev.raid) {
+      startRaid(ev);
+      return;
+    }
     // Unjoined gifters auto-claim a fish in applyGift; FIFO, no drops.
-    state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
+    state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier, receivedAt:now() });
     depthGift(ev); // depth: gifts raise tide, earn XP, drop golden shells
     render();
   });
@@ -942,8 +1162,47 @@
       : '🕊️ Hunting is OFF — peaceful tank');
     render();
   }
+  function startRaid(ev) {
+    if(state.pendingLikes)flushLikes();
+    state.phase='raid';
+    state.raid={name:ev.viewer.name,coins:ev.coins,start:now(),eaten:0};
+    state.raids++;
+    state.lastEvent='raid:'+ev.viewer.name;
+    state.gifters[ev.viewer.name]=(state.gifters[ev.viewer.name]||0)+ev.coins;
+    state.noticeUntil=0;
+    state.frenzyEndsAt=0;
+    TikLive.audio.thud();
+    TikLive.audio.beep(185,360);
+    $('aq-fx').replaceChildren();
+    render();
+  }
+  function finishRaid() {
+    // The wipe ends this round. Preserve session counts and queued interactions.
+    const old=state;
+    state=freshState();
+    for(const k of ['totalLikes','totalGifts','totalComments','totalShares','totalJoins','totalFollows',
+      'gifters','raids','deferred','giftQueue','personal','topFeeder','likeProgress','likeDrops','pendingDrops','foodDrops','bites'])
+      state[k]=old[k];
+    state.cycle=old.cycle+1;
+    state.waiting=old.waiting;
+    const fans=D.fans;
+    resetDepthAll(true);
+    D.fans=fans;
+    seedAmbient();
+    for (const f of state.fish)f.arrived=now();
+    hearts=[];fxParts=[];canvasFloats.forEach(tl9Release);canvasFloats=[];
+    store.clear();save();
+    TikLive.audio.fanfare();
+    announceReef('Fresh reef! Type FISH',3000);
+    render();
+    publish();
+  }
   function resetTank() {
+    TikLive.restoreCommentWindow();
     state = freshState();
+    hearts = [];
+    canvasFloats = [];
+    fxParts = [];
     if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP
     store.clear();
     seedAmbient();
@@ -964,6 +1223,7 @@
   });
   syncMute();
   window.addEventListener('keydown', function (e) {
+    if (!owner) return;
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
     var k = (e.key || '').toLowerCase();
     if (k === 'c') streamerCrown();
@@ -984,7 +1244,7 @@
     var ps = stageOf(predator);
     var best = null, bd = 1e9;
     state.fish.forEach(function (f) {
-      if (f === predator || f.respawnAt > now()) return;
+      if (f === predator || held(f) || f.respawnAt > now()) return;
       if (f.shieldUntil > now()) return; // depth golden shell: hunters ignore
       if (ps - stageOf(f) < SETTINGS.huntStageGap) return;
       var d = (f.x - predator.x) * (f.x - predator.x) +
@@ -994,11 +1254,11 @@
     return best;
   }
   function threatTo(fish) {
-    if (!SETTINGS.huntEnabled || state.phase !== 'swim') return null;
+    if (held(fish) || fish.shieldUntil > now() || !SETTINGS.huntEnabled || state.phase !== 'swim') return null;
     var fs = stageOf(fish);
     var best = null, bd = 300 * 300;
     state.fish.forEach(function (f) {
-      if (f === fish || f.respawnAt > now()) return;
+      if (f === fish || held(f) || f.respawnAt > now()) return;
       if (stageOf(f) < SETTINGS.huntMinStage) return;
       if (stageOf(f) - fs < SETTINGS.huntStageGap) return;
       if (f.huntReadyAt > now()) return;
@@ -1009,6 +1269,7 @@
   }
   function stepFish(fish, dt) {
     var t = now();
+    if (restrain(fish,t,D,art.netEdge))return;
     if (fish.respawnAt > t) return;
     if (fish.respawnAt && fish.respawnAt <= t) {
       fish.respawnAt = 0;
@@ -1019,6 +1280,8 @@
       }
     }
     applyCredit(fish, dt);
+    if (fish.dash && moveDash(fish,t)) return;
+    fish.target = null;
     var stage = stageOf(fish);
     fish.stage = stage;
     var baseSpeed = 95 - stage * 9;         // bigger = statelier
@@ -1046,7 +1309,7 @@
         if (hd < bite) { eatFish(fish, prey); return; }
       }
     }
-    if (!threat && !hunting && state.pellets.length) {
+    if (!threat && !hunting && state.pellets.length && (!fish.ambient || state.fish.length===SETTINGS.ambientFish)) {
       var pellet = nearestPellet(fish);
       if (pellet) {
         var px = pellet.x - fish.x, py = pellet.y - fish.y;
@@ -1063,6 +1326,26 @@
         }
       }
     }
+    // Give passing swimmers room while allowing a pursuing predator to close in.
+    if (!hunting && !threat) {
+      for (const peer of state.fish) {
+        if (fish===peer || held(peer) || peer.respawnAt>t) continue;
+        const dx=fish.x-peer.x, dy=fish.y-peer.y;
+        const distance=Math.hypot(dx,dy);
+        const spacing=state.fish.length>18 ? 99 : 155;
+        if (distance<spacing && distance>0) {
+          const close=Math.max(0,spacing*.67-distance);
+          const force=((spacing-distance)*(state.pellets.length ? .7 : 1.6)+close*5)/distance;
+          ax+=dx*force;ay+=dy*force;
+        }
+      }
+    }
+    // Leave a pocket of water above the chest on the left coral shelf.
+    if (!hunting && !threat && fish.x < 300 && fish.y > 565) {
+      const near = Math.min(1, (300-fish.x)/100) * Math.min(1, (fish.y-565)/100);
+      ax += 210 * near;
+      ay -= 265 * near;
+    }
     fish.vx += ax * dt;
     fish.vy += ay * dt;
     var sp = Math.sqrt(fish.vx * fish.vx + fish.vy * fish.vy);
@@ -1072,8 +1355,9 @@
     }
     fish.x += fish.vx * dt;
     fish.y += fish.vy * dt;
-    if (fish.x < 76) { fish.x = 76; fish.vx = Math.abs(fish.vx); }
-    if (fish.x > 956) { fish.x = 956; fish.vx = -Math.abs(fish.vx); }
+    var padding = 82 + stage * 11;
+    if (fish.x < padding) { fish.x = padding; fish.vx = Math.abs(fish.vx); }
+    if (fish.x > 1032-padding) { fish.x = 1032-padding; fish.vx = -Math.abs(fish.vx); }
     if (fish.y < 168) { fish.y = 168; fish.vy = Math.abs(fish.vy); }
     if (fish.y > 812) { fish.y = 812; fish.vy = -Math.abs(fish.vy); }
     if (Math.abs(fish.vx) > 14) fish.dir = fish.vx > 0 ? 1 : -1;
@@ -1466,6 +1750,7 @@
   }
 
   function drawCrown(x, y, s, t) {
+    if (art.crown(x, y, 78*s, t)) return;
     ctx.save();
     ctx.translate(x, y + Math.sin(t / 420) * 4);
     ctx.rotate(Math.sin(t / 700) * 0.07);
@@ -1498,7 +1783,21 @@
 
   function drawFish(fish, t) {
     var stage = stageOf(fish);
+    if(fish.tow && t-fish.tow.at>=towMs)return;
+    if(fish.chompAt && state.patrol){
+      const at=jawAt(state.patrol,fish.chompAt);
+      const u=clamp(1-(fish.chompAt-t)/550);
+      const pull=u*u*(3-2*u);
+      ctx.save();
+      ctx.translate(fish.x+(at.x-fish.x)*pull,fish.y+(at.y-fish.y)*pull-38*Math.sin(u*Math.PI));
+      ctx.rotate(.19*Math.sin(t/68+fish.seed)+Math.PI*pull);
+      ctx.scale(fish.dir,1);
+      drawSprite(stage,(112+stage*27)*(1-pull*.94),t,fish.seed,true);
+      ctx.restore();return;
+    }
     var st = SETTINGS.stages[stage];
+    drawTrail(ctx,fish,t,state.fish.length>18);
+    drawAura(fish,t,st.size);
     var respawning = fish.respawnAt > t;
     var bob = Math.sin(t / 480 + fish.seed) * 6;
     var mood = fish.target ? 'hunt'
@@ -1510,24 +1809,16 @@
     ctx.fillStyle = '#0c4a6e';
     ell(fish.x, 918, st.size * 0.52, 13, 0); ctx.fill();
     ctx.restore();
-    // crowning spotlight behind the winner
-    if (state.phase === 'crowning' && state.crownHolder === fish.name &&
-        !fish.ambient) {
-      var spot = ctx.createRadialGradient(fish.x, fish.y, 20,
-        fish.x, fish.y, 260);
-      spot.addColorStop(0, 'rgba(254,240,138,.75)');
-      spot.addColorStop(1, 'rgba(254,240,138,0)');
-      ctx.fillStyle = spot;
-      circ(fish.x, fish.y, 260); ctx.fill();
-      ctx.strokeStyle = 'rgba(253,224,71,.85)';
-      ctx.lineWidth = 5;
-      ctx.setLineDash([16, 14]);
-      ctx.lineDashOffset = -t / 28;
-      circ(fish.x, fish.y + bob, st.size * 0.86); ctx.stroke();
-      ctx.setLineDash([]);
-    }
     ctx.save();
-    ctx.translate(fish.x, fish.y + bob);
+    const lunge=t-fish.biteAt<600 ? Math.sin((t-fish.biteAt)*Math.PI/600) : 0;
+    ctx.translate(fish.x+fish.dir*lunge*46, fish.y+bob-lunge*41);
+    if(fish.net)ctx.rotate(.25*Math.sin(t/87+fish.seed));
+    if(state.chat.partyEnd>t && !fish.dash && !respawning && !held(fish)) {
+      const beat=(t-state.chat.partyEnd)*Math.PI/480;
+      ctx.translate(0,-21*Math.abs(Math.sin(beat)));
+      ctx.rotate(.22*Math.cos(beat)*fish.dir);
+    }
+    if(lunge)ctx.scale(1+lunge*.32,1+lunge*.22);
     if (fish.trickUntil > t) {
       var p = 1 - (fish.trickUntil - t) / 1400;
       ctx.rotate(p * Math.PI * 2 * fish.dir);
@@ -1550,7 +1841,13 @@
       ctx.rotate(Math.sin(ip * Math.PI) * 0.9 * fish.dir);
       ctx.translate(0, -Math.sin(ip * Math.PI) * 26);
     }
-    ctx.globalAlpha = respawning ? 0.35 : (fish.ambient ? 0.88 : 1);
+    ctx.globalAlpha = respawning ? 0.35 : (fish.ambient ?
+      Math.max(.26,1-(state.fish.length-SETTINGS.ambientFish)*.105) : 1);
+    if (t-fish.arrived<600) {
+      const u = Math.min(1,(t-fish.arrived)/600);
+      const entrance = 1-Math.pow(1-u,3)*Math.cos(u*6);
+      ctx.scale(entrance,entrance);
+    }
     ctx.scale(fish.dir, 1);
     // Squash & stretch: pop on gift/stage/eat, stretch on hunt lunge.
     var sq = 0;
@@ -1561,7 +1858,11 @@
     if (mood === 'hunt') sq += 0.10 + Math.sin(t / 130) * 0.03;
     if (mood === 'flee') sq += 0.14;
     ctx.scale(1 + sq, 1 - sq * 0.8);
-    drawSwimmer(stage, st.size * 1.42, t, fish.seed, mood, fish.lookX, fish.lookY);
+    if (sprites.naturalWidth) {
+      var scale = Math.max(0.66, 1 - Math.max(0,state.fish.length - 11) * 0.016);
+      var size = (fish.ambient ? 156 + stage * 21 : 124 + stage * 36) * scale;
+      drawSprite(stage, size, t, fish.seed, !!fish.dash);
+    } else drawSwimmer(stage, st.size * 1.42, t, fish.seed, mood, fish.lookX, fish.lookY);
     ctx.restore();
     if (fish.sparkleUntil > t && !respawning) {
       for (var sp = 0; sp < 5; sp++) {
@@ -1580,30 +1881,56 @@
         ctx.restore();
       }
     }
+  }
+  function drawLabel(fish,t,occupied) {
+    if(fish.tow || (fish.chompAt && fish.chompAt-t<535))return;
+    var stage = stageOf(fish);
+    var respawning = fish.respawnAt > t;
+    var bob = Math.sin(t / 480 + fish.seed) * 6;
     ctx.save();
     ctx.globalAlpha = respawning ? 0.65 : 1;
-    var labelY = fish.y + bob - st.size * 0.66 - 30;
-    if (state.crownHolder === fish.name && !fish.ambient) {
-      drawCrown(fish.x, labelY - 52, 1.05, t);
+    var labelY = Math.max(112,fish.y + bob - 78 - stage * 14);
+    if (!fish.ambient && !fish.net && state.fish.length>18 && !fish.dash && !(fish.auraUntil > t) &&
+        !(fish.rankUntil>t || fish.cheeredUntil>t) && state.crownHolder!==fish.name && !activeLabels.has(fish.name)) {
+      ctx.restore();
+      return;
     }
     if (!fish.ambient) {
       ctx.font = '900 25px system-ui';
-      var label = fish.name + (fish.credit > 1
+      var label = (fish.name.length > 14 ? fish.name.slice(0,13)+'…' : fish.name) + (fish.credit > 1
         ? ' +' + Math.round(fish.credit) : '');
+      if(fish.rankUntil>t)label='#'+(biggestFish().indexOf(fish)+1)+'  '+fish.name.slice(0,11)+' · '+Math.round(fish.growth);
+      const warning=t-fish.lastActive>=idleMs-warnMs;
+      if(fish.net)label='NET • '+fish.name.slice(0,12);
+      else if(warning)label=fish.name.slice(0,11)+' · '+(fish.chompAt?'!':Math.max(0,Math.ceil((fish.lastActive+idleMs-t)/1000))+'s');
       var w = ctx.measureText(label).width + 62;
+      var labelX=Math.max(w/2 + 8,Math.min(1024-w/2,fish.x));
+      var crown=state.crownHolder===fish.name;
+      labelY=Math.max(crown?164:112,labelY);
+      for (const candidate of [labelY,labelY-55,fish.y+85+stage*10,labelY+55,labelY-110,fish.y+140+stage*10]){
+        if(candidate<110 || candidate>877)continue;
+        if(!occupied.some(box=>Math.abs(box.y-candidate)<52 && Math.abs(box.x-labelX)<(box.w+w)/2+4)){
+          labelY=candidate;
+          break;
+        }
+      }
+      occupied.push({x:labelX,y:labelY,w});
+      ctx.translate(labelX-fish.x,0);
+      if(crown) drawCrown(fish.x,labelY-52,1.05,t);
       ctx.shadowColor = 'rgba(8,47,73,.5)';
       ctx.shadowBlur = 8;
       ctx.shadowOffsetY = 3;
-      ctx.fillStyle = 'rgba(8,47,73,.84)';
+      ctx.fillStyle = fish.net?'#8f2144':warning?'#833243':'rgba(8,47,73,.84)';
       rr(fish.x - w / 2, labelY - 21, w, 42, 21); ctx.fill();
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
-      ctx.strokeStyle = 'rgba(186,230,253,.75)';
+      const feeder=state.topFeeder?.name===fish.name;
+      ctx.strokeStyle = fish.net || warning?'#ffda83':fish.rankUntil>t?'#ffe87b':feeder || fish.cheeredUntil>t?'#ff83af':fishColor(fish,t)||'rgba(186,230,253,.75)';
       ctx.lineWidth = 2.4;
       rr(fish.x - w / 2, labelY - 21, w, 42, 21); ctx.stroke();
       var ax = fish.x - w / 2 + 23;
       var crown14 = state.crownHolder === fish.name; ctx.globalAlpha = (respawning ? 0.65 : 1) * (crown14 ? 1 : 0.8);
-      TikLive.drawAvatar(ctx, { name: fish.name }, ax, labelY, crown14 ? 20 : 16); ctx.globalAlpha = respawning ? 0.65 : 1; // pass14: crown full, others smaller/faded
+      TikLive.drawAvatar(ctx, fish, ax, labelY, crown14 ? 20 : 16); ctx.globalAlpha = respawning ? 0.65 : 1;
       ctx.strokeStyle = 'rgba(255,255,255,.85)';
       ctx.lineWidth = 2.2;
       circ(ax, labelY, crown14 ? 20 : 16); ctx.stroke();
@@ -1612,6 +1939,12 @@
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, ax + 23, labelY + 1);
+      var goals=stageThresholds();
+      var pct=stage===4 ? 1 : (fish.growth-goals[stage])/(goals[stage+1]-goals[stage]);
+      ctx.fillStyle='#082c54';
+      rr(fish.x-w/2+12,labelY+18,w-24,8,4);ctx.fill();
+      ctx.fillStyle=feeder?'#ff79ad':fishColor(fish,t)||(stage===4?'#ffe86c':'#4ef6be');
+      rr(fish.x-w/2+12,labelY+18,Math.max(6,(w-24)*pct),8,4);ctx.fill();
       if (respawning) {
         ctx.textAlign = 'center';
         ctx.font = '900 27px system-ui';
@@ -1628,245 +1961,469 @@
     ctx.textBaseline = 'alphabetic';
   }
 
-  // ---- scenery pieces (all original vector art) ----
-  function drawCoral(x, y, s, color, t, seed) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(s, s);
-    ctx.strokeStyle = color;
-    ctx.lineCap = 'round';
-    function branch(bx, by, ang, len, wid, depth) {
-      if (depth === 0 || len < 7) {
-        ctx.fillStyle = color;
-        circ(bx, by, wid * 0.75); ctx.fill();
-        return;
+  // Pearl race. Multiple fish may chase one pearl. The first arrival wins it.
+  var hearts = [], activeLabels = new Set();
+  function announceReef(text,ms) {
+    state.notice = text;
+    state.noticeUntil = now()+ms;
+  }
+  // Only a viewer's OPEN can start a chest. Likes and gifts help once it is active.
+  function advanceTreasure(keys, fish) {
+    const c=state.treasure, t=now();
+    if (c.readyAt>t || (!fish && !c.keys)) return;
+    if (fish) {
+      if (fish.nextOpen>t) return;
+      fish.nextOpen=t+3000;
+      fish.sparkleUntil=t+900;
+      fish.squashAt=t;
+    }
+    c.hitAt=t;
+    c.keys=Math.min(3,c.keys+keys);
+    spawnFx(122,745,16,['#fff1ad','#ffb631','#74fff0'],190);
+    if (c.keys<3) {
+      TikLive.audio.beep(540+c.keys*145,140);
+      return;
+    }
+    c.keys=0;
+    c.opened++;
+    c.openedAt=t;
+    c.readyAt=t+30000;
+    for (const swimmer of viewerFish()) {
+      c.bonus=addCredit(swimmer,4,'treasure');
+      swimmer.shieldUntil=Math.max(swimmer.shieldUntil,t+8000);
+      swimmer.sparkleUntil=t+2400;
+      swimmer.treasureAt=t;
+    }
+    state.lastEvent='treasure:'+c.opened;
+    feed.push({text:'Treasure! +'+c.bonus+' growth and an 8s shield for every fish'});
+    TikLive.audio.chaChing();
+    addShake(5,240);
+    save();
+  }
+  function startDash(fish) {
+    var t = now();
+    if(held(fish))return;
+    if (fish.respawnAt > t || fish.dash || t < fish.nextDash) return;
+    var best = state.pearls.filter(p => !(p.ready > t)).sort((a,b) =>
+      Math.hypot(a.x-fish.x,a.y-fish.y) - Math.hypot(b.x-fish.x,b.y-fish.y))[0];
+    if (!best) {
+      fish.trickUntil = t+1400;
+      return;
+    }
+    state.dashes++;
+    fish.nextDash = t+5000;
+    fish.shieldUntil = Math.max(fish.shieldUntil,t+2200);
+    fish.dash = {fromX:fish.x,fromY:fish.y,index:state.pearls.indexOf(best),
+      x:best.x,y:best.y,start:t,duration:420+Math.hypot(best.x-fish.x,best.y-fish.y)*0.95};
+    fish.target = null;
+    fish.trickUntil = 0;
+    fish.idleAt = 0;
+    fish.dir = best.x > fish.x ? 1 : -1;
+    TikLive.audio.beep(530,110);
+  }
+  function moveDash(fish,t) {
+    var dash=fish.dash;
+    var p=Math.min(1,(t-dash.start)/dash.duration);
+    var fraction = p*p*(3-2*p);
+    fish.x=dash.fromX+(dash.x-dash.fromX)*fraction;
+    fish.y=dash.fromY+(dash.y-dash.fromY)*fraction-75*Math.sin(p*Math.PI);
+    if (p < 1) return true;
+    fish.dash=null;
+    var pearl=state.pearls[dash.index];
+    if (pearl.ready>t || pearl.x!==dash.x) {
+      addCredit(fish,1,'race');
+      canvasFloat('+1',fish.x,fish.y-55,'#abfffa',35);
+      return true;
+    }
+    pearl.ready=t+5500;
+    pearl.x=140+rng()*735;
+    pearl.y=200+rng()*565;
+    if (pearl.x<260) pearl.y=Math.min(pearl.y,585);
+    state.catches++;
+    var bonus=addCredit(fish,5,'pearl');
+    fish.sparkleUntil=t+1600;
+    fish.squashAt=t;
+    awardXP(fish,2);
+    announceReef(fish.name+' caught a pearl!  +'+bonus,2200);
+    spawnFx(fish.x,fish.y,24,['#fff','#ffdc88','#faaefa','#70fffe'],270);
+    canvasFloat('+'+bonus,fish.x,fish.y-82,'#fff196',50);
+    TikLive.audio.beep(920,180);
+    if (state.catches%3===0) startFrenzy(false);
+    return true;
+  }
+
+  function drawSprite(stage,width,t,seed,fast) {
+    if(!sprites.naturalWidth)return;
+    var cellW=sprites.naturalWidth/3, cellH=sprites.naturalHeight/2;
+    var sx=(stage%3)*cellW, sy=Math.floor(stage/3)*cellH;
+    var beat=t/(fast?62:170)+seed;
+    var height=width*(1+0.022*Math.cos(beat));
+    var strips=stage===5 ? 1 : (state.fish.length>18?7:12);
+    var segment=width/strips;
+    for (var n=0;n<strips;n++) {
+      var tail=1-n/strips;
+      var sway=Math.sin(beat+tail*3)*tail*tail*width*0.055;
+      ctx.drawImage(sprites,sx+n*cellW/strips,sy,cellW/strips,cellH,
+        -width/2+n*segment,-height/2+sway,segment+0.5,height);
+    }
+  }
+  function bubble(x,y,r,alpha) {
+    ctx.globalAlpha=alpha;
+    ctx.strokeStyle='#b4faff';
+    ctx.lineWidth=1.7;
+    circ(x,y,r);ctx.stroke();
+    ctx.fillStyle='#fff';
+    circ(x-r*.34,y-r*.45,r*.21);ctx.fill();
+    ctx.globalAlpha=1;
+  }
+  function drawAura(fish,t,size) {
+    art.power(fish,t,size,state.fish.length>18);
+    if (fish.dash) {
+      var d=fish.dash;
+      for(var n=1;n<14;n++) {
+        var p=Math.max(0,Math.min(1,(t-d.start)/d.duration)-n*.025);
+        var k=p*p*(3-2*p);
+        bubble(d.fromX+(d.x-d.fromX)*k,d.fromY+(d.y-d.fromY)*k-75*Math.sin(p*Math.PI),16-n,.9-n*.06);
       }
-      var sway = Math.sin(t / 1400 + seed + depth) * 0.03;
-      var ex = bx + Math.cos(ang + sway) * len;
-      var ey = by + Math.sin(ang + sway) * len;
-      ctx.lineWidth = wid;
-      ctx.beginPath();
-      ctx.moveTo(bx, by);
-      ctx.quadraticCurveTo(bx + Math.cos(ang) * len * 0.5,
-        by + Math.sin(ang) * len * 0.5, ex, ey);
-      ctx.stroke();
-      branch(ex, ey, ang - 0.42, len * 0.72, wid * 0.72, depth - 1);
-      branch(ex, ey, ang + 0.38, len * 0.68, wid * 0.7, depth - 1);
     }
-    branch(0, 0, -Math.PI / 2, 44, 13, 4);
-    ctx.restore();
-  }
-  function drawAnemone(x, y, s, t, seed) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(s, s);
-    ctx.fillStyle = '#7e22ce';
-    ell(0, 0, 34, 15, 0); ctx.fill();
-    for (var i = 0; i < 13; i++) {
-      var a = -Math.PI * (0.08 + i * 0.07);
-      var sway = Math.sin(t / 520 + seed + i * 0.8) * 9;
-      ctx.strokeStyle = i % 2 ? '#e879f9' : '#c084fc';
-      ctx.lineWidth = 7;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * 24, Math.sin(a) * 8);
-      ctx.quadraticCurveTo(Math.cos(a) * 40 + sway * 0.4,
-        Math.sin(a) * 40 - 14,
-        Math.cos(a) * 46 + sway, Math.sin(a) * 52 - 26);
-      ctx.stroke();
-      ctx.fillStyle = '#fdf4ff';
-      circ(Math.cos(a) * 46 + sway, Math.sin(a) * 52 - 26, 5); ctx.fill();
-    }
-    ctx.restore();
-  }
-  function drawKelp(x, baseY, height, t, seed, flip) {
-    ctx.save();
-    ctx.translate(x, baseY);
-    ctx.scale(flip, 1);
-    for (var strand = 0; strand < 3; strand++) {
-      var off = strand * 26 - 26;
-      var sway = Math.sin(t / 1500 + seed + strand * 1.4) * 34;
-      var g = ctx.createLinearGradient(0, 0, 0, -height);
-      g.addColorStop(0, 'rgba(20,83,45,.92)');
-      g.addColorStop(1, 'rgba(74,222,128,.85)');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 15 - strand * 3;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(off, 0);
-      ctx.bezierCurveTo(off + sway * 0.3, -height * 0.36,
-        off - sway * 0.5, -height * 0.68, off + sway, -height);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(134,239,172,.8)';
-      for (var leaf = 1; leaf <= 4; leaf++) {
-        var ly = -height * leaf / 4.6;
-        var lx = off + Math.sin(t / 1500 + seed + strand + leaf) * 20 *
-          (leaf / 4);
-        ell(lx + 15, ly, 17, 6.5, -0.6); ctx.fill();
-        ell(lx - 15, ly - 22, 15, 6, 0.6); ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-  function drawChest(x, y, s, t) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(s, s);
-    // gold glow
-    var glow = ctx.createRadialGradient(0, -34, 6, 0, -34, 96);
-    glow.addColorStop(0, 'rgba(253,224,71,.55)');
-    glow.addColorStop(1, 'rgba(253,224,71,0)');
-    ctx.fillStyle = glow;
-    circ(0, -34, 96); ctx.fill();
-    // open lid
-    ctx.save();
-    ctx.translate(-52, -44);
-    ctx.rotate(-0.62 + Math.sin(t / 1800) * 0.03);
-    ctx.fillStyle = '#92400e';
-    rr(0, -34, 104, 36, 16); ctx.fill();
-    ctx.strokeStyle = 'rgba(69,26,3,.7)'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(44, -34, 16, 36);
-    ctx.restore();
-    // coin mound
-    ctx.fillStyle = '#facc15';
-    ell(0, -40, 50, 17, 0); ctx.fill();
-    ctx.fillStyle = '#fde047';
-    [[-30, -48], [-8, -54], [16, -50], [34, -44], [2, -44]].forEach(
-      function (c) { circ(c[0], c[1], 9); ctx.fill(); });
-    ctx.fillStyle = '#ef4444'; circ(-18, -50, 5.5); ctx.fill();
-    ctx.fillStyle = '#22c55e'; circ(24, -52, 5.5); ctx.fill();
-    ctx.fillStyle = '#3b82f6'; circ(6, -57, 5); ctx.fill();
-    // body
-    var bg = ctx.createLinearGradient(0, -42, 0, 26);
-    bg.addColorStop(0, '#b45309'); bg.addColorStop(1, '#78350f');
-    ctx.fillStyle = bg;
-    rr(-56, -42, 112, 66, 9); ctx.fill();
-    ctx.strokeStyle = 'rgba(69,26,3,.75)'; ctx.lineWidth = 3.4; ctx.stroke();
-    ctx.strokeStyle = 'rgba(69,26,3,.45)'; ctx.lineWidth = 2.4;
-    [-20, 2].forEach(function (ly) {
-      ctx.beginPath(); ctx.moveTo(-56, ly); ctx.lineTo(56, ly); ctx.stroke();
-    });
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(-8, -42, 16, 66);
-    ctx.fillRect(-56, -42, 10, 66);
-    ctx.fillRect(46, -42, 10, 66);
-    // lock
-    ctx.fillStyle = '#fde047';
-    rr(-13, -26, 26, 30, 6); ctx.fill();
-    ctx.strokeStyle = 'rgba(120,53,15,.8)'; ctx.lineWidth = 2.6; ctx.stroke();
-    ctx.fillStyle = '#78350f';
-    circ(0, -15, 5); ctx.fill();
-    ctx.fillRect(-2.4, -15, 4.8, 9);
-    ctx.restore();
-  }
-  function drawStarfish(x, y, s, color, rot) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.scale(s, s);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = 'rgba(124,45,18,.45)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (var i = 0; i < 10; i++) {
-      var a = i / 10 * Math.PI * 2 - Math.PI / 2;
-      var r = i % 2 ? 13 : 30;
-      var px = Math.cos(a) * r, py = Math.sin(a) * r * 0.82;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.65)';
-    [[0, -12], [-13, 4], [13, 4], [-6, 13], [7, 13], [0, 0]].forEach(
-      function (d) { circ(d[0], d[1], 2.8); ctx.fill(); });
-    ctx.restore();
-  }
-  function drawCrab(x, y, t) {
-    var scuttle = Math.sin(t / 900) * 46;
-    var legWave = Math.sin(t / 160);
-    ctx.save();
-    ctx.translate(x + scuttle, y);
-    ctx.scale(Math.cos(t / 900) >= 0 ? 1 : -1, 1);
-    ctx.strokeStyle = '#c2410c';
-    ctx.lineWidth = 6;
-    ctx.lineCap = 'round';
-    for (var i = 0; i < 3; i++) {
-      [-1, 1].forEach(function (side) {
-        ctx.beginPath();
-        ctx.moveTo(side * 26, 4 + i * 4);
-        ctx.quadraticCurveTo(side * 48, -4 + i * 7,
-          side * (56 + legWave * 4 * (i % 2 ? 1 : -1)), 16 + i * 3);
-        ctx.stroke();
-      });
-    }
-    // claws
-    [-1, 1].forEach(function (side) {
+    if (fish.shieldUntil>t) {
       ctx.save();
-      ctx.translate(side * 38, -14);
-      ctx.rotate(side * (0.5 + Math.sin(t / 420 + side) * 0.22));
-      ctx.fillStyle = '#ea580c';
-      ell(side * 12, 0, 17, 12, side * 0.5); ctx.fill();
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.moveTo(side * 24, -7);
-      ctx.lineTo(side * 12, 0);
-      ctx.lineTo(side * 24, 8);
-      ctx.closePath(); ctx.fill();
+      ctx.translate(fish.x,fish.y);
+      var r=size*.69+37+Math.sin(t/190)*4;
+      bubble(0,0,r,.6);
+      var colours={small:'#7cfad7',medium:'#ff9bff',large:'#ffe56a'};
+      if (fish.auraUntil>t) {
+        ctx.strokeStyle=colours[fish.aura];
+        ctx.shadowBlur=18;ctx.shadowColor=ctx.strokeStyle;
+        ctx.lineWidth=6;
+        for (var i=0;i<3;i++) {
+          var a=t*.005+i*Math.PI*2/3;
+          ctx.beginPath();ctx.arc(0,0,r+6,a,a+1.25);ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
+  function drawReef(t) {
+    ctx.save();
+    art.water(t, frenzyActive(), state.fish.length>18);
+    art.weather(t,D);
+    drawParty(ctx,state.chat.partyEnd,t,state.fish.length>18);
+    for (var i=0;i<42;i++) {
+      var x=35+(i*233%960)+25*Math.sin(i+t/2100);
+      var y=1060-((t*(.024+.005*(i%7))+i*83)%1120);
+      bubble(x,y,3+i%11,.15+.08*(i%5));
+    }
+    if (sprites.naturalWidth) {
+      ctx.save();
+      ctx.translate(827+73*Math.sin(t/5200),704+79*Math.cos(t/2100));
+      ctx.globalAlpha=.78;ctx.scale(1+.05*Math.sin(t/450),1-.065*Math.sin(t/450));
+      drawSprite(5,185,t,1,false);
+      ctx.restore();
+    }
+    state.pearls.forEach(function(pearl,i){
+      if (pearl.ready>t) return;
+      ctx.save();
+      ctx.translate(pearl.x,pearl.y+Math.sin(t/450+i*3)*8);
+      var halo=ctx.createRadialGradient(0,0,10,0,0,71);
+      halo.addColorStop(0,'#fc9ffc');halo.addColorStop(1,'#b384ff00');
+      ctx.fillStyle=halo;circ(0,0,71);ctx.fill();
+      var sheen=ctx.createRadialGradient(-10,-12,1,0,0,27);
+      ['#fff','#ffedfd','#ffa6ec','#ac7aff','#d2ffff'].forEach((c,j)=>sheen.addColorStop(j/4,c));
+      ctx.fillStyle=sheen;circ(0,0,26);ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='white';ctx.stroke();
+      ctx.rotate(t/1160+i);
+      for (var s=0;s<3;s++) {
+        ctx.rotate(2.094);
+        ctx.fillStyle='white';ctx.beginPath();ctx.moveTo(32,0);ctx.lineTo(41,-3);
+        ctx.lineTo(44,-13);ctx.lineTo(47,-3);ctx.lineTo(55,0);ctx.lineTo(47,3);
+        ctx.lineTo(44,13);ctx.lineTo(41,3);ctx.closePath();ctx.fill();
+      }
       ctx.restore();
     });
-    var bg = ctx.createRadialGradient(-8, -14, 6, 0, 0, 42);
-    bg.addColorStop(0, '#fdba74'); bg.addColorStop(1, '#ea580c');
-    ctx.fillStyle = bg;
-    ell(0, 0, 38, 24, 0); ctx.fill();
-    ctx.strokeStyle = 'rgba(124,45,18,.55)'; ctx.lineWidth = 2.6; ctx.stroke();
-    ctx.strokeStyle = 'rgba(124,45,18,.4)';
-    ctx.beginPath(); ctx.arc(0, 2, 24, 0.3, Math.PI - 0.3); ctx.stroke();
-    // eye stalks
-    [-13, 13].forEach(function (ex) {
-      ctx.strokeStyle = '#c2410c'; ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(ex * 0.7, -18);
-      ctx.lineTo(ex, -34);
-      ctx.stroke();
-      ctx.fillStyle = '#fff';
-      circ(ex, -38, 8.5); ctx.fill();
-      ctx.fillStyle = '#431407';
-      circ(ex + 2, -39, 4); ctx.fill();
-      ctx.fillStyle = '#fff';
-      circ(ex + 3.4, -40.6, 1.6); ctx.fill();
-    });
-    drawCheek(-20, 4, 6.5);
-    drawCheek(20, 4, 6.5);
-    ctx.strokeStyle = '#7c2d12'; ctx.lineWidth = 2.6;
-    ctx.beginPath(); ctx.arc(0, 2, 8, 0.25, Math.PI - 0.25); ctx.stroke();
-    ctx.restore();
-  }
-  function drawShell(x, y, s, color) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(s, s);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = 'rgba(124,45,18,.4)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-26, 10);
-    ctx.bezierCurveTo(-28, -20, 28, -20, 26, 10);
-    ctx.quadraticCurveTo(0, 20, -26, 10);
-    ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = 'rgba(124,45,18,.35)';
-    [-16, -6, 5, 16].forEach(function (lx) {
-      ctx.beginPath();
-      ctx.moveTo(lx * 0.4, 12);
-      ctx.quadraticCurveTo(lx, -4, lx * 1.25, -13);
-      ctx.stroke();
+    hearts=hearts.filter(h=>t-h.born<1850);
+    hearts.forEach(function(h){
+      var k=(t-h.born)/1850;
+      if(k<0)return;
+      ctx.globalAlpha=(1-k*k)*.88;
+      art.heart(h.x+Math.sin(k*6)*36,953-k*800,42+12*Math.cos(k*9));
     });
     ctx.restore();
   }
+  function renderReef(rows) {
+    var t=now();
+    var sec=Math.max(0,Math.ceil((state.nextCrownAt-t)/1000));
+    $('clock').textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+    $('likes').textContent=state.likeProgress+' / '+SETTINGS.likesPerFoodDrop;
+    $('likeFill').style.width=(state.likeProgress/SETTINGS.likesPerFoodDrop*100)+'%';
+    $('leader').textContent=rows.length ? rows[0].name+' · '+rows[0].value : 'Take the lead!';
+    let icon='pearl', counter=state.catches%3+' / 3';
+    var title='Type DASH to grab a pearl';
+    var detail='3 pearls unlock double growth';
+    const chest=state.treasure, celebrating=t-chest.openedAt<6000;
+    const showChest=celebrating || (chest.readyAt<=t &&
+      (t-chest.hitAt<5800 || (chest.keys ? t%12000<6000 : t%20000>14500)));
+    const buffet=t<state.buffetUntil && !state.raid;
+    const seconds=Math.ceil((state.buffetUntil-t)/1000);
+    $('stage').classList.toggle('buffet',buffet);
+    $('stage').classList.toggle('raiding',!!state.raid);
+    $('invite').hidden=!!state.raid;
+    $('raidTitle').hidden=!state.raid;
+    const netActive=!!D.snip && t<D.hazardUntil;
+    const atRisk=state.fish.filter(f=>!f.ambient && t-f.lastActive>=idleMs-warnMs);
+    const inviteMode=netActive?'snip':buffet?(frenzyActive()?'double':'bite'):atRisk.length?'stay':'join';
+    if ($('invite').dataset.mode!==inviteMode) {
+      $('invite').dataset.mode=inviteMode;
+      $('invite').innerHTML=netActive?'Type <b>SNIP</b> to save!':buffet?'Type <b>BITE</b> for +'+(frenzyActive()?12:6)+'!':
+        atRisk.length?'Type <b>FISH</b> to stay!':'Type <b>FISH</b> to join!';
+    }
+    const goal='Gold buffet  '+(state.likeDrops%5)+' / 5 drops';
+    const chat=state.chat;
+    const party=chat.partyEnd>t, voting=chat.voteEnd>t;
+    const hints=['100 likes drop food',goal,'Gifts grow your fish','100 of your likes = +5','Type HELP for commands','Try COLOR rainbow','Type RANK for your score','Stay active every 60s','3 NET votes cast a net'];
+    if(chat.nextParty<=t) hints.push('3 DANCE votes = disco');
+    const instructions=['FISH to join · DASH to race','COLOR pink · COLOR gold','CHEER @name to help','RANK to see your score','DANCE to start a disco'];
+    const help=instructions[Math.floor((t-chat.helpAt)/2950)];
+    if(state.topFeeder) hints.splice(1,0,'Top feeder · '+state.topFeeder.name.slice(0,14));
+    if(sharkRules.shark)hints.push(sharkRules.threshold.toLocaleString('en-US')+' coins = Shark King');
+    $('tip').textContent=state.raid?'A fresh reef in '+Math.max(1,Math.ceil((sharkKing.duration-t+state.raid.start)/1000))+'s':
+      help || (party?'Reef disco · '+Math.ceil((chat.partyEnd-t)/1000)+'s':
+      voting?'DANCE · '+chat.votes.length+' / 3 votes':buffet?'Gold buffet  •  '+seconds+'s':
+      t-state.fedAt<3900?goal:hints[Math.floor(t/4800)%hints.length]);
+    if (state.raid) {
+      title=state.raid.name.slice(0,20)+' called the king!';
+      detail='Every fish is on the menu';
+      icon='shark';counter=state.raid.eaten+' / '+state.fish.length;
+    } else if (netActive) {
+      const caught=D.snip.caught||0;
+      title=caught?caught+' caught! Cut the net!':'Net incoming! Type SNIP';
+      detail='3 different players • '+Math.ceil((D.hazardUntil-t)/1000)+'s left';
+      icon='lifering';counter=D.snip.count+' / 3';
+    } else if(t-D.netCutAt<2300){
+      title=D.lastCatch?'Net cut! '+D.lastCatch+' saved!':'Net cut! The reef is safe';
+      detail='Chat earned 10 tide charge';
+      icon='lifering';counter='3 / 3';
+    } else if(t-D.hauledAt<releaseMs && D.lastCatch){
+      title='Net hauled up '+D.lastCatch+' fish!';
+      detail='Back in '+Math.ceil((releaseMs-t+D.hauledAt)/1000)+'s • Growth is safe';
+      icon='lifering';counter='NET';
+    } else if(state.patrol){
+      title='Shark patrol!';
+      detail='Only idle fish • Chat or like to stay';
+      icon='shark';counter=state.patrol.eaten+' eaten';
+    } else if(atRisk.length && !buffet && !celebrating){
+      const left=Math.max(0,Math.ceil((Math.min(...atRisk.map(f=>f.lastActive))+idleMs-t)/1000));
+      title=atRisk.length+' idle • Shark patrol';
+      detail='Chat or like to save your fish';
+      icon='shark';counter=left?left+'s':'Soon';
+    } else if (celebrating) {
+      title='Treasure for everyone!';
+      detail='+'+chest.bonus+' growth and an 8s shield';
+      icon='key';counter='3 / 3';
+    } else if (buffet) {
+      title='Gold buffet!  '+seconds+'s';detail='Type BITE every 3s for bonus growth';
+      icon='bolt';counter='+'+(frenzyActive()?12:6);
+    } else if (party) {
+      title='Reef disco! Type DANCE';
+      detail='Dance together and show off a flip';
+      icon='bolt';counter=Math.ceil((chat.partyEnd-t)/1000)+'s';
+    } else if (voting) {
+      title='Type DANCE for a disco';
+      detail='3 players unlock growth for all • '+Math.ceil((chat.voteEnd-t)/1000)+'s';
+      icon='bolt';counter=chat.votes.length+' / 3';
+    } else if (t-state.fedAt<2600) {
+      title='100 likes! Food drop!';
+      detail='5 food drops unlock the gold buffet';
+      icon='feed';counter=(state.likeDrops%5)+' / 5';
+    } else if (D.overflowUntil-t>4100) {
+      title='Whirlpool! Tide reset';detail='Type SURGE at 60% to avoid it';
+      icon='vortex';counter='TIDE';
+    } else if (D.chantVotes && t%10000<5200) {
+      title='Type NET to cast a net';
+      detail='3 different players • SNIP to rescue';
+      icon='lifering';counter=D.chantVotes+' / 3';
+    } else if (D.goldenPending) {
+      title='Type SHELL for a shield';detail='Stay safe from hunters for 60s';
+      icon='shell';counter='×'+D.goldenPending;
+    } else if ((D.growVotes || D.feastVotes) && t%10000<5700) {
+      title='Vote GROW or FEAST';
+      detail='Gift boost '+D.growVotes+'/3   •   Extra food '+D.feastVotes+'/3';
+      icon='bolt';counter='VOTE';
+    } else if (showChest && (!frenzyActive() || chest.keys)) {
+      title=chest.keys?'Type OPEN for the next key':'Type OPEN to find treasure';
+      detail=chest.keys?'100 likes or a gift adds a key':'3 keys give everyone growth + a shield';
+      icon='key';counter=chest.keys+' / 3';
+    } else if (frenzyActive()) {
+      title='Double growth!  '+Math.ceil((state.frenzyEndsAt-t)/1000)+'s';detail='Catch food or gift to grow twice as fast';
+      icon='bolt';counter='×2';
+    } else if (D.charge>=60) {
+      title='Type SURGE for +12 growth';detail='Claim the tide before it hits 100';
+      icon='vortex';counter=D.charge+'%';
+    } else if (D.comeback && t%16000<4500) {
+      title='Type RESCUE to help out';detail='3 players give the smallest fish +15';
+      icon='lifering';counter=D.comeback.count+' / 3';
+    } else if (D.mode && t<D.modeUntil && t%15000<4500) {
+      title=D.mode==='grow'?'GROW won! +4 per gift':'FEAST won! Extra food';
+      detail=Math.ceil((D.modeUntil-t)/1000)+'s remaining';
+    } else if (rows.length && t%20000<5000) {
+      title='Vote GROW or FEAST';detail='Bigger gifts '+D.growVotes+'/3   •   More food '+D.feastVotes+'/3';
+    }
+    $('rush').classList.toggle('treasure',icon==='key');
+    $('rush').classList.toggle('danger',!!state.raid || netActive || icon==='shark');
+    $('pearlIcon').dataset.icon=icon;
+    $('shells').textContent=counter;
+    if (state.noticeUntil>t && !buffet && (icon==='pearl' || icon==='bolt' || (icon==='key' && !celebrating))) {
+      detail=title;
+      title=state.notice;
+    }
+    $('mission').textContent=title;
+    $('mission').style.fontSize=$('mission').textContent.length>26?'36px':'45px';
+    $('detail').textContent=detail;
+    $('rush').classList.toggle('frenzy',frenzyActive());
+    const comboActive=state.combo>=3 && t<state.comboUntil;
+    $('foodLabel').textContent=buffet?'Gold buffet!':comboActive ? 'Gift combo ×'+state.combo : state.foodUntil>t ? 'Food drop!' : 'Likes to feed';
+    $('foodLabel').classList.toggle('combo',comboActive);
+    $('aq-ceremony').classList.toggle('hidden',state.phase!=='crowning');
+    $('aq-scene').classList.toggle('ceremony',state.phase==='crowning');
+    if(state.phase==='crowning') {
+      $('aq-ceremony-sub').textContent=state.crownHolder;
+      $('podium').textContent='Reef champion • Round '+state.cycle;
+      const champion=state.champion || {stage:0,growth:0};
+      $('winning-fish').style.backgroundPosition=(champion.stage%3*50)+'% '+(champion.stage>=3?100:0)+'%';
+      $('winning-score').textContent=SETTINGS.stages[champion.stage].name+'  •  '+champion.growth+' growth';
+      $('aq-ceremony-sub').style.fontSize=Math.min(85,1280/Math.max(1,state.crownHolder.length))+'px';
+    }
+  }
+
+  // The overlay owns the simulation when open. A preview follows its snapshots.
+  function publish() {
+    if (!link || link.readyState!==1 || link.bufferedAmount>128000) return;
+    var {byName,viewers,...tank}=state;
+    var data={room,lastSequence,tank,comments:TikLive.commentWindow(),depth:D,hunt:SETTINGS.huntEnabled,muted:TikLive.audio.isMuted(),
+      floats:canvasFloats.map(f=>({x:f.x,y:f.y,vy:f.vy,color:f.color,size:f.size,text:f.text,born:f.born,life:f.life})),hearts};
+    link.send(JSON.stringify({type:'snapshot',data}));
+  }
+  let blendAt=0;
+  const origins=new WeakMap();
+  function interpolate(t) {
+    const k=Math.max(0,Math.min(1,(t-blendAt)/132));
+    for (const item of [...state.fish,...state.pellets]) {
+      const frame=origins.get(item);
+      if(!frame)continue;
+      item.x=frame.x+(frame.tx-frame.x)*k;
+      item.y=frame.y+(frame.ty-frame.y)*k;
+    }
+  }
+  function acceptSnapshot(data) {
+    if (data.room!==room) return;
+    if(!owner && !data.tank.raid && !state.raid && blendAt){
+      const prior=new Map(state.fish.map(f=>[f.seed,f]));
+      const follow=(f,p)=>{
+        if(p && Math.hypot(f.x-p.x,f.y-p.y)<325)origins.set(f,{x:p.x,y:p.y,tx:f.x,ty:f.y});
+      };
+      for(const f of data.tank.fish)follow(f,prior.get(f.seed));
+      if(data.tank.pellets.length===state.pellets.length)
+        data.tank.pellets.forEach((p,i)=>follow(p,state.pellets[i]));
+    }
+    blendAt=now();
+    lastSequence=data.lastSequence;
+    TikLive.restoreCommentWindow(data.comments);
+    Object.assign(state,data.tank);
+    state.resting=Object.assign(Object.create(null),state.resting);
+    if(!data.tank.encounters){
+      // A live upgrade gives existing viewers a full warning before the sweep.
+      const oldest=now()-idleMs+warnMs;
+      for(const f of [...state.fish,...state.waiting])f.lastActive=Math.max(oldest,f.lastActive||0);
+      state.encounters=1;
+    }
+    state.byName=Object.create(null);
+    state.fish.forEach(f=>{
+      if (!f.ambient) {state.byName[f.name]=f;state.viewers[f.name]=f;}
+    });
+    D=data.depth;
+    SETTINGS.huntEnabled=data.hunt;
+    if(TikLive.audio.isMuted()!==data.muted) TikLive.audio.setMuted(data.muted);
+    canvasFloats=data.floats;
+    hearts=data.hearts;
+    render();
+  }
+  function connectReef() {
+    link=new WebSocket('ws://'+location.host+(params.has('clean')?'/overlay':'/preview'));
+    link.onopen=reportVisibility;
+    link.onmessage=function(message){
+      var {type,data}=JSON.parse(message.data);
+      if (type==='speech' && owner) {
+        speaker.play(data,failed=>{
+          needsGesture=failed;
+          showAudioPrompt();
+          if(owner && link.readyState===1)link.send(JSON.stringify({type:'spoken',data:{id:data.id,failed}}));
+        });
+      } else if(type==='silence')speaker.stop();
+      else if(type==='room' && data.settings){
+        sharkRules=data.settings;showAudioPrompt();
+        liveReady=data.status==='Live';
+      }
+      else if (type==='tank') {
+        speaker.stop();
+        blendAt=0;
+        if(owner)save();
+        room=data;
+        disconnectedAt=0;
+        owner=false;
+        showAudioPrompt();
+        lastSequence=0;
+        TikLive.restoreCommentWindow();
+        hearts=[]; canvasFloats=[]; fxParts=[];
+        state=freshState();
+        seedAmbient();
+        store=TikLive.createStore('111-aquarium-'+(room?'live-'+room:'practice'));
+        CREW_KEY='reef-crew-'+(room?'live-'+room:'practice');
+        resetDepthAllForRoom();
+        restoreTank();
+        render();
+      } else if (type==='owner') {
+        if(data && !owner)interpolate(Infinity);
+        if(!data)speaker.stop();
+        owner=data;
+        showAudioPrompt();
+        if(owner)checkAudio();
+        lastTick=now();
+        // Commit the handoff promptly, even if the old preview is backgrounded.
+        if (owner) setTimeout(function(){ if (owner) publish(); },0);
+      }
+      else if (type==='snapshot') acceptSnapshot(data);
+      else if (type==='event' && owner && data.sequence>lastSequence) {
+        lastSequence=data.sequence;
+        if(state.raid || state.deferred.length)state.deferred.push(data.event);
+        else TikLive.emit(data.event);
+        if (data.event.type==='gift') publish();
+      }
+      else if (type==='control' && owner) {
+        if(!state.raid || ['reset','mute','hunt'].includes(data))$('aq-btn-'+data).click();
+        publish();
+      }
+    };
+    link.onclose=function(){owner=false;showAudioPrompt();speaker.stop();setTimeout(connectReef,1500);};
+  }
+  function reportVisibility(){
+    if(link?.readyState===1)link.send(JSON.stringify({type:'visibility',data:{version:2,hidden:document.hidden}}));
+  }
+  document.addEventListener('visibilitychange',reportVisibility);
+  function resetDepthAllForRoom() {
+    resetDepthAll(true);
+    try {D.fans=JSON.parse(localStorage.getItem(CREW_KEY)||'{}');} catch {D.fans={};}
+  }
+
 
   function draw() {
     var w = canvas.width, h = canvas.height, t = now();
     var dt = Math.min(0.1, (t - fxLastT) / 1000 || 0.016);
     fxLastT = t;
+    if (state.raid) {
+      ctx.clearRect(0,0,w,h);
+      art.water(t,false,false);
+      sharkKing.draw(t,state,owner);
+      return;
+    }
     // cosmetic bursts keyed off the existing event stream
     if (state.lastEvent !== fxLastEvent) {
       fxLastEvent = state.lastEvent;
@@ -1895,262 +2452,21 @@
     }
 
     // Screen shake (decaying) + slow parallax camera drift.
-    var camX = Math.sin(t / 9000) * 16;
     if (t < shakeUntil) {
       var shP = (shakeUntil - t) / 500;
-      camX += (Math.random() - 0.5) * 2 * shakeAmp * Math.min(1, shP);
       ctx.save();
       ctx.translate(0, (Math.random() - 0.5) * 2 * shakeAmp * 0.6 * Math.min(1, shP));
     } else { shakeAmp = 0; ctx.save(); }
-    var water = ctx.createLinearGradient(0, 0, 0, h);
-    if (frenzyActive()) {
-      water.addColorStop(0, '#22c3ee');
-      water.addColorStop(0.5, '#0284c7');
-      water.addColorStop(1, '#0c4a6e');
-    } else {
-      water.addColorStop(0, '#4cc3f7');
-      water.addColorStop(0.45, '#0e8fd6');
-      water.addColorStop(1, '#075985');
-    }
-    ctx.fillStyle = water;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.save(); ctx.translate(camX * 0.25, 0);
-    // Distant rock arch + ruins silhouette (depth layer 1)
-    ctx.fillStyle = 'rgba(8,74,110,.55)';
-    ctx.beginPath();
-    ctx.moveTo(-40, 920);
-    ctx.bezierCurveTo(30, 560, 90, 420, 230, 400);
-    ctx.bezierCurveTo(360, 382, 420, 500, 430, 700);
-    ctx.lineTo(340, 700);
-    ctx.bezierCurveTo(330, 560, 290, 490, 225, 492);
-    ctx.bezierCurveTo(150, 494, 110, 640, 105, 920);
-    ctx.closePath(); ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(w + 40, 920);
-    ctx.bezierCurveTo(w - 60, 620, w - 130, 500, w - 250, 520);
-    ctx.bezierCurveTo(w - 340, 535, w - 360, 680, w - 350, 920);
-    ctx.closePath(); ctx.fill();
-    // broken columns
-    [470, 560, 650].forEach(function (cx, i) {
-      var ch = 150 + (i % 2) * 70;
-      ctx.fillRect(cx, 920 - ch, 42, ch);
-      ctx.fillRect(cx - 8, 920 - ch - 16, 58, 18);
-    });
-    // distant fish silhouettes drifting
-    ctx.fillStyle = 'rgba(8,74,110,.5)';
-    for (var df = 0; df < 7; df++) {
-      var dx = ((df * 263 + t / (26 + df * 4)) % (w + 220)) - 110;
-      var dy = 240 + (df * 97) % 380 + Math.sin(t / 900 + df * 2) * 14;
-      var ds = 13 + (df % 3) * 6;
-      ctx.save();
-      ctx.translate(dx, dy);
-      ell(0, 0, ds * 1.7, ds * 0.75, 0); ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-ds * 1.5, 0);
-      ctx.lineTo(-ds * 2.4, -ds * 0.8);
-      ctx.lineTo(-ds * 2.4, ds * 0.8);
-      ctx.closePath(); ctx.fill();
-      ctx.restore();
-    }
-
-    ctx.restore();
-    ctx.save(); ctx.translate(camX * 0.55, 0);
-    // Drifting jellyfish (mid-water life)
-    [[0.24, '#f9a8d4'], [0.68, '#c4b5fd'], [0.47, '#7dd3fc']].forEach(
-      function (jf, ji) {
-        var jx = w * jf[0] + Math.sin(t / 3400 + ji * 2.6) * 66;
-        var jy = 330 + ji * 128 + Math.sin(t / 1250 + ji * 1.9) * 30;
-        var pulse = 1 + Math.sin(t / 620 + ji * 2) * 0.09;
-        ctx.save();
-        ctx.translate(jx, jy);
-        ctx.scale(pulse, 2 - pulse);
-        ctx.globalAlpha = 0.62;
-        var jg = ctx.createRadialGradient(0, -16, 6, 0, 0, 54);
-        jg.addColorStop(0, '#ffffff');
-        jg.addColorStop(0.55, jf[1]);
-        jg.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = jg;
-        ctx.beginPath();
-        ctx.arc(0, 0, 48, Math.PI, 0);
-        ctx.quadraticCurveTo(24, 15, 0, 9);
-        ctx.quadraticCurveTo(-24, 15, -48, 0);
-        ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,.65)';
-        ell(-16, -26, 13, 7, -0.5); ctx.fill();
-        ctx.strokeStyle = jf[1];
-        ctx.lineCap = 'round';
-        for (var tn = -3; tn <= 3; tn++) {
-          ctx.lineWidth = tn === 0 ? 6 : 3.6;
-          ctx.beginPath();
-          ctx.moveTo(tn * 12, 8);
-          ctx.bezierCurveTo(tn * 12 + Math.sin(t / 480 + tn) * 12, 42,
-            tn * 12 - Math.sin(t / 540 + tn * 1.4) * 14, 76,
-            tn * 13 + Math.sin(t / 700 + tn * 2) * 10, 112);
-          ctx.stroke();
-        }
-        ctx.restore();
-        ctx.globalAlpha = 1;
-      });
-    ctx.restore();
-    // God rays
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (var r = 0; r < 5; r++) {
-      var rx = 60 + r * 225 + Math.sin(t / 2800 + r * 1.7) * 42;
-      var ray = ctx.createLinearGradient(0, 0, 0, h * 0.85);
-      ray.addColorStop(0, 'rgba(254,249,195,.30)');
-      ray.addColorStop(1, 'rgba(254,249,195,0)');
-      ctx.fillStyle = ray;
-      ctx.beginPath();
-      ctx.moveTo(rx, 0);
-      ctx.lineTo(rx + 82, 0);
-      ctx.lineTo(rx + 235, h * 0.85);
-      ctx.lineTo(rx + 55, h * 0.85);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-    // Surface shimmer
-    ctx.fillStyle = 'rgba(224,242,254,.5)';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    for (var sx = 0; sx <= w; sx += 36) {
-      ctx.lineTo(sx, 16 + Math.sin(t / 620 + sx / 90) * 7);
-    }
-    ctx.lineTo(w, 0);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.55)';
-    ctx.lineWidth = 2.4;
-    for (var ca = 0; ca < 9; ca++) {
-      var cxx = (ca * 149 + Math.sin(t / 900 + ca) * 26) % w;
-      ctx.beginPath();
-      ctx.ellipse(cxx, 44 + (ca % 3) * 22, 44, 7, 0, 0.15, Math.PI - 0.15);
-      ctx.stroke();
-    }
-
-    ctx.save(); ctx.translate(camX * 0.8, 0);
-    // Back sand dune
-    ctx.fillStyle = '#e7c46a';
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    ctx.lineTo(0, 884);
-    ctx.quadraticCurveTo(w * 0.3, 828, w * 0.58, 876);
-    ctx.quadraticCurveTo(w * 0.84, 916, w, 878);
-    ctx.lineTo(w, h);
-    ctx.closePath(); ctx.fill();
-    // Mid-ground set dressing
-    drawCoral(150, 896, 1.7, '#fb7185', t, 1.3);
-    drawCoral(252, 904, 1.1, '#f59e0b', t, 4.1);
-    drawAnemone(368, 904, 1.25, t, 2.2);
-    drawAnemone(700, 910, 0.9, t, 5.6);
-    // sea fans swaying behind the chest and arch
-    [[560, 906, '#e879f9'], [88, 912, '#f472b6']].forEach(function (fan, fi) {
-      ctx.save();
-      ctx.translate(fan[0], fan[1]);
-      ctx.rotate(Math.sin(t / 1600 + fi * 2.4) * 0.05);
-      ctx.strokeStyle = fan[2];
-      ctx.globalAlpha = 0.75;
-      for (var rib = -6; rib <= 6; rib++) {
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(rib * 9, -62, rib * 14, -118 + Math.abs(rib) * 7);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 0.4;
-      for (var arc2 = 1; arc2 <= 4; arc2++) {
-        ctx.beginPath();
-        ctx.ellipse(0, 0, arc2 * 21, arc2 * 29, 0, Math.PI * 1.12, Math.PI * 1.88);
-        ctx.stroke();
-      }
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    });
-    drawChest(838, 894, 1.12, t);
-    drawCoral(952, 898, 0.95, '#c084fc', t, 7.7);
-    // tube sponges
-    [[452, '#facc15'], [486, '#fb923c'], [612, '#f472b6']].forEach(
-      function (sp, i) {
-        var sh = 74 + i * 22;
-        var sway = Math.sin(t / 1300 + i * 2) * 5;
-        ctx.fillStyle = sp[1];
-        ctx.beginPath();
-        ctx.moveTo(sp[0] - 17, 912);
-        ctx.quadraticCurveTo(sp[0] - 13 + sway, 912 - sh * 0.6,
-          sp[0] - 15 + sway, 912 - sh);
-        ctx.lineTo(sp[0] + 15 + sway, 912 - sh);
-        ctx.quadraticCurveTo(sp[0] + 13 + sway, 912 - sh * 0.6,
-          sp[0] + 17, 912);
-        ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(69,26,3,.55)';
-        ell(sp[0] + sway, 912 - sh, 15, 6, 0); ctx.fill();
-      });
-
-    ctx.restore();
-    // Front sand with ripples + caustic light
-    var sand = ctx.createLinearGradient(0, 880, 0, h);
-    sand.addColorStop(0, '#fde9b8');
-    sand.addColorStop(1, '#eab308');
-    ctx.fillStyle = sand;
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    ctx.lineTo(0, 946);
-    ctx.quadraticCurveTo(w / 2, 896, w, 946);
-    ctx.lineTo(w, h);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(180,120,30,.4)';
-    ctx.lineWidth = 3;
-    for (var rip = 0; rip < 6; rip++) {
-      ctx.beginPath();
-      ctx.ellipse(120 + rip * 165, 962 + (rip % 2) * 26, 72, 11, 0,
-        0.2, Math.PI - 0.2);
-      ctx.stroke();
-    }
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    for (var cl = 0; cl < 7; cl++) {
-      var clx = (cl * 173 + t / 34) % (w + 160) - 80;
-      ctx.fillStyle = 'rgba(255,255,220,.20)';
-      ell(clx, 940 + (cl % 3) * 24, 58, 10, -0.08); ctx.fill();
-    }
-    ctx.restore();
-    // pebbles, shells, starfish, crab
-    [[90, 972, '#94a3b8'], [300, 990, '#a8a29e'], [560, 976, '#94a3b8'],
-     [720, 992, '#a8a29e'], [960, 974, '#94a3b8']].forEach(function (pb) {
-      ctx.fillStyle = pb[2];
-      ell(pb[0], pb[1], 26, 13, 0); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,.4)';
-      ell(pb[0] - 7, pb[1] - 5, 11, 4.5, -0.3); ctx.fill();
-    });
-    drawShell(196, 976, 0.95, '#fbcfe8');
-    drawShell(656, 966, 0.8, '#fed7aa');
-    drawStarfish(428, 972, 1, '#fb923c', 0.4);
-    drawStarfish(768, 986, 0.72, '#f472b6', -0.5);
-    drawCrab(520, 958, t);
-
-    // Plankton motes + bubbles
-    ctx.fillStyle = 'rgba(255,255,255,.5)';
-    for (var mote = 0; mote < 34; mote++) {
-      var mx = (mote * 197 + Math.sin(t / 1600 + mote) * 30) % w;
-      var my = (mote * 131 + t / (90 + mote % 5 * 22)) % h;
-      ctx.globalAlpha = 0.14 + (mote % 4) * 0.09;
-      circ(mx, my, 2.2 + (mote % 3)); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    for (var b = 0; b < 26; b++) {
-      var bx = (b * 173) % w + Math.sin(t / 700 + b) * 13;
-      var by = h - ((t / (11 + b % 6) + b * 137) % (h + 90));
-      var radius = 4.5 + b % 5 * 2.1;
-      ctx.strokeStyle = 'rgba(224,242,254,.75)';
-      ctx.lineWidth = 2;
-      circ(bx, by, radius); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,.85)';
-      circ(bx - radius * 0.35, by - radius * 0.38, radius * 0.26); ctx.fill();
-    }
-
+    ctx.clearRect(-50,-50,w+100,h+100);
+    drawReef(t);
     // Food pellets: glowing orbs with a halo
     state.pellets.forEach(function (p) {
       var pulse = 1 + Math.sin(t / 200 + p.x) * 0.14;
+      if(p.gold){art.gold(p.x,p.y,t);return;}
+      ctx.fillStyle='#ffecab66';
+      for(let tail=1;tail<=3;tail++){
+        circ(p.x+Math.sin(t/177+tail+p.x)*3,p.y-tail*12,5-tail);ctx.fill();
+      }
       var halo = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, 30);
       halo.addColorStop(0, 'rgba(251,191,36,.75)');
       halo.addColorStop(1, 'rgba(251,191,36,0)');
@@ -2167,27 +2483,29 @@
     });
 
     // Fish smallest-first so sharks draw on top.
-    state.fish.slice().sort(function (a, b) {
-      return stageOf(a) - stageOf(b);
+    activeLabels.clear();
+    if(state.fish.length>18){
+      var visible=viewerFish().sort((a,b)=>b.lastActive-a.lastActive);
+      var offset=Math.floor(t/3000)*7;
+      visible.slice(0,3).forEach(f=>activeLabels.add(f.name));
+      for(var tag=0;tag<7;tag++) activeLabels.add(visible[(tag+offset)%visible.length].name);
+    }
+    // Captured fish sit behind the mesh. Free fish swim in front of it.
+    for(const f of state.fish)if(f.net || f.tow)drawFish(f,t);
+    if(D.lastHazardAt && t-D.lastHazardAt<netMs+towMs+300)art.net(t,D);
+    state.fish.filter(f=>!f.net && !f.tow).sort(function (a, b) {
+      return Number(b.ambient)-Number(a.ambient) || stageOf(a) - stageOf(b);
     }).forEach(function (fish) { drawFish(fish, t); });
-
-    // Foreground kelp framing (fastest parallax) + glass shine
-    ctx.save(); ctx.translate(camX * 1.3, 0);
-    drawKelp(38, h + 6, 430, t, 0.6, 1);
-    drawKelp(w - 38, h + 6, 380, t, 3.9, -1);
-    ctx.restore();
-    var shine = ctx.createLinearGradient(0, 0, w, h);
-    shine.addColorStop(0, 'rgba(255,255,255,.13)');
-    shine.addColorStop(0.28, 'rgba(255,255,255,0)');
-    shine.addColorStop(0.72, 'rgba(255,255,255,0)');
-    shine.addColorStop(1, 'rgba(8,47,73,.16)');
-    ctx.fillStyle = shine;
-    ctx.fillRect(0, 0, w, h);
-    if (frenzyActive()) {
-      ctx.strokeStyle = 'rgba(253,224,71,' +
-        (0.45 + Math.sin(t / 180) * 0.25) + ')';
-      ctx.lineWidth = 12;
-      ctx.strokeRect(6, 6, w - 12, h - 12);
+    art.treasure(t,state.treasure,state.fish.length>18);
+    art.rain(t,state.fedAt,state.buffetUntil>t);
+    drawCheers(ctx,state,t,art);
+    if(state.patrol){
+      const open=state.fish.some(f=>f.chompAt && f.chompAt-t<180);
+      sharkKing.swim(patrolPose(state.patrol,t),t-state.patrol.start,open);
+    }
+    var occupied=[{x:124,y:815,w:245},{x:124,y:863,w:245}];
+    if (state.phase!=='crowning') {
+      viewerFish().sort((a,b)=>Number(!!b.net)-Number(!!a.net)||b.lastActive-a.lastActive).forEach(f=>drawLabel(f,t,occupied));
     }
 
     // Particles on top
@@ -2213,28 +2531,21 @@
     canvasFloats = canvasFloats.filter(function (f) { if (t - f.born >= f.life) { tl9Release(f); return false; } return true; }); /*PASS9*/
     canvasFloats.forEach(function (f) {
       var age = (t - f.born) / 1000;
-      var fy = f.y + f.vy * age + 130 * age * age;
+      var fy = Math.max(122, f.y + f.vy * age + 130 * age * age);
       tl9Update(f, fy); /*PASS10 fade*/
       var pop = age < 0.16 ? 0.6 + (age / 0.16) * 0.55 : 1.15 - Math.min(0.15, (age - 0.16) * 0.2);
       ctx.save();
       ctx.globalAlpha = (Math.max(0, 1 - Math.pow(age / (f.life / 1000), 2))) * tl9Fade(); /*PASS10*/
       ctx.translate(f.x, fy);
       ctx.scale(pop, pop);
-      ctx.font = '900 ' + f.size + 'px system-ui';
+      ctx.font = f.size + 'px Lilita';
       ctx.textAlign = 'center';
       ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(8,47,73,.85)';
-      ctx.strokeText(f.text, 0, 0);
+      ctx.strokeText(f.text, 0, 0, 320);
       ctx.fillStyle = f.color;
-      ctx.fillText(f.text, 0, 0);
+      ctx.fillText(f.text, 0, 0, 320);
       ctx.restore();
     });
-    if (combo >= 3 && t < comboUntil) {
-      var cw = 300 * Math.max(0, (comboUntil - t) / 4000);
-      ctx.fillStyle = 'rgba(8,47,73,.75)';
-      rr(w / 2 - 150, 238, 300, 20, 10); ctx.fill();
-      ctx.fillStyle = '#fb923c';
-      rr(w / 2 - 150, 238, cw, 20, 10); ctx.fill();
-    }
     ctx.restore(); // shake layer
     ctx.textAlign = 'left';
   }
@@ -2253,6 +2564,12 @@
     }).sort(function (a, b) { return b.value - a.value; });
   }
   function render() {
+    if (!params.has('sim')) {
+      if(now()-lastRender<60)return;
+      lastRender=now();
+      renderReef(boardRows());
+      return;
+    }
     var vf = viewerFish();
     $('aq-count').textContent = vf.length + ' / ' + SETTINGS.tankCap;
     $('aq-crown').textContent = state.crownHolder
@@ -2305,68 +2622,73 @@
       }
     });
     if (order.join('|') !== prevBoardOrder.join('|')) prevBoardOrder = order;
-    updateTensionAndPrompt(rows);
-    if (typeof renderDepth === 'function') renderDepth(); // depth strip
-  }
-  function updateTensionAndPrompt(rows) {
-    var tEl = $('aq-tension');
-    var msg = '';
-    var sharkAt = sharkThreshold();
-    var hunter = state.fish.filter(function (f) { return f.target; })[0];
-    var nearShark = rows.filter(function (r) {
-      return r.value >= sharkAt - Math.max(2, Math.round(sharkAt * 0.24)) && r.value < sharkAt; /*PASS15 window scales, 18 at default*/
-    })[0];
-    if (state.phase === 'crowning') msg = '';
-    else if (hunter) msg = '🦈 ' + hunter.name + ' is hunting ' + hunter.target + ' — gift to save them!';
-    else if (rows.length >= 2 && rows[0].value - rows[1].value <= 8 && rows[0].value > 0)
-      msg = '🔥 CROWN RACE: ' + rows[1].name + ' is ' +
-        Math.max(1, rows[0].value - rows[1].value) + ' growth behind ' + rows[0].name + '!';
-    else if (nearShark) msg = '🦈 ' + nearShark.name + ' is ' +
-      (sharkAt - nearShark.value) + ' growth from SHARK!';
-    else if (frenzyActive() && state.frenzyEndsAt - now() < 6000)
-      msg = '⏰ Frenzy ending — gift NOW for double growth!';
-    tEl.textContent = msg;
-    tEl.style.display = msg ? 'block' : 'none';
-    // Persistent action prompt rotates with game state.
-    var cta = $('aq-cta');
-    if (frenzyActive()) cta.textContent = '🍽️ FRENZY: gifts grow DOUBLE — gift now! 🌊 SURGE claims tide 60-99 · 🐚 SHELL shield';
-    else if (state.phase === 'crowning') cta.textContent = '👑 Crown awarded! Gift to grow biggest · 🌊 SURGE tide · 🌱 GROW / 🍽️ FEAST vote';
-    else if (!viewerFish().length) cta.textContent = '💬 “fish” = claim YOUR fish · 🌊 SURGE tide 60-99 · 🐚 SHELL shield · ✂️ SNIP the NET';
-    else cta.textContent = '💬 “fish” claim · 🎁 gifts grow YOU · 🌊 SURGE 60-99 · 🌱 GROW/🍽️ FEAST · 🥅 NET vs ✂️ SNIP · 🛟 RESCUE · 🐚 SHELL';
-    // Attract teaching card while nobody has claimed a fish.
-    var attract = $('aq-attract');
-    if (!viewerFish().length && state.phase === 'swim') {
-      attract.style.display = 'flex';
-      if (now() - lastAttractAt > 2600) {
-        lastAttractAt = now();
-        attractStep = (attractStep + 1) % 3;
-        var lines = [
-          ['🐠', 'Comment “fish”', 'your own named fish swims in'],
-          ['🎁', 'Send a gift', 'your fish grows: goldfish → SHARK'],
-          ['👑', 'Be the biggest', 'win the crowning ceremony']];
-        $('aq-attract-emoji').textContent = lines[attractStep][0];
-        $('aq-attract-big').textContent = lines[attractStep][1];
-        $('aq-attract-small').textContent = lines[attractStep][2];
-      }
-    } else attract.style.display = 'none';
+    renderDepth();
+    renderReef(rows);
   }
   var lastTick = now();
   var lastRender = 0;
-  setInterval(function () {
+  let lastChomp=0;
+  function onPatrolBite(f,at){
+    delete photoCache[f.name];
+    spawnFx(at.x,at.y,9,['#96f7ff','#fff','#ffdd85'],205);
+    if(now()-lastChomp>150){TikLive.audio.pop();lastChomp=now()}
+  }
+  function encounters(t){
+    if(D.snip){
+      if(t>=D.hazardUntil)hazardBite();
+      else castStep(state,D,t,art.netEdge);
+    }
+    // Time without a TikTok connection gives no evidence of viewer inactivity.
+    if((room && !liveReady)||!TikLive.isConnected()){
+      disconnectedAt ||= t;
+      if(state.patrol){
+        state.patrol=null;
+        for(const f of state.fish)delete f.chompAt;
+      }
+      return;
+    }
+    if(disconnectedAt){
+      for(const f of [...state.fish,...state.waiting]){
+        f.lastActive=Math.min(t,(f.lastActive||t)+t-disconnectedAt);
+      }
+      disconnectedAt=0;
+    }
+    trimQueue(state,t);
+    const prior=state.patrol;
+    patrolStep(state,D,t,onPatrolBite);
+    if(!prior && state.patrol)TikLive.audio.beep(195,180);
+    if(prior && !state.patrol && prior.eaten){
+      announceReef(prior.eaten+' idle fish cleared',2300);
+      save();
+    }
+  }
+  function tick() {
     var t = now();
-    var dtMs = Math.min(250, t - lastTick);
+    if (!owner) { lastTick = t; return; }
+    for(let n=0;n<16 && !state.raid && state.deferred.length;n++)TikLive.emit(state.deferred.shift());
+    if(state.raid){
+      lastTick=t;
+      if(t-state.raid.start>=sharkKing.duration)finishRaid();
+      else if(t-lastSync>=125){lastSync=t;render();publish()}
+      return;
+    }
+    if (state.pendingLikes && t>=state.likeAt) flushLikes();
+    if (state.pendingDrops && t>=state.nextDrop) feedWave(t);
+    var dtMs = Math.max(0,Math.min(80, t - lastTick));
     var dt = dtMs / 1000;
     lastTick = t;
     if (state.giftQueue.length && t >= state.nextGiftAt) {
       state.nextGiftAt = t + SETTINGS.giftGapMs;
       applyGift(state.giftQueue.shift());
     }
+    encounters(t);
     drainWaiting();
     // Unattended fallback timers; streamer input pre-empts by firing
     // the same events early and pushing the timer out.
     if (SETTINGS.autoEvents && state.phase === 'swim') {
-      if (!frenzyActive() && t >= state.nextFrenzyAt) startFrenzy(false);
-      if (t >= state.nextCrownAt) startCrowning(false);
+      if (viewerFish().length && !frenzyActive() && t >= state.nextFrenzyAt) startFrenzy(false);
+      if (t >= state.nextCrownAt && !state.patrol && !D.snip && viewerFish().length) startCrowning(false);
+      if (!viewerFish().length) state.nextCrownAt=t+SETTINGS.crownIntervalMs;
     }
     if (frenzyActive() === false && state.frenzyEndsAt && t >= state.frenzyEndsAt) {
       endFrenzy();
@@ -2379,22 +2701,34 @@
       p.x += Math.sin(t / 600 + p.y / 40) * 12 * dt;
     });
     state.pellets = state.pellets.filter(function (p) { return p.y < 880; });
-    if (t >= hitStopUntil) state.fish.forEach(function (fish) { stepFish(fish, dt); });
+    state.fish.forEach(function (fish) { stepFish(fish, dt); });
+    if (!standalone && t-lastSync >= 125) { lastSync=t; publish(); }
+    if (t - lastRender > 180) { render(); lastRender=t; }
+  }
+  // Drive motion and presentation from the same clock. Keep receiving events
+  // when Chromium suspends animation frames in a background source.
+  setInterval(()=>{ if(owner && now()-lastTick>120) tick(); },100);
+  function animate() {
+    if(owner)tick();
+    else if(!state.raid)interpolate(now());
     draw();
-    if (t - lastRender > 250) { lastRender = t; render(); }
-  }, 66);
+    requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
 
   // ------------------------------------------------------------ persistence
   function save() {
+    if (!owner) return;
     store.save({
       crownHolder: state.crownHolder,
       crownings: state.crownings,
       cycle: state.cycle,
       hunts: state.hunts,
-      gifters: state.gifters,
+      gifters: state.gifters, waiting: state.waiting, giftQueue: state.giftQueue,
+      resting: state.resting, catches: state.catches, treasure: state.treasure,
       fish: viewerFish().map(function (f) {
-        return { name: f.name, photoUrl: f.photoUrl, growth: f.growth,
-          credit: f.credit, timesEaten: f.timesEaten, eats: f.eats, shield: f.shieldUntil > now() }; // depth
+        return { name: f.name, photoUrl: f.photoUrl, growth: f.growth,trail:f.trail,nextCheer:f.nextCheer,lastActive:f.lastActive,
+          credit: f.credit, timesEaten: f.timesEaten, eats: f.eats, shieldUntil: f.shieldUntil };
       })
     });
   }
@@ -2403,32 +2737,50 @@
     var names = ['Bubbles', 'Coral', 'Pebble', 'Waves', 'Sandy', 'Pearl'];
     for (var i = 0; i < SETTINGS.ambientFish; i++) {
       var f = spawnFish(names[i % names.length], '', true, 0);
-      f.growth = [0, 8, 3, 12, 0, 20][i % 6];
+      f.growth = [0, 8, 18, 0, 8, 18][i % 6];
+      f.x = [190,715,410,820,280,570][i];
+      f.y = [225,280,475,540,700,805][i];
       f.stage = stageOf(f);
     }
   }
   seedAmbient();
+  function restoreTank() {
   var saved = store.load(30 * 60 * 1000);
-  if (saved && saved.fish && saved.fish.length) {
+  if (saved && Array.isArray(saved.fish)) {
     state.crownHolder = saved.crownHolder || null;
     state.crownings = saved.crownings || 0;
     state.cycle = saved.cycle || 1;
     state.hunts = saved.hunts || 0;
     state.gifters = saved.gifters || {};
+    state.waiting = saved.waiting || [];
+    state.giftQueue = saved.giftQueue || [];
+    state.resting = Object.assign(Object.create(null),saved.resting);
+    state.catches = saved.catches || 0;
+    if (saved.treasure) state.treasure=saved.treasure;
     saved.fish.slice(0, SETTINGS.tankCap).forEach(function (sf) {
       var f = spawnFish(sf.name, sf.photoUrl, false, sf.credit || 0);
       f.growth = sf.growth || 0;
+      f.trail=sf.trail;
+      f.nextCheer=sf.nextCheer||0;
       f.timesEaten = sf.timesEaten || 0;
       f.eats = sf.eats || 0;
       f.stage = stageOf(f);
-      if (sf.shield) f.shieldUntil = now() + 60000; // depth golden shell restored
+      f.shieldUntil = sf.shieldUntil || 0;
       rememberViewer({ name: sf.name, photoUrl: sf.photoUrl || '' });
+      f.lastActive=sf.lastActive||now();
     });
     setStatus('🐠 Welcome back — ' + viewerFish().length +
       ' fish restored, crown held by ' + (state.crownHolder || 'nobody') + '.');
   }
+  }
+  if (standalone) restoreTank();
+  else connectReef();
   render();
   draw();
+  window.addEventListener('pagehide',function(){
+    if (owner && !standalone) publish();
+    save();
+  });
 
   TikLive.registerGame(SETTINGS.gameId, {
     settings: SETTINGS,
@@ -2439,7 +2791,17 @@
         game: SETTINGS.gameId,
         phase: state.phase,
         cycle: state.cycle,
+        dashes: state.dashes, pearlsCaught: state.catches, hunting: SETTINGS.huntEnabled,
+        raids:state.raids,eaten:state.raid?.eaten||0,likeDrops:state.likeDrops,foodDue:state.pendingDrops,
+        topFeeder:state.topFeeder,
+        cheers:state.chat.cheerCount,partyActive:now()<state.chat.partyEnd,parties:state.chat.parties,
+        danceVotes:now()<state.chat.voteEnd?state.chat.votes.length:0,
+        buffet:state.buffetUntil>now(),bites:state.bites,backlog:state.deferred.length,
+        treasureKeys: state.treasure.keys, chestsOpened: state.treasure.opened,
+        treasureReadyAt: state.treasure.readyAt, treasureBonus: state.treasure.bonus,
         fishCount: viewerFish().length,
+        patrolActive:!!state.patrol,patrolMeals:state.patrolMeals,
+        netCaught:state.fish.filter(f=>f.net).length,netHauled:state.fish.filter(f=>f.tow).length,
         ambientCount: state.fish.length - viewerFish().length,
         waiting: state.waiting.length,
         sharks: sharkCount(),
@@ -2457,8 +2819,9 @@
         giftQueue: state.giftQueue.length,
         likeProgress: Math.round(state.likeProgress),
         fish: list.map(function (f) {
-          return { name: f.name, stage: SETTINGS.stages[stageOf(f)].id,
+          return { name: f.name, stage: SETTINGS.stages[stageOf(f)].id,trail:f.trail,showRank:f.rankUntil>now(),
             growth: Math.round(f.growth), credit: Math.round(f.credit),
+            idleFor:now()-f.lastActive,marked:!!f.chompAt,netted:!!f.net,hauled:!!f.tow,
             eats: f.eats, timesEaten: f.timesEaten,
             shield: f.shieldUntil > now(),
             huntReadyInMs: Math.max(0, f.huntReadyAt - now()),

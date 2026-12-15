@@ -392,6 +392,11 @@
   var frozenQueue = []; // events held while disconnected/paused, replayed after
   var gateStats = { masked: 0, blocked: 0, duplicate: 0, emojiSpam: 0, giftCooldown: 0, likeCooldown: 0, held: 0 };
   var recentComments = {}; // viewerKey|text -> at (duplicate suppression)
+  function commentWindow() {
+    var cutoff = Date.now() - cfg.cooldowns.commentDedupeMs;
+    return Object.fromEntries(Object.entries(recentComments).filter(([, at]) => at > cutoff));
+  }
+  function restoreCommentWindow(times) { recentComments = times || {}; }
   var lastLikes = {}; // viewerKey -> at (per-viewer like gate, pass-12)
 
   function on(type, fn) {
@@ -1808,12 +1813,14 @@
     // Pass-11 features UI (legend/MVP strip/host panel): stylesheet then
     // script, after pass4 so it can override. Async by nature — the UI
     // self-initialises against window.TikLive when it executes.
-    var fuiCss = document.createElement('link');
-    fuiCss.rel = 'stylesheet'; fuiCss.href = '../../engine/features-ui.css';
-    document.head.appendChild(fuiCss);
-    var fuiJs = document.createElement('script');
-    fuiJs.src = '../../engine/features-ui.js';
-    document.head.appendChild(fuiJs);
+    if (!document.documentElement.hasAttribute('data-reef-live')) {
+      var fuiCss = document.createElement('link');
+      fuiCss.rel = 'stylesheet'; fuiCss.href = '../../engine/features-ui.css';
+      document.head.appendChild(fuiCss);
+      var fuiJs = document.createElement('script');
+      fuiJs.src = '../../engine/features-ui.js';
+      document.head.appendChild(fuiJs);
+    }
     // Pass-20 united panel bridge: only when framed (panel.html stage)
     // or explicitly ?panel=1 — standalone OBS sources never load it.
     try {
@@ -1881,6 +1888,8 @@
       goalScale: goalScale,
     keyword: function () { return cfg.keyword; },
     gateStats: function () { return clone(gateStats); },
+    commentWindow: commentWindow,
+    restoreCommentWindow: restoreCommentWindow,
     registerGame: registerGame,
     registerCard: registerCard,
     floats: floatsApi,

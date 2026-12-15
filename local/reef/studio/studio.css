@@ -1,0 +1,129 @@
+@font-face{font-family:DM;src:url(/engine/dm.woff2)}
+@font-face{font-family:DM;src:url(/engine/bold.woff2);font-weight:700}
+@font-face{font-family:Icons;src:url(lucide.woff2)}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#091225;--surface:#111f37;--border:#263850;--muted:#a6b9d1;--aqua:#65ebdb}
+body{margin:0;background:radial-gradient(ellipse at 50% 44%,#11456a66,transparent 60%),var(--bg);color:#f2f7ff;font:15px DM,sans-serif;min-height:100vh}
+header,.brand,nav,button,a,h2,.inputRow,.state,.line,.row,.quiet{display:flex;align-items:center}
+header{height:76px;padding:0 3vw;justify-content:space-between;border-bottom:1px solid var(--border);background:#0b162c}
+.brand{gap:7px;font-size:23px;font-weight:700;letter-spacing:-.8px}
+.muted{font-weight:400;color:var(--muted)}
+.fish{display:block;background:url(/games/111-aquarium/swimmers.png) 0 0/300% 200%;width:48px;height:48px;margin-right:6px}
+i{font:19px Icons;line-height:1}
+nav,.inputRow{gap:10px}
+.inputRow button{flex-shrink:0}
+button,a,input{font:700 14px DM,sans-serif;min-height:41px;padding:0 14px;border-radius:11px;min-width:0}
+button,a{gap:8px;justify-content:center;cursor:pointer;text-decoration:none;background:#1b2e4b;color:inherit;border:1px solid #304460;transition:background .15s,transform .15s}
+button:hover,a:hover{background:#274060;transform:translateY(-1px)}
+button:active{transform:translateY(1px)}
+button:disabled,fieldset:disabled{opacity:.45;cursor:default}
+.primary{background:var(--aqua);color:#072539;border-color:transparent}
+.primary:hover{background:#90fff1}
+#guide,.reset,.quiet,#close{border:0;background:none;color:var(--muted)}
+#guide:hover,.reset:hover{color:white}
+main{display:grid;grid-template-columns:1fr 1.06fr .95fr;align-items:start;gap:20px;padding:24px 2vw 30px;max-width:1300px;margin:auto}
+aside{display:flex;flex-direction:column;gap:16px}
+section,dialog{border-radius:20px;padding:21px;background:var(--surface);border:1px solid var(--border);box-shadow:0 4px 18px #0000000f}
+h2{margin:0 0 18px;font-size:18px;letter-spacing:-.5px;gap:10px;line-height:26px}
+h2 i,.quiet,#mode{color:var(--aqua)}
+h2 span,.quiet{margin-left:auto;font-size:12px;font-weight:700;letter-spacing:0}
+.quiet{min-height:25px;padding:0}
+.quiet i{font-size:15px}
+.state{gap:6px;color:#ced9eb}
+.state:before{content:"";background:#8ea4be;border-radius:50%;width:7px;height:7px}
+.state.live:before{background:#51ebae;box-shadow:0 0 8px #1cf0b8}
+#overlayStatus{margin-top:12px;font-size:13px;color:var(--muted)}
+#overlayStatus.live{color:var(--aqua)}
+label{display:block;font-size:13px;margin-bottom:7px;color:var(--muted)}
+input{width:100%;background:#0a172c;border:1px solid #344765;color:white;font-weight:400;outline-offset:3px}
+input::placeholder{color:#849bb9}
+:focus-visible{outline:2px solid var(--aqua)}
+#info{font-size:13px;margin:10px 0 0;overflow-wrap:anywhere;color:#ffc886}
+#info:empty{display:none}
+fieldset{padding:0;border:none;margin:0;min-width:0}
+.grid,.giftRow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+fieldset .grid{margin:12px 0 9px;grid-template-columns:repeat(3,minmax(0,1fr))}
+fieldset .grid button{gap:4px;font-size:13px}
+.chest{width:21px;height:21px;background:url(/games/111-aquarium/treasure.png) 0 0/300% 200%}
+[data-sample=follow] i{color:#68edde}
+@media(max-width:1260px){fieldset .grid button{font-size:12px}}
+.grid button,.giftRow button{padding:0 5px}
+.giftRow{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px}
+.giftRow button{gap:5px;font-size:13px}
+.giftRow i{font-size:16px}
+.giftRow button:nth-child(1) i,[data-sample=fish] i,[data-control=frenzy] i{color:#68edde}
+.giftRow button:nth-child(2) i,[data-sample=share] i{color:#c0a3ff}
+.giftRow button:nth-child(3) i,[data-sample=dash] i,.rank h2 i,[data-control=crown] i{color:#ffcf6e}
+[data-sample=like] i{color:#ff83af}
+.reset{width:100%;font-weight:400;min-height:26px;margin-top:14px;font-size:13px}
+.reset i{font-size:15px}
+[hidden]{display:none!important}
+aside{min-width:0}
+#launch{font-size:13px;margin-top:13px;color:var(--aqua);min-height:36px}
+.shark{background:radial-gradient(ellipse at 76% 4%,#10669891,transparent 65%),linear-gradient(145deg,#122541,#111f37);overflow:hidden}
+.sharkArt{height:114px;width:245px;background:url(/games/111-aquarium/king.png) center bottom/100% 200%;margin:-12px auto 2px;transform:rotate(-5deg);filter:drop-shadow(0 7px 8px #0005)}
+.middle p{font-size:13px;line-height:1.45;color:#b9cee7;margin:10px 0 14px}
+.middle .voice p{margin:11px 0 0;font-size:12px;color:#98aec8}
+.switch{display:block;width:43px;height:25px;position:relative;margin:0 0 0 auto;cursor:pointer}
+.switch input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;min-height:0}
+.switch span{display:block;border-radius:30px;width:100%;height:100%;background:#435671;pointer-events:none}
+.switch span:after{display:block;content:"";position:absolute;top:4px;left:4px;width:17px;height:17px;border-radius:50%;background:white;transition:transform .16s}
+.switch input:checked+span{background:var(--aqua)}
+.switch input:checked+span:after{transform:translateX(18px);background:#073248}
+.switch input:focus-visible+span{outline:2px solid #fff}
+#raidState:not(:empty),#testState:not(:empty){font-size:13px;margin-top:10px;color:#ffda89;overflow-wrap:anywhere}
+.voiceRow{display:flex;justify-content:space-between;align-items:center;margin:0 0 15px;padding:12px 14px;border-radius:13px;background:#0c182e;gap:6px}
+.voiceRow small{display:block;color:var(--muted);font-size:12px}
+.voiceRow button{padding:0 10px;font-size:13px}
+#rate,#gapLabel{float:right;color:var(--aqua);font-weight:700}
+#speed,#gap{min-height:22px;margin:0 0 13px;padding:0;cursor:pointer;accent-color:var(--aqua)}
+.providers{margin-top:12px;border-top:1px solid var(--border);padding-top:12px;font-size:13px}
+.providers summary{cursor:pointer;color:var(--aqua);font-weight:700}
+.providers label{display:flex;align-items:center;gap:7px;margin:12px 0 0;color:#e2ecfc;cursor:pointer}
+.providers input{min-height:0;width:16px;height:16px;accent-color:var(--aqua);margin:0}
+#hostLine:not(:empty){margin:10px 0;color:#e1f9fc;font-size:14px;line-height:1.45;border-left:2px solid var(--aqua);padding-left:10px;overflow-wrap:anywhere}
+#hostInfo{font-size:12px;color:var(--muted);margin-top:5px}
+.options{display:grid;grid-template-columns:1fr 1fr;gap:15px 9px;margin-bottom:16px}
+.options label{display:flex;align-items:center;gap:7px;margin:0;font-size:13px;color:#e2ecfc;cursor:pointer}
+.options input{accent-color:var(--aqua);width:16px;height:16px;min-height:0;flex-shrink:0;margin:0}
+.options button{margin:0;justify-content:flex-start;min-height:18px}
+#voiceState{color:#b3cee0;border-top:1px solid var(--border);padding-top:14px;font-size:13px}
+#voiceState.blocked{color:#ffce90;font-weight:700}
+#voiceState.blocked:before{background:#ffb255}
+.numbers{display:grid;grid-template-columns:repeat(3,1fr);font-size:13px;color:var(--muted)}
+.numbers div+div{border-left:1px solid var(--border);padding-left:16px}
+.numbers b{display:block;color:white;font-size:26px;letter-spacing:-1px}
+.feeding{margin-top:17px;border-top:1px solid var(--border);padding-top:15px}
+.feeding .line{font-size:13px;justify-content:space-between;gap:10px}
+.feeding span{color:var(--muted);flex-shrink:0}
+#feeder{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:#ff9abb}
+#waves{display:flex;gap:6px;margin:10px 0 14px}
+#waves b{flex:1;height:7px;border-radius:4px;background:#30435f}
+#waves b.full{background:linear-gradient(90deg,#ffae45,#ffe481)}
+.empty{font-size:14px;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;min-height:132px}
+.empty i{font-size:34px;color:#6287ae}
+.empty .fish{width:88px;height:88px;background-position:0 100%;margin:0}
+.row{gap:10px;padding:8px 0;font-size:14px;min-height:43px}
+.row+.row{border-top:1px solid var(--border)}
+.row strong,.row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .fish{flex-shrink:0;width:36px;height:36px;margin:0}
+.row b{margin-left:auto;color:#ffde86}
+.row small{color:var(--muted);font-size:12px;flex-shrink:0}
+#queue{color:var(--muted)}
+#log{max-height:280px;overflow:auto}
+#log .row strong{max-width:44%}
+#log .row span{color:var(--muted)}
+#log .row i{color:var(--aqua);font-size:16px}
+#log .empty{min-height:178px}
+dialog{width:min(520px,92vw);padding:28px;color:white}
+dialog::backdrop{background:#03091bba;backdrop-filter:blur(5px)}
+#close{float:right}
+h1{margin:0;font-size:24px}
+dialog p,dd{color:#bdd0e7;line-height:1.5;font-size:14px}
+dl{display:grid;grid-template-columns:118px 1fr;gap:14px;font-size:14px}
+dt{font-weight:700;color:var(--aqua)}
+dd{margin:0}
+@media(max-height:850px),(max-width:1150px){header{height:64px}main{padding-top:16px;gap:14px}section{padding:16px}h2{margin-bottom:12px}aside{gap:12px}button,input,a{min-height:37px}.reset{margin-top:9px}}
+@media(max-width:1010px){main{grid-template-columns:1fr 1fr;max-width:880px}.right{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}.right section:first-child{grid-column:1/-1}.brand{font-size:20px}}
+@media(max-width:790px){header{height:auto;flex-wrap:wrap;gap:10px;padding:10px 4%}nav{flex-wrap:wrap;gap:6px}nav>*{font-size:12px;padding:0 8px}#guide{padding-left:0}.brand .fish{width:36px;height:36px}}
+@media(max-width:660px){main,.right{display:flex;flex-direction:column;max-width:520px}main{padding:12px}aside{width:100%}}

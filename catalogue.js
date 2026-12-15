@@ -664,7 +664,7 @@ window.TL_CATALOGUE = [
  {
   "num": 111,
   "slug": "111-aquarium",
-  "title": "Aquarium",
+  "title": "Reef Rush · Aquarium",
   "family": "sea"
  },
  {

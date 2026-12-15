@@ -1,64 +1,62 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<title>Aquarium — TikTok LIVE Game</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="../../engine/tiklive.css">
-<link rel="stylesheet" href="../../engine/scenes.css">
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Reef Rush · Aquarium</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../engine/tiklive.css">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="stage">
-  <div id="aq-header">
-    <div id="aq-title">🐠 AQUARIUM 🦈</div>
-    <div id="aq-subtitle">Every viewer gets a fish — gifts grow it into a shark!</div>
-    <div id="aq-hud">
-      <div class="aq-hud-box"><span class="aq-hud-k">🐟 FISH IN TANK</span><span id="aq-count" class="aq-hud-v">0</span></div>
-      <div class="aq-hud-box"><span class="aq-hud-k">👑 CROWN HOLDER</span><span id="aq-crown" class="aq-hud-v">—</span></div>
-      <div class="aq-hud-box"><span class="aq-hud-k">🍽️ FOOD</span><span id="aq-food" class="aq-hud-v">0 pellets</span></div>
-      <div class="aq-hud-box"><span class="aq-hud-k">⏳ NEXT CROWNING</span><span id="aq-timer" class="aq-hud-v">—</span></div>
+  <main id="stage">
+    <canvas id="lagoon" width="540" height="960" aria-hidden="true"></canvas>
+    <img class="logo" src="logo.png" alt="Reef Rush">
+    <button type="button" id="unlockVoice" hidden>Click to enable live audio</button>
+    <div id="stats">
+      <div class="glass food"><span class="heart" aria-hidden="true"></span>
+        <div><div class="line"><span id="foodLabel">Likes to feed</span><strong id="likes"></strong></div>
+        <div class="track"><div id="likeFill"></div></div></div>
+      </div>
+      <div class="glass crown"><span class="crownIcon" aria-hidden="true"></span>
+        <div><div class="line">Next crown <strong id="clock"></strong></div><div id="leader"></div></div>
+      </div>
     </div>
-    <div id="aq-bars">
-      <div id="aq-like-bar"></div>
-      <div id="aq-frenzy-bar"></div>
+    <div id="aq-scene">
+      <canvas id="aq-canvas" width="1032" height="1020"></canvas>
+      <div id="aq-fx"></div>
+      <div id="aq-ceremony" class="hidden">
+        <div class="medallion"><div id="winning-fish"></div><div class="winner-crown"></div></div>
+        <div id="podium"></div>
+        <div id="aq-ceremony-sub"></div>
+        <div id="winning-score"></div>
+      </div>
     </div>
-  </div>
-  <div id="depth-strip"><span class="d-chip" id="d-surge"></span><span class="d-chip" id="d-vote"></span><span class="d-chip" id="d-context"></span><span class="d-chip" id="d-rank"></span></div>
-  <div id="aq-scene">
-    <div id="aq-banner">🫧 THE TANK IS OPEN — comment “fish” to claim yours!</div>
-    <canvas id="aq-canvas" width="1032" height="1020"></canvas>
-    <div id="aq-tension" style="display:none"></div>
-    <div id="aq-attract" style="display:none"><div id="aq-attract-emoji">🐠</div><div id="aq-attract-big">Comment “fish”</div><div id="aq-attract-small">your own named fish swims in</div></div>
-    <div id="aq-status" class="aq-status">🐠 A calm blue tank. Your first comment, gift, like or join spawns your fish.</div>
-    <div id="aq-moment" class="aq-moment">🎁 small = grow · medium = grow more · large = jump a stage · 🦈 sharks hunt!</div>
-    <div id="aq-ceremony" class="hidden">
-      <div id="aq-ceremony-emoji">👑🦈🎉</div>
-      <div id="aq-ceremony-title">BIGGEST FISH!</div>
-      <div id="aq-ceremony-sub"></div>
-      <div id="aq-ceremony-stand"></div>
-      <div id="aq-ceremony-recap"></div>
+    <div id="invite">Type <b>FISH</b> to join!</div>
+    <div id="raidTitle" hidden>SHARK KING!</div>
+    <section id="rush">
+      <div id="pearlIcon"><i></i><span id="shells"></span></div>
+      <div><div id="mission"></div><div id="detail"></div></div>
+    </section>
+    <div class="evolve">
+      <div class="evo-icons"><i></i><span>›</span><i></i><span>›</span><i></i><span>›</span><i></i><span>›</span><i></i></div>
+      <div id="tip">Gifts grow your fish</div>
     </div>
-    <div id="aq-fx"></div>
-  </div>
-  <div id="aq-mid">
-    <div id="aq-legend">🐠 goldfish → 🐟 tropical → 🐡 angelfish → 🐢 turtle → 🦈 SHARK &nbsp;·&nbsp; <span id="aq-waiting">nobody waiting to swim in</span></div>
-    <div class="aq-cols">
-      <div class="aq-col"><div class="aq-col-title">🏆 BIGGEST FISH</div><div id="aq-board"></div></div>
-      <div class="aq-col"><div class="aq-col-title">🎁 TOP GIFTERS</div><div id="aq-gifters"></div></div>
-      <div class="aq-col"><div class="aq-col-title">🫧 TANK FEED</div><div id="aq-feed"></div></div>
+    <div hidden>
+      <div id="aq-header"><span id="aq-count"></span><span id="aq-timer"></span><span id="aq-food"></span><span id="aq-crown"></span>
+      <div id="aq-like-bar"></div><div id="aq-frenzy-bar"></div></div>
+      <div id="aq-banner"></div><div id="aq-status"></div><div id="aq-moment"></div>
+      <div id="aq-ceremony-emoji"></div><div id="aq-ceremony-stand"></div><div id="aq-ceremony-recap"></div>
+      <div id="aq-waiting"></div><div id="aq-gifters"></div><div id="aq-feed"></div><div id="aq-board"></div>
+      <div id="depth-strip"><span id="d-surge"></span><span id="d-vote"></span><span id="d-context"></span><span id="d-rank"></span></div>
+      <button id="aq-btn-crown">Crown now</button><button id="aq-btn-frenzy">Feeding frenzy</button>
+      <button id="aq-btn-hunt">Hunt</button><button id="aq-btn-reset">Reset</button><button id="aq-btn-mute">Mute</button>
     </div>
-  </div>
-  <div id="aq-bottom">
-    <div id="aq-cta">💬 “fish” = claim &nbsp;•&nbsp; 🎁 gifts grow YOU &nbsp;•&nbsp; 🌊 SURGE claims tide at 60-99 &nbsp;•&nbsp; 🌱 GROW / 🍽️ FEAST vote &nbsp;•&nbsp; 🥅 NET vs ✂️ SNIP &nbsp;•&nbsp; 🛟 RESCUE smallest &nbsp;•&nbsp; 🐚 SHELL = golden shield</div>
-    <div id="aq-streamer"><button id="aq-btn-crown" type="button">👑 Crown now (C)</button><button id="aq-btn-frenzy" type="button">🍽️ Feeding frenzy (F)</button><button id="aq-btn-hunt" type="button">🦈 Hunt: ON (H)</button><button id="aq-btn-reset" type="button">↺ Reset tank</button><button id="aq-btn-mute" type="button">🔊 Sound on</button></div>
-  </div>
-</div>
-<script src="../../engine/tiklive.js"></script>
-<script src="game.js"></script>
-<script src="../../engine/scene-profiles.js"></script>
-<script src="../../engine/scenes.js"></script>
-<script>window.Mascot3DConfig={species:'penguin',body:'#38bdf8',belly:'#f0f9ff',accent:'#facc15',hat:'none',prop:'gem',side:'right',size:0.36,bottom:-0.14};</script>
-<script type="module" src="../../engine/mascot3d.js"></script>
+  </main>
+  <script src="../../engine/tiklive.js"></script>
+  <script src="../../engine/speaker.js"></script>
+  <script src="shark.js"></script>
+  <script src="reef-art.js"></script>
+  <script type="module" src="game.js"></script>
 </body>
 </html>

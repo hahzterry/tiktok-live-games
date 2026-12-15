@@ -1,3 +1,12 @@
 tests/screenshots/
 node_modules/
 .DS_Store
+.env
+.env.*
+*.pem
+*.key
+local/**/voice.xml
+local/**/router.xml
+local/**/controls.json
+local/**/host-audio/
+local/**/*.log

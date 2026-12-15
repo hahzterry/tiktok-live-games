@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Reef Rush · LIVE Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/studio/studio.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="fish"></span>Reef Rush <span class="muted">Studio</span></div>
+    <nav>
+      <button id="guide"><i>&#xe082;</i>How to play</button>
+      <button id="copy"><i>&#xe09e;</i><span>Copy overlay URL</span></button>
+      <a href="/play" target="_blank" rel="noopener" class="primary">Open game <i>&#xe0b9;</i></a>
+    </nav>
+  </header>
+  <main>
+    <aside class="left">
+      <section>
+        <h2><i>&#xe142;</i>TikTok LIVE <span class="state" id="state">Starting</span></h2>
+        <form id="channel"><label for="handle">TikTok username</label>
+          <div class="inputRow"><input id="handle" placeholder="@username" required maxlength="25" spellcheck="false"><button class="primary" id="connect">Connect</button></div>
+          <p id="info" role="status"></p>
+        </form>
+        <div id="overlayStatus" class="state" role="status">Checking game…</div>
+        <a id="launch" href="/play" target="_blank" rel="noopener">Open game to enable controls ↗</a>
+      </section>
+      <section>
+        <h2><i>&#xe0d5;</i>Practice <button class="quiet" id="demo"><i>&#xe13c;</i>Run demo</button></h2>
+        <fieldset id="bench">
+          <label for="visitor">Viewer name</label>
+          <input id="visitor" value="Coral" maxlength="24">
+          <div class="grid">
+            <button data-sample="fish"><i>&#xe3a6;</i>Join</button>
+            <button data-sample="dash"><i>&#xe1b4;</i>Dash</button>
+            <button data-sample="open" title="Send OPEN to help unlock the team chest"><span class="chest"></span>Open</button>
+            <button data-sample="like"><i>&#xe0f2;</i>100 likes</button>
+            <button data-sample="share"><i>&#xe156;</i>Share</button>
+            <button data-sample="follow"><i>&#xe1a4;</i>Follow</button>
+          </div>
+          <div class="giftRow">
+            <button data-gift="1"><i>&#xe0e1;</i>Small</button>
+            <button data-gift="199"><i>&#xe0e1;</i>Medium</button>
+            <button data-gift="999"><i>&#xe0e1;</i>Large</button>
+          </div>
+          <div class="giftRow">
+            <button data-sample="join">Welcome</button>
+            <button data-sample="buffet">500 likes</button>
+            <button data-sample="bite">Bite</button>
+          </div>
+          <div class="giftRow">
+            <button data-sample="dance">Dance</button>
+            <button data-sample="cheer">Cheer</button>
+            <button data-sample="rank">Rank</button>
+          </div>
+          <form id="chat" class="inputRow"><input aria-label="Practice comment" id="message" placeholder="Type a chat command…" required maxlength="100"><button aria-label="Send comment"><i>&#xe152;</i></button></form>
+        </fieldset>
+      </section>
+      <section>
+        <h2><i>&#xe245;</i>Game controls</h2>
+        <div class="grid">
+          <button data-control="frenzy"><i>&#xe283;</i>Frenzy</button>
+          <button data-control="crown"><i>&#xe1d6;</i>Crown now</button>
+          <button data-control="hunt"><i>&#xe4f4;</i><span>Hunt on</span></button>
+          <button data-control="mute"><i>&#xe1ab;</i><span>Effects on</span></button>
+        </div>
+        <button data-control="reset" class="reset"><i>&#xe148;</i>Reset tank</button>
+      </section>
+    </aside>
+    <aside class="middle">
+      <section class="shark">
+        <h2>Shark King <label class="switch"><input type="checkbox" data-setting="shark" aria-label="Enable Shark King"><span></span></label></h2>
+        <div class="sharkArt" aria-hidden="true"></div>
+        <p>One big gift calls the king. He gulps every fish and starts a fresh tank. Session totals stay.</p>
+        <label for="threshold">Minimum coins per gift or completed streak</label>
+        <div class="inputRow">
+          <input type="number" id="threshold" min="1" max="1000000" step="1" value="1000" required>
+          <button id="drop">Test shark</button>
+        </div>
+        <div id="raidState" role="status"></div>
+      </section>
+      <section class="voice">
+        <h2>Voice host <label class="switch"><input type="checkbox" data-setting="voice" aria-label="Enable voice"><span></span></label></h2>
+        <div class="voiceRow"><div><strong id="voiceName">Reef commentator</strong><small id="voiceService">Waiting for studio…</small></div><button id="listen">Test voice</button></div>
+        <div class="options hostOptions">
+          <label><input type="checkbox" data-setting="host">Fill quiet moments</label>
+          <label><input type="checkbox" data-setting="replies">Reply to chat</label>
+        </div>
+        <label for="gap">Pause between host lines <output id="gapLabel">1.5 s</output></label>
+        <input type="range" id="gap" min="1" max="15" value="1.5" step="0.5">
+        <label for="speed">Chat playback speed <output id="rate">1.18×</output></label>
+        <input type="range" id="speed" min="1" max="1.6" value="1.18" step="0.02">
+        <div class="options">
+          <label><input type="checkbox" data-setting="comments">Read chat</label>
+          <label><input type="checkbox" data-setting="joins">Welcome joins</label>
+          <label><input type="checkbox" data-setting="likes">Thank 100 likes</label>
+          <label><input type="checkbox" data-setting="gifts">Thank gifts</label>
+          <label><input type="checkbox" data-setting="practice">Speak in practice</label>
+          <button class="quiet" id="skip">Clear speech</button>
+        </div>
+        <div id="voiceState" class="state" role="status"></div>
+        <div id="hostLine"></div>
+        <div id="hostInfo"></div>
+        <div id="testState" role="status"></div>
+        <details class="providers">
+          <summary>Voice and AI providers</summary>
+          <label><input type="checkbox" data-setting="fishAudio">Fish S3 Pro · free speech</label>
+          <label><input type="checkbox" data-setting="routerChat">OpenRouter · free chat models</label>
+          <label><input type="checkbox" data-setting="fallback">Use paid Kyla if Fish is unavailable</label>
+          <p>Fish receives spoken lines, including names. Free chat models receive filtered comments, brief conversation context and anonymous game stats. Turn off free chat for local scripts and game answers. Turning off Fish selects paid AssemblyAI speech.</p>
+        </details>
+        <p>Game commands stay silent. Chat takes priority. Live speech plays in the game. Saved lines can play during Fish limits. Kyla uses AssemblyAI credit.</p>
+      </section>
+    </aside>
+    <aside class="right">
+      <section>
+        <h2><i>&#xe038;</i>Session <span id="mode">Practice</span></h2>
+        <div class="numbers"><div><b id="fish">0</b>Players</div><div><b id="likes">0</b>Likes</div><div><b id="gifts">0</b>Gifts</div></div>
+        <div class="feeding">
+          <div class="line"><strong>Gold buffet</strong><span id="progress">0 / 5 drops</span></div>
+          <div id="waves" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></div>
+          <div class="line"><span>Top feeder</span><strong id="feeder">No likes yet</strong></div>
+        </div>
+      </section>
+      <section class="rank">
+        <h2><i>&#xe373;</i>Biggest fish<span id="queue"></span></h2>
+        <div id="board"></div>
+      </section>
+      <section class="events">
+        <h2><i>&#xe40d;</i>Recent activity</h2>
+        <div id="log"><div class="empty"><i>&#xe283;</i>Waiting for the first interaction</div></div>
+      </section>
+    </aside>
+  </main>
+  <dialog><button id="close" aria-label="Close"><i>&#xe1b2;</i></button>
+    <h1>How to play</h1>
+    <p>The biggest fish takes the crown every 90 seconds. Fish keep growing across rounds.</p>
+    <dl>
+      <dt>FISH</dt><dd>Claim a fish with your name. Your first like, gift, share or follow also works.</dd>
+      <dt>HELP</dt><dd>Show chat tips below the fish. Commands work with or without ! and stay out of text-to-speech.</dd>
+      <dt>COLOR pink</dt><dd>Give your fish a trail. Choose pink, purple, blue, cyan, mint, green, gold, red, orange or rainbow. COLOR off removes it.</dd>
+      <dt>CHEER @name</dt><dd>Send a heart and +3 growth to another player. Earn +1 yourself. CHEER alone helps the smallest other fish. Once every 15 seconds.</dd>
+      <dt>DANCE</dt><dd>Three different players in 20 seconds start a 12-second disco. The three dancers earn +4 growth each, everyone else gets +2. Dance again to flip. A new vote opens 30 seconds after the party.</dd>
+      <dt>RANK</dt><dd>Show your position and growth next to your name for 5 seconds.</dd>
+      <dt>DASH</dt><dd>Race to the nearest pearl every 5 seconds. A catch gives +5 growth. Three catches unlock 12 seconds of double growth for everyone.</dd>
+      <dt>OPEN</dt><dd>Send OPEN for the first key. Each additional OPEN, 100 likes or gift adds a key. You can send OPEN every 3 seconds. At 3 keys, every player fish earns +4 growth and an 8-second shield. A new chest arrives after 30 seconds.</dd>
+      <dt>Likes</dt><dd>Every 100 room likes drops food. Every 100 likes from one player gives their fish +5 growth. The top feeder gets a pink nameplate outline and a shout-out on screen. Share for an extra burst. Ordinary food gives +2 growth.</dd>
+      <dt>BITE</dt><dd>Every five food drops from likes unlock 15 seconds of Gold Buffet. Type BITE every 3 seconds to grab +6 growth. Double growth also applies.</dd>
+      <dt>Shark King</dt><dd>A gift or completed streak that reaches your coin threshold clears the tank, including shielded fish. Comments, gifts and likes during the attack carry over. Test shark resets practice fish too.</dd>
+      <dt>Gifts</dt><dd>Gifts give +8, +20 or +55 growth, plus one per 50 coins. Evolve at 6, 18, 40 and 75 growth. Turtles and sharks can hunt smaller fish.</dd>
+      <dt>GROW / FEAST</dt><dd>Three different votes boost gift growth or food for 45 seconds.</dd>
+      <dt>SURGE</dt><dd>Claim +12 growth when the tide is charged.</dd>
+      <dt>SHELL</dt><dd>Every fifth gift unlocks a shield. Claim it for a minute of protection.</dd>
+      <dt>Shark patrol</dt><dd>After 50 seconds of inactivity, a 10-second warning appears. A join, chat message, like, gift, share or follow resets the timer. The patrol eats only idle fish. Type FISH to come back with saved growth.</dd>
+      <dt>NET / SNIP</dt><dd>Three different players type NET to cast. The net traps up to three exposed fish. Three different players type SNIP in 8 seconds to free them and earn 10 tide charge. Otherwise the fish are lifted out for 5 seconds and return with their growth.</dd>
+      <dt>RESCUE</dt><dd>When the smallest fish falls behind, three players can give it a boost of 15 growth.</dd>
+    </dl>
+    <h2>Go live with Reef Rush</h2>
+    <p>On this PC, click Copy overlay URL. In TikTok LIVE Studio, choose Add source → Link. Paste the URL and set a custom 1080 × 1920 resolution. In OBS, use a Browser source with the same size.</p>
+    <p>Keep one game source open. Run the demo and check the game in your streaming preview. To check voice routing, enable Speak in practice and press Welcome. Capture the game source audio once. Test voice plays only in this panel.</p>
+    <p>Start your public LIVE, enter your TikTok @username here and click Connect. Look for Live and ask a viewer to type FISH. The host reads regular comments and can answer game questions. During busy moments it groups welcomes and skips stale or repeated messages. Clear speech pauses commentary for eight seconds.</p>
+  </dialog>
+  <script src="/engine/speaker.js"></script>
+  <script src="/studio/studio.js"></script>
+</body>
+</html>

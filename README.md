@@ -1,5 +1,18 @@
 # TikTok LIVE Games
 
+## Local LIVE editions
+
+For a direct TikTok connection, install Node.js 22.13 or newer and run the launcher from a complete checkout. The GitHub Pages demos stay in simulation mode.
+
+| Game | Windows launcher | Local URL |
+|---|---|---|
+| [Reef Rush](games/111-aquarium/README.md) | `local/reef/Start Reef Rush.cmd` | [Studio](http://127.0.0.1:8766/) · [Game](http://127.0.0.1:8766/play) |
+| Mya's Ice Cream Cart | `local/cart/Start Game.cmd` | [Cart](http://127.0.0.1:8765/) |
+
+On other platforms run `npm ci --ignore-scripts`, then `node serve.mjs` in the corresponding local folder. Enter the public LIVE account in the dashboard. Reef Rush has an optional [voice host](local/reef/Voice%20host.md). Supply your own credentials through its Windows setup scripts or server environment. No credentials are needed for silent practice.
+
+## Static catalogue
+
 122 TikTok LIVE games as standalone web games, including four originals in
 studied live formats: 119 Mya's Ice Cream Cart (interactive tycoon),
 120 Mya's Driving School (comment-judging licence review),
