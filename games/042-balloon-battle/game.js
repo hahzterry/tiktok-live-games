@@ -143,7 +143,7 @@
      trails the leader by 30+ (+15 to the trailer, once per race); a GOLDEN
      BALLOON to claim (GOLD, +10) every 5 gifts; Balloon Crew XP ranks
      persisted in localStorage. ---- */
-  var CREW_KEY = '042-balloon-battle-balloon-crew';
+  var CREW_KEY = TikLive.roomKey('042-balloon-battle-balloon-crew');
   var D = { heat: 0, burns: 0, overheats: 0, overheatUntil: 0, bankedBy: {},
     thermalVotes: 0, barrageVotes: 0, mode: null, modeUntil: 0, voters: {},
     storms: 0, lastStormAt: 0, hazardUntil: 0, anchor: null, anchorWins: 0, stormWins: 0,

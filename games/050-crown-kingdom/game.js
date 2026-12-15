@@ -105,7 +105,7 @@
      in localStorage. Depth words exact-match; saying one still moves the
      viewer into the village (any comment joins), but earns no comment
      point and adds no fervor. ---- */
-  var FAVOR_KEY = '050-crown-kingdom-court-favor';
+  var FAVOR_KEY = TikLive.roomKey('050-crown-kingdom-court-favor');
   var D = { fervor: 0, fanfares: 0, riots: 0, riotUntil: 0,
     feastVotes: 0, fortifyVotes: 0, mode: null, modeUntil: 0, voters: {},
     dragons: 0, lastDragonAt: 0, hazardUntil: 0, guard: null, guardWins: 0, dragonWins: 0,

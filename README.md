@@ -16,12 +16,18 @@ Play a portrait game in your browser. Send a test comment, drop 100 likes, or tr
 
 ## Local LIVE editions
 
-GitHub Pages simulates events. These three editions can listen to a running TikTok LIVE from a local server.
+**[LIVE Studio](local/studio/README.md)** connects all 122 games to a running public TikTok LIVE. GitHub Pages simulates events.
 
 1. Install [Node.js](https://nodejs.org/) 22.13 or newer. Clone or extract the **entire repository** so each launcher can find the shared engine.
-2. On Windows, run one launcher from the table. On other platforms, open a terminal in the corresponding `local/` subfolder and run `npm ci --ignore-scripts` followed by `node serve.mjs`. Keep that process running.
+2. On Windows, run `Start LIVE Studio.cmd` from the repository root. On other platforms, open a terminal in `local/studio` and run `npm ci --ignore-scripts` followed by `node serve.mjs`. Keep that process running.
 3. Open the dashboard. Practice first, then capture the game at **1080 × 1920** in OBS or TikTok LIVE Studio. Capture audio from one game window if you use voice.
 4. Start a public TikTok LIVE. Enter its `@username` in the local dashboard and click **Connect**. The connector listens to your broadcast. Start and end the broadcast in your streaming app.
+
+Use [one control panel](http://127.0.0.1:8768/) and [one OBS source](http://127.0.0.1:8768/play) as you switch games. Let chat decide what plays next with a 30-second vote. A channel change starts a fresh session.
+
+### Optional dedicated studios
+
+These launchers retain the individual dashboards and their game-specific tools, including the optional AI voice hosts for Reef Rush and Pebbleton.
 
 | Setup and commands | Windows launcher | Open once running |
 | --- | --- | --- |

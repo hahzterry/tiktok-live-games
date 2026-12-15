@@ -389,7 +389,7 @@
      SHOO/RALLY/YOLK) is hit/smash or starts with them — so a depth
      word never strikes the egg by itself; "winch please" is plain
      chat. Inactive SHOO/RALLY/YOLK are no-ops with no XP. ---- */
-  var CREW_KEY = '117-egg-smash-crew';
+  var CREW_KEY = TikLive.roomKey('117-egg-smash-crew');
   var D = { charge: 0, winchClaims: 0, overflows: 0, overflowUntil: 0,
     lanceVotes: 0, malletVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,

@@ -258,6 +258,10 @@ import {idleMs,warnMs,netMs,towMs,releaseMs,clamp,touch,trimQueue,patrolStep,pat
   function viewerFish() {
     return state.fish.filter(function (f) { return !f.ambient; });
   }
+  window.addEventListener('crowd-power', () => {
+    for (const fish of viewerFish()) fish.shieldUntil=Math.max(fish.shieldUntil||0,Date.now()+15000);
+    setBanner('Reef guard • 15s of shields!', 'frenzy');
+  });
   function sharkCount() {
     return state.fish.filter(function (f) {
       return stageOf(f) === SETTINGS.stages.length - 1;
@@ -607,7 +611,7 @@ import {idleMs,warnMs,netMs,towMs,releaseMs,clamp,touch,trimQueue,patrolStep,pat
      and never triggers the flip trick by itself (only a successful
      SURGE/SHELL benefit auto-claims, like a gift); inactive
      SNIP/RESCUE/SHELL are no-ops with no XP. ---- */
-  var CREW_KEY = standalone ? '111-aquarium-crew' : 'reef-crew-practice';
+  var CREW_KEY = TikLive.roomKey(standalone ? '111-aquarium-crew' : 'reef-crew-practice');
   var D = { charge: 0, surgeClaims: 0, overflows: 0, overflowUntil: 0,
     growVotes: 0, feastVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, snip: null,

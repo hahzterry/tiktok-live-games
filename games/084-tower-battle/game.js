@@ -1167,7 +1167,7 @@
      inactive BRACE/SCAFFOLD/BRICK are no-ops that join nobody.
      Depth is live in every phase; a new round re-arms SCAFFOLD
      only, crew/crane power persist. ---- */
-  var CREW_KEY = '084-tower-battle-crew';
+  var CREW_KEY = TikLive.roomKey('084-tower-battle-crew');
   var D = { charge: 0, hoistClaims: 0, overflows: 0, overflowUntil: 0,
     wideVotes: 0, fastVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null, braceWins: 0, hazardWins: 0,

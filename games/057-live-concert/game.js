@@ -416,7 +416,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      shield vs the next feedback/rain penalty) every 5 gifts. Pit Crew XP
      ranks persisted in localStorage. Depth words exact-match only, so
      "solo please" stays a normal comment; SURF is untouched. ---- */
-  var CREW_KEY = '057-live-concert-pit-crew';
+  var CREW_KEY = TikLive.roomKey('057-live-concert-pit-crew');
   var D = { amp: 0, solos: 0, feedbacks: 0, feedbackUntil: 0,
     balladVotes: 0, anthemVotes: 0, mode: null, modeUntil: 0, voters: {},
     rains: 0, lastRainAt: 0, hazardUntil: 0, umbrella: null, umbrellaWins: 0, rainWins: 0,

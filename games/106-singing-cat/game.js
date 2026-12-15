@@ -454,7 +454,7 @@
      handler — and none of them contains "sing", so a depth word
      can never trigger a song request; inactive HUSH/ENCORE/BELL
      are no-ops with no XP. ---- */
-  var FAN_KEY = '106-singing-cat-fans';
+  var FAN_KEY = TikLive.roomKey('106-singing-cat-fans');
   var D = { charge: 0, purrClaims: 0, overflows: 0, overflowUntil: 0,
     jazzVotes: 0, popVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, hush: null,

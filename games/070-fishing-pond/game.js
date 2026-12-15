@@ -431,7 +431,7 @@
      every 5 gifts. Dock Crew XP ranks persisted in localStorage. All
      depth words exact-match (none collide with ME/FISH), no-op outside
      fishing (ceremony guard); a new round resets depth, crew persists. ---- */
-  var CREW_KEY = '070-fishing-pond-crew';
+  var CREW_KEY = TikLive.roomKey('070-fishing-pond-crew');
   var D = { tide: 0, tideClaims: 0, overflows: 0, overflowUntil: 0,
     lureVotes: 0, baitVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, scare: null, scareWins: 0, hazardWins: 0,

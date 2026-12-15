@@ -448,7 +448,7 @@
      comment path, so a depth word never joins the crew or sweeps rubble
      by itself (only a successful BOOM/PICK benefit joins the crew);
      inactive MASK/HEAVE/PICK are no-ops. ---- */
-  var CREW_KEY = '095-wall-breaker-crew';
+  var CREW_KEY = TikLive.roomKey('095-wall-breaker-crew');
   var D = { charge: 0, boomClaims: 0, overflows: 0, overflowUntil: 0,
     drillVotes: 0, wreckVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, mask: null,

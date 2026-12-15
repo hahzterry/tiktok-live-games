@@ -23,7 +23,8 @@ try {
   assert.match(await page.textContent('dialog'),/Start Pebbleton.cmd/);
   await close();
   await page.click('#setup');
-  assert.equal(await page.locator('dialog a[href^="http://127.0.0.1:"]').count(),3);
+  assert.equal(await page.locator('dialog a[href^="http://127.0.0.1:"]').count(),4);
+  assert.equal(await page.locator('dialog a[href="http://127.0.0.1:8768/"]').count(),1);
   await close();
   await page.click('#previous');
   await page.keyboard.press('/');

@@ -106,7 +106,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      and a shield vs the next kick) every 5 gifts; Sky Crew XP ranks
      persisted in localStorage. All depth words exact-match, guarded to
      the run phase (intermission/results = no-op). ---- */
-  var CREW_KEY = '048-sky-hop-saga-sky-crew';
+  var CREW_KEY = TikLive.roomKey('048-sky-hop-saga-sky-crew');
   var D = { wind: 0, gusts: 0, downdrafts: 0, downdraftUntil: 0,
     balloonVotes: 0, anchorVotes: 0, mode: null, modeUntil: 0, voters: {},
     storms: 0, lastStormAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, stormWins: 0,

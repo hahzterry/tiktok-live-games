@@ -567,7 +567,7 @@
      by itself; only a successful SPARK/COG claim auto-spawns a
      sideless claimer, like a gift. Inactive ANCHOR/REFORGE/COG are
      no-ops with no XP. ---- */
-  var CREW_KEY = '114-blade-arena-crew';
+  var CREW_KEY = TikLive.roomKey('114-blade-arena-crew');
   var D = { charge: 0, sparkClaims: 0, overflows: 0, overflowUntil: 0,
     rushVotes: 0, guardVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, anchor: null,

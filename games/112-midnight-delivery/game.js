@@ -574,7 +574,7 @@
      rider speed by itself; only a successful LANTERN/MOONKEY claim
      auto-backs a sideless claimer, like a gift. Inactive TORCH/
      MOONRISE/MOONKEY are no-ops with no XP. ---- */
-  var CREW_KEY = '112-midnight-delivery-crew';
+  var CREW_KEY = TikLive.roomKey('112-midnight-delivery-crew');
   var D = { charge: 0, lanternClaims: 0, overflows: 0, overflowUntil: 0,
     dashVotes: 0, sneakVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, torch: null,

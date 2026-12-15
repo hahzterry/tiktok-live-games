@@ -537,7 +537,55 @@ function renderHUD() {
 })();
 
 // ---------------------------------------------------------------- events
+// Each 100 likes reveals a limited-time vault. A burst extends the same
+// vault and sweetens the reward without piling up hundreds of timers.
+const jackpot = {until:0, keys:new Set(), value:0, opened:0};
+const chest = document.createElement('div');
+chest.id = 'crewSafe';
+chest.hidden = true;
+$('stage').appendChild(chest);
+function showJackpot() {
+  const remaining = Math.ceil((jackpot.until-Date.now())/1000);
+  chest.hidden = remaining <= 0;
+  if (chest.hidden) return;
+  chest.textContent = jackpot.value
+    ? '🔐  Type KEY   ' + jackpot.keys.size + '/3    •    $' + jackpot.value + '    •    ' + remaining + 's'
+    : '🔓  Vault open!   +$' + jackpot.won + '   •   +30 pressure';
+}
+setInterval(() => { if (!chest.hidden) showJackpot(); },250);
+function releaseKey(viewer) {
+  if (!jackpot.value || jackpot.until <= Date.now()) return;
+  jackpot.keys.add(String(viewer.id || viewer.name).toLowerCase());
+  if (jackpot.keys.size >= 3) {
+    jackpot.opened++;
+    jackpot.won = jackpot.value;
+    S.cash += jackpot.value;
+    jackpot.value = 0;
+    jackpot.until = Date.now()+3000;
+    S.pressure = Math.min(100, S.pressure+30);
+    chest.classList.add('unlocked');
+    if (window.__art) __art.bundle(viewer, jackpot.won);
+    TikLive.audio.beep(988, 280);
+    save();
+  }
+  showJackpot();
+}
+window.addEventListener('crowd-power', () => {
+  S.pressure = Math.min(100, S.pressure+40);
+  banner('GOLD RUSH  •  +40 pressure');
+});
 var likeMeter = TikLive.createLikeMeter(SETTINGS.likeBucketMs, function (n) {
+  const waves = Math.floor((S.totalLikes%100+n)/100);
+  if (waves > 0) {
+    if (!jackpot.value || jackpot.until <= Date.now()) {
+      jackpot.value = 0;
+      jackpot.keys.clear();
+    }
+    jackpot.value = Math.min(1000, jackpot.value + 100*waves);
+    jackpot.until = Date.now()+20000;
+    chest.classList.remove('unlocked');
+    showJackpot();
+  }
   S.totalLikes += n;
   addPressure(Math.min(15, n * 0.05));
   S.likeBoosts.push({ amount: n * SETTINGS.likeSuction, until: Date.now() + SETTINGS.likeSuctionDurationMs });
@@ -570,6 +618,7 @@ TikLive.on('comment', function (ev) {
   S.events++;
   S.totalComments++;
   var t = (ev.text || '').trim().toUpperCase();
+  if (t === 'KEY') { releaseKey(ev.viewer); renderHUD(); return; }
   if (t === 'GOLD' || t === 'BILLS' || t === 'BILL' || t === 'GEMS' || t === 'GEM') {
     voteFocus(ev.viewer, t === 'GOLD' ? 'gold' : (t === 'GEMS' || t === 'GEM') ? 'gems' : 'bills');
   } else if (t === 'TURBO' || t === 'BOOST') {
@@ -679,6 +728,9 @@ $('btnKeepGoing').addEventListener('click', function () { $('winOverlay').hidden
 if (TikLive.audio.isMuted()) $('btnMute').textContent = 'Unmute';
 
 function resetGame() {
+  jackpot.until = jackpot.value = jackpot.opened = 0;
+  jackpot.keys.clear();
+  showJackpot();
   S.cash = 0;
   S.pileValue = SETTINGS.startingPileValue;
   S.pileRemaining = SETTINGS.startingPileValue;
@@ -770,6 +822,7 @@ TikLive.registerGame(SETTINGS.gameId, {
   getState: function () {
     return {
       game: SETTINGS.gameId,
+      jackpot: {active:jackpot.value > 0 && jackpot.until > Date.now(),keys:jackpot.keys.size,opened:jackpot.opened},
       cash: Math.floor(S.cash),
       pileRemaining: Math.floor(S.pileRemaining),
       pileValue: S.pileValue,

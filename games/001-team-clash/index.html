@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-arena>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,6 +11,7 @@
 </head>
 <body>
 <div id="stage">
+  <div class="clash-title"><em>TEAM</em> CLASH</div>
   <header class="tc-top">
     <div class="tc-team tc-team-a">
       <div class="tc-team-name" id="teamAName">TEAM A</div>
@@ -33,6 +34,7 @@
 
   <div class="tc-arena" id="arena">
     <canvas id="tc-canvas" width="1032" height="978" aria-hidden="true"></canvas>
+    <div class="rally-line"><span id="chargeA"></span><span id="chargeB"></span></div>
     <div class="tc-ground"></div>
     <div class="tc-side tc-side-a" id="sideA"></div>
     <div class="tc-mid"><div class="tc-vs">VS</div></div>
@@ -51,6 +53,7 @@
     </div>
   </div>
 
+  <div id="invite">Chat <b>A</b> or <strong>B</strong> to join</div>
   <footer class="tc-bottom">
     <div class="tc-join" id="joinText">Comment A or B to join the battle!</div>
     <div class="tc-cols">
@@ -74,9 +77,5 @@
 </div>
 <script src="../../engine/tiklive.js"></script>
 <script src="game.js"></script>
-<script src="../../engine/scene-profiles.js"></script>
-<script src="../../engine/scenes.js"></script>
-<script>window.Mascot3DConfig={species:'fox',body:'#e86a3c',belly:'#fff3df',accent:'#3c8ce8',hat:'none',prop:'sword',side:'left',size:0.27,bottom:.18};</script>
-<script type="module" src="../../engine/mascot3d.js"></script>
 </body>
 </html>

@@ -1225,7 +1225,7 @@
      path, so a depth word never drops a circle or raises a flag
      by itself (only a successful PUMP/ORB benefit drops one);
      inactive PATCH/REBOUND/ORB are no-ops with no XP. ---- */
-  var CREW_KEY = '103-circle-clash-crew';
+  var CREW_KEY = TikLive.roomKey('103-circle-clash-crew');
   var D = { charge: 0, pumpClaims: 0, overflows: 0, overflowUntil: 0,
     bounceVotes: 0, gulpVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, patch: null,

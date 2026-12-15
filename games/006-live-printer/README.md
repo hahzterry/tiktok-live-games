@@ -17,6 +17,7 @@ A row of 3 cute printers that prints every single LIVE interaction — gift, fol
 | `TAP` / `FIX` / `UNJAM` | During a PAPER JAM: each tap (700ms per-viewer cooldown) fills the fix meter; 8 taps unjam and the queue drains. No jam = prints as a normal slip |
 | `PINK` / `MINT` / `SKY` / `LEMON` (or `VOTE PINK`) | Paper-theme vote, one changeable vote per viewer; first theme to 5 votes tints all slips that colour for 60s (votes closed while a tint runs) |
 | `RUSH` | Bumps your own queued slip to the front of the print queue (15s cooldown, successful rushes only). Gifts always jump ahead of ordinary queued slips |
+| `STAMP` or `FOIL` | Three different viewers in 20 seconds clear a jam and give every printed comment two loyalty stamps for 15 seconds. Crossing a multiple of five still awards gold foil. |
 | Comment containing the ⭐ word | Word of the moment (shown in the depth strip): slip earns a WORD BONUS stamp, word rotates; 3s global cooldown between hits |
 | Repeat comments | Loyalty punch-card: every 5th comment slip from a viewer prints as a gold-foil slip with a title (PRINT PAL → INK REGULAR → PAPER PRO → SHOP LEGEND) |
 

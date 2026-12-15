@@ -244,7 +244,7 @@
      a side, queues a kick or chants by itself (only a successful
      TOPBIN/GOLD benefit auto-declares the smaller side); inactive
      SHADE/RALLY/GOLD are no-ops. ---- */
-  var FAN_KEY = '099-penalty-fans';
+  var FAN_KEY = TikLive.roomKey('099-penalty-fans');
   var D = { charge: 0, topbinClaims: 0, overflows: 0, overflowUntil: 0,
     roarSide: null, roarUntil: 0, dipSide: null, dipUntil: 0,
     powerVotes: 0, glovesVotes: 0, mode: null, modeUntil: 0, voters: {},

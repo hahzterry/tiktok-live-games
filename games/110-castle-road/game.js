@@ -355,7 +355,7 @@
      are intercepted BEFORE comment petal/campfire seating, so a depth
      word never floats as a petal and never takes a campfire seat;
      inactive BELLS/SECONDWIND/GOLDENKEY are no-ops with no XP. ---- */
-  var CREW_KEY = '110-castle-road-crew';
+  var CREW_KEY = TikLive.roomKey('110-castle-road-crew');
   var D = { charge: 0, lanternClaims: 0, overflows: 0, overflowUntil: 0,
     gallopVotes: 0, strollVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, bells: null,

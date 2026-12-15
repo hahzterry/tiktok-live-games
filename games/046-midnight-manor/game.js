@@ -127,7 +127,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      GOLDEN KEY to claim (KEY, +8% lamp +10s) every 5 gifts; Lamp Crew
      XP ranks persisted in localStorage. Lamp bonuses earned during
      results are banked into the next round. ---- */
-  var CREW_KEY = '046-midnight-manor-lamp-crew';
+  var CREW_KEY = TikLive.roomKey('046-midnight-manor-lamp-crew');
   var D = { moon: 0, flares: 0, blackouts: 0, blackoutUntil: 0, blindedUntil: 0,
     banked: 0, sneakVotes: 0, blazeVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, hush: null, hushWins: 0, hazardWins: 0,

@@ -112,7 +112,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
      to claim (WARHEAD, 120 dmg) every 5 gifts; War Crew XP ranks
      persisted in localStorage. Keywords are exact-match and never collide
      with RED/BLUE. ---- */
-  var CREW_KEY = '038-missile-war-war-crew';
+  var CREW_KEY = TikLive.roomKey('038-missile-war-war-crew');
   var D = { charge: 0, salvos: 0, backfires: 0,
     siegeVotes: 0, blitzVotes: 0, mode: null, voters: {},
     storms: 0, lastStormAt: 0, stormUntil: 0, shield: null, shieldWins: 0,

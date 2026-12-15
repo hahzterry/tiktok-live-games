@@ -1,0 +1,52 @@
+# TikTok LIVE Games Studio
+
+One room, one game and one stream output. Switch between all 122 games without changing the browser source. Viewers can vote on the next game.
+
+## Start the studio
+
+Install Node.js 22.13 or newer. Keep the entire checkout together and double-click **Start LIVE Studio.cmd** in the main folder on Windows. The launcher installs the locked dependencies on first use. You can also start it from a terminal.
+
+```sh
+cd local/studio
+npm ci --ignore-scripts
+npm start
+```
+
+1. Open the [dashboard](http://127.0.0.1:8768/) and choose a game. Try a sample comment, 100 likes, a practice gift or **Demo**. Leave the practice name empty to rotate names for group challenges.
+2. Use **Copy OBS URL** to add [the output](http://127.0.0.1:8768/play) as a 1080 × 1920 browser source. Keep it loaded across scene changes. For window capture, use **Open output** instead. Capture the game and its audio, keeping the controls private.
+3. Open the output **before** connecting. One window runs the game at a time. Opening or closing the output loads the game again, so an in-progress round can restart. With output active, the panel displays its event monitor and controls the same running game.
+4. Start a public TikTok LIVE from your streaming software. Paste a username such as `@example.live` or its public TikTok LIVE link. Select **Connect** and wait for **Live**. The studio listens to public events. It cannot start a broadcast or grant access to a private room.
+5. Select another game or use the arrow keys. The room connection and session scores carry over. To change rooms, enter a different username and choose **Switch channel**. This clears the queue, poll and session leaderboard. Each channel has separate progress and fan saves in the rendering browser.
+6. Select **Disconnect** to practice again. Stop the server with Ctrl+C when finished. The browser source and dashboard connect only to the local server on this computer.
+
+## Run a show
+
+- **Let chat choose** offers two games for 30 seconds. Viewers type `!1` or `!2`. The latest vote per account counts. Those commands stay out of the game. The winning game opens automatically. Ties and empty ballots keep the current game. You can cancel any vote.
+- **Hold events** temporarily buffers incoming gameplay while the round keeps running. Votes continue to count. **Release** sends the waiting events. The buffer combines consecutive taps from a viewer and holds 1,200 entries, prioritizing gifts. A counter reports any discarded entries.
+- **Session points** reward participation across games. Ten likes earn one point, chat earns two points every two seconds, and a follow, share or completed gift earns three points. Gift streaks count when complete. The dashboard shows raw engagement counts.
+- **Crowd challenges** use real game commands. Three different viewers in 20 seconds unlock a bonus. Most games give 15 seconds of double like power. The studio preserves real counts. Every 100 likes can trigger a themed celebration. Add `?classic=1` to a standalone game URL to disable the challenge layer.
+- **Voice** is optional. The TTS switch uses the rendering browser’s speech engine for short tips and callouts. Voice support depends on browser audio permissions. The dedicated [Reef Rush](../reef/Voice%20host.md) and [Pebbleton](../pebbleton/README.md) launchers retain their specialized AI hosts.
+- **Reef Rush** has an optional Shark King gift threshold in this dashboard. A completed gift streak counts by combined value. Change the threshold before connecting if you want a different trigger.
+
+## Special challenges
+
+| Game | Viewers can try |
+| --- | --- |
+| Team Clash | Three teammates use `A GO` or `B GO` to double automatic fighter damage for 12 seconds. |
+| Vault Vacuum | Vote `GOLD`, `BILLS` or `GEMS` to add 40 pressure. Each 100 likes also reveals a vault for three `KEY` votes. |
+| Phone Flip Parkour | Three pilots steer or flip together to restore 30% battery, add style and enable 15 seconds of auto-balance. |
+| Ball Vacuum | Aim together or use `SHAKE` to clear up to eight unshielded balls and double suction. |
+| Hill Rush | Call `SHORT`, `MID` or `LONG` to give the driver fuel and a nitro jump. |
+| Live Printer | Type `STAMP` or `FOIL` to fix a jam and double loyalty punches. |
+| Gold Magnet | Aim `LEFT`, `MID` or `RIGHT` to clear heat, stop overheating and double the pull. |
+| Flag Wars | Send a supported country or flag to launch a parade. Repeat your country to earn double reinforcements. |
+| Wild Grass Trimmer | Type `FLAG`, `ME` or `PATCH` to grow flowers on the flags. Each flag speeds up trimming by 10%, up to 3×. |
+| Animal Run | Name a country or send a flag to start a relay. Supported runners speed up, with a bigger boost for runners further behind. |
+| Reef Rush | Use `FISH`, `DANCE` or `CHEER` to give the current school 15 seconds of protection against hunting. |
+| Pebbleton | Use `DUCK`, `CAT` or `ENCORE` to add 30 coffee while the cup is filling. |
+
+## Troubleshooting and checks
+
+A single control tab and one output are supported. If a window is already open, close it before moving to another. The connector can be limited by TikTok, room visibility, region or the signing service. An optional `EULER_API_KEY` is read from the server environment. Keep credentials outside the checkout. Browser practice requires no API keys.
+
+Run `npm test` here for local checks. With Playwright installed, use `node tests/studio-games.mjs` and `node tests/studio-output.mjs` from the repository root. Both run against fake rooms on separate loopback ports. The first opens each game in number order. The second drives an actual 30-second vote, channel changes, and a separate output browser.

@@ -65,6 +65,7 @@
 
   // ------------------------------------------------------------ bridge
   var stage = $('stage');
+  const studio = window.gameStudio;
   function bridge(cmd, payload, timeoutMs) {
     return new Promise(function (resolve, reject) {
       if (!stage.contentWindow) { reject(new Error('no stage')); return; }
@@ -74,6 +75,10 @@
         reject(new Error('bridge timeout: ' + cmd));
       }, timeoutMs || 4000);
       pending[id] = { resolve: resolve, reject: reject, timer: timer };
+      if (studio && studio.remote) {
+        studio.send('cmd', {tlPanel:1,id,cmd,payload:payload || {}});
+        return;
+      }
       stage.contentWindow.postMessage(
         { tlPanel: 1, id: id, cmd: cmd, payload: payload || {} },
         location.protocol === 'file:' ? '*' : location.origin);
@@ -82,7 +87,10 @@
   window.addEventListener('message', function (e) {
     if (location.protocol !== 'file:' && e.origin !== location.origin) return;
     if (e.source !== stage.contentWindow) return;
-    var d = e.data;
+    if (studio && studio.remote) return;
+    receive(e.data);
+  });
+  function receive(d) {
     if (!d || d.tlPanel !== 1) return;
     if (d.id && pending[d.id]) {
       var p = pending[d.id];
@@ -91,10 +99,13 @@
       if (d.ok) p.resolve(d.result); else p.reject(new Error(d.error || 'bridge error'));
       return;
     }
-    if (d.event === 'ready') onReady(d.payload);
-    else if (d.event === 'gameEvent') logEvent(d.payload);
+    if (d.event === 'ready') {
+      if (studio && !studio.remote && d.payload?.gameId === current?.slug) studio.send('ready',d);
+      onReady(d.payload);
+    }
+    else if (d.event === 'gameEvent') {logEvent(d.payload);studio?.activity(d.payload);}
     else if (d.event === 'config') { /* in-game host panel changed config; status poll reflects it */ }
-  });
+  }
 
   function setBridge(state, text) {
     var el = $('bridgeState');
@@ -126,6 +137,7 @@
       dedupe: eff.dedupe, emojiSpam: eff.emojiSpam,
       platformBadges: eff.platformBadges, ttsEnabled: !!eff.tts
     };
+    if (studio) studio.send('settings',{values,safe:!!eff.safe});
     return bridge('configSet', { values: values })
       .then(function () { return bridge('safe', { on: !!eff.safe }); })
       .then(function () { return true; });
@@ -142,12 +154,21 @@
     return 'games/' + g.slug + '/' + (q.length ? '?' + q.join('&') : '');
   }
   function obsUrl(g, forceSim) {
+    if (studio && !forceSim) return location.origin+'/play';
     return new URL(gameUrl(g, {
       sim: forceSim || $('linkSim').checked,
       host: $('linkHost').checked, safe: $('linkSafe').checked
     }), location.href).href;
   }
-  function loadGame(g, keepHash) {
+  function loadGame(g, keepHash, scene) {
+    if (studio && !scene) return studio.send('select',g.slug);
+    if (studio) {
+      for (const id of Object.keys(pending)) {
+        clearTimeout(pending[id].timer);
+        pending[id].reject(new Error('Game switched'));
+        delete pending[id];
+      }
+    }
     current = g;
     bridgeReady = false;
     store.last = g.slug;
@@ -175,7 +196,7 @@
         $('stageOverlay').hidden = false;
       }
     }, 8000);
-    stage.src = gameUrl(g, { panel: true, sim: !!effective(g.slug).sim });
+    stage.src = studio ? scene.url : gameUrl(g, { panel: true, sim: !!effective(g.slug).sim });
   }
   function syncNowMeta() {
     if (!current) return;
@@ -280,6 +301,14 @@
         '" aria-label="Favorite ' +
         g.title.replace(/"/g, '') + '">' + (fav ? '★' : '☆') + '</button>';
       row.querySelector('b').textContent = g.title;
+      var thumb = document.createElement('img');
+      thumb.src = 'gallery/covers/' + g.num + '.webp';
+      thumb.loading = 'lazy'; thumb.alt = ''; thumb.className = 'coverThumb';
+      row.prepend(thumb);
+      row.tabIndex = 0;
+      row.addEventListener('keydown', function (e) {
+        if (e.target === row && (e.key === 'Enter' || e.key === ' ')) {e.preventDefault();row.click();}
+      });
       row.addEventListener('click', function (e) {
         if (e.target.closest('.star')) { toggleFav(g.slug); return; }
         if (!current || g.slug !== current.slug) loadGame(g);
@@ -587,6 +616,7 @@
     return { name: name, photoUrl: '' };
   }
   function inject(ev) {
+    if (studio) return Promise.resolve(studio.sample(ev));
     return bridge('inject', { event: ev }).then(function (ok) {
       $('simMsg').textContent = ok === false
         ? 'Event held/suppressed by engine gate (paused or cooldown).'
@@ -834,7 +864,10 @@
     syncPresetScopeBtn(); syncStageFitBtn(); applyLogFilter();
     var start = bySlug((location.hash || '').slice(1)) || bySlug(store.last) || CAT[0];
     fitStage();
-    if (start) loadGame(start, true);
+    if (studio) {
+      renderList();
+      studio.init(start, receive, scene => loadGame(bySlug(scene.slug), false, scene));
+    } else if (start) loadGame(start, true);
     else setBridge('err', 'catalogue empty — run tools/build-catalogue.mjs');
     // Test/debug surface (read-only snapshot; panel works without it).
     window.__tlPanel = {

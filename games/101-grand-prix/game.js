@@ -453,7 +453,7 @@
      gate), so a depth word never claims a car by itself (only a
      successful ERS/WHEEL benefit claims one); inactive
      INTERS/TOW/WHEEL are no-ops with no XP. ---- */
-  var CREW_KEY = '101-grand-prix-crew';
+  var CREW_KEY = TikLive.roomKey('101-grand-prix-crew');
   var D = { charge: 0, ersClaims: 0, overflows: 0, overflowUntil: 0,
     softVotes: 0, hardVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, inters: null,

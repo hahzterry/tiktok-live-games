@@ -378,14 +378,24 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     return null;
   }
+  var paradeEnd = 0;
+  window.crowdCommand = function (text) { return !!parseCountry(text); };
+  window.addEventListener('crowd-power', function (e) {
+    paradeEnd = e.detail.end;
+    SETTINGS.countries.forEach(function (c) {
+      if (Object.keys(state.countries[c.code].members).length) fxBurst(homeIndex(c.code), c.color, true);
+    });
+  });
   function joinCountry(viewer, code, via) {
     var prev = state.viewers[viewer.name];
     if (prev && prev.country === code) {
-      // repeat comment from a joined viewer: +1 soldier, max 1 per 10s
+      // Keep the same per-viewer cooldown during the flag parade.
       if (cooldowns.check('repeat:' + viewer.name, SETTINGS.soldierRepeatCooldownMs)) {
-        addSoldiers(code, SETTINGS.soldierJoin);
+        var parade = Date.now() < paradeEnd;
+        addSoldiers(code, SETTINGS.soldierJoin * (parade ? 2 : 1));
         addContribution(viewer, 1);
-        feed.push({ viewer: viewer, text: '+1 soldier for ' + countryByCode[code].flag + ' ' + countryByCode[code].name + '!' });
+        feed.push({ viewer: viewer, text: (parade ? 'Parade +2 for ' : '+1 soldier for ') + countryByCode[code].flag + ' ' + countryByCode[code].name + '!' });
+        if (parade) fxBurst(homeIndex(code), countryByCode[code].color, false);
         renderLeader();
       }
       return;
@@ -1974,12 +1984,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         fortifies: depth.fortifies, fortifyBlocks: depth.fortifyBlocks,
         rallies: depth.rallies, surges: depth.surges, lastRallyCode: depth.lastRallyCode,
         guerrillaBonuses: depth.guerrillaBonuses, guerrillaSoldiers: depth.guerrillaSoldiers,
-        peaceVotes: peaceVoteCount(), ceasefireActive: ceasefireActive(),
+          parade: Date.now() < paradeEnd,
+          peaceVotes: peaceVoteCount(), ceasefireActive: ceasefireActive(),
         ceasefireLeftMs: Math.max(0, depth.ceasefireUntil - Date.now()),
         ceasefires: depth.ceasefires, ceasefireBlocks: depth.ceasefireBlocks
       };
     },
     reset: function () {
+      paradeEnd = 0;
       state.round = 1;
       SETTINGS.roundLengthSeconds = roundOverride > 0 ? roundOverride : TikLive.roundSeconds(600); // pass13
       state.timeLeft = SETTINGS.roundLengthSeconds;

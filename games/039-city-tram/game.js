@@ -101,7 +101,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
      boards you, +50 gas, +2 stamps) every 5 gifts; Tram Crew XP ranks
      persisted in localStorage. Depth words are exact-match only and
      never collide with RIDE. ---- */
-  var CREW_KEY = '039-city-tram-crew';
+  var CREW_KEY = TikLive.roomKey('039-city-tram-crew');
   var depthCooldowns = TikLive.createCooldowns();
   var D = { bell: 0, dings: 0, surges: 0, surgeUntil: 0,
     scenicVotes: 0, rapidVotes: 0, mode: null, voters: {},

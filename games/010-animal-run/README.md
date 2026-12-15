@@ -5,6 +5,8 @@ makes its animal sprint. First animal across the finish line wins.
 
 ## How to play (viewers)
 
+- **Crowd relay** starts when three viewers send recognized country names or flags in 20 seconds. Every supported runner gets a 15-second speed bonus. Trailing runners gain more speed with distance from the leader. Predictions stay separate.
+
 - **Comment a country name or flag emoji** (e.g. `Brazil`, `🇨🇦`, `Japan`)
   to join that country's team. Your name + photo show in the supporter strip
   under your country's lane, and your comment gives a small cheer burst.

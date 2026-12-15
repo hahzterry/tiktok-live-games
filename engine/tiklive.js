@@ -534,9 +534,10 @@
     rememberViewer(ev);
     eventLog.push(ev);
     if (eventLog.length > MAX_LOG) eventLog.shift();
+    var played = global.crowdGoal ? global.crowdGoal.play(ev) : ev;
     var list = handlers[ev.type] || [];
     for (var i = 0; i < list.length; i++) {
-      try { list[i](ev); } catch (e) { console.error('[tiklive] handler error', e); }
+      try { list[i](played); } catch (e) { console.error('[tiklive] handler error', e); }
     }
     var any = handlers['*'] || [];
     for (var j = 0; j < any.length; j++) {
@@ -1068,8 +1069,14 @@
   }
 
   // ---------------------------------------------------------------- persistence
+  // Studio rooms share a web origin. Keep game progress and fan ranks
+  // separate, while the host's controls and saved presets remain global.
+  var studioRoom = new URLSearchParams(global.location.search).get('studioRoom');
+  function roomKey(key) {
+    return studioRoom ? 'studio:' + studioRoom + ':' + key : key;
+  }
   function createStore(gameId) {
-    var key = 'tiklive:' + gameId;
+    var key = roomKey('tiklive:' + gameId);
     return {
       save: function (state) {
         try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), state: state })); } catch (e) { /* storage unavailable */ }
@@ -1318,7 +1325,10 @@
       runSequence: runSequence,
       state: snapshotState,
       settings: registered ? registered.settings : {},
-      reset: function () { if (registered && registered.reset) registered.reset(); },
+      reset: function () {
+        if (global.crowdGoal) global.crowdGoal.reset();
+        if (registered && registered.reset) registered.reset();
+      },
       disconnect: disconnect,
       reconnect: reconnect,
       isConnected: function () { return connected; },
@@ -1810,10 +1820,15 @@
     var p4 = document.createElement('link');
     p4.rel = 'stylesheet'; p4.href = '../../engine/pass4.css';
     document.head.appendChild(p4);
+    if (!document.documentElement.matches('[data-reef-live],[data-town-live]')) {
+      var challenges = document.createElement('script');
+      challenges.src = '../../engine/shows.js';
+      document.head.appendChild(challenges);
+    }
     // Pass-11 features UI (legend/MVP strip/host panel): stylesheet then
     // script, after pass4 so it can override. Async by nature — the UI
     // self-initialises against window.TikLive when it executes.
-    if (!document.querySelector('[data-reef-live],[data-town-hud],meta[name="reef-hud"]')) {
+    if (!document.querySelector('[data-reef-live],[data-town-hud],[data-arena],meta[name="reef-hud"]')) {
       var fuiCss = document.createElement('link');
       fuiCss.rel = 'stylesheet'; fuiCss.href = '../../engine/features-ui.css';
       document.head.appendChild(fuiCss);
@@ -1852,6 +1867,7 @@
   }
 
   global.TikLive = {
+    roomKey: roomKey,
     version: VERSION,
     tier: tier,
     setTierThresholds: setTierThresholds,

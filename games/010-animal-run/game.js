@@ -114,6 +114,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   document.getElementById('ar-feed').appendChild(feed.root);
 
   // ------------------------------------------------------------ helpers
+  var relayEnd = 0;
+  window.crowdCommand = function (text) {
+    return !/^(pick|bet)\b/i.test(text.trim()) && !!parseCountry(text);
+  };
+  window.addEventListener('crowd-power', function (e) { relayEnd = e.detail.end; });
   function parseCountry(text) {
     if (!text) return null;
     var t = text.toLowerCase();
@@ -953,6 +958,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       if (leader === code && lane.pos > 0 && state.phase === 'racing') {
         drawCrown(ax + 30 * s, groundY - hopY - 198 * s, s * 0.92, t);
       }
+      if (lane.relay && state.phase === 'racing') {
+        for (var streak = 0; streak < 3; streak++) {
+          var offset = reducedMotion.matches ? 10 : ((t * 110 + streak * 13) % 36);
+          var tailX = ax - 28 * s - offset;
+          var tailY = groundY - hopY - (35 + streak * 13) * s;
+          line(tailX - lane.relay * 4, tailY, tailX, tailY, 5, streak === 1 ? '#fff497' : '#affffa');
+        }
+      }
       drawAnimal(code, ax, groundY - hopY, s, anim.phase, speedNorm, boosted, t);
       // sprint callout bubble
       if (lane.callUntil > Date.now() && lane.call) {
@@ -1298,7 +1311,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       var boost = now < lane.boostUntil ? SETTINGS.largeBoostRate : 0;
       var draftPull = lane.drafting ? (wNow.id === 'tailwind' ? 12 : SETTINGS.draftPull) : 0;
       var tail = wNow.id === 'tailwind' ? 8 : 0;
-      lane.moving = (jogRate + boost + lane.vel + draftPull + tail) * terrainFactor(lane.terrain);
+      lane.relay = now < relayEnd && Object.keys(lane.supporters).length
+        ? 4 + Math.min(6, Math.max(0, lead - lane.pos) / 25) : 0;
+      lane.moving = (jogRate + boost + lane.vel + draftPull + tail + lane.relay) * terrainFactor(lane.terrain);
       lane.pos += lane.moving * dt;
       lane.vel *= 0.92; // sprint impulse decays
       if (lane.vel < 0.5) lane.vel = 0;
@@ -1362,6 +1377,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       return {
         game: SETTINGS.gameId, race: state.race, phase: state.phase,
         positions: pos, wins: state.wins, lastWinners: state.lastWinners,
+        relayActive: Date.now() < relayEnd,
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
         lanes: state.laneOrder.length, viewersJoined: Object.keys(state.viewers).length,
         weather: weather().id, picks: pickCounts(), picksTotal: Object.keys(state.picks).length,
@@ -1373,6 +1389,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       };
     },
     reset: function () {
+      relayEnd = 0;
       state.lanes = {};
       state.laneOrder = [];
       state.viewers = {};

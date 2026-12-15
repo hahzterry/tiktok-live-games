@@ -129,7 +129,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
      a GOLDEN ROSE to claim (ROSE, +10 match) every 5 gifts; Cupid Crew XP
      ranks persisted in localStorage. Meter bonuses earned between dates
      are banked into the next date's starting meter. ---- */
-  var CREW_KEY = '040-love-stage-cupid-crew';
+  var CREW_KEY = TikLive.roomKey('040-love-stage-cupid-crew');
   var D = { spark: 0, kisses: 0, awkward: 0, awkwardUntil: 0, banked: 0,
     candleVotes: 0, karaokeVotes: 0, mode: null, modeUntil: 0, voters: {},
     exs: 0, lastExAt: 0, hazardUntil: 0, door: null, doorWins: 0, exWins: 0,

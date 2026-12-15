@@ -3,6 +3,10 @@
 Two viewer teams (A vs B) fight a continuous battle on a side-on arena.
 Gifts fire special attacks for the sender's side.
 
+## Team rally
+
+Three different teammates typing **GO** within 20 seconds double their fighters’ automatic damage for 12 seconds. **A GO** or **B GO** joins and votes in one comment. Each player can charge only one side. The three diamonds fill as the votes arrive. Likes and gifts keep their normal values.
+
 ## Controls (chat)
 
 | Input | Effect |
@@ -58,3 +62,11 @@ Manual checks (open with `?sim=1` for the simulator panel):
 - (d) Load the page with no events — AI fighters battle on both sides.
 - Disconnect/reconnect: the sim panel's Disconnect freezes events; rosters are
   saved every 15s and restored for 60s after a reload.
+
+## Stadium artwork
+
+The built-in imagegen tool created the original background in text-to-image mode. The game loads the optimized WebP file [stadium.webp](stadium.webp) and draws the fighters and lighting effects on top.
+
+### Generation prompt
+
+> Original full bleed square 1:1 background image for a polished animated arcade game. An EMPTY futuristic esports stadium designed for two teams of tiny friendly robots. Gorgeous high-budget 3D animated movie render, crisp shapes, clean saturated lighting. Symmetrical composition with the left half glowing cherry red, the right half glowing electric cyan blue, a luminous purple dusk sky. Straight-on wide angle view, slightly looking down. Upper half packed spectator tiers filled with many tiny soft dots of light like a blurry colorful crowd. Sporty LED strips, canted spotlights shining onto center, hanging unmarked banners. Lower half is an entirely EMPTY flat round futuristic metallic sports platform viewed in perspective as a wide ellipse, with a softly glowing circular boundary, from y=50% down to very bottom. Purple matte low contrast floor at center. Gentle sparse flecks of confetti. Nothing obstructs the platform. No characters in foreground, no props on court, no words, no signs, no lettering, no digits, no logos and no HUD. Intended for drawing characters on top.

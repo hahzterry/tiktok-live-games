@@ -5,6 +5,8 @@ across the map until one country conquers the world.
 
 ## How to play (viewers)
 
+- **Flag parade** starts when three viewers send supported country names or flags in 20 seconds. Repeat your own country for double reinforcements during the 15-second parade. The normal repeat cooldown applies.
+
 - **Comment a country name or flag emoji** (e.g. `Brazil`, `🇯🇵`, `USA`) to join
   that country's team. Your soldier spawns on the map under your flag.
   Commenting another country switches sides (30s cooldown). Repeat comments

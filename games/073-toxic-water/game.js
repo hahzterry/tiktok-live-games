@@ -474,7 +474,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      offset -34) every 5 gifts. Toxic Crew XP ranks persisted in
      localStorage. All depth words exact-match, no-op outside the run
      (setup/results guard); a new run resets depth, crew persists. ---- */
-  var CREW_KEY = '073-toxic-water-crew';
+  var CREW_KEY = TikLive.roomKey('073-toxic-water-crew');
   var D = { fizz: 0, popClaims: 0, overflows: 0, overflowUntil: 0,
     bootsVotes: 0, balloonVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, vent: null, ventWins: 0, hazardWins: 0,

@@ -686,7 +686,7 @@
      command or joins the queue by itself; only a successful CHURN /
      SUNDAE claim (or the REFILL target) takes a queue spot. Inactive
      SHOO/REFILL/SUNDAE are no-ops with no XP. ---- */
-  var CREW_KEY = '119-myas-ice-cream-cart-crew';
+  var CREW_KEY = TikLive.roomKey('119-myas-ice-cream-cart-crew');
   var D = { charge: 0, churnClaims: 0, overflows: 0, overflowUntil: 0,
     sunnyVotes: 0, shadeVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,

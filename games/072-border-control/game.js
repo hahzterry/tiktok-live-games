@@ -451,7 +451,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      depth words exact-match (no clash with ME/country/APPROVE/DENY),
      no-op outside the shift (setup/results celebration guard); a new
      shift resets depth, crew persists. ---- */
-  var CREW_KEY = '072-border-control-crew';
+  var CREW_KEY = TikLive.roomKey('072-border-control-crew');
   var D = { ink: 0, inkClaims: 0, overflows: 0, overflowUntil: 0,
     swiftVotes: 0, carefulVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, stack: null, stackWins: 0, hazardWins: 0,

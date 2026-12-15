@@ -382,7 +382,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      fresh bowl resets depth, crew persists. No pre-existing chat
      commands in this game, so FIZZ/NEON/BOUNCE/ACID/VENT/STIR/GLOOP
      collide with nothing. ---- */
-  var CREW_KEY = '071-slime-lab-crew';
+  var CREW_KEY = TikLive.roomKey('071-slime-lab-crew');
   var D = { fizz: 0, fizzClaims: 0, overflows: 0, overflowUntil: 0,
     neonVotes: 0, bounceVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, vent: null, ventWins: 0, hazardWins: 0,

@@ -129,7 +129,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
      bumped pin (redeploy to start + shield +1 step), ROYAL SEAL every 5
      gifts (SEAL claims +2 steps + shield), Knight XP ranks persisted in
      localStorage across games ---- */
-  var KNIGHT_KEY = 'tiklive:034-ludo-war:knights';
+  var KNIGHT_KEY = TikLive.roomKey('tiklive:034-ludo-war:knights');
   function loadKnights() {
     try { var raw = localStorage.getItem(KNIGHT_KEY); var v = raw ? JSON.parse(raw) : null;
       return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; } catch (e) { return {}; }

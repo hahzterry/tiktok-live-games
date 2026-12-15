@@ -612,7 +612,7 @@
      by itself; only a successful GLOSS/GOLDROLLER claim auto-joins
      an unjoined claimer, like a gift. Inactive SHOO/SECONDCOAT/
      GOLDROLLER are no-ops with no XP. ---- */
-  var CREW_KEY = '115-territory-plus-crew';
+  var CREW_KEY = TikLive.roomKey('115-territory-plus-crew');
   var D = { charge: 0, glossClaims: 0, overflows: 0, overflowUntil: 0, lastWash: 0,
     wideVotes: 0, swiftVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,

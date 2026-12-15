@@ -528,7 +528,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      next boil-over/dog penalty) every 5 gifts. Café Regular XP ranks
      persisted in localStorage. Depth words exact-match only; STEAM and
      GOLDEN seat the viewer, vote/hazard/refill words are chat-crew. ---- */
-  var REGULAR_KEY = '058-popup-cafe-regulars';
+  var REGULAR_KEY = TikLive.roomKey('058-popup-cafe-regulars');
   var D = { steam: 0, froths: 0, boilovers: 0, boilUntil: 0,
     sunnyVotes: 0, napVotes: 0, mode: null, modeUntil: 0, voters: {},
     dogs: 0, lastDogAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, dogWins: 0,

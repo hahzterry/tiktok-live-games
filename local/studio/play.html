@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TikTok LIVE Games · Output</title>
+<link rel="icon" href="/gallery/pad.svg">
+<style>
+*{margin:0;box-sizing:border-box}
+body{display:grid;place-items:center;background:#050713;color:white;font:600 18px system-ui;height:100dvh;overflow:hidden}
+iframe{border:0;width:min(100vw,56.25dvh);height:min(100dvh,177.778vw)}
+#feedback{position:absolute;background:#201a38;border-radius:18px;padding:18px;max-width:70vw}
+</style>
+</head>
+<body>
+  <iframe id="stage" title="Game" width="1080" height="1920" allow="autoplay"></iframe>
+  <p id="feedback" hidden></p>
+  <script src="/catalogue.js"></script>
+  <script src="/client.js"></script>
+</body>
+</html>

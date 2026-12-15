@@ -411,7 +411,7 @@
      word never takes a seat by itself (only a successful CLIMB/WINGS
      benefit boards the claimer); inactive EVADE/MAYDAY/WINGS are
      no-ops. ---- */
-  var CREW_KEY = '094-sky-pilot-crew';
+  var CREW_KEY = TikLive.roomKey('094-sky-pilot-crew');
   var D = { charge: 0, climbClaims: 0, overflows: 0, overflowUntil: 0,
     cruiseVotes: 0, comfortVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, evade: null,

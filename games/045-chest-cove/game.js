@@ -90,7 +90,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      PEARL to claim (+60 coins + golden chest, banked past celebration)
      every 5 gifts; Cove Crew XP ranks persisted in localStorage. The
      token chest is NEVER removed by any depth system. ---- */
-  var CREW_KEY = '045-chest-cove-cove-crew';
+  var CREW_KEY = TikLive.roomKey('045-chest-cove-cove-crew');
   var D = { tide: 0, digs: 0, floods: 0, floodUntil: 0, lastHint: null,
     huntVotes: 0, lootVotes: 0, mode: null, modeUntil: 0, voters: {},
     crabRaids: 0, lastCrabAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, crabWins: 0,

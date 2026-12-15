@@ -486,7 +486,7 @@
      climber itself (only a successful SOAR/FEATHER benefit joins
      the claimer, default UP like gifts); inactive ANCHOR/RALLY/
      FEATHER are no-ops. The AI breeze never charges the wind. ---- */
-  var CREW_KEY = '090-sky-tower-crew';
+  var CREW_KEY = TikLive.roomKey('090-sky-tower-crew');
   var D = { charge: 0, soarClaims: 0, overflows: 0, overflowUntil: 0,
     wingsVotes: 0, galeVotes: 0, skyMode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, anchor: null,

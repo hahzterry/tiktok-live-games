@@ -224,7 +224,7 @@
      joins a side or pushes by itself (only a successful
      HEAVE/GLOVE benefit auto-backs the trailing side); inactive
      BRACE/RALLY/GLOVE are no-ops. ---- */
-  var FAN_KEY = '098-push-battle-fans';
+  var FAN_KEY = TikLive.roomKey('098-push-battle-fans');
   var D = { charge: 0, heaveClaims: 0, overflows: 0, overflowUntil: 0,
     surgeVotes: 0, anchorVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null,

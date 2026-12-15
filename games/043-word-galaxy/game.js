@@ -86,7 +86,7 @@
      half revealed (+8s, reveal 1); a GOLDEN STAR to claim (STAR) every
      5 gifts; Galaxy Crew XP ranks persisted in localStorage. Bonuses
      earned between words are banked into the next word. ---- */
-  var CREW_KEY = '043-word-galaxy-crew';
+  var CREW_KEY = TikLive.roomKey('043-word-galaxy-crew');
   var D = { charge: 0, novas: 0, overloads: 0, overloadUntil: 0, bankedTime: 0, bankedLetters: 0,
     orbitVotes: 0, warpVotes: 0, mode: null, modeUntil: 0, voters: {},
     eclipses: 0, lastEclipseAt: 0, eclipseUntil: 0, shine: null, shineWins: 0, eclipseWins: 0,

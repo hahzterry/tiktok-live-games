@@ -659,7 +659,7 @@
      viewer never lands an army or marches itself (only a successful
      DRUM/BANNER benefit lands one); inactive RALLY/REINFORCE/BANNER
      are no-ops. Bot armies never charge the drum or earn XP. ---- */
-  var CREW_KEY = '089-world-conquest-crew';
+  var CREW_KEY = TikLive.roomKey('089-world-conquest-crew');
   var D = { charge: 0, drumClaims: 0, overflows: 0, overflowUntil: 0,
     blitzVotes: 0, fortifyVotes: 0, warMode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, rally: null,

@@ -395,7 +395,7 @@
      Depth charge/XP/vote/shield/shells persist across rounds and
      queued blocks still carry over; hazard/vote timers pause
      during the celebration. ---- */
-  var CREW_KEY = '087-sand-breaker-crew';
+  var CREW_KEY = TikLive.roomKey('087-sand-breaker-crew');
   var D = { charge: 0, duneClaims: 0, overflows: 0, overflowUntil: 0,
     wetVotes: 0, dryVotes: 0, sandMode: null, sandUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, gullScare: null,

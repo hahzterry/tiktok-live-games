@@ -723,7 +723,7 @@
      buff penalty) every 5 gifts. Mural Crew XP ranks persisted in
      localStorage. All depth words exact-match, no-op while the clear-coat
      sealing celebration is up; a fresh wall resets depth, crew persists. ---- */
-  var CREW_KEY = '067-spray-wall-crew';
+  var CREW_KEY = TikLive.roomKey('067-spray-wall-crew');
   var D = { mist: 0, sprayClaims: 0, clogs: 0, clogUntil: 0,
     wildVotes: 0, stencilVotes: 0, mode: null, modeUntil: 0, voters: {},
     buffs: 0, lastBuffAt: 0, hazardUntil: 0, guard: null, guardWins: 0, buffWins: 0,

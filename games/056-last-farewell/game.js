@@ -353,7 +353,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      (LANTERN: front of the procession, lit candle, shield vs the next
      gutter/draft penalty) every 5 gifts. Vigil Keeper XP ranks persisted
      in localStorage. All depth words exact-match, no-op while closing. ---- */
-  var KEEPER_KEY = '056-last-farewell-keepers';
+  var KEEPER_KEY = TikLive.roomKey('056-last-farewell-keepers');
   var D = { glow: 0, tolls: 0, gutters: 0, gutterUntil: 0,
     hymnVotes: 0, silenceVotes: 0, mode: null, modeUntil: 0, voters: {},
     drafts: 0, lastDraftAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, draftWins: 0,

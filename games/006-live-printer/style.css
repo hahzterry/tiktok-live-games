@@ -134,6 +134,11 @@
 #active-label { font-size: 35px; font-weight: 900; color: #7c4a1e; margin-bottom: 14px; text-align: center; background: rgba(255,251,240,.88); border: 3px solid rgba(180,83,9,.45); border-radius: 999px; padding: 7px 34px; box-shadow: 0 8px 20px rgba(90,55,20,.25); max-width: 1000px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #active-slip { width: 824px; min-height: 306px; background: none; border: 0; box-shadow: none; padding: 0; display: block; }
 #active-slip .slip { min-height: 306px; }
+#active-slip .double-stamp { border-top-color:#39ceb0; box-shadow:0 0 0 7px #adfff1,0 18px 44px #6b3d5970; }
+@media (prefers-reduced-motion:no-preference) {
+  #active-slip .double-stamp .slip-stamp { display:inline-block; animation:inkDrop .34s cubic-bezier(.22,1.5,.55,1); }
+  @keyframes inkDrop { from { transform:scale(1.6) rotate(-9deg); opacity:.05; } }
+}
 .slip { background: linear-gradient(180deg, #fffef9, #fff6e6); border-radius: 16px 16px 6px 6px; border-top: 14px solid #d6a35c; border-bottom: 7px dashed rgba(172,139,104,.75); box-shadow: 0 20px 40px rgba(90,55,20,.35); padding: 26px 34px 20px; display: flex; gap: 26px; align-items: flex-start; }
 .slip.pop { animation: slip-pop .45s cubic-bezier(.2,1.5,.35,1); }
 @keyframes slip-pop { 0% { transform: translateY(-30px) rotate(-1.2deg) scale(.97); } 100% { transform: translateY(0) rotate(0) scale(1); } }

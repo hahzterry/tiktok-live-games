@@ -1225,7 +1225,7 @@
      queue, asks a question or floats a star; "aura?" or "🔮 AURA"
      are ordinary asks and join like any question. Inactive
      CANDLE/STARLIGHT/AMULET are no-ops with no XP. ---- */
-  var CREW_KEY = '113-mystic-tarot-crew';
+  var CREW_KEY = TikLive.roomKey('113-mystic-tarot-crew');
   var D = { charge: 0, auraClaims: 0, overflows: 0, overflowUntil: 0,
     dawnVotes: 0, duskVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, candle: null,

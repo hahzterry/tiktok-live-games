@@ -551,7 +551,7 @@
      next burst/blizzard penalty) every 5 gifts. Rail Crew XP ranks
      persisted in localStorage. All depth words exact-match (never
      PROTECT/SABOTAGE/1/2), no-op during results. ---- */
-  var CREW_KEY = '063-doomsday-express-crew';
+  var CREW_KEY = TikLive.roomKey('063-doomsday-express-crew');
   var D = { steam: 0, stokes: 0, bursts: 0, burstUntil: 0,
     expressVotes: 0, armoredVotes: 0, mode: null, modeUntil: 0, voters: {},
     blizzards: 0, lastBlizzardAt: 0, hazardUntil: 0, lantern: null,

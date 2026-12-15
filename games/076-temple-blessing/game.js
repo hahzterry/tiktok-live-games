@@ -364,7 +364,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      pray/peace/merit comments keep their petal); the hall is always
      open (endless, no fail state), so depth is always live; a new
      blessing round re-arms KINDLE only, keepers persist. ---- */
-  var CREW_KEY = '076-temple-blessing-crew';
+  var CREW_KEY = TikLive.roomKey('076-temple-blessing-crew');
   var D = { glow: 0, glowClaims: 0, overflows: 0, overflowUntil: 0,
     dawnVotes: 0, duskVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, hazardWins: 0,

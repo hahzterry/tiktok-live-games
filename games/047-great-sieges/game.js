@@ -96,7 +96,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      localStorage. Depth words are exact whole-comment matches, no-ops when
      inactive or in results; gift damage during results is banked (cap 30)
      into the next siege. JOIN stays the only join word. ---- */
-  var CREW_KEY = '047-great-sieges-siege-crew';
+  var CREW_KEY = TikLive.roomKey('047-great-sieges-siege-crew');
   var D = { drums: 0, charges: 0, mutinies: 0, mutinyUntil: 0, banked: 0,
     ramVotes: 0, arrowsVotes: 0, mode: null, modeUntil: 0, voters: {},
     sorties: 0, lastSortieAt: 0, hazardUntil: 0, shield: null, shieldWins: 0, sortieWins: 0,

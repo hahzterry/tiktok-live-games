@@ -93,7 +93,7 @@
      pile 8%+ below its peak; a GOLDEN BRICK to claim (BRICK, +6%) every
      5 gifts; Build Crew XP ranks persisted in localStorage. Fill bonuses
      earned during the celebration are banked into the next box. ---- */
-  var CREW_KEY = '044-brick-box-build-crew';
+  var CREW_KEY = TikLive.roomKey('044-brick-box-build-crew');
   var D = { mixer: 0, pours: 0, bursts: 0, burstUntil: 0, banked: 0, bankedBy: null,
     towerVotes: 0, goldVotes: 0, mode: null, modeUntil: 0, voters: {},
     quakes: 0, lastQuakeAt: 0, hazardUntil: 0, brace: null, braceWins: 0, quakeWins: 0,

@@ -5,6 +5,8 @@ on better machines up to the golden truck.
 
 ## Controls (chat)
 
+Every 100 likes opens a 20-second vault challenge. Three different viewers must type **KEY** to collect the prize and charge the pressure gauge. Extra waves add $100 each up to $1,000 and restart the countdown. A completed vault can pay out once.
+
 No join keyword is required — every viewer participates through likes and
 gifts. Commenting `ME` shows a welcome banner.
 

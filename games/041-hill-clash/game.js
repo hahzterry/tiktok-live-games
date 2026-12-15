@@ -95,7 +95,7 @@
      GOLDEN GEAR to claim (GEAR, +10pts) every 5 gifts; Hill Crew XP
      ranks persisted in localStorage. Depth words are exact-match only and
      still join/auto-balance the speaker onto a team first. ---- */
-  var CREW_KEY = '041-hill-clash-hill-crew';
+  var CREW_KEY = TikLive.roomKey('041-hill-clash-hill-crew');
   var D = { charge: 0, launches: 0, blown: 0, blownUntil: 0, stallTeam: null, stallUntil: 0,
     mudVotes: 0, gripVotes: 0, mode: null, modeUntil: 0, voters: {},
     slides: 0, lastSlideAt: 0, hazardUntil: 0, clear: null, clearWins: 0, slideWins: 0,

@@ -564,7 +564,7 @@
      benefit joins the party); inactive RELIGHT/BREATHE/KEY are
      no-ops with no XP. This game has no read-aloud/speech, so no
      depth word is ever spoken. ---- */
-  var CREW_KEY = '100-silent-ward-crew';
+  var CREW_KEY = TikLive.roomKey('100-silent-ward-crew');
   var D = { charge: 0, candleClaims: 0, overflows: 0, overflowUntil: 0,
     sneakVotes: 0, sprintVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, relight: null,

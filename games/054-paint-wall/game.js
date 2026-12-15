@@ -320,7 +320,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      next burst/wash penalty) every 5 gifts. Street Crew XP ranks
      persisted in localStorage. All depth words exact-match, no-op while
      showcasing. ---- */
-  var CREW_KEY = '054-paint-wall-crew';
+  var CREW_KEY = TikLive.roomKey('054-paint-wall-crew');
   var D = { pressure: 0, shakes: 0, bursts: 0, burstUntil: 0,
     glowVotes: 0, crewVotes: 0, mode: null, modeUntil: 0, voters: {},
     rains: 0, lastRainAt: 0, hazardUntil: 0, tarp: null, tarpWins: 0, rainWins: 0,

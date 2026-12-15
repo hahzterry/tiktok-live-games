@@ -175,6 +175,26 @@ check('overtime holds without viewer hit', s.phase === 'overtime', 'phase=' + s.
 await emit(page, [{ type: 'like', name: 'Hana', count: 5 }]);
 s = await until(page, x => x.phase === 'victory', 'overtime viewer hit wins');
 check('viewer hit wins overtime for A', s.winner === 'A', 'winner=' + s.winner);
+const rallies = await page.evaluate(() => {
+  window.__tiklive.reset();
+  const call = (name,text) => window.__tiklive.inject({type:'comment',viewer:{name},text});
+  const read = () => window.__tiklive.state().rally;
+  call('Luna','A GO'); call('Luna','GO');
+  const first = read();
+  call('Kai','A GO'); call('Ruby','B GO');
+  const second = read();
+  call('Ali','A GO');
+  const active = read().A.until > Date.now();
+  const now = Date.now();
+  Date.now = () => now+21000;
+  const expired = read();
+  window.__tiklive.reset();
+  return {first,second,active,expired,reset:read()};
+});
+check('distinct chants on independent teams', rallies.first.A.votes === 1 &&
+  rallies.second.A.votes === 2 && rallies.second.B.votes === 1);
+check('rally activates, stale votes expire and reset clears power',
+  rallies.active && !rallies.expired.B.votes && !rallies.reset.A.until);
 await page.close();
 
 const realErrors = errors.filter(e => !/WebGL context|creating WebGL context/.test(e));

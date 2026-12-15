@@ -53,6 +53,12 @@ var SETTINGS = {
 if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.milestoneInterval = TikLive.goalTarget(100); // pass14: host goal target (config 0 = default milestoneInterval)
 
 var GAME_ID = '006-live-printer';
+var stampEnd = 0;
+window.addEventListener('crowd-power', function (e) {
+  stampEnd = e.detail.end;
+  if (state.jammed) fixJam('The stamp crew', false);
+  spawnConfetti();
+});
 var state = {
   prints: 0,                    // prints this session (resets at milestone collection)
   sessionTotal: 0,
@@ -326,11 +332,17 @@ function depthOnPrint(job) {
         if (state.loyalty[k] < SETTINGS.loyaltyEvery) delete state.loyalty[k];
       });
     }
-    state.loyalty[name] = (state.loyalty[name] || 0) + 1;
+    var prior = state.loyalty[name] || 0;
+    var double = Date.now() < stampEnd;
+    state.loyalty[name] = prior + (double ? 2 : 1);
+    if (double) {
+      job.cls = ((job.cls || '') + ' double-stamp').trim();
+      job.stamp = (job.stamp ? job.stamp + ' · ' : '') + '2× STAMPS';
+    }
     if (state.loyalty[name] > state.topLoyalStamps) {
       state.topLoyalStamps = state.loyalty[name]; state.topLoyalName = name;
     }
-    if (state.loyalty[name] % SETTINGS.loyaltyEvery === 0) {
+    if (Math.floor(state.loyalty[name] / SETTINGS.loyaltyEvery) > Math.floor(prior / SETTINGS.loyaltyEvery)) {
       var title = loyaltyTitle(state.loyalty[name]);
       state.loyaltyGold++;
       state.lastLoyaltyTitle = title;
@@ -554,6 +566,7 @@ TikLive.registerGame(GAME_ID, {
       milestones: state.milestones, queued: state.queue.length,
       pinboard: state.recent.length, events: state.events,
       // DEPTH 006
+      doubleStamps: Date.now() < stampEnd,
       jammed: state.jammed, jamPrinter: state.jamPrinter, jamProgress: state.jamProgress,
       jamNeeded: SETTINGS.jamTapsNeeded, jams: state.jams, jamFixes: state.jamFixes,
       lastFixer: state.lastFixer, nextJamAt: state.nextJamAt,
@@ -573,6 +586,7 @@ TikLive.registerGame(GAME_ID, {
     };
   },
   reset: function () {
+    stampEnd = 0;
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.milestoneInterval = TikLive.goalTarget(100); // pass14: host goal target (config 0 = default milestoneInterval)
     state.prints = 0; state.sessionTotal = 0; state.pile = 0; state.milestones = 0;
     state.queue = []; state.recent = []; state.events = 0;

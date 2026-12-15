@@ -94,7 +94,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      (ROSA, +20 pts, +8% energy, spotlight and a shield vs the next energy
      penalty) every 5 gifts. Bailador XP ranks persisted in localStorage.
      All depth words exact-match, no-op in the crowning phase. ---- */
-  var CREW_KEY = '053-noche-latina-crew';
+  var CREW_KEY = TikLive.roomKey('053-noche-latina-crew');
   var D = { ritmo: 0, dales: 0, blowouts: 0, blowoutUntil: 0,
     lucesVotes: 0, tamborVotes: 0, mode: null, modeUntil: 0, voters: {},
     apagons: 0, lastApagonAt: 0, hazardUntil: 0, vela: null, velaWins: 0, apagonWins: 0,

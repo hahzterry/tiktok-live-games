@@ -552,7 +552,7 @@
      charm, +20 supporter pts, shield vs the next spill/paw penalty) every
      5 gifts. Bead Crew XP ranks persisted in localStorage. All depth words
      exact-match (never "me"), no-op while the gallery celebrates. ---- */
-  var CREW_KEY = '064-bead-charms-crew';
+  var CREW_KEY = TikLive.roomKey('064-bead-charms-crew');
   var D = { sparkle: 0, tweezeClaims: 0, spills: 0, spillUntil: 0,
     pastelVotes: 0, neonVotes: 0, mode: null, modeUntil: 0, voters: {},
     paws: 0, lastPawAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, pawWins: 0,

@@ -89,7 +89,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      to claim (HORSESHOE, +15 HP all alive carts, shield, +4% road)
      every 5 gifts; Road Crew XP ranks persisted in localStorage. All
      depth words exact-match, guarded to the rolling phase. ---- */
-  var CREW_KEY = '051-escort-caravan-road-crew';
+  var CREW_KEY = TikLive.roomKey('051-escort-caravan-road-crew');
   var D = { momentum: 0, gallops: 0, stampedes: 0, stampedeUntil: 0,
     shortcutVotes: 0, highroadVotes: 0, mode: null, modeUntil: 0, voters: {},
     rockslides: 0, lastRockslideAt: 0, hazardUntil: 0, clear: null,

@@ -12,6 +12,8 @@ base rate, so the counter always moves, even in an empty room.
 
 ## How to play (viewers)
 
+- **Meadow bloom** starts when three viewers type `ME`, `FLAG` or `PATCH` within 20 seconds. For 15 seconds each planted flag adds 10% to hand trimming speed, up to 3×. Mowers and tractors keep their own rates.
+
 - **Comment** — plants a little named flag in the meadow with your name,
   marking the patch you "claimed". Comment again to reposition your flag
   (1 flag per viewer, max 40 flags).

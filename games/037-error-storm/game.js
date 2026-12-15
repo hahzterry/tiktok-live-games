@@ -167,7 +167,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   //  gift drops a GOLDEN error (close it: +5s, +4 bonus score). Storm Crew
   //  XP/ranks from actions, persisted in localStorage. Keywords are exact-
   //  word only and never collide with the existing MORE comment rule.
-  var CREW_KEY = '037-error-storm-storm-crew';
+  var CREW_KEY = TikLive.roomKey('037-error-storm-storm-crew');
   var RANKS = [[0, 'Script Kiddie'], [10, 'Popup Pusher'], [25, 'Glitch Gremlin'],
     [50, 'Virus Baron'], [100, 'Storm Overlord']];
   var D = {

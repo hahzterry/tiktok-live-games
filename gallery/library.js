@@ -46,7 +46,7 @@
   const rank = g => order.includes(g.num) ? order.indexOf(g.num) : order.length + g.num;
   const categories = [
     ['all','All games','layout-grid'],
-    ['live','LIVE ready','radio'],
+    ['live','Special editions','radio'],
     ['battle','Battles','swords',['battle']],
     ['sport','Sports','trophy',['sport']],
     ['adventure','Adventure','compass',['treasure','nature','sea','space','spooky','fantasy']],
@@ -99,7 +99,7 @@
     return `<article class="card" data-id="${g.num}">
       <button class="cover" aria-label="Play ${name} demo">
         <img src="${image(g.num)}" loading="lazy" alt="">
-        ${isLive ? `<span class="ready" title="Local TikTok connection available">${icon('radio')} LIVE ready</span>` : ''}
+        ${isLive ? `<span class="ready" title="Also has a dedicated studio">${icon('radio')} Special edition</span>` : ''}
         <span class="playsign">${icon('play')}</span>
       </button>
       <button class="circle save" aria-pressed="${saved.has(g.slug)}" aria-label="Favorite ${name}">${icon('heart')}</button>
@@ -217,13 +217,16 @@
     modal(`<div class="details">
       <div class="eyebrow">${icon('radio')} Setup guide</div>
       <h2 id="dialogTitle">Stream ${selected?.name || 'on TikTok LIVE'}</h2>
-      <p>Try any game here with simulated events. Games marked <strong>LIVE ready</strong> also have a local TikTok connector.</p>
+      <p>Try any game with simulated events here. The local studio connects all 122 games to one public TikTok LIVE at a time.</p>
       <ol>
         <li>Install <a href="https://nodejs.org/">Node.js</a> 22.13 or newer. <a href="${repo}/archive/refs/heads/main.zip">Download the project</a> and extract the entire folder.</li>
-        <li>On Windows, open the matching folder and run its launcher. Keep it running. On other systems, follow the <a href="${repo}#local-live-editions">terminal steps</a>.</li>
-        ${editions.map(f => `<li value="2" style="list-style:none"><strong>${f.name}</strong><br>local/${f.folder}/${f.launcher}<br><a href="http://127.0.0.1:${f.port}/" target="_blank" rel="noopener">Open local dashboard ↗</a></li>`).join('')}
-        <li value="3">Capture the game view at 1080 × 1920. Start your public TikTok LIVE, enter your @username in the local dashboard and select <strong>Connect</strong>.</li>
+        <li>On Windows, double-click <strong>Start LIVE Studio.cmd</strong> in the main folder. On other platforms, follow the <a href="${repo}/tree/main/local/studio">terminal steps</a>.</li>
+        <li><a href="http://127.0.0.1:8768/" target="_blank" rel="noopener">Open the studio ↗</a>, choose a game and copy the OBS URL. Use one 1080 × 1920 browser source for every game.</li>
+        <li>Start your public LIVE. Enter the channel’s @username or LIVE link and select <strong>Connect</strong>.</li>
       </ol>
+      <details><summary>Dedicated game studios</summary>
+        ${editions.map(f => `<p class="note"><strong>${f.name}</strong><br>local/${f.folder}/${f.launcher}<br><a href="http://127.0.0.1:${f.port}/" target="_blank" rel="noopener">Open dedicated studio ↗</a></p>`).join('')}
+      </details>
       <p class="note">Keep any optional voice credentials on your computer. This gallery never asks for keys.</p>
     </div>`);
   }
@@ -234,11 +237,11 @@
       <div class="details">
         <div class="eyebrow">${icon('monitor-play')} Browser demo</div>
         <h2 id="dialogTitle">${esc(title(g))}</h2>
-        <p>${f?.steps[0] || 'Try a comment or send a simulated event. Watch the game react in the preview.'}</p>
+        <p>${f?.steps[0] || window.showGuide?.(g.num)?.cue || 'Try a comment or send a simulated event. Watch the game react in the preview.'}</p>
         <form>
           <label for="message">Test chat</label>
           <div class="row">
-            <input type="text" id="message" maxlength="100" required autocomplete="off" value="${esc(f?.sample || '')}" placeholder="Send a comment">
+            <input type="text" id="message" maxlength="100" required autocomplete="off" value="${esc(f?.sample || window.showGuide?.(g.num)?.example || '')}" placeholder="Send a comment">
             <button type="submit" class="button primary" aria-label="Send comment" disabled>${icon('send')}</button>
           </div>
         </form>

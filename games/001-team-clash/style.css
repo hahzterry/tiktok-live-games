@@ -202,3 +202,31 @@
 .tc-timer.tc-final30{color:#fff;background:linear-gradient(180deg,#8f1d2c,#4a0d16);border-color:#ff5964;animation:tc-final-pulse .5s ease-in-out infinite alternate}
 @keyframes tc-final-pulse{from{transform:scale(1)}to{transform:scale(1.05)}}
 @media (prefers-reduced-motion: reduce){.tc-team.tc-surging,.tc-timer.tc-final30{animation:none}}
+
+@font-face{font-family:Clash;src:url(../../engine/lilita.woff2)}
+@font-face{font-family:Score;src:url(../../engine/nunito.woff2);font-weight:400 1000}
+#stage{font-family:Score,system-ui;background:radial-gradient(ellipse at 0 36%,#6e2145,transparent 65%),radial-gradient(ellipse at 100% 30%,#164488,transparent 60%),#090e26}
+.clash-title{text-align:center;margin:54px 0 0;color:#ffe067;font:italic 80px/.95 Clash;letter-spacing:-2px;text-shadow:0 7px #aa411a,0 11px #211333,0 14px 22px #120a27;transform:skew(-6deg)}
+.clash-title em{color:white;text-shadow:0 7px #4942a8,0 11px #211333}
+#stage .tc-top{padding:21px 26px 0;gap:12px;height:220px}
+.tc-team{padding:13px 21px!important;border-radius:28px}
+.tc-team-name{font:44px/1 Clash;letter-spacing:.4px}
+.tc-team-a{background:linear-gradient(110deg,#881a3b,#35142b)}
+.tc-team-b{background:linear-gradient(250deg,#005399,#13295a)}
+.tc-team .tl-bar-label{display:none}
+.tc-team-count{font-size:24px}
+.tc-timer{font:62px Clash}
+.tc-phase{font-size:20px}
+#stage #arena{flex:none;height:912px;margin:18px 26px 0;border:3px solid #ffffff52;box-shadow:0 8px 40px #080a25a6}
+#stage .tc-momentum{top:27%;bottom:auto;left:33%;right:33%;background:#030a27e3;box-shadow:0 0 0 2px #ffffff55;border-radius:22px;padding:10px 20px;gap:4px}
+.tc-momentum-label{font:700 21px Score}
+.rally-line{position:absolute;z-index:3;inset:78px 23px auto;display:flex;justify-content:space-between;font:36px Clash;line-height:80px;text-shadow:0 2px 3px #0005}
+.rally-line span{padding:0 26px;text-align:center;border-radius:25px;box-shadow:inset 0 0 0 3px #fff6,0 8px 15px #07031e88;background:linear-gradient(180deg,#ff4560,#b0143b)}
+#chargeB{background:linear-gradient(180deg,#219aff,#1c4eca)}
+#stage .charged{background:linear-gradient(180deg,#ffe885,#ffaf2e);color:#371944;box-shadow:0 0 32px #ffdd39}
+#stage .tc-banner{top:164px;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+#invite{font:52px Clash;text-align:center;margin-top:18px}
+#invite b,#invite strong{display:inline-block;border-radius:17px;text-shadow:0 3px #0004;padding:3px 20px;background:#eb2f54}
+#invite strong{background:#1f88ff}
+#stage #joinText{font:900 33px Score!important;color:#ffe78d!important;animation:none;border:none;background:none!important;padding:0!important;box-shadow:none}
+#stage .tc-bottom{padding-top:8px}

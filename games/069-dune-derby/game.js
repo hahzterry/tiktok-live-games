@@ -405,7 +405,7 @@
      persisted in localStorage. All depth words exact-match (no clash
      with ME/HORSE/CAMEL), no-op on the podium (celebration guard); a
      new race resets depth, crew persists. ---- */
-  var CREW_KEY = '069-dune-derby-crew';
+  var CREW_KEY = TikLive.roomKey('069-dune-derby-crew');
   var D = { dust: 0, dustClaims: 0, overflows: 0, overflowUntil: 0,
     oasisVotes: 0, mirageVotes: 0, style: null, styleUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shade: null, shadeWins: 0, hazardWins: 0,

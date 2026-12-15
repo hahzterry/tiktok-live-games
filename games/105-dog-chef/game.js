@@ -388,7 +388,7 @@
      handler, so a depth word never places a free ORDER and ORDER
      itself is untouched; inactive SHOO/RUSH/BONE are no-ops with
      no XP. ---- */
-  var CREW_KEY = '105-dog-chef-crew';
+  var CREW_KEY = TikLive.roomKey('105-dog-chef-crew');
   var D = { charge: 0, sizzleClaims: 0, overflows: 0, overflowUntil: 0,
     spicyVotes: 0, sweetVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,

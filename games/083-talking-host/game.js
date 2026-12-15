@@ -979,7 +979,7 @@
      Nova never queues or reads them aloud as comments, they bypass
      the one-pending rule, and blocked viewers cannot use them; a
      sentence containing a depth word is a normal comment. ---- */
-  var CREW_KEY = '083-talking-host-crew';
+  var CREW_KEY = TikLive.roomKey('083-talking-host-crew');
   var D = { applause: 0, encoreClaims: 0, overflows: 0, overflowUntil: 0,
     singVotes: 0, danceVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, boo: null, booWins: 0, hazardWins: 0,

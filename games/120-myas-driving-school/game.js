@@ -480,7 +480,7 @@
      depth word never queues, is never read aloud and never gets a
      verdict by itself. Inactive STEADY/RETEST/GOLDWHEEL are no-ops
      with no XP. ---- */
-  var CREW_KEY = '120-myas-driving-school-crew';
+  var CREW_KEY = TikLive.roomKey('120-myas-driving-school-crew');
   var D = { charge: 0, stampClaims: 0, overflows: 0, overflowUntil: 0,
     gentleVotes: 0, strictVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, steady: null,

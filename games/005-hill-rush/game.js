@@ -197,6 +197,13 @@ function addFuel(pct, viewer) {
     renderDonors();
   }
 }
+window.addEventListener('crowd-power', () => {
+  addFuel(15);
+  if (state.phase !== 'driving') return;
+  startNitro(4500);
+  doJump();
+  feed.push({viewer:null,text:'Pit crew boost! +15% fuel and a nitro jump.'});
+});
 function startNitro(ms) {
   var now = Date.now();
   if (state.nitroCount >= SETTINGS.maxNitroStack && now < state.nitroUntil) return;

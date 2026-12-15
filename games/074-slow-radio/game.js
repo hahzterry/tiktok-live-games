@@ -387,7 +387,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      persisted in localStorage. All depth words exact-match (no clash
      with song titles / "for ..." dedications / "portrait"), a new song
      re-arms LIFT, crew persists across songs and reloads. ---- */
-  var CREW_KEY = '074-slow-radio-crew';
+  var CREW_KEY = TikLive.roomKey('074-slow-radio-crew');
   var D = { warmth: 0, glowClaims: 0, overflows: 0, overflowUntil: 0,
     slowVotes: 0, swingVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, tune: null, tuneWins: 0, hazardWins: 0,

@@ -616,6 +616,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     shadow(f.x + 6 * s, f.y + 4, 30 * s, 8 * s, 0.25);
     ctx.save(); ctx.translate(f.x, f.y); ctx.scale(s, s);
     line(0, 0, 0, -96, 7, '#8a5a2b');
+      if (Date.now() < bloomRushEnd) {
+        var phase = reducedMotion.matches ? 0 : t * 2.6;
+        for (var k = 0; k < 6; k++) {
+          var angle = phase + k * Math.PI / 3;
+          circ(12 * Math.cos(angle), -102 + 12 * Math.sin(angle), 7, k % 2 ? '#fff4db' : '#ff85c9');
+        }
+      }
     circ(0, -102, 8, '#ffd93d'); circ(-2.4, -104.4, 2.8, '#fff3bf');
     // waving pennant
     var w1 = reducedMotion.matches ? 0 : Math.sin(t * 6 + f.x) * 7;
@@ -997,6 +1004,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
 
   // ------------------------------------------------------------ cutting math
+  var bloomRushEnd = 0;
+  window.addEventListener('crowd-power', function (e) {
+    bloomRushEnd = e.detail.end;
+    if (!reducedMotion.matches) state.flagOrder.slice(-10).forEach(function (name) {
+      var f = state.flags[name];
+      if (f) spawnFx('petal', f.x, f.y - 100, 5, '#ff94c9');
+    });
+  });
+  function bloomMultiplier() {
+    return Date.now() < bloomRushEnd ? 1 + Math.min(20, state.flagOrder.length) / 10 : 1;
+  }
   function currentRate() {
     if (state.phase !== 'cutting') return 0;
     var hand = SETTINGS.baseCutRate + likeBoost * SETTINGS.likeCutValue;
@@ -1007,7 +1025,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       machine += m.type === 'tractor' ? SETTINGS.tractorCutRate : SETTINGS.mowerCutRate;
     });
     if (state.weather === 'rain') machine *= SETTINGS.rainMachineFactor;         // depth: mud slows machines
-    return hand + machine;
+    return hand * bloomMultiplier() + machine;
   }
   function cutGrass(amount, byViewer, points) {
     if (state.phase !== 'cutting') return;
@@ -1405,6 +1423,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     getState: function () {
       return {
         game: SETTINGS.gameId, meadow: state.meadow, phase: state.phase,
+        bloomMultiplier: bloomMultiplier(),
         grassLeft: Math.ceil(state.grassLeft), startTotal: state.startTotal,
         totalCut: Math.floor(state.totalCut), totalRegrown: state.totalRegrown,
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
@@ -1425,6 +1444,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       };
     },
     reset: function () {
+      bloomRushEnd = 0;
     if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startGrass = TikLive.goalTarget(SETTINGS.startGrass); // pass14: host goal target (config 0 = default startGrass)
       state.meadow = 1;
       state.startTotal = SETTINGS.startGrass;

@@ -958,7 +958,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      pts, shield vs the next overflow/eagle penalty) every 5 gifts. Snake
      Crew XP ranks persisted in localStorage. All depth words exact-match,
      no-op while a round/duel celebration banner is up (break/duel-end). ---- */
-  var CREW_KEY = '065-snake-duel-crew';
+  var CREW_KEY = TikLive.roomKey('065-snake-duel-crew');
   var D = { venom: 0, strikeClaims: 0, overflows: 0, overflowUntil: 0,
     fangVotes: 0, coilVotes: 0, mode: null, modeUntil: 0, voters: {},
     eagles: 0, lastEagleAt: 0, hazardUntil: 0, dive: null, diveWins: 0, eagleWins: 0,

@@ -166,3 +166,18 @@ h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem
   #manageCol:not(.on),#statusCol:not(.on){display:none}
   #statusCol.on{display:block}
 }
+@font-face{font-family:DM;src:url(gallery/../engine/dm.woff2);font-weight:400}
+@font-face{font-family:DM;src:url(engine/bold.woff2);font-weight:600 900}
+body{font-family:DM,system-ui,sans-serif}
+#topbar .brand{display:flex;align-items:center;gap:4px;color:white;text-decoration:none;font-weight:800;letter-spacing:-.5px}
+#topbar .brand img{margin-right:6px}
+#topbar .brand-sub{letter-spacing:2px}
+#gameList .game{border-radius:12px;padding:8px;gap:9px}
+#gameList .coverThumb{width:61px;height:46px;object-fit:cover;border-radius:8px}
+#gameList .num{display:none}
+#gameList .game b{font-size:14px;line-height:1.4}
+#gameList .game .gt span{font-size:12px}
+#gameList .game:hover{background:#232538}
+#gameList .game.current{background:#341d30}
+#recent .chip{font-size:12px}
+@media(max-width:450px){.brand img{width:25px}.top-actions{gap:6px}.top-actions a{font-size:12px}}

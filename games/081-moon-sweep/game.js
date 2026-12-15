@@ -508,7 +508,7 @@
      them (any-comment-joins preserved) but does not also sweep.
      Charge/crew/mode persist across sectors; LIFT re-arms and any
      devil clears on the next sector. ---- */
-  var CREW_KEY = '081-moon-sweep-crew';
+  var CREW_KEY = TikLive.roomKey('081-moon-sweep-crew');
   var D = { charge: 0, polishClaims: 0, overflows: 0, overflowUntil: 0,
     wideVotes: 0, deepVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, hazardWins: 0,

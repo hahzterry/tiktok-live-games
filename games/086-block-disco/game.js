@@ -446,7 +446,7 @@
      SOLO/BALL claim itself puts its claimer on the floor);
      inactive RESET/LIFT/BALL are no-ops. Depth is live in BOTH
      modes; switching voxel/club preserves all depth state. ---- */
-  var CREW_KEY = '086-block-disco-crew';
+  var CREW_KEY = TikLive.roomKey('086-block-disco-crew');
   var D = { charge: 0, soloClaims: 0, overflows: 0, overflowUntil: 0,
     laserVotes: 0, mirrorVotes: 0, styleMode: null, styleUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, flickerReset: null,

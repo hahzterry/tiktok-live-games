@@ -517,7 +517,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      FIGHT/ME; a depth word from a new viewer still drops them in
      (any-comment-joins preserved). Depth is live in every phase; a
      new round re-arms RALLY only, crew/rush persist. ---- */
-  var CREW_KEY = '080-stick-brawl-crew';
+  var CREW_KEY = TikLive.roomKey('080-stick-brawl-crew');
   var D = { rush: 0, rushClaims: 0, overflows: 0, overflowUntil: 0,
     swiftVotes: 0, heavyVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, dodge: null, dodgeWins: 0, hazardWins: 0,

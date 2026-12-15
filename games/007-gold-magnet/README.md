@@ -1,5 +1,7 @@
 # Gold Magnet
 
+**Frost field.** Three viewers aiming `LEFT`, `MID` or `RIGHT` in 20 seconds cool the magnet immediately. The orbiting ice stars signal 15 seconds of double pull with no heat buildup. Jail and polarity rules still apply.
+
 A giant magnet drags gold coins out of a vault while the chat helps with lightning or sabotages with resets, extra gold and jail. Objective: remove all the gold. Reaching 0 clears the vault with a fanfare and opens a bigger one (10,000 → 15,000 → 20,000 → +5,000 each). No lose condition; sabotage only slows progress.
 
 ## Controls (chat-driven)

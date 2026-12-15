@@ -231,7 +231,7 @@
      chants by itself (only a successful OLE/BOOT benefit
      auto-backs the smaller team); inactive STEWARD/RALLY/BOOT are
      no-ops. ---- */
-  var FAN_KEY = '096-football-cup-fans';
+  var FAN_KEY = TikLive.roomKey('096-football-cup-fans');
   var D = { charge: 0, oleClaims: 0, overflows: 0, overflowUntil: 0,
     roarTeam: null, roarUntil: 0, dipTeam: null, dipUntil: 0,
     attackVotes: 0, defendVotes: 0, mode: null, modeUntil: 0, voters: {},

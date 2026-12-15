@@ -530,7 +530,7 @@
      and are intercepted BEFORE coordinate/HINT handling, so a
      depth word never searches a square or asks a hint by itself;
      inactive FENCE/LANTERN/FORK are no-ops with no XP. ---- */
-  var FARM_KEY = '097-needle-in-a-haystack-farmhands';
+  var FARM_KEY = TikLive.roomKey('097-needle-in-a-haystack-farmhands');
   var D = { charge: 0, magnetClaims: 0, overflows: 0, overflowUntil: 0,
     lastAvalancheRecovered: 0,
     rakeVotes: 0, siftVotes: 0, mode: null, modeUntil: 0, voters: {},

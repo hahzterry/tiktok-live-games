@@ -451,7 +451,7 @@
      (only a successful SPOTLIGHT/TROPHY benefit does, via
      remember); inactive QUIET/RALLY/TROPHY are no-ops. Studio bots
      never charge the meter or earn XP. ---- */
-  var CREW_KEY = '091-ai-quiz-show-crew';
+  var CREW_KEY = TikLive.roomKey('091-ai-quiz-show-crew');
   var D = { charge: 0, spotlightClaims: 0, overflows: 0, overflowUntil: 0,
     speedVotes: 0, safetyVotes: 0, studioMode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, quiet: null,

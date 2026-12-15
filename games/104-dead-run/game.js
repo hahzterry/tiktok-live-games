@@ -440,7 +440,7 @@
      word starts with RUN and a depth word never joins the rail by
      itself (only a successful SURGE/HELMET benefit joins);
      inactive FLARE/RALLY/HELMET are no-ops with no XP. ---- */
-  var CREW_KEY = '104-dead-run-crew';
+  var CREW_KEY = TikLive.roomKey('104-dead-run-crew');
   var D = { charge: 0, surgeClaims: 0, overflows: 0, overflowUntil: 0,
     dashVotes: 0, guardVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, flare: null,

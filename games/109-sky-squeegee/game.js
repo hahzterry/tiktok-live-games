@@ -428,7 +428,7 @@
      WASHER/SABOTAGE), so a depth word never steers a gift and
      never leaves a smudge; inactive SEAL/SHINE/GOLD are no-ops
      with no XP. ---- */
-  var CREW_KEY = '109-sky-squeegee-crew';
+  var CREW_KEY = TikLive.roomKey('109-sky-squeegee-crew');
   var D = { charge: 0, foamClaims: 0, overflows: 0, overflowUntil: 0,
     polishVotes: 0, blastVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, seal: null,

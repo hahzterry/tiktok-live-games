@@ -94,7 +94,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
      SHELTER x3; RELAUNCH x3 comeback for collectors trailing the leader by
      60+; a GOLDEN BLOOM to claim (BLOOM, +60 coins) every 5 gifts; River
      Crew XP ranks persisted in localStorage. ---- */
-  var CREW_KEY = '036-loy-krathong-river-crew';
+  var CREW_KEY = TikLive.roomKey('036-loy-krathong-river-crew');
   var D = { moon: 0, wishes: 0, mists: 0, mistUntil: 0,
     lotusVotes: 0, marigoldVotes: 0, mode: null, voters: {},
     gusts: 0, lastGustAt: 0, gustUntil: 0, shelter: null, shelterWins: 0,

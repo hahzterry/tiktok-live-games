@@ -612,7 +612,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      All depth words exact-match (checked against the 30-country roster:
      no name/ISO/alias collision), no-op during ceremony, reset each round
      (XP persists). ---- */
-  var CREW_KEY = '061-country-rumble-crew';
+  var CREW_KEY = TikLive.roomKey('061-country-rumble-crew');
   var D = { charge: 0, anthems: 0, fizzles: 0, fizzleUntil: 0,
     blitzVotes: 0, bunkerVotes: 0, mode: null, modeUntil: 0, voters: {},
     quakes: 0, lastQuakeAt: 0, hazardUntil: 0, brace: null, braceWins: 0, quakeWins: 0,

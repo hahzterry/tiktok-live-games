@@ -491,7 +491,7 @@
      command, not a punch, and unsided voters/duckers/corner crew
      join in without being sided. Depth is live in every phase; a new
      round re-arms CORNER only, crew/charge persist. ---- */
-  var CREW_KEY = '082-punch-battle-crew';
+  var CREW_KEY = TikLive.roomKey('082-punch-battle-crew');
   var D = { charge: 0, claims: 0, overflows: 0, overflowUntil: 0,
     jabVotes: 0, hookVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, duck: null, duckWins: 0, hazardWins: 0,

@@ -113,7 +113,7 @@
      energy loss) every 5 gifts; Fair Crew XP ranks persisted in
      localStorage. Depth words exact-match; trigger words are no-ops while
      a celebration runs (charge still builds, capped at 99). ---- */
-  var CREW_KEY = '049-ramwong-fair-fair-crew';
+  var CREW_KEY = TikLive.roomKey('049-ramwong-fair-fair-crew');
   var D = { drum: 0, drums: 0, blowouts: 0, blowoutUntil: 0,
     lanternVotes: 0, garlandVotes: 0, mode: null, modeUntil: 0, voters: {},
     rains: 0, lastRainAt: 0, hazardUntil: 0, umbrella: null, umbrellaWins: 0, rainWins: 0,

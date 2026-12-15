@@ -464,7 +464,7 @@
      or queues by itself (only a successful SURGE/BATON benefit
      takes a lane); inactive SWEEP/DRAFT/BATON are no-ops with
      no XP. ---- */
-  var CREW_KEY = '102-crowd-race-crew';
+  var CREW_KEY = TikLive.roomKey('102-crowd-race-crew');
   var D = { charge: 0, surgeClaims: 0, overflows: 0, overflowUntil: 0,
     spikesVotes: 0, slipVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, sweep: null,

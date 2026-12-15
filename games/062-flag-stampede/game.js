@@ -517,7 +517,7 @@
      Crew XP ranks persisted in localStorage. All depth words
      exact-match (never a country name/alias/ISO code), no-op on the
      podium; per-race reset, crew XP persists. ---- */
-  var CREW_KEY = '062-flag-stampede-crew';
+  var CREW_KEY = TikLive.roomKey('062-flag-stampede-crew');
   var D = { charge: 0, gallops: 0, devils: 0, devilUntil: 0,
     tailwindVotes: 0, turfVotes: 0, mode: null, modeUntil: 0, voters: {},
     storms: 0, lastStormAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, stormWins: 0,

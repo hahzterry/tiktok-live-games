@@ -408,7 +408,7 @@
      LEFT/RIGHT comment path, so a depth word never joins a side (an
      unjoined claimer backs the trailing side without joining); inactive
      STEADY/LADDER/ORB are no-ops. ---- */
-  var CREW_KEY = '093-helix-duel-crew';
+  var CREW_KEY = TikLive.roomKey('093-helix-duel-crew');
   var D = { charge: 0, spiralClaims: 0, overflows: 0, overflowUntil: 0,
     greaseVotes: 0, spikesVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null,

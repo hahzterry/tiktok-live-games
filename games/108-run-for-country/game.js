@@ -831,7 +831,7 @@
      never parses as a country join by itself (only a successful
      ANTHEM/BATON benefit auto-backs the weakest, like a gift);
      inactive UMBRELLA/RALLY/BATON are no-ops with no XP. ---- */
-  var CREW_KEY = '108-run-for-country-crew';
+  var CREW_KEY = TikLive.roomKey('108-run-for-country-crew');
   var D = { charge: 0, anthemClaims: 0, overflows: 0, overflowUntil: 0,
     sprintVotes: 0, enduranceVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, umbrella: null,

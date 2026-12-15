@@ -790,7 +790,7 @@
      viewers cannot use them; a sentence containing a depth word is
      a normal comment. The verdict stays weighted chance only —
      depth never touches the verdict weight, RNG or streak. ---- */
-  var CREW_KEY = '107-ai-girl-crew';
+  var CREW_KEY = TikLive.roomKey('107-ai-girl-crew');
   var D = { charge: 0, charmClaims: 0, overflows: 0, overflowUntil: 0,
     sweetVotes: 0, sassyVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, reboot: null,

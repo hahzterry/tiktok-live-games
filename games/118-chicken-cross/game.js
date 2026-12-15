@@ -578,7 +578,7 @@
      HONK/BOOST/CORN) is 'go' or starts with 'go ' — so a depth word
      never cheers by itself. Inactive HONK/BOOST/CORN are no-ops
      with no XP. ---- */
-  var CREW_KEY = '118-chicken-cross-crew';
+  var CREW_KEY = TikLive.roomKey('118-chicken-cross-crew');
   var D = { charge: 0, cluckClaims: 0, overflows: 0, overflowUntil: 0,
     dashVotes: 0, creepVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, honk: null,

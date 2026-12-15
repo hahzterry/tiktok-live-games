@@ -500,7 +500,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      words exact-match and none collide with PLANT/HERO/ZOMBIE; depth
      is live in every phase; a new round re-arms RALLY only, crew and
      charge persist. ---- */
-  var CREW_KEY = '078-zombie-lawn-crew';
+  var CREW_KEY = TikLive.roomKey('078-zombie-lawn-crew');
   var D = { bloom: 0, bloomClaims: 0, overflows: 0, overflowUntil: 0,
     sunnyVotes: 0, foggyVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, stomp: null, stompWins: 0, hazardWins: 0,

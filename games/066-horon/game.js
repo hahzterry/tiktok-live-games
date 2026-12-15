@@ -994,7 +994,7 @@
      penalty) every 5 gifts. Dance Crew XP ranks persisted in
      localStorage. All depth words exact-match, no-op while the ceremony
      celebration is up; the next dance resets depth, crew XP persists. ---- */
-  var CREW_KEY = '066-horon-crew';
+  var CREW_KEY = TikLive.roomKey('066-horon-crew');
   var D = { rhythm: 0, spinClaims: 0, snaps: 0, snapUntil: 0,
     kickVotes: 0, swayVotes: 0, mode: null, modeUntil: 0, voters: {},
     rains: 0, lastRainAt: 0, hazardUntil: 0, cover: null, coverWins: 0, rainWins: 0,

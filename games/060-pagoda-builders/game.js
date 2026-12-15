@@ -402,7 +402,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      the next sway/monsoon penalty) every 5 gifts. Site Crew XP ranks
      persisted in localStorage. All depth words exact-match (never GOLD/
      RED/GREEN/สาธุ), no-op while celebrating. ---- */
-  var CREW_KEY = '060-pagoda-builders-crew';
+  var CREW_KEY = TikLive.roomKey('060-pagoda-builders-crew');
   var D = { glow: 0, chimes: 0, sways: 0, swayUntil: 0,
     gildVotes: 0, mortarVotes: 0, mode: null, modeUntil: 0, voters: {},
     monsoons: 0, lastMonsoonAt: 0, hazardUntil: 0, tarp: null, tarpWins: 0, monsoonWins: 0,

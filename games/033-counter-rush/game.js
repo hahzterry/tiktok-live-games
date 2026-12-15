@@ -139,7 +139,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var RANK_XP = [0, 10, 25, 50, 100];
   var RANK_NAMES = ['Counter Newbie', 'Counter Regular', 'Taste Tester', 'Sous Chef', 'Head Chef'];
   var RANK_SHORT = ['Newbie', 'Regular', 'Taster', 'Sous', 'Head Chef'];
-  var CREW_KEY = SETTINGS.gameId + ':crew';
+  var CREW_KEY = TikLive.roomKey(SETTINGS.gameId + ':crew');
   try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
     if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { /* storage unavailable */ }
   function saveCrew() {

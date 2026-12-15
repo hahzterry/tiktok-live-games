@@ -94,7 +94,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var RANK_XP = [0, 10, 25, 50, 100];
   var RANK_NAMES = ['Gallery', 'Juror', 'Foreperson', "Judge's Favorite", 'Chief Justice'];
   var RANK_SHORT = ['Gallery', 'Juror', 'Foreperson', 'Favorite', 'Chief'];
-  var XP_KEY = SETTINGS.gameId + ':jury-xp';
+  var XP_KEY = TikLive.roomKey(SETTINGS.gameId + ':jury-xp');
   try { var savedCrew = JSON.parse(localStorage.getItem(XP_KEY) || 'null');
     if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { /* storage unavailable */ }
   function saveCrew() {

@@ -545,7 +545,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      (none collide with 1/2/JOIN/ME); depth is always live across
      run/vote/boss/ceremony; a new level re-arms RALLY only, crew and
      ion persist. ---- */
-  var CREW_KEY = '077-mars-legion-crew';
+  var CREW_KEY = TikLive.roomKey('077-mars-legion-crew');
   var D = { ion: 0, ionClaims: 0, overflows: 0, overflowUntil: 0, meltdownLosses: 0,
     blastVotes: 0, marchVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null, braceWins: 0, hazardWins: 0,

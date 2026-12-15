@@ -349,7 +349,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      (CATCH: decorated car to the front + shield vs the next fizz-out/jam
      penalty) every 5 gifts. Convoy Crew XP ranks persisted in
      localStorage. All depth words exact-match, no-op during the finale. ---- */
-  var CREW_KEY = '055-wedding-convoy-crew';
+  var CREW_KEY = TikLive.roomKey('055-wedding-convoy-crew');
   var D = { fizz: 0, pops: 0, fizzOuts: 0, fizzOutUntil: 0,
     serenadeVotes: 0, paradeVotes: 0, mode: null, modeUntil: 0, voters: {},
     jams: 0, lastJamAt: 0, hazardUntil: 0, detour: null, detourWins: 0, jamWins: 0,

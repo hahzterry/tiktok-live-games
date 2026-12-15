@@ -462,7 +462,7 @@
      word never joins the crew or rescues by itself (only a
      successful TRICK/WHEEL benefit joins the crew); inactive
      BRACE/TOW/WHEEL are no-ops. ---- */
-  var CREW_KEY = '092-roof-skater-crew';
+  var CREW_KEY = TikLive.roomKey('092-roof-skater-crew');
   var D = { charge: 0, trickClaims: 0, overflows: 0, overflowUntil: 0,
     speedVotes: 0, gripVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null,

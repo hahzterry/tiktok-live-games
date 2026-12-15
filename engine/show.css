@@ -1,0 +1,12 @@
+@font-face{font-family:Show;src:url(nunito.woff2);font-weight:400 1000}
+#crowdGoal{position:absolute;z-index:59;left:104px;right:144px;top:1480px;display:flex;align-items:center;gap:22px;border-radius:32px;padding:16px 25px 21px;background:linear-gradient(105deg,#13182df7,#151d3cee);border:3px solid #c9ebff54;box-shadow:0 10px 25px #01092555;color:white;font:900 33px/1.12 Show,system-ui;overflow:hidden;pointer-events:none;text-align:left;letter-spacing:0}
+#crowdGoal.on{background:linear-gradient(115deg,#20504c,#182146);border-color:#66ffde}
+#crowdGoal span{font-size:54px}
+#crowdGoal div{flex:1;min-width:0}
+#crowdGoal b,#crowdGoal em{display:block;font-style:normal;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#crowdGoal b{color:#7ef6df;font-size:31px;margin-bottom:5px}
+#crowdGoal strong{font-size:40px;font-variant-numeric:tabular-nums}
+#crowdGoal:after{content:'';position:absolute;left:0;bottom:0;height:10px;width:var(--filled,0%);background:linear-gradient(90deg,#40edd9,#ffe86f);transition:width .3s linear}
+.crowdParty{position:absolute;z-index:77;inset:0;overflow:hidden;pointer-events:none}
+.crowdParty i{position:absolute;left:0;top:0;color:#ffe394;font:48px system-ui;filter:drop-shadow(0 3px 2px #15122855)}
+@media(prefers-reduced-motion:reduce){#crowdGoal:after{transition:none}}

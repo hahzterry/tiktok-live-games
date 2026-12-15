@@ -403,7 +403,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      accepted gifts. Office Crew XP ranks persisted in localStorage.
      All depth words exact-match (plain chat stays sticky notes), no-op
      outside the work phase; a new task resets depth, crew persists. ---- */
-  var CREW_KEY = '075-micro-manager-crew';
+  var CREW_KEY = TikLive.roomKey('075-micro-manager-crew');
   var D = { coffee: 0, coffeeClaims: 0, overflows: 0, overflowUntil: 0,
     focusVotes: 0, hustleVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, mute: null, muteWins: 0, hazardWins: 0,

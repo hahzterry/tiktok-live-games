@@ -285,6 +285,15 @@ function addLikes(n) {
   document.getElementById('stall-prompt').classList.add('hidden');
 }
 
+window.addEventListener('crowd-power', ({detail}) => {
+  if (state.phase === 'falling') resetToCourseStart();
+  state.autoBalanceUntil = Math.max(state.autoBalanceUntil, detail.end);
+  state.battery = Math.min(100, state.battery+30);
+  state.lateral = 0;
+  addStyle(25,'Team save');
+  spawnFx('star',330,490,20);
+  showBanner('TEAM SAVE  •  +30% battery  •  Auto-balance!',2600);
+});
 function doFall(reason) {
   if (state.phase !== 'run') return;
   if (Date.now() < state.autoBalanceUntil) return; // auto-balance: cannot fall
@@ -1627,6 +1636,7 @@ TikLive.registerGame(GAME_ID, {
   getState: function () {
     return {
       game: GAME_ID, course: state.course, courseCount: SETTINGS.courseCount,
+      balanced: Date.now() < state.autoBalanceUntil,
       battery: Math.round(state.battery), phoneX: Math.round(state.phoneX),
       lateral: Math.round(state.lateral * 100) / 100, phase: state.phase,
       runTimeSec: Math.round(state.runTimeMs / 1000),

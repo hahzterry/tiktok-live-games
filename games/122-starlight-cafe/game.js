@@ -1024,7 +1024,7 @@
   // SPOTLIGHT/HELP/CLAIM/THEME/SOLO/DUET/RAID/FINALE/PHOTO/BOARD/
   // OUTFIT/SEASON and all 24 song titles (exact match only, so
   // "SONG electric" still title-requests Electric Eclair).
-  var CREW_KEY = '122-starlight-cafe-crew';
+  var CREW_KEY = TikLive.roomKey('122-starlight-cafe-crew');
   var CREW_RANKS = [[0, 'Froth Rookie'], [10, 'Barista Buddy'],
     [25, 'Stagehand'], [50, 'Show Runner'], [90, 'Café Producer']];
   function crewRank(xp) { var r = CREW_RANKS[0][1];

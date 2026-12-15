@@ -454,7 +454,7 @@
      never claims a plot itself (only a successful BUILD/KEY
      benefit claims one via addGrowth); inactive SHELTER/LIFT/KEY
      are no-ops. AI residents never charge the crane or earn XP. ---- */
-  var CREW_KEY = '088-viewer-town-crew';
+  var CREW_KEY = TikLive.roomKey('088-viewer-town-crew');
   var D = { charge: 0, buildClaims: 0, overflows: 0, overflowUntil: 0,
     gardenVotes: 0, marketVotes: 0, townMode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shelter: null,

@@ -1838,7 +1838,7 @@
     } catch (e) { /* visual only */ }
   }
   var p16 = null; // {ceremony, collect, queue, speech, strip, state, ...}
-  function p16Key() { return 'tl16:' + global.location.pathname; }
+  function p16Key() { return global.TikLive.roomKey('tl16:' + global.location.pathname); }
   function p16Load() {
     try {
       var raw = global.localStorage.getItem(p16Key());

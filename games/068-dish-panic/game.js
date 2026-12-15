@@ -728,7 +728,7 @@
      localStorage. All depth words exact-match, no-op outside the shift
      (setup/results celebration guard); a new shift resets depth, crew
      persists. ---- */
-  var CREW_KEY = '068-dish-panic-crew';
+  var CREW_KEY = TikLive.roomKey('068-dish-panic-crew');
   var D = { suds: 0, sudsClaims: 0, overflows: 0, overflowUntil: 0,
     foamVotes: 0, steamVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, mop: null, mopWins: 0, hazardWins: 0,

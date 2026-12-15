@@ -658,7 +658,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
      form, or read aloud (depth feedback is floats/strip only, no
      TTS). "seal please" etc. is still a rule. Inactive
      FILE/APPEAL/GOLDKEY are no-ops with no XP. ---- */
-  var CREW_KEY = '121-pebbleton-crew';
+  var CREW_KEY = TikLive.roomKey('121-pebbleton-crew');
   var D = { charge: 0, sealClaims: 0, overflows: 0, overflowUntil: 0,
     openVotes: 0, closedVotes: 0, mode: null, modeUntil: 0, voters: Object.create(null),
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, file: null,
@@ -1069,6 +1069,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     pourCoffee((state.pendingCoffee||batch)*SETTINGS.coffeePerLike);
     state.pendingCoffee=0;
   }
+  window.addEventListener('crowd-power',()=>pourCoffee(30));
   function pourCoffee(units){
     if (!coffeeActive()) {
       state.coffee = Math.min(SETTINGS.coffeeGoal,state.coffee+units);

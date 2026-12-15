@@ -436,7 +436,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      a country name or ME, so joins/steps keep their meaning); depth
      step rewards are shadow-dashes — they never trigger a catch and
      grant no steps during the crown celebration. ---- */
-  var CREW_KEY = '079-throne-thief-crew';
+  var CREW_KEY = TikLive.roomKey('079-throne-thief-crew');
   var D = { loot: 0, lootClaims: 0, overflows: 0, overflowUntil: 0,
     veilVotes: 0, dashVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, hide: null, hideWins: 0, hazardWins: 0,

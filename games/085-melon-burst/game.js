@@ -353,7 +353,7 @@
      any-comment band, so they never snap a band themselves;
      inactive SHOO/SLICE/SEED are no-ops. Depth is live in every
      phase; a new melon re-arms SLICE only, crew/juice persist. ---- */
-  var CREW_KEY = '085-melon-burst-crew';
+  var CREW_KEY = TikLive.roomKey('085-melon-burst-crew');
   var D = { charge: 0, squeezeClaims: 0, overflows: 0, overflowUntil: 0,
     tightVotes: 0, wideVotes: 0, mode: null, modeUntil: 0, voters: {},
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, hazardWins: 0,

@@ -81,7 +81,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      A GOLDEN MEDAL to claim (MEDAL, +8 and a shield vs the next penalty)
      every 5 gifts. Frontline XP ranks persisted in localStorage. All depth
      words exact-match, no-op in victory. ---- */
-  var CREW_KEY = '052-frontline-crew';
+  var CREW_KEY = TikLive.roomKey('052-frontline-crew');
   var D = { artillery: 0, salvos: 0, misfires: 0, misfireUntil: 0,
     assaultVotes: 0, fortifyVotes: 0, mode: null, modeUntil: 0, voters: {},
     mortars: 0, lastMortarAt: 0, hazardUntil: 0, sandbag: null, sandbagWins: 0, mortarWins: 0,

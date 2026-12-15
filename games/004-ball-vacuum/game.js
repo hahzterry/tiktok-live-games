@@ -241,6 +241,13 @@ function spawnPrize() {
   renderDepth();
   return true;
 }
+window.addEventListener('crowd-power', ({detail}) => {
+  if(state.phase!=='run')return;
+  const caught=vacuumBalls(8,'crowd sweep');
+  state.doubleUntil=Math.max(state.doubleUntil,detail.end);
+  showBanner('TEAM SWEEP  •  '+caught+' balls  •  2× suction!',2300);
+  spawnFx('star',HOSE.x,HOSE.y-120,18,'#ffcc4c');
+});
 function vacuumBalls(n, why) {
   var removed = 0;
   for (var i = balls.length - 1; i >= 0 && removed < n; i--) {
@@ -1417,6 +1424,7 @@ TikLive.registerGame(GAME_ID, {
   getState: function () {
     return {
       game: GAME_ID, round: state.round, ballsLeft: ballsLeft(),
+      doubleSuction: Date.now() < state.doubleUntil,
       ballsTotal: state.ballsTotal, vacuumed: state.vacuumed,
       goldenCollected: state.goldenCollected, clogs: state.clogs,
       likes: state.likes, phase: state.phase,

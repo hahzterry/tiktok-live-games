@@ -1,0 +1,67 @@
+body.studio{--accent:#ff315d;--accent2:#52e7d1;--bg:#0d0e16;--border:#2b2e3d;--panel:#161822;--panel2:#202230}
+#channelBar{height:61px;display:flex;align-items:center;gap:10px;padding:10px 22px;background:#11131d;border-bottom:1px solid var(--border)}
+#channelBar input{width:min(27vw,320px);font-size:14px}
+#channelBar button{font-size:14px;white-space:nowrap}
+#roomStatus{font-weight:bold;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:29vw}
+#roomStatus:before,#monitor span:before{content:"";display:inline-block;margin-right:9px;width:8px;height:8px;background:#f8b444;border-radius:50%}
+#roomStatus[data-state=Live]:before,#monitor span:before{background:#36ebc0;box-shadow:0 0 10px #36ebc05e}
+#roomStatus[data-state=Local]:before{background:#959cba}
+#routing{font-size:13px;margin-left:auto}
+#feedback{margin:0;padding:10px 18px;background:#49311d;color:#ffdd9e;font-size:14px}
+.studio [hidden],.studio #localGuide,.studio.connected .practice{display:none!important}
+.studio #topbar{height:62px}
+.studio #layout{height:calc(100dvh - 123px)}
+.studio:has(#feedback:not([hidden])) #layout{height:calc(100dvh - 169px)}
+.studio #stageWrap{background:radial-gradient(ellipse at center,#252a41,#0b0c14);border:1px solid #282a39}
+.studio #stageCol{padding-top:14px}
+.studio #stageActions{gap:5px;justify-content:center}
+.studio #stageActions .btn{font-size:13px;padding:.52rem .65rem}
+.studio #btnObsCopy{color:var(--accent2)}
+.studio .top-actions .pill{font-size:12px}
+.studio #manageCol,.studio #gamesCol,.studio #statusCol{padding-top:10px;background:#12141d}
+.studio #manageCol{border-left:1px solid var(--border)}
+.studio #nowTitle{font-size:18px}
+.studio #nowMeta{font-size:12px}
+.studio .btn:disabled{opacity:.5;cursor:default}
+.studio .btn,.studio input,.studio select{font-size:14px;border-radius:10px}
+#director{border-bottom:1px solid var(--border);margin-bottom:18px}
+.studio-title{display:flex;align-items:center;justify-content:space-between;gap:10px;font:bold 17px DM,system-ui;letter-spacing:-.4px;margin:6px 0 11px}
+#mode{font-size:12px;background:#103435;color:var(--accent2);padding:5px 10px;border-radius:12px;letter-spacing:0}
+#numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+#numbers div{border:1px solid var(--border);background:#1f2130;padding:8px 4px;text-align:center;font-size:12px;border-radius:12px;color:var(--muted);overflow:hidden}
+#numbers b{display:block;font-size:17px;color:white;font-variant-numeric:tabular-nums;line-height:1.5;overflow:hidden;text-overflow:ellipsis}
+#leader{margin:9px 0 14px;font-size:13px;color:#f5d18b;overflow-wrap:anywhere}
+.tip{font-size:14px;background:linear-gradient(115deg,#20263b,#181e31);border:1px solid #343954;border-radius:14px;padding:13px 15px}
+.tip strong{color:#8df4dc}
+.tip p{margin:5px 0 0;line-height:1.45}
+#sharkSettings{margin-top:9px}
+#threshold{width:87px}
+#try,#voting{margin:16px 0 0;padding-bottom:9px;border-bottom:1px solid var(--border)}
+#guest{flex:0 1 28%}
+#try button{font-size:13px;white-space:nowrap}
+#try button[type=submit]{flex:0}
+.ballot{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.ballot span{font-size:15px;font-weight:bold;color:#65eedd}
+.ballot select{width:100%}
+#startVote{width:100%;background:#353453;border-color:#505079}
+#voteText,#guide{font-size:13px;color:#b2bbce;line-height:1.45}
+#monitor{display:flex;flex-direction:column;align-items:center;text-align:center;width:min(84%,440px);max-height:100%;padding:22px 0;overflow:auto}
+#monitor img{width:min(100%,310px);max-height:160px;object-fit:cover;border-radius:18px;margin-bottom:18px}
+#monitor span{color:#6af1da;font-size:12px;letter-spacing:2px;font-weight:700}
+#monitor h2{font-size:24px;margin:10px 0 4px}
+#monitor p{font-size:14px;color:var(--muted);margin:6px 0}
+#onAirFeed{padding:0;width:100%;list-style:none;text-align:left}
+#onAirFeed li{padding:10px 14px;margin-bottom:4px;background:#23273c;border-radius:10px;color:#e7e9ff;font-size:14px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#onAirFeed b{color:#8cf3e5}
+@media(min-width:1060px) and (max-width:1499px){.studio #layout{grid-template-columns:clamp(280px,23vw,340px) minmax(0,1fr) clamp(330px,28vw,400px)}}
+@media(max-width:900px){
+ #channelBar{height:auto;flex-wrap:wrap;gap:6px;padding:8px 10px}
+ #roomStatus{min-width:75px;max-width:45vw}
+ #channelBar input{flex:1;min-width:124px}
+ #channelBar button{padding:8px 10px;font-size:13px}
+ #routing{margin-right:5px}
+ .studio #layout,.studio:has(#feedback:not([hidden])) #layout{height:auto}
+ .studio #topbar{height:51px}
+ .studio #stageWrap{height:min(52dvh,136vw)}
+ .studio #stageActions .btn{font-size:12px}
+}

@@ -69,6 +69,14 @@ var SETTINGS = {
 if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startCoins = TikLive.goalTarget(10000); // pass14: host goal target (config 0 = default startCoins)
 
 var GAME_ID = '007-gold-magnet';
+var frostEnd = 0;
+window.addEventListener('crowd-power', function (e) {
+  frostEnd = e.detail.end;
+  state.heat = 0;
+  state.overheatUntil = 0;
+  spawnCoins(14);
+  react('cheer', 1500);
+});
 var urlCoins = parseInt(new URLSearchParams(location.search).get('coins') || '', 10);
 var store = TikLive.createStore(GAME_ID);
 var saved = store.load(SETTINGS.persistMs) || {};
@@ -140,6 +148,7 @@ function pullRate() {
   var rate = SETTINGS.basePullPerSec + likeBoost;
   if (richBonus()) rate *= SETTINGS.richPullMult;
   if (isRepel()) rate *= SETTINGS.repelPullMult;
+  if (Date.now() < frostEnd) rate *= 2;
   return rate;
 }
 function addCoins(n, viewer, sabotage) {
@@ -178,6 +187,7 @@ function spawnCoins(n) {
 
 // ---- depth pass systems -------------------------------------------------
 function addHeat(n) {
+  if (Date.now() < frostEnd) return;
   if (state.phase !== 'pulling' || isOverheated()) return;
   state.heat = Math.min(100, state.heat + n);
   if (state.heat >= 100) {
@@ -787,6 +797,13 @@ function drawMagnet(mx, my, t, mood, rate) {
   var sway = jailed ? Math.sin(t * 22) * 2.5 : Math.sin(t * 1.7) * 4;
   var bob = jailed ? 6 : Math.sin(t * 2.3) * 5 - Math.min(10, rate * .5);
   ctx.save(); ctx.translate(mx, my + bob); ctx.rotate(sway * Math.PI / 180 * .55);
+  if (Date.now() < frostEnd) {
+    var orbit = reducedMotion.matches ? 0 : t * 1.7;
+    for (var p = 0; p < 12; p++) {
+      var a = orbit + p * Math.PI / 6;
+      star4(Math.cos(a) * 179, Math.sin(a) * 144, 9 + 5 * Math.cos(3*a), '#a1ffff', .94);
+    }
+  }
   // arms behind the arch
   ctx.strokeStyle = '#991b1b'; ctx.lineWidth = 30; ctx.lineCap = 'round';
   if (mood === 'excited' || mood === 'happy') {
@@ -1391,6 +1408,7 @@ TikLive.registerGame(GAME_ID, {
       richSide: state.richSide, richBonus: richBonus(),
       richInSec: Math.max(0, Math.ceil((state.richUntil - now) / 1000)),
       pullRate: Math.round(pullRate() * 10) / 10,
+      frosted: Date.now() < frostEnd,
       heat: Math.round(state.heat), overheated: isOverheated(), overheats: state.overheats,
       overheatInSec: Math.max(0, Math.ceil((state.overheatUntil - now) / 1000)),
       cools: state.cools, lastCooler: state.lastCooler,
@@ -1407,6 +1425,7 @@ TikLive.registerGame(GAME_ID, {
     };
   },
   reset: function () {
+    frostEnd = 0;
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startCoins = TikLive.goalTarget(10000); // pass14: host goal target (config 0 = default startCoins)
     state.coins = isNaN(urlCoins) ? SETTINGS.startCoins : urlCoins;
     state.vault = 1; state.vaultTotal = state.coins; state.phase = 'pulling';

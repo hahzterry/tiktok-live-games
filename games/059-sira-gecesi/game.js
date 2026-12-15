@@ -354,7 +354,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
      overboil/smoke penalty) every 5 gifts. Sıra Regular XP ranks
      persisted in localStorage. All depth words exact-match, no-op while
      closing. ---- */
-  var REGULAR_KEY = '059-sira-gecesi-regulars';
+  var REGULAR_KEY = TikLive.roomKey('059-sira-gecesi-regulars');
   var D = { muhabbet: 0, alkisBreaks: 0, overboils: 0, overboilUntil: 0,
     uzunVotes: 0, oyunVotes: 0, tune: null, tuneUntil: 0, voters: {},
     smokes: 0, lastSmokeAt: 0, hazardUntil: 0, pencere: null, pencereWins: 0, smokeWins: 0,

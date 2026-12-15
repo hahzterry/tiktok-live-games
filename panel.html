@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TikTok LIVE Games — Control Panel</title>
 <meta name="description" content="One united panel to browse, run, switch and manage all 122 TikTok LIVE games.">
-<link rel="icon" href="data:,">
+<link rel="icon" href="gallery/pad.svg">
 <link rel="stylesheet" href="panel.css?v=22">
 </head>
 <body>
 <header id="topbar">
-  <div class="brand"><span class="pink">TikTok</span> <span class="cyan">LIVE</span> Games <span class="brand-sub">CONTROL PANEL</span></div>
+  <a class="brand" href="index.html"><img src="gallery/pad.svg" width="34" alt="">TikTok <span class="pink">LIVE</span> Games <span class="brand-sub">STUDIO</span></a>
   <div class="top-actions">
     <span id="bridgeState" class="pill pill-wait">connecting…</span>
     <button id="btnHelp" class="btn btn-ghost" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
-    <a class="btn btn-ghost" href="index.html">Catalogue</a>
+    <a class="btn btn-ghost" id="localGuide" href="https://github.com/instafire/tiktok-live-games/tree/main/local/studio">LIVE setup</a>
   </div>
 </header>
 
@@ -237,6 +237,7 @@
 </div>
 
 <script src="catalogue.js"></script>
+<script src="engine/shows.js"></script>
 <script src="panel.js?v=22"></script>
 </body>
 </html>
