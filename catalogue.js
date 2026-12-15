@@ -154,7 +154,7 @@ window.TL_CATALOGUE = [
  {
   "num": 26,
   "slug": "026-santas-house",
-  "title": "Santas House",
+  "title": "Santa's House",
   "family": "holiday"
  },
  {
@@ -712,13 +712,13 @@ window.TL_CATALOGUE = [
  {
   "num": 119,
   "slug": "119-myas-ice-cream-cart",
-  "title": "Myas Ice Cream Cart",
+  "title": "Mya's Ice Cream Cart",
   "family": "food"
  },
  {
   "num": 120,
   "slug": "120-myas-driving-school",
-  "title": "Myas Driving School",
+  "title": "Mya's Driving School",
   "family": "city"
  },
  {

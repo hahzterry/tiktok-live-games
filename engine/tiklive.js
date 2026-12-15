@@ -1813,7 +1813,7 @@
     // Pass-11 features UI (legend/MVP strip/host panel): stylesheet then
     // script, after pass4 so it can override. Async by nature — the UI
     // self-initialises against window.TikLive when it executes.
-    if (!document.documentElement.hasAttribute('data-reef-live')) {
+    if (!document.querySelector('[data-reef-live],[data-town-hud],meta[name="reef-hud"]')) {
       var fuiCss = document.createElement('link');
       fuiCss.rel = 'stylesheet'; fuiCss.href = '../../engine/features-ui.css';
       document.head.appendChild(fuiCss);
@@ -1825,7 +1825,7 @@
     // or explicitly ?panel=1 — standalone OBS sources never load it.
     try {
       var framed = global.parent && global.parent !== global;
-      if (framed || new URLSearchParams(global.location.search).get('panel') === '1') {
+      if (!document.documentElement.hasAttribute('data-town-live') && (framed || new URLSearchParams(global.location.search).get('panel') === '1')) {
         var bridgeJs = document.createElement('script');
         bridgeJs.src = '../../engine/panel-bridge.js';
         document.head.appendChild(bridgeJs);

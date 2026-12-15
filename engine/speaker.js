@@ -2,9 +2,10 @@
 function createSpeaker() {
   const player=new Audio();
   player.preservesPitch=true;
-  let generation=0,busy=false;
+  let generation=0,busy=false,limit;
   function stop(){
     generation++;
+    clearTimeout(limit);
     busy=false;
     player.onended=player.onerror=null;
     player.pause();
@@ -21,6 +22,8 @@ function createSpeaker() {
       finish(failed);
     };
     player.onended=()=>done(false);
+    player.preservesPitch=!clip.pitch;
+    if(clip.kind)limit=setTimeout(()=>done(false),clip.kind==='read'?5000:clip.kind==='verdict'?7600:12000);
     player.onerror=()=>done(true);
     const type=clip.audio.startsWith('UklG')?'wav':'mpeg';
     player.src='data:audio/'+type+';base64,'+clip.audio;
@@ -42,5 +45,7 @@ function createSpeaker() {
     stop();
     return blocked;
   }
-  return {play,stop,check};
+  return {play,stop,check,
+    progress:()=>busy&&Number.isFinite(player.duration)&&player.duration?player.currentTime/player.duration:0,
+    remaining:()=>busy&&Number.isFinite(player.duration)?(player.duration-player.currentTime)*1000/player.playbackRate:Infinity};
 }

@@ -1,31 +1,45 @@
 # TikTok LIVE Games
 
+[![Open the interactive game library](gallery/preview.webp)](https://instafire.github.io/tiktok-live-games/)
+
+**[Browse 122 games](https://instafire.github.io/tiktok-live-games/)** · [Control panel](https://instafire.github.io/tiktok-live-games/panel.html) · [Download the project](https://github.com/instafire/tiktok-live-games/archive/refs/heads/main.zip)
+
+Play a portrait game in your browser. Send a test comment, drop 100 likes, or try a gift to see what the audience can do. Save favorites with the heart on a game card. The gallery and control panel share favorites in the same browser.
+
+### Try a game
+
+| Demo | Your first move |
+| --- | --- |
+| [Pebbleton](https://instafire.github.io/tiktok-live-games/?play=121) | Propose a law to Officer Stamps. Vote `DUCK` or `CAT` to elect a mascot. |
+| [Reef Rush](https://instafire.github.io/tiktok-live-games/?play=111) | Type `FISH` to join, send 100 likes to feed the tank, then try `COLOR rainbow`. |
+| [Mya’s Ice Cream Cart](https://instafire.github.io/tiktok-live-games/?play=119) | Order `mango` and share to start a combo. |
+
 ## Local LIVE editions
 
-For a direct TikTok connection, install Node.js 22.13 or newer and run the launcher from a complete checkout. The GitHub Pages demos stay in simulation mode.
+GitHub Pages simulates events. These three editions can listen to a running TikTok LIVE from a local server.
 
-| Game | Windows launcher | Local URL |
-|---|---|---|
+1. Install [Node.js](https://nodejs.org/) 22.13 or newer. Clone or extract the **entire repository** so each launcher can find the shared engine.
+2. On Windows, run one launcher from the table. On other platforms, open a terminal in the corresponding `local/` subfolder and run `npm ci --ignore-scripts` followed by `node serve.mjs`. Keep that process running.
+3. Open the dashboard. Practice first, then capture the game at **1080 × 1920** in OBS or TikTok LIVE Studio. Capture audio from one game window if you use voice.
+4. Start a public TikTok LIVE. Enter its `@username` in the local dashboard and click **Connect**. The connector listens to your broadcast. Start and end the broadcast in your streaming app.
+
+| Setup and commands | Windows launcher | Open once running |
+| --- | --- | --- |
+| [Pebbleton](local/pebbleton/README.md) | `local/pebbleton/Start Pebbleton.cmd` | [Studio](http://127.0.0.1:8767/) · [Game](http://127.0.0.1:8767/play) |
 | [Reef Rush](games/111-aquarium/README.md) | `local/reef/Start Reef Rush.cmd` | [Studio](http://127.0.0.1:8766/) · [Game](http://127.0.0.1:8766/play) |
-| Mya's Ice Cream Cart | `local/cart/Start Game.cmd` | [Cart](http://127.0.0.1:8765/) |
+| [Mya’s Ice Cream Cart](games/119-myas-ice-cream-cart/README.md) | `local/cart/Start Game.cmd` | [Cart and controls](http://127.0.0.1:8765/) |
 
-On other platforms run `npm ci --ignore-scripts`, then `node serve.mjs` in the corresponding local folder. Enter the public LIVE account in the dashboard. Reef Rush has an optional [voice host](local/reef/Voice%20host.md). Supply your own credentials through its Windows setup scripts or server environment. No credentials are needed for silent practice.
+**Voice is optional.** See the [Pebbleton voice guide](local/pebbleton/README.md#voice-privacy-and-cost) and [Reef Rush voice guide](local/reef/Voice%20host.md) for provider settings, privacy and costs. Use the local Windows setup scripts or server environment variables. Keep credentials out of the checkout.
 
-## Static catalogue
+## Build and customize
 
-122 TikTok LIVE games as standalone web games, including four originals in
-studied live formats: 119 Mya's Ice Cream Cart (interactive tycoon),
-120 Mya's Driving School (comment-judging licence review),
-121 Pebbleton (comment-your-rule town gate), and 122 Starlight Café
-(VRM VTuber host Gigi reads chat, takes requests, AssemblyAI voice path). Each game is a
-1080×1920 (9:16) page meant to run as an OBS / TikTok LIVE Studio browser
-source. Zero backend, zero live TikTok connection out of the box — games run
-on simulated events, with a documented hook for a real connector (see
-`docs/CONNECTOR.md`).
+The [connector guide](docs/CONNECTOR.md) describes how to send events to the other browser games. [Gallery artwork](docs/gallery-art.md) documents the covers and featured illustration.
 
 ## Layout
 
 ```
+gallery/        library interface, local artwork and WebP previews
+local/          optional loopback studios for Pebbleton, Reef Rush and the cart
 engine/         shared engine (tiklive.js + tiklive.css) — event bus, gift tiers,
                 viewer identity, stage scaling, HUD helpers, action queue,
                 rate limiting, like batching, simulator, persistence, audio
@@ -47,7 +61,8 @@ prev/next or arrow keys, favorites + recent, global vs per-game settings
 (gift tiers/remap, presets, roundSeconds, goal targets, multiplier,
 cooldowns, TTS, safe-zone guide, sim mode), sim event buttons + flood,
 live status/event log, and clean OBS URL open/copy per game. Design:
-`PANEL_DESIGN.md`. Catalogue is generated from `games/` by
+`PANEL_DESIGN.md`. The gallery and panel share `catalogue.js`, generated from `games/`,
+`tools/game-titles.json` and `engine/features-ui.js` by
 `node tools/build-catalogue.mjs` (`--check` fails on drift); panel test:
 `node tests/panel.mjs`.
 
@@ -69,6 +84,11 @@ and run the demo sequence by hand.
 In OBS: add a Browser Source pointing at the game URL, 1080×1920.
 
 ## Test a game
+
+With Playwright installed and a static server on port 8901, run
+`node tests/gallery.mjs` for the library, favorites, live filters, cover
+images and simulated events. The script also accepts the public gallery
+URL as its first argument.
 
 ```bash
 bash tests/run-all.sh            # every game
@@ -93,14 +113,16 @@ after), and saves a screenshot to `tests/screenshots/<slug>.png`.
    and build all logic on `TikLive.on(...)` handlers. Use the engine for
    everything common (tiers, avatars, HUD, queue, cooldowns, like batching,
    persistence, audio). Game code holds only that game's logic and art.
-4. Art is CSS/canvas-drawn only — no external images, no hotlinked assets,
-   everything works offline. For shared scene effects, add a profile with
+4. Use CSS, canvas or bundled artwork with permission. Keep assets local. For shared scene effects, add a profile with
    the game ID, scene selector, motif, two colors and the free event you
    want to acknowledge. Load the scene stylesheet and scripts in the same
    order as the existing games. Keep scoring feedback in the game code.
 5. Write `tests/sequences/<slug>.json` covering the game's real mechanics
    (join keyword, a gift of each tier, likes, comment, share/follow).
-6. Run the harness on your game until it PASSes, then update PROGRESS.md.
+6. Add the title to `tools/game-titles.json` and a landscape preview in
+   `gallery/covers/NNN.webp` using the unpadded numeric ID. Run
+   `node tools/build-catalogue.mjs` to refresh the gallery and panel.
+7. Run the harness on your game until it PASSes, then update PROGRESS.md.
 
 ## Rules
 

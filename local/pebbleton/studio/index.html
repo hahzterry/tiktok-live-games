@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pebbleton Studio</title><link rel="stylesheet" href="/studio/studio.css"><link rel="icon" href="data:,"></head>
+<body>
+<header><div><img alt="Pebbleton" src="/games/121-pebbleton/logo.png"><strong>Live studio</strong></div>
+<nav><button id="guide">How to play</button><button id="copy">Copy overlay URL</button><a target="_blank" href="/play" rel="noopener">Open game ↗</a></nav></header>
+<main>
+<aside>
+<section>
+<div class="line"><h2>TikTok LIVE</h2><span class="pill" id="status">Offline</span></div>
+<form id="connect"><label for="handle">TikTok username</label><div class="row"><input id="handle" placeholder="@username" autocomplete="off" required maxlength="25"><button id="join">Connect</button></div></form>
+<div id="source">Waiting for game</div><p id="error" role="alert"></p>
+</section>
+<section>
+<div class="line"><h2>Town square</h2><span class="pill" id="scope">Practice</span></div>
+<div class="stats"><div>Waiting<b id="queue">0</b></div><div>Citizens<b id="people">0</b></div><div>Gifts<b id="gifts">0</b></div></div>
+<h3>At the desk</h3><strong id="name">No applicant yet</strong><p id="current">A viewer’s comment becomes a town rule.</p>
+<div id="waiting"></div>
+<div class="race">
+  <div class="line"><h3>Mayor race</h3><strong id="term">Waiting for votes</strong></div>
+  <div class="tally"><span>Pip · Duck <b id="pip">0</b></span><span>Mochi · Cat <b id="mochi">0</b></span></div>
+  <p id="law">Type DUCK or CAT to start a 30-second vote.</p>
+</div>
+</section>
+<section>
+<div class="line"><h2>Recent activity</h2><button class="lite" id="clear">Clear</button></div>
+<div id="log" aria-live="polite">Interactions appear here.</div>
+</section>
+</aside>
+<div class="monitor">
+<div class="glass"><iframe title="Silent monitor" src="/games/121-pebbleton/?monitor=1&clean=1" tabindex="-1"></iframe>
+<div id="launch"><b>Ready for your first rule?</b><a target="_blank" href="/play" rel="noopener">Open game ↗</a><span>Keep the game window open for audio and viewer interactions.</span></div></div>
+<div class="line caption"><span>Silent preview</span><span>1080 × 1920</span></div>
+</div>
+<aside>
+<section>
+<div class="line"><h2>Officer Stamps</h2><label class="switch"><input data-setting="voice" type="checkbox" aria-label="Enable voice"><i></i></label></div>
+<p id="providers">Checking saved voices…</p>
+<div class="checks">
+<label><input type="checkbox" data-setting="comments">Read applications</label>
+<label><input type="checkbox" data-setting="routerChat">AI town laws</label>
+<label><input type="checkbox" data-setting="host">Fill quiet moments</label>
+<label><input type="checkbox" data-setting="joins">Greet visitors</label>
+<label><input type="checkbox" data-setting="likes">Thank 100 likes</label>
+<label><input type="checkbox" data-setting="gifts">Thank gifts</label>
+</div>
+<label>Host speed <output id="rate"></output><input id="speed" type="range" min="1" max="1.6" step=".05"></label>
+<label>Pause between prompts <output id="wait"></output><input id="gap" type="range" min="1" max="15" step=".2"></label>
+<div class="row"><button id="listen" class="soft">Test voice</button><button id="skip">Clear speech</button></div>
+<p id="audio" role="status"></p><p id="sample" role="status"></p>
+<details><summary>Voice providers & privacy</summary>
+<label><input type="checkbox" data-setting="fishAudio">Fish Audio S3 Pro · free</label>
+<label><input type="checkbox" data-setting="fallback">Allow paid Kyla fallback</label>
+<p>Windows reads applications locally when available. The officer uses Fish Audio with Windows Zira as a backup. Turning off Fish selects paid AssemblyAI Kyla if configured. The optional paid fallback also uses Kyla when Fish is unavailable. Free OpenRouter chat models receive filtered rule excerpts for jokes. Speech providers receive lines they speak. Filters can miss inappropriate content.</p>
+</details>
+</section>
+<section>
+<div class="line"><h2>Try a round</h2><button class="lite" id="demo">Run demo</button></div>
+<fieldset id="bench">
+<form id="rule"><input id="viewer" aria-label="Applicant" value="Luna" placeholder="Name" maxlength="22">
+<div class="row"><input id="text" aria-label="Town rule" placeholder="All cats must wear hats" maxlength="140"><button>Send</button></div></form>
+<div class="samples"><button data-ev="join">Join</button><button data-ev="like">100 likes</button><button data-ev="gift">Gift</button>
+<button data-word="YES">Yes</button><button data-word="NO">No</button><button data-word="APPEAL">Appeal</button>
+<button data-word="DUCK">Duck</button><button data-word="CAT">Cat</button><button data-word="ENCORE">Encore</button></div>
+<div class="line"><label><input type="checkbox" data-setting="practice">Speak in practice</label><button class="lite" id="reset">Reset</button></div>
+</fieldset><p id="hint">Start the game to enable practice.</p>
+</section>
+</aside>
+</main>
+<dialog><div class="line"><h2>Town hall guide</h2><button id="close">Close</button></div>
+<p><b>Go live.</b> Open the game once, click inside if prompted and capture its audio. Use the overlay URL in OBS or TikTok LIVE Studio at 1080 × 1920. Connect your public LIVE username here. The middle preview stays silent.</p>
+<p><b>Get a pass.</b> Write a rule or comment anything. The applicant reads up to 12 words. Officer Stamps adds a silly ordinance and stamps a verdict. A gold pass guarantees entry. A visitor gets 30 seconds. A second hearing returns a player to the line once.</p>
+<p><b>Mayor race.</b> Type DUCK or CAT to open a 30-second vote. Each viewer can switch sides. Pip raises approval odds by 10 percentage points. Mochi doubles coffee from likes. The winner serves for 45 seconds. Get 100 likes during that term to activate both bonuses. A tie gives both bonuses for half a term.</p>
+<p><b>Make the square change.</b> Try a law about pizza, music, naps, pets, donuts, bubbles or love. Type ENCORE to add four seconds to the active effect. Two different supporters also earn 15 coffee when the cup is filling. The next approval starts a new effect.</p>
+<p><b>YES / NO</b> influence the current case. Each viewer gets one changeable vote. A majority moves the approval odds by up to 25 percentage points. Three distinct <b>OPEN / CLOSED</b> votes change the gate mood for 45 seconds.</p>
+<p><b>Likes</b> fill the coffee cup. A full cup boosts approvals for 25 seconds. <b>Gifts</b> give priority and a gold pass. Every fifth gift unlocks a GOLDKEY to claim.</p>
+<p><b>APPEAL</b> ×3 gives a rejected viewer another hearing. <b>SEAL</b> builds ink and claims a priority pass at 60–99. <b>FORMSTORM</b> ×3 summons paperwork. Three different players type <b>FILE</b> within 8 seconds to save the desk. These commands stay silent.</p>
+</dialog>
+<script src="/engine/speaker.js"></script><script src="/studio/studio.js"></script>
+</body></html>

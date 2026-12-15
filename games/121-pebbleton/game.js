@@ -1,14 +1,10 @@
-/* Pebbleton — Comment Your Rule.
-   Recreation of the town-gate format studied 2026-12-11
-   (LIVE_STUDY_PEBBLETON_2026-12-11.md): viewers comment a rule
-   ("in this town, everyone ___ except me"), their blocky citizen
-   queues to Officer Stamps' desk, an ENTRY FORM shows the rule +
-   a generated job, the officer judges it in subtitles (TTS via
-   engine bus, default off), APPROVED citizens get a numbered ID
-   card, denied ones get launched, suspicious ones go to town jail.
-   Likes buy the officer coffee -> approval window. Any gift =
-   skip the line + guaranteed approval + gold ID.
-   ?sim=1 demos itself with sample rules. No host needed. */
+import {townArt} from './art.js';
+import {campaignArt} from './mascots.js';
+import {festivalArt} from './festival.js';
+import {newFair,advanceFair,vote,bonus,townLikes,enact,encore,fairStats,termLength} from '../../engine/fair.js';
+import {command} from '../../engine/town-commands.js';
+import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
+// Pebbleton town hall, based on the original 121 game and its job bank.
 (function () {
   'use strict';
 
@@ -18,7 +14,7 @@
     legend: { small: 'Skip line', medium: 'Gold ID', large: 'Gold + party',
               likes: 'Coffee', keyword: 'RULE' },
     queueCap: 12,
-    commentCooldownMs: 4000,
+    commentCooldownMs: 1600,
     coffeePerLike: 0.35,        // likes to fill the mood meter
     coffeeGoal: 100,
     coffeeWindowSec: 25,        // approval window once meter fills
@@ -217,7 +213,10 @@
     'twinkle.toes', 'NoXkickRS', 'zaz', 'Llove.mp100', 'Scarlett', '368.david'];
 
   // ---------------------------------------------------------- state
-  var store = TikLive.createStore(SETTINGS.gameId);
+  const sim=!document.documentElement.hasAttribute("data-town-live") || /[?&](sim|offline)=1/.test(location.search);
+  let owner=sim, room='',seq=0,link,lastSent=0,playing=false,caption='',voiceKind='',blocked=false;
+  const speaker=createSpeaker();
+  var store = TikLive.createStore(SETTINGS.gameId+'-demo');
   var saved = store.load() || {};
   var state = {
     formNo: Number(saved.formNo) || 646,
@@ -240,6 +239,11 @@
 
   var canvas = document.getElementById('pb-canvas');
   var ctx = canvas.getContext('2d');
+  const art=townArt(ctx);
+  const candidates=campaignArt(ctx);
+  const portraits=campaignArt(document.getElementById('portraits').getContext('2d'));
+  const show=festivalArt(ctx);
+  state.fair=newFair();
   function $(id) { return document.getElementById(id); }
   var el = {
     citizens: $('pb-citizens'), approved: $('pb-approved'), denied: $('pb-denied'),
@@ -264,6 +268,7 @@
   var particles = [];
   var floats = [];
   var cooldowns = TikLive.createCooldowns();
+  const blank=structuredClone({...state,formNo:0,citizenNo:0,citizens:0,approved:0,denied:0,jailed:0,jobsSeen:[]});
   var rngState = (Date.now() % 2147483647) || 12345;
   function rng() { rngState = (rngState * 48271) % 2147483647; return rngState / 2147483647; }
   function now() { return performance.now(); }
@@ -274,15 +279,19 @@
   var OUTFIT = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#14b8a6', '#3b82f6',
     '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16'];
   function lookFor(name) {
-    var h = hashOf(name);
+    var h = hashOf(name+'@town');
+    h = Math.imul(h^(h>>>16),0x7feb352d);
+    h = Math.imul(h^(h>>>15),0x846ca68b);
+    h = (h^(h>>>16))>>>0;
     return {
       skin: SKIN[h % SKIN.length],
       hair: HAIR[(h >>> 3) % HAIR.length],
       hairStyle: (h >>> 5) % 4,          // 0 cap of hair,1 bun,2 spiky,3 bald
       outfit: OUTFIT[(h >>> 7) % OUTFIT.length],
       pants: OUTFIT[(h >>> 9) % OUTFIT.length],
-      hat: (h >>> 11) % 5,               // 0 none,1 cap,2 beanie,3 crown,4 bow
-      glasses: ((h >>> 13) % 4) === 0
+      hat: (h >>> 11) % 8,
+      trim:(h>>>22)%4,
+      glasses: ((h >>> 18) % 4) === 0
     };
   }
 
@@ -297,11 +306,11 @@
     state.formNo += 1;
     var clean = normaliseRule(rule) || 'everyone is welcome except me';
     var entry = {
-      id: state.formNo,
+      id: state.formNo,yes:0,no:0,ballots:Object.create(null),raw:String(rule).slice(0,140),
       formNo: state.formNo,
       viewer: viewer,
       rule: clean,
-      job: generateJob(clean, viewer.name),
+      job: state.formNo%100===0?'Golden Clock Keeper':generateJob(clean, viewer.name),
       skip: !!opts.skip,
       tag: opts.tag || '',
       gold: !!opts.gold,
@@ -318,10 +327,8 @@
   }
   function enqueue(entry, front) {
     if (queue.length >= SETTINGS.queueCap && !front) {
-      // full: swap out the oldest non-guaranteed waiter
-      var idx = queue.findIndex(function (q) { return !q.guaranteed; });
-      if (idx < 0) return false;
-      queue.splice(idx, 1);
+      addFloat(540,710,'Line full • try again soon',creamColor,32);
+      return false;
     }
     if (front) queue.unshift(entry); else queue.push(entry);
     updateHud();
@@ -338,7 +345,7 @@
   function subtitle(who, text, speakPri) {
     el.subWho.textContent = who;
     el.subText.textContent = text;
-    if (speakPri != null) {
+    if (sim && speakPri != null) {
       TikLive.tts.say(text, { priority: speakPri, rate: 1.04, pitch: 0.92 });
     }
   }
@@ -346,10 +353,11 @@
     el.citizens.textContent = TikLive.fmtNum(state.citizens);
     el.approved.textContent = TikLive.fmtNum(state.approved);
     el.denied.textContent = TikLive.fmtNum(state.denied + state.jailed);
-    el.queueN.textContent = String(queue.length + (current ? 1 : 0));
+    el.queueN.textContent = String(queue.length);
     var pct = coffeeActive() ? 100 : Math.round(state.coffee);
     el.coffeeFill.style.width = pct + '%';
     el.coffeeNum.textContent = pct + '%';
+    refreshHud();
     el.coffeeRow.classList.toggle('hot', coffeeActive());
   }
 
@@ -392,22 +400,25 @@
         vy: -130 - rng() * 160, g: -60, size: 22 + rng() * 20, rot: 0, vr: 0,
         color: '#f43f5e', shape: 'heart', born: now(), life: 1700 });
     }
+    if(particles.length>260)particles.splice(0,particles.length-260);
   }
 
   // ---------------------------------------------------------- review flow
-  var DESK = { x: 318, y: 1150, h: 348 };       // applicant spot (feet)
+  var DESK = { x: 302, y: 1120, h: 292 };       // applicant spot (feet)
   var OFFICER = { x: 742, y: 1150, h: 478 };
   function queueSlot(i) {
     // diagonal queue receding into town, smaller with depth
-    return { x: 508 - i * 4, y: 1042 - i * 48, h: 248 - i * 16 };
+    return { x: 108+i*94, y: 995-i*29, h: 174-i*14 };
   }
   function showForm(entry) {
     el.formNo.textContent = 'No. ' + String(entry.formNo).padStart(4, '0');
     el.formFace.innerHTML = TikLive.avatarHTML(entry.viewer, 118);
     el.formName.textContent = entry.viewer.name;
-    el.formSkip.textContent = entry.tag || '⚡ SKIPPED THE LINE';
+    el.formSkip.textContent = entry.tag || 'GOLD PASS';
     el.formSkip.classList.toggle('hidden', !(entry.skip || entry.tag));
-    el.formRule.textContent = '“' + entry.rule + '”';
+    el.formRule.textContent = '“' + entry.raw + '”';
+    el.formRule.style.fontSize=entry.raw.length>98?'27px':entry.raw.length>75?'32px':entry.raw.length>49?'35px':'42px';
+    put('visits',entry.visits>1?'Visit '+entry.visits:'New arrival');
     el.formJob.textContent = entry.job;
     el.formStamp.className = 'hidden';
     el.form.classList.remove('hidden');
@@ -428,17 +439,24 @@
   }
   function hideIdCard() { el.idcard.classList.add('hidden'); }
 
-  var SUSPICIOUS = /ban|steal|rob|cheat|lie|lying|jail|prison|kill|fight|hate|kick|trap|scam/i;
+  var SUSPICIOUS = /\b(?:ban(?:ned|ning)?|steal|rob|cheat|lie|lying|jail|prison|kill|fight|hate|kick|trap|scam)s?\b/i;
   function decideVerdict(entry) {
     if (entry.guaranteed) { if (typeof D !== 'undefined' && D) D.lastApproveP = 1; return 'approved'; }
     var p = SETTINGS.baseApprove + (coffeeActive() ? SETTINGS.coffeeApproveBonus : 0)
+      + (bonus(state.fair,'duck',Date.now()) ? 0.10 : 0)
       + depthDelta().approveBonus; // depth OPEN/CLOSED town-gate vote
     if (entry.rule.length < 14) p -= 0.18;            // lazy rule
     if (/except me/i.test(entry.rule)) p += 0.05;     // format bonus
     if (typeof D !== 'undefined' && D) D.lastApproveP = Math.round(p * 1000) / 1000;
+    p=Math.max(.04,Math.min(.98,p+Math.max(-.25,Math.min(.25,((entry.yes||0)-(entry.no||0))*.08))));
+    D.lastApproveP=Math.round(p*1000)/1000;
     var roll = rng();
     if (roll < p) return 'approved';
-    if (SUSPICIOUS.test(entry.rule) || rng() < SETTINGS.jailShareOfRejects) return 'jail';
+    if (SUSPICIOUS.test(entry.rule))return 'jail';
+    const rest=rng();
+    if(rest<.40)return 'visitor';
+    if(rest<.61&&!entry.held&&queue.length<SETTINGS.queueCap)return 'hold';
+    if(rest>.86)return 'jail';
     return 'denied';
   }
 
@@ -450,38 +468,46 @@
     current = queue.shift();
     phase = 'walkin'; phaseAt = now();
     current.fromX = current.x; current.fromY = current.y; current.fromH = current.h;
+    state.visits ||= {};
+    const v='@'+current.viewer.name;
+    current.visits=state.visits[v]=(state.visits[v]||0)+1;
+    current.repeat=state.previous===current.raw?(state.repeats||1)+1:1;
+    state.previous=current.raw;state.repeats=current.repeat;
+    current.spoken=current.repeat>=3?'The town echo strikes again!':spokenRule(current.raw);
     showForm(current);
-    subtitle(current.viewer.name.toUpperCase(),
-      'In this town, ' + current.rule + '.', 1);
+    subtitle(current.viewer.name,current.spoken,null);
     TikLive.audio.pop();
     updateHud();
   }
   function setPhase(p) { phase = p; phaseAt = now(); }
 
   function applyVerdict(entry) {
-    entry.verdict = decideVerdict(entry);
+    entry.verdict = entry.decision;
     state.lastVerdict = entry.verdict;
-    var stampText = entry.verdict === 'approved' ? 'APPROVED'
-      : entry.verdict === 'jail' ? 'TOWN JAIL' : 'DENIED';
+    var stampText = ruling[entry.verdict].toUpperCase().replace('!','').replace('THIRTY SECOND','30 SEC');
     el.formStamp.textContent = stampText;
     el.formStamp.className = entry.verdict === 'approved' ? ''
-      : entry.verdict === 'jail' ? 'jail' : 'denied';
+      : entry.verdict;
     officer.stampAt = now();
+    $('stage').classList.remove('impact');void canvas.offsetWidth;$('stage').classList.add('impact');
     TikLive.audio.thud();
     if (entry.verdict === 'approved') {
+      enact(state.fair,entry,Date.now());
       state.citizenNo += 1;
       entry.citizenNo = state.citizenNo;
       state.citizens += 1; state.approved += 1;
       if (state.jobsSeen.indexOf(entry.job) < 0) state.jobsSeen.push(entry.job);
       subtitle('OFFICER STAMPS',
         pickLine(entry.skip ? 'skip' : 'approve', entry), 2);
-      showIdCard(entry);
+      setTimeout(()=>{if(current===entry && phase==='stamp' && entry.verdict==='approved'){hideForm();showIdCard(entry)}},720);
       burst(OFFICER.x, 760, entry.gold ? 90 : 55,
         ['#facc15', '#4ade80', '#38bdf8', '#f472b6', '#ffffff'], ['rect', 'star', 'circle']);
       hearts(DESK.x, 820, 7);
       TikLive.audio.fanfare();
-      addFloat(DESK.x, 640, '✅ CITIZEN No. ' + String(entry.citizenNo).padStart(6, '0'),
-        '#4ade80', 42);
+    } else if(entry.verdict==='visitor'||entry.verdict==='hold'){
+      if(entry.verdict==='visitor')state.visitors=(state.visitors||0)+1;
+      burst(360,847,42,['#ffba38','#fff9df','#fa7341'],['star','rect']);
+      subtitle('OFFICER STAMPS',entry.verdict==='visitor'?'Thirty seconds to explore the town!':'Check the paperwork. You get one more hearing!',null);
     } else if (entry.verdict === 'jail') {
       state.jailed += 1;
       subtitle('OFFICER STAMPS', pickLine('jail', entry), 2);
@@ -493,17 +519,21 @@
       TikLive.audio.sad();
       addFloat(DESK.x, 640, '🚫 DENIED', '#fca5a5', 46);
     }
-    depthOnVerdict(entry); // depth APPEAL comeback / council session
+    if(!['visitor','hold'].includes(entry.verdict))depthOnVerdict(entry);
     persist(); updateHud();
   }
 
   function finishCurrent() {
     if (!current) return;
-    if (current.verdict === 'approved') {
+    if(current.verdict==='hold'){
+      const again=makeEntry(current.viewer,current.raw,{tag:'SECOND HEARING'});
+      again.held=true;state.rulesReceived--;queue.splice(Math.min(2,queue.length),0,again);
+    }
+    if (['visitor','approved'].includes(current.verdict)) {
       // becomes a townsfolk wanderer inside Pebbleton
-      wanderers.push({ viewer: current.viewer, look: current.look,
-        x: 620, y: 930, tx: 620, ty: 930, h: 205, walk: 0, retarget: 0 });
-      if (wanderers.length > 9) wanderers.shift();
+      wanderers.push({ viewer: current.viewer, look: current.look,until:current.verdict==='visitor'?Date.now()+30000:0,
+        x: 540, y: 910, tx: 540, ty: 930, h: 124, walk: 0, retarget: 0 });
+      trimCrowd();
     }
     current = null;
     hideForm(); hideIdCard();
@@ -519,7 +549,7 @@
     }
   }
 
-  var officer = { stampAt: 0, waveAt: 0, mood: 'neutral' };
+  var officer = { stampAt: 0, waveAt: 0, mood: 'neutral',scale:1 };
   function updateFlow(t) {
     var dt = t - phaseAt;
     // queue citizens ease toward their slots
@@ -541,12 +571,13 @@
       e.walk += 0.22;
       if (k >= 1) {
         setPhase('read');
-        subtitle('OFFICER STAMPS', pickLine('read', e), 1);
+        announce('read',e);
+        subtitle(e.viewer.name, e.spoken, null);
         officer.waveAt = now();
       }
     } else if (phase === 'read') {
       e.walk += 0.02;
-      if (dt > 2100 * depthDelta().intervalMult) { // depth OPEN slower / CLOSED faster
+      if (dt > (queue.length>5?2250:2950)*depthDelta().intervalMult && (!(playing&&voiceKind==='read')||dt>5700)) {
         setPhase('judge');
         subtitle('OFFICER STAMPS',
           e.skip ? 'A line skipper, huh? Let me see that form…'
@@ -555,23 +586,33 @@
       }
     } else if (phase === 'judge') {
       e.walk += 0.02;
-      if (dt > 1700 * depthDelta().intervalMult) { setPhase('stamp'); applyVerdict(e); }
+      if(dt>1400*depthDelta().intervalMult){
+        e.decision=decideVerdict(e);
+        e.law=ordinance(e.spoken,e.id,e.decision,e.gold);
+        setPhase('decision');
+        announce('verdict',e);
+        subtitle('OFFICER STAMPS',e.law,null);
+      }
+    } else if(phase==='decision'){
+      const ready=e.voiced?(!playing||speaker.remaining()<1050):dt>(e.waitingVoice?5900:3500);
+      if((ready&&dt>1350)||dt>10300){setPhase('stamp');applyVerdict(e)}
     } else if (phase === 'stamp') {
-      if (dt > (e.verdict === 'approved' ? 2400 : 1700)) {
+      if(e.verdict==='approved'&&dt>=720&&el.idcard.classList.contains('hidden')){hideForm();showIdCard(e)}
+      if (dt > (e.verdict === 'approved' ? 2970 : 1950)) {
         setPhase('exit');
         e.exitFrom = { x: e.x, y: e.y, h: e.h };
         hideIdCard();
-        if (e.verdict !== 'approved') hideForm();
+        hideForm();
       }
     } else if (phase === 'exit') {
       var k2 = Math.min(1, dt / 1250);
       e.walk += 0.26;
-      if (e.verdict === 'approved') {
+      if (e.verdict === 'approved'||e.verdict==='visitor') {
         // walks through the gate into town (recedes right/back)
-        e.x = e.exitFrom.x + (640 - e.exitFrom.x) * k2;
-        e.y = e.exitFrom.y + (930 - e.exitFrom.y) * k2;
-        e.h = e.exitFrom.h + (205 - e.exitFrom.h) * k2;
-      } else if (e.verdict === 'jail') {
+        e.x = e.exitFrom.x + (540 - e.exitFrom.x) * k2;
+        e.y = e.exitFrom.y + (890 - e.exitFrom.y) * k2;
+        e.h = e.exitFrom.h + (124 - e.exitFrom.h) * k2;
+      } else if (e.verdict === 'jail'||e.verdict==='hold') {
         // marched off left toward the jail cell
         e.x = e.exitFrom.x + (-170 - e.exitFrom.x) * k2;
         e.y = e.exitFrom.y - Math.sin(k2 * Math.PI) * 26;
@@ -619,17 +660,17 @@
      FILE/APPEAL/GOLDKEY are no-ops with no XP. ---- */
   var CREW_KEY = '121-pebbleton-crew';
   var D = { charge: 0, sealClaims: 0, overflows: 0, overflowUntil: 0,
-    openVotes: 0, closedVotes: 0, mode: null, modeUntil: 0, voters: {},
+    openVotes: 0, closedVotes: 0, mode: null, modeUntil: 0, voters: Object.create(null),
     hazards: 0, lastHazardAt: 0, hazardUntil: 0, file: null,
     fileWins: 0, hazardWins: 0,
-    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: Object.create(null), chantVotes: 0,
     comeback: null, comebackWins: 0, comebackUsed: false,
     verdictsSinceAppeal: 0, deniedPending: null,
     goldenPending: 0, goldkeyClaims: 0, giftsSeen: 0,
-    shield: false, shieldedPenalties: 0, banked: {}, lastApproveP: null,
-    fans: {}, rankUps: 0, sealAt: {} };
+    shield: false, shieldedPenalties: 0, banked: Object.create(null), lastApproveP: null,
+    fans: Object.create(null), rankUps: 0, sealAt: Object.create(null) };
   try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
-    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = Object.create(null); }
   var RANK_XP = [0, 10, 25, 50, 100];
   var RANK_NAMES = ['Visitor', 'Newcomer', 'Resident', 'Town Regular', 'Honorary Mayor'];
   function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
@@ -681,7 +722,7 @@
   // Front-of-queue / guaranteed / gold lift, banked if not queued yet.
   function liftEntry(name, opts) {
     var entry = findEntry(name);
-    if (entry && entry === current && (phase === 'stamp' || phase === 'exit')) entry = null;
+    if (entry?.decision) entry = queue.find(q=>q.viewer.name===name);
     if (entry) {
       if (opts.guaranteed) entry.guaranteed = true;
       if (opts.gold) entry.gold = true;
@@ -718,11 +759,11 @@
     }
     if (D.comebackUsed) return;
     if (D.deniedPending) {
-      D.comeback = { by: {}, count: 0, voters: [], kind: 'denied',
+      D.comeback = { by: Object.create(null), count: 0, voters: [], kind: 'denied',
         target: D.deniedPending.viewer.name,
         viewer: D.deniedPending.viewer, rule: D.deniedPending.rule };
     } else if (queue.length >= 4) {
-      D.comeback = { by: {}, count: 0, voters: [], kind: 'queue',
+      D.comeback = { by: Object.create(null), count: 0, voters: [], kind: 'queue',
         target: queue[queue.length - 1].viewer.name };
     } else return;
     addFloat(540, 600, '⚖️ APPEAL x3 to bring back ' + D.comeback.target + '!', '#bfdbfe', 42);
@@ -751,8 +792,8 @@
     var t = Date.now();
     D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
     D.nextHazardAt = t + 60000;
-    D.file = { by: {}, count: 0 };
-    D.chantBy = {}; D.chantVotes = 0;
+    D.file = { by: Object.create(null), count: 0 };announce('storm');
+    D.chantBy = Object.create(null); D.chantVotes = 0;
     addFloat(540, 520, '🗂️ FORMSTORM! Comment FILE x3!', '#fda4af', 52);
     burst(OFFICER.x, 760, 40, ['#ffffff', '#fde68a', '#bfdbfe'], ['rect']);
     TikLive.audio.sad();
@@ -772,15 +813,15 @@
   }
   function resetDepthAll() {
     D.charge = 0; D.sealClaims = 0; D.overflows = 0; D.overflowUntil = 0;
-    D.openVotes = 0; D.closedVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.openVotes = 0; D.closedVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = Object.create(null);
     D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.file = null;
     D.fileWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
-    D.chantBy = {}; D.chantVotes = 0;
+    D.chantBy = Object.create(null); D.chantVotes = 0;
     D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
     D.verdictsSinceAppeal = 0; D.deniedPending = null;
     D.goldenPending = 0; D.goldkeyClaims = 0; D.giftsSeen = 0;
-    D.shield = false; D.shieldedPenalties = 0; D.banked = {}; D.lastApproveP = null;
-    D.fans = {}; D.rankUps = 0; D.sealAt = {};
+    D.shield = false; D.shieldedPenalties = 0; D.banked = Object.create(null); D.lastApproveP = null;
+    D.fans = Object.create(null); D.rankUps = 0; D.sealAt = Object.create(null);
     try { localStorage.removeItem(CREW_KEY); } catch (e) {}
     renderDepth();
   }
@@ -834,7 +875,7 @@
         if (D.openVotes >= 3 || D.closedVotes >= 3) {
           D.mode = D.openVotes >= 3 ? 'open' : 'closed';
           D.modeUntil = Date.now() + 45000;
-          D.openVotes = 0; D.closedVotes = 0; D.voters = {};
+          D.openVotes = 0; D.closedVotes = 0; D.voters = Object.create(null);
           addFloat(540, 540, D.mode === 'open'
             ? '🏘️ Gate OPEN 45s — approvals +12, judging slower!'
             : '🚧 Gate CLOSED 45s — approvals -12, judging faster!', '#bfdbfe', 42);
@@ -854,10 +895,8 @@
         D.file.by[name] = 1; D.file.count++;
         awardXP(ev.viewer, 5);
         if (D.file.count >= 3) {
-          D.hazardUntil = 0; D.file = null; D.fileWins++;
-          if (!coffeeActive()) {
-            state.coffee = Math.min(SETTINGS.coffeeGoal, state.coffee + 15);
-          }
+          D.hazardUntil = 0; D.file = null; D.fileWins++;announce('filed');
+          pourCoffee(15);
           addFloat(540, 540, '🗂️ FILED! Desk clear — +10 ink, coffee +15!', '#4ade80', 44);
           TikLive.audio.fanfare();
           updateHud();
@@ -919,6 +958,7 @@
   renderDepth();
   // depth: periodic formstorm, hazard expiry, gate-vote expiry, comeback watch
   setInterval(function () {
+    if(!owner)return;
     var t = Date.now();
     if (t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 15000) {
       if (queue.length || current) startHazard(null);
@@ -936,17 +976,62 @@
              photoUrl: (ev.viewer && ev.viewer.photoUrl) || '',
              platform: ev.platform || 'tiktok' };
   }
+  function checkMayor(t){
+    const election=advanceFair(state.fair,t);
+    if(!election)return;
+    burst(544,854,72,['#ffce41','#d692ff','#fff8dd','#85f0e0'],['star','rect']);
+    TikLive.audio.fanfare();
+    refreshHud();
+  }
+  function participate(ev,word){
+    const t=Date.now(),f=state.fair;
+    checkMayor(t);
+    if(word==='ENCORE'){
+      const count=encore(f,ev.viewer,t);
+      if(!count)return;
+      awardXP(ev.viewer,3);
+      if(count===2){pourCoffee(15);TikLive.audio.chaChing()}
+      else TikLive.audio.pop();
+      burst(472,843,32,['#ffd74d','#ff76ae','#91ecf5'],['star','rect']);
+      addFloat(540,725,count===2?'Double encore! +15 coffee':ev.viewer.name+' extended the law!',creamColor,34);
+    }else{
+      const team=word.toLowerCase();
+      const changed=vote(f,ev.viewer,team,t);
+      if(!changed)return;
+      if(changed==='new')awardXP(ev.viewer,2);
+      if(t-(state.campaignSound||0)>380){
+        state.campaignSound=t;TikLive.audio.pop();
+        burst(team==='duck'?174:836,1015,13,[team==='duck'?'#ffbf38':'#e394ff','#fff9df'],['star']);
+      }
+    }
+    refreshHud();
+  }
   TikLive.on('comment', function (ev) {
     var text = String(ev.text || '').trim();
     // depth words exact-match, intercepted BEFORE rule enqueue/cooldown/
     // already-in-line — any other comment is a rule, these never are
-    var depthWord = text.toUpperCase();
+    const depthWord=command(text);
+    if(depthWord==='MUTE')return;
+    if(['DUCK','CAT','ENCORE'].includes(depthWord)){participate(ev,depthWord);return}
+    if(depthWord==='HELP'){state.help=Date.now()+7000;refreshHud();return}
+    if(depthWord==='YES'||depthWord==='NO'){
+      if(!current||current.decision||current.guaranteed)return;
+      const id='v'+String(ev.viewer.id||ev.viewer.name).toLowerCase();
+      const prev=current.ballots[id],vote=depthWord.toLowerCase();
+      if(prev===vote)return;
+      if(prev)current[prev]--;
+      current[vote]++;current.ballots[id]=vote;
+      if(!prev)awardXP(ev.viewer,1);
+      burst(vote==='yes'?320:700,1320,12,[vote==='yes'?'#42e6af':'#ff7b76','#fff4bf'],['rect','star']);
+      refreshHud();return;
+    }
+
     if (['SEAL', 'OPEN', 'CLOSED', 'FORMSTORM', 'FILE', 'APPEAL', 'GOLDKEY']
         .indexOf(depthWord) >= 0) {
       handleDepthWord(ev, depthWord);
       return;
     }
-    if (text.length < 2 || text.charAt(0) === '!') return;
+    if (!text || text.charAt(0) === '!') return;
     var viewer = viewerOf(ev);
     if (!cooldowns.check('rule:' + viewer.name.toLowerCase(),
         SETTINGS.commentCooldownMs)) return;
@@ -954,9 +1039,13 @@
       addFloat(540, 560, '🧍 ' + viewer.name + ' is already in line', '#bfdbfe', 36);
       return;
     }
+    var banked = D.banked[viewer.name];
+    if(queue.length>=SETTINGS.queueCap&&!banked?.guaranteed){
+      addFloat(540,710,'Line full • try again soon',creamColor,32);
+      return;
+    }
     var entry = makeEntry(viewer, text);
     entry.x = -140; entry.y = 1010; entry.h = 252;
-    var banked = D.banked[viewer.name]; // depth SEAL/GOLDKEY banked lift
     if (banked) {
       if (banked.guaranteed) entry.guaranteed = true;
       if (banked.gold) entry.gold = true;
@@ -972,14 +1061,20 @@
     }
   });
 
-  var likeMeter = TikLive.createLikeMeter(800, function (batch) {
+  function addLikes(batch) {
     state.likes += batch;
+    hearts(OFFICER.x-120,955,Math.min(12,1+Math.floor(batch/9)));
+    state.cheerUntil=Date.now()+770;
     addCharge(Math.floor(batch / 10)); // depth: likes raise stamp ink
+    pourCoffee((state.pendingCoffee||batch)*SETTINGS.coffeePerLike);
+    state.pendingCoffee=0;
+  }
+  function pourCoffee(units){
     if (!coffeeActive()) {
-      state.coffee = Math.min(SETTINGS.coffeeGoal,
-        state.coffee + batch * SETTINGS.coffeePerLike);
+      state.coffee = Math.min(SETTINGS.coffeeGoal,state.coffee+units);
       if (state.coffee >= SETTINGS.coffeeGoal) {
         state.coffeeUntil = Date.now() + SETTINGS.coffeeWindowSec * 1000;
+        announce('coffee');
         state.coffee = 0;
         subtitle('OFFICER STAMPS', pickLine('coffee', null), 2);
         burst(OFFICER.x, 700, 60, ['#facc15', '#f59e0b', '#ffffff'], ['star', 'circle']);
@@ -989,10 +1084,18 @@
       }
     }
     updateHud();
-  });
+  }
   TikLive.on('like', function (ev) {
-    likeMeter.add(ev.count || 1);
-    if ((ev.count || 1) >= 10) hearts(OFFICER.x - 120, 900, 3);
+    const time=Date.now(),f=state.fair,count=ev.count||1;
+    checkMayor(time);
+    const unlocked=f.unlocked;
+    state.pendingCoffee=(state.pendingCoffee||0)+townLikes(f,count,time);
+    if(!unlocked&&f.unlocked){
+      TikLive.audio.fanfare();hearts(480,974,18);
+      burst(544,811,40,['#ffdc5e','#ff94e9','#fffde4'],['star']);
+      refreshHud()
+    }
+    state.pendingLikes=(state.pendingLikes||0)+count;state.likeAt ||= time+320;
   });
 
   TikLive.on('gift', function (ev) {
@@ -1002,6 +1105,7 @@
     delete D.banked[viewer.name];
     var coins = ev.coins || 0;
     var entry = findEntry(viewer.name);
+    if(entry?.decision)entry=queue.find(q=>q.viewer.name===viewer.name);
     if (!entry) {
       var giftName = ev.giftName || 'gifts';
       entry = makeEntry(viewer,
@@ -1013,13 +1117,11 @@
       entry.skip = true; entry.gold = true; entry.guaranteed = true;
       var idx = queue.indexOf(entry);
       if (idx > 0) { queue.splice(idx, 1); queue.unshift(entry); }
-      if (entry === current && (phase === 'read' || phase === 'judge')) {
+      if (entry === current && !entry.verdict) {
         el.formSkip.classList.remove('hidden');
       }
     }
-    if (!coffeeActive()) {
-      state.coffee = Math.min(SETTINGS.coffeeGoal, state.coffee + 12);
-    }
+    pourCoffee(12);
     burst(OFFICER.x, 760, coins >= 500 ? 110 : 55,
       ['#facc15', '#f59e0b', '#ffffff', '#f472b6'], ['star', 'rect', 'circle']);
     addFloat(540, 540, '⚡ ' + viewer.name + ' SKIPPED THE LINE!', '#fde68a', 46);
@@ -1038,8 +1140,8 @@
     wanderers.push({ viewer: viewer, look: lookFor(viewer.name),
       x: rng() < 0.5 ? -80 : 1160, y: 880 + rng() * 90,
       tx: 180 + rng() * 720, ty: 850 + rng() * 120,
-      h: 190 + rng() * 30, walk: rng() * 6, retarget: 0 });
-    if (wanderers.length > 9) wanderers.shift();
+      h: 118 + rng() * 28, walk: rng() * 6, retarget: 0 });
+    trimCrowd();
     if (kind === 'follow' || kind === 'share') {
       awardXP(viewer, kind === 'follow' ? 5 : 3); // depth Town Hall XP
       addCharge(5); // depth: follows/shares raise stamp ink
@@ -1048,9 +1150,7 @@
         subtitle('OFFICER STAMPS',
           pickLine(kind, { viewer: viewer, formNo: 0, job: '', rule: '' }), null);
       }
-      if (!coffeeActive()) {
-        state.coffee = Math.min(SETTINGS.coffeeGoal, state.coffee + 4);
-      }
+      pourCoffee(4);
     }
     updateHud();
   }
@@ -1058,608 +1158,185 @@
   TikLive.on('follow', function (ev) { ambientJoin(ev, 'follow'); });
   TikLive.on('share', function (ev) { ambientJoin(ev, 'share'); });
 
-  el.voice.addEventListener('click', function () {
-    var on = !TikLive.tts.isEnabled();
-    TikLive.tts.setEnabled(on);
-    el.voice.textContent = on ? '🗣 Voice on' : '🗣 Voice off';
-    if (on) TikLive.tts.say('Officer Stamps reporting for duty.',
-      { priority: 2, pitch: 0.92 });
-  });
 
-  // ---------------------------------------------------------- canvas art
-  function rr(x, y, w, h, r) {
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+  let lastUI=0,lastKey='',mirror=null;
+  const creamColor='#fff5cc';
+  const put=(id,text)=>{const el=$(id);if(el.textContent!==text)el.textContent=text};
+  function renderRace(t){
+    const f=state.fair,s=fairStats(f,t),m=s.mayor;
+    const tag=$('campaign'),stage=$('stage');
+    const type=s.law?f.effect.kind:'';
+    if(stage.dataset.law!==type)stage.dataset.law=type;
+    tag.classList.toggle('won',!!m);
+    tag.classList.toggle('hurry',!m&&s.remaining>0&&s.remaining<=7);
+    const first=m==='duck'?'PIP THE DUCK':m==='cat'?'MOCHI THE CAT':'TIED VOTE';
+    const caption=m==='both'?'BOTH WIN!':first+' WINS!';
+    const celebrating=m&&!f.unlocked&&t-f.won<4000;
+    const goal=!!m&&!s.joint&&!celebrating;
+    const who=!m&&t-f.cheer<2150&&f.supporter?f.supporter+' voted '+f.lastTeam.toUpperCase():'';
+    put('campaign-title',m?(celebrating?caption:(s.joint?'JOINT MAYORS':first)+'  ·  '+s.remaining+'s'):who||'VOTE FOR MAYOR');
+    put('duck-count',TikLive.fmtNum(s.duck));put('cat-count',TikLive.fmtNum(s.cat));
+    put('race-clock',s.remaining?s.remaining+'s':'VS');
+    $('result').hidden=!m;
+    if(m)put('result',celebrating?'DUCK '+s.duck+'   •   CAT '+s.cat:s.joint?'Both bonuses are active!':m==='duck'?'Approval odds +10 pts':'Double coffee from likes');
+    $('goal').hidden=!goal;
+    tag.classList.toggle('goal',goal);
+    if(goal)put('goal',s.likes+'/100 likes to unlock both');
+    const progress=goal?s.likes/100:m?Math.min(1,s.remaining/(m==='both'?termLength/2000:termLength/1000)):
+      s.duck+s.cat?s.duck/(s.duck+s.cat):.5;
+    $('split-left').style.width=(progress*100).toFixed(1)+'%';
+    return s;
   }
-  function shade(hex, f) {
-    var n = parseInt(hex.slice(1), 16);
-    var r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * f)));
-    var g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * f)));
-    var b = Math.min(255, Math.max(0, Math.round((n & 255) * f)));
-    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  function refreshHud(){
+    const t=Date.now(), remaining=Math.ceil((D.hazardUntil-t)/1000);
+    const race=renderRace(t),law=race.law;
+    const voting=current&&!current.decision&&!current.guaranteed;
+    const coffee=coffeeActive();
+    $('poll').hidden=!voting||remaining>0;
+    $('prompt').hidden=!!voting&&remaining<=0;
+    $('idle').hidden=!!current;
+    $('stage').classList.toggle('speaking',playing);
+    $('stage').classList.toggle('storm',remaining>0);
+    $('stage').classList.toggle('judging',phase==='judge');
+    put('yes',String(current?.yes||0));put('no',String(current?.no||0));
+    const posted=law?Array.from(state.fair.effect.rule):[];
+    $('idle').classList.toggle('posted',!!law);
+    put('idle-rule',law?posted.slice(0,48).join('')+(posted.length>48?'…':''):[
+      'Pizza falls from the sky','All homework is illegal','Every Tuesday is pajama day','Pets get to vote for mayor','Everyone must dance','Donuts count as breakfast','Cats run the bakery','The streets fill with bubbles'
+    ][Math.floor(t/6500)%8]);
+    const line=remaining>0?'Type FILE to clear the desk  ·  '+(D.file?.count||0)+'/3  ·  '+remaining+'s':
+      state.help>t?'OPEN or CLOSED to vote on the gate':
+      current?.gold?'Gold pass  •  Priority entry':D.comeback?'Type APPEAL to help  ·  '+D.comeback.count+'/3':
+      D.goldenPending?'Type GOLDKEY for a gold pass':'Comment your town rule!';
+    put('prompt',line);
+    let small=coffee?'Coffee time!  '+Math.ceil((state.coffeeUntil-t)/1000)+'s':
+      D.mode&&D.modeUntil>t?'Gate '+D.mode+'  •  '+Math.ceil((D.modeUntil-t)/1000)+'s':
+      D.charge>=60?'Type SEAL to claim a gold ID':D.chantVotes?'FORMSTORM  •  '+D.chantVotes+'/3 votes':
+      ['Likes fill the coffee cup','3 OPEN votes boost approval','Gifts get a gold pass','3 CLOSED votes tighten the rules','Type SEAL to build ink'][Math.floor(t/4600)%5];
+    if(law)small=law.title+' '+law.seconds+'s  ·  '+(law.encores<2?'ENCORE '+law.encores+'/2':'Double encore!');
+    else if(!coffee&&!D.mode&&D.charge<60&&!D.chantVotes&&!race.mayor&&t%16000<8300)
+      small=race.remaining?'DUCK or CAT  ·  One vote each':'Type DUCK or CAT in chat';
+    put('hint',small);
+    const pitch=law?law.title+' by '+Array.from(law.author).slice(0,16).join('')+'! '+(law.encores<2?'Type ENCORE to add four seconds.':'That was a double encore!'):
+      race.joint?'Two mayors! You get double coffee from likes and better approval odds.':
+      race.mayor==='duck'?'Pip is mayor! Send a town rule for better approval odds.':
+      race.mayor==='cat'?'Mayor Mochi loves coffee. Tap the screen to fill my cup twice as fast!':
+      race.remaining?'Pip the duck or Mochi the cat? Type DUCK or CAT to pick our mayor.':
+      ['What’s the one law this town needs? Give me your best idea!','Type DUCK for better approval odds or CAT for double coffee.','Give me a rule about music. If it passes, we all dance!'][Math.floor(t/6900)%3];
+    const fallback=phase==='idle'?pitch:
+      phase==='walkin'||phase==='read'?current?.spoken||el.subText.textContent:
+      phase==='decision'||phase==='stamp'?current?.law||el.subText.textContent:el.subText.textContent;
+    const isViewer=playing?voiceKind==='read':phase==='walkin'||phase==='read';
+    put('speakerName',isViewer?current?.viewer.name||'Applicant':'Officer Stamps');
+    $('dialogue').classList.toggle('reader',isViewer);
+    const script=caption||fallback;
+    let visible=script;
+    if(!owner&&mirror)visible=mirror.text;
+    else if(playing||phase==='decision'){
+      // Reveal the ruling with the audio. With speech off, use the silent clock.
+      const progress=playing?speaker.progress():Math.max(0,(now()-phaseAt-(current.waitingVoice?2700:0))/3150);
+      const words=script.split(/\s+/);
+      const n=Math.min(words.length,Math.floor(progress*words.length)+1);
+      visible=words.slice(0,n).join(' ');
+    }
+    put('caption',visible);$('caption').style.fontSize=script.length>115?'29px':script.length>88?'32px':script.length>74?'35px':'41px';
+    put('ink',String(D.charge));put('mode',D.mode?D.mode.toUpperCase():D.openVotes+' / '+D.closedVotes);
+    $('pb-mood').hidden=true;
+    $('unlock').hidden=!blocked||!!room||!owner;
+    if(current)put('review',phase==='judge'?'Last call!':current.guaranteed?'Priority pass':'Pass this rule?');
   }
-  function drawShop(x, y, w, h, wall, roof, sign, signBg, awningA, awningB, flip) {
-    // side face (fake 3D)
-    var depth = w * 0.16 * (flip ? -1 : 1);
-    ctx.fillStyle = shade(wall, 0.78);
-    ctx.beginPath();
-    ctx.moveTo(x + (flip ? 0 : w), y + h * 0.18);
-    ctx.lineTo(x + (flip ? 0 : w) + depth, y + h * 0.10);
-    ctx.lineTo(x + (flip ? 0 : w) + depth, y + h * 0.92);
-    ctx.lineTo(x + (flip ? 0 : w), y + h);
-    ctx.closePath(); ctx.fill();
-    // front wall
-    ctx.fillStyle = wall; ctx.fillRect(x, y + h * 0.16, w, h * 0.84);
-    ctx.fillStyle = 'rgba(255,255,255,.16)'; ctx.fillRect(x, y + h * 0.16, w, h * 0.05);
-    // roof
-    ctx.fillStyle = roof;
-    ctx.beginPath();
-    ctx.moveTo(x - w * 0.05, y + h * 0.18);
-    ctx.lineTo(x + w * 0.5, y - h * 0.06);
-    ctx.lineTo(x + w * 1.05, y + h * 0.18);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = shade(roof, 0.8);
-    ctx.beginPath();
-    ctx.moveTo(x + w * 0.5, y - h * 0.06);
-    ctx.lineTo(x + w * 1.05, y + h * 0.18);
-    ctx.lineTo(x + w * 0.5, y + h * 0.18);
-    ctx.closePath(); ctx.fill();
-    // upper windows
-    for (var i = 0; i < 2; i++) {
-      var wx = x + w * (0.16 + i * 0.44), wy = y + h * 0.24, ww = w * 0.26, wh = h * 0.2;
-      ctx.fillStyle = '#fff'; rr(wx - 4, wy - 4, ww + 8, wh + 8, 8); ctx.fill();
-      ctx.fillStyle = '#a5d8ff'; ctx.fillRect(wx, wy, ww, wh);
-      ctx.fillStyle = 'rgba(255,255,255,.65)';
-      ctx.beginPath();
-      ctx.moveTo(wx + ww * 0.15, wy + wh); ctx.lineTo(wx + ww * 0.55, wy);
-      ctx.lineTo(wx + ww * 0.8, wy); ctx.lineTo(wx + ww * 0.4, wy + wh);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = 'rgba(30,58,138,.5)'; ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(wx + ww / 2, wy); ctx.lineTo(wx + ww / 2, wy + wh);
-      ctx.moveTo(wx, wy + wh / 2); ctx.lineTo(wx + ww, wy + wh / 2);
-      ctx.stroke();
-      // flower box
-      ctx.fillStyle = '#92400e'; ctx.fillRect(wx - 2, wy + wh + 6, ww + 4, 12);
-      for (var f = 0; f < 5; f++) {
-        ctx.fillStyle = ['#f472b6', '#facc15', '#ef4444', '#a78bfa'][f % 4];
-        ctx.beginPath();
-        ctx.arc(wx + 8 + f * (ww - 12) / 4, wy + wh + 4, 7, 0, 6.3); ctx.fill();
+  function send(type,data){
+    if(link?.readyState===1)link.send(JSON.stringify({type,data}));
+  }
+  function announce(kind,e){
+    if(!owner||sim)return;
+    send('announce',{kind,id:e?.id||Date.now(),rule:e?.spoken,name:e?.viewer.name,gold:e?.gold,
+      result:e?.decision,yes:e?.yes,no:e?.no});
+  }
+  function snapshotStats(){
+    return {phase,fair:fairStats(state.fair,Date.now()),queue:queue.length,people:state.citizens,denied:state.denied,jailed:state.jailed,coffee:Math.round(state.coffee),
+      likes:state.likes,gifts:state.gifts,ink:D.charge,busy:!!(current||queue.length||D.hazardUntil>Date.now()),
+      name:current?.viewer.name,rule:current?.rule,yes:current?.yes,no:current?.no,job:current?.job,verdict:current?.verdict,
+      active:coffeeActive(),storm:!!D.file,waiting:queue.slice(0,5).map(q=>q.viewer.name)};
+  }
+  function publish(){
+    lastSent=now();
+    if(link?.readyState!==1||!owner||link.bufferedAmount>140000)return;
+    send('snapshot',{room,seq,state,queue,current,phase,elapsed:now()-phaseAt,stats:snapshotStats(),D,rngState,
+      wanderers,sub:el.subText.textContent,who:el.subWho.textContent,window:TikLive.commentWindow(),
+      dialogue:{text:$('caption').textContent,playing,caption,voiceKind}});
+  }
+  function restore(f){
+    if(!f||f.room!==room)return;
+    seq=f.seq;state=f.state;state.fair||=newFair();D=f.D;queue=f.queue;current=f.current;phase=f.phase;phaseAt=now()-f.elapsed;
+    rngState=f.rngState;wanderers=f.wanderers;TikLive.restoreCommentWindow(f.window);
+    for(const k of ['fans','banked','sealAt','chantBy','voters'])D[k]=Object.assign(Object.create(null),D[k]);
+    mirror=f.dialogue;playing=!!mirror?.playing;voiceKind=mirror?.voiceKind||'';caption=mirror?.caption||'';
+    const hasId=current?.verdict==='approved'&&phase==='stamp'&&f.elapsed>720;
+    const key=(current?.id||0)+'-'+(hasId?'id':phase==='exit'?'exit':'form');
+    if(key!==lastKey){
+      lastKey=key;
+      hideIdCard();hideForm();
+      if(hasId)showIdCard(current);
+      else if(current&&phase!=='exit')showForm(current);
+    }
+    if(current&&phase!=='exit'&&!hasId){
+      if(current.tag||current.skip){
+        el.formSkip.classList.remove('hidden');el.formSkip.textContent=current.tag||'GOLD PASS';
+      }
+      if(current.verdict&&el.formStamp.classList.contains('hidden')){
+        el.formStamp.className=current.verdict==='approved'?'':current.verdict;
+        el.formStamp.textContent=ruling[current.verdict].toUpperCase().replace('!','').replace('THIRTY SECOND','30 SEC');
+        officer.stampAt=now()-f.elapsed;
       }
     }
-    // sign
-    ctx.fillStyle = signBg; rr(x + w * 0.08, y + h * 0.5, w * 0.84, h * 0.13, 12); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 4; ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = '900 ' + Math.round(h * 0.085) + 'px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(sign, x + w / 2, y + h * 0.568);
-    // striped awning
-    var ay = y + h * 0.66, ah = h * 0.11, stripes = 7;
-    for (var s = 0; s < stripes; s++) {
-      ctx.fillStyle = s % 2 ? awningA : awningB;
-      var sx = x + w * 0.04 + (w * 0.92 / stripes) * s;
-      ctx.beginPath();
-      ctx.moveTo(sx, ay); ctx.lineTo(sx + w * 0.92 / stripes, ay);
-      ctx.lineTo(sx + w * 0.92 / stripes + 7, ay + ah);
-      ctx.lineTo(sx + 7, ay + ah);
-      ctx.closePath(); ctx.fill();
-      ctx.beginPath();
-      ctx.arc(sx + w * 0.92 / stripes / 2 + 7, ay + ah, w * 0.92 / stripes / 2, 0, Math.PI);
-      ctx.fill();
-    }
-    // shop window + door
-    ctx.fillStyle = '#fff'; rr(x + w * 0.1, y + h * 0.79, w * 0.46, h * 0.19, 8); ctx.fill();
-    ctx.fillStyle = '#bae6fd'; ctx.fillRect(x + w * 0.13, y + h * 0.81, w * 0.4, h * 0.15);
-    ctx.fillStyle = shade(signBg, 0.75);
-    rr(x + w * 0.66, y + h * 0.78, w * 0.24, h * 0.22, 8); ctx.fill();
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath(); ctx.arc(x + w * 0.7, y + h * 0.9, 6, 0, 6.3); ctx.fill();
+    subtitle(f.who,f.sub,null);updateHud();
   }
-  function drawBunting(x1, y1, x2, y2, sag, t) {
-    var cols = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#ec4899', '#facc15'];
-    ctx.strokeStyle = 'rgba(30,41,59,.55)'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo((x1 + x2) / 2, Math.max(y1, y2) + sag, x2, y2);
-    ctx.stroke();
-    var n = 11;
-    for (var i = 1; i < n; i++) {
-      var k = i / n;
-      var px = (1 - k) * (1 - k) * x1 + 2 * (1 - k) * k * (x1 + x2) / 2 + k * k * x2;
-      var py = (1 - k) * (1 - k) * y1 + 2 * (1 - k) * k * (Math.max(y1, y2) + sag) + k * k * y2;
-      var sway = Math.sin(t / 480 + i * 1.3) * 5;
-      ctx.fillStyle = cols[i % cols.length];
-      ctx.beginPath();
-      ctx.moveTo(px - 17, py); ctx.lineTo(px + 17, py);
-      ctx.lineTo(px + sway, py + 40);
-      ctx.closePath(); ctx.fill();
-    }
+  function stopVoice(){if(playing)speaker.stop();playing=false;caption='';refreshHud()}
+  async function check(){
+    const lock=await speaker.check();
+    if(lock!==undefined&&owner){blocked=lock;send('audioLock',blocked)}
+    refreshHud()
   }
-  function drawLamp(x, y, s, t) {
-    ctx.strokeStyle = '#334155'; ctx.lineWidth = 9 * s; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 215 * s); ctx.stroke();
-    ctx.fillStyle = '#334155';
-    ctx.beginPath(); ctx.ellipse(x, y, 30 * s, 10 * s, 0, 0, 6.3); ctx.fill();
-    var glow = 0.75 + Math.sin(t / 700 + x) * 0.12;
-    var grad = ctx.createRadialGradient(x, y - 238 * s, 4, x, y - 238 * s, 86 * s);
-    grad.addColorStop(0, 'rgba(254,240,138,' + (0.75 * glow) + ')');
-    grad.addColorStop(1, 'rgba(254,240,138,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath(); ctx.arc(x, y - 238 * s, 86 * s, 0, 6.3); ctx.fill();
-    ctx.fillStyle = '#fef9c3';
-    ctx.beginPath(); ctx.arc(x, y - 238 * s, 24 * s, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = '#334155'; ctx.lineWidth = 5 * s; ctx.stroke();
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.moveTo(x - 30 * s, y - 252 * s); ctx.lineTo(x, y - 282 * s);
-    ctx.lineTo(x + 30 * s, y - 252 * s); ctx.closePath(); ctx.fill();
-  }
-  function drawTree(x, y, s, t) {
-    ctx.fillStyle = '#7c4a21';
-    rr(x - 13 * s, y - 120 * s, 26 * s, 120 * s, 9 * s); ctx.fill();
-    var sway = Math.sin(t / 900 + x * 0.01) * 4 * s;
-    [[0, -190, 86], [-58, -140, 62], [58, -140, 62], [0, -120, 70]].forEach(function (b, i) {
-      ctx.fillStyle = ['#22c55e', '#16a34a', '#4ade80', '#15803d'][i % 4];
-      ctx.beginPath(); ctx.arc(x + b[0] * s + sway, y + b[1] * s, b[2] * s, 0, 6.3); ctx.fill();
-    });
-    ctx.fillStyle = '#ef4444';
-    [[-40, -180], [30, -210], [55, -130], [-62, -120]].forEach(function (a) {
-      ctx.beginPath(); ctx.arc(x + a[0] * s + sway, y + a[1] * s, 9 * s, 0, 6.3); ctx.fill();
-    });
-  }
-  function drawCobblestone(t) {
-    var grad = ctx.createLinearGradient(0, 730, 0, 1920);
-    grad.addColorStop(0, '#e8dcc3'); grad.addColorStop(0.35, '#ded0b2');
-    grad.addColorStop(1, '#c9b48c');
-    ctx.fillStyle = grad; ctx.fillRect(0, 730, 1080, 1190);
-    // plaza medallion under the desk
-    ctx.fillStyle = 'rgba(180,83,9,.14)';
-    ctx.beginPath(); ctx.ellipse(540, 1165, 520, 120, 0, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = 'rgba(146,64,14,.3)'; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.ellipse(540, 1165, 470, 102, 0, 0, 6.3); ctx.stroke();
-    // perspective stone rows
-    var row = 0;
-    for (var y = 748; y < 1960; y += 25 + row * 4, row++) {
-      var h = 18 + row * 4;
-      var w = 68 + row * 11;
-      var off = (row % 2) * w * 0.5;
-      for (var x = -w; x < 1080 + w; x += w) {
-        var tone = 0.92 + ((hashOf(row + ':' + Math.round(x)) % 17) / 100);
-        ctx.fillStyle = shade('#e6d9bd', tone);
-        ctx.beginPath();
-        ctx.ellipse(x + off + w / 2, y + h / 2, w * 0.46, h * 0.44, 0, 0, 6.3);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(146,124,84,.4)'; ctx.lineWidth = 3; ctx.stroke();
-      }
-    }
-    // queue path dots to the desk
-    ctx.fillStyle = 'rgba(29,78,216,.4)';
-    for (var i = 0; i < 7; i++) {
-      ctx.beginPath();
-      ctx.ellipse(452 - i * 18, 1046 + i * 15, 15, 7, 0, 0, 6.3); ctx.fill();
-    }
-  }
-  function drawTown(t) {
-    // sky
-    var sky = ctx.createLinearGradient(0, 0, 0, 780);
-    sky.addColorStop(0, '#38bdf8'); sky.addColorStop(0.55, '#7dd3fc');
-    sky.addColorStop(1, '#e0f2fe');
-    ctx.fillStyle = sky; ctx.fillRect(0, 0, 1080, 780);
-    // sun + clouds
-    ctx.fillStyle = '#fde047';
-    ctx.beginPath(); ctx.arc(952, 300, 52, 0, 6.3); ctx.fill();
-    ctx.fillStyle = 'rgba(253,224,71,.35)';
-    ctx.beginPath(); ctx.arc(952, 300, 84, 0, 6.3); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.92)';
-    [[150, 300, 1], [520, 262, 0.8], [820, 352, 0.66]].forEach(function (c, i) {
-      var cx = ((c[0] + t * 0.008 * (i + 1)) % 1300) - 110;
-      [[0, 0, 52], [48, 8, 40], [-48, 10, 38], [8, -22, 40]].forEach(function (b) {
-        ctx.beginPath();
-        ctx.arc(cx + b[0] * c[2], c[1] + b[1] * c[2], b[2] * c[2], 0, 6.3); ctx.fill();
-      });
-    });
-    // distant rooftops / hills
-    ctx.fillStyle = '#86c98f';
-    ctx.beginPath();
-    ctx.moveTo(0, 700);
-    ctx.quadraticCurveTo(240, 520, 520, 660);
-    ctx.quadraticCurveTo(800, 530, 1080, 680);
-    ctx.lineTo(1080, 780); ctx.lineTo(0, 780); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(100,150,190,.55)';
-    [[330, 470, 90, 210], [470, 430, 110, 250], [620, 480, 84, 200]].forEach(function (b) {
-      ctx.fillRect(b[0], b[1], b[2], b[3]);
-      ctx.beginPath();
-      ctx.moveTo(b[0] - 8, b[1]); ctx.lineTo(b[0] + b[2] / 2, b[1] - 52);
-      ctx.lineTo(b[0] + b[2] + 8, b[1]); ctx.closePath(); ctx.fill();
-    });
-    drawCobblestone(t);
-    // back-row shops (smaller, centre)
-    drawShop(338, 520, 196, 268, '#fde68a', '#b45309', 'CAFÉ', '#b45309', '#f59e0b', '#fff7ed', false);
-    drawShop(548, 520, 196, 268, '#bfdbfe', '#1e40af', 'BOOKS', '#1d4ed8', '#3b82f6', '#eff6ff', true);
-    // PEBBLETON arch sign
-    ctx.fillStyle = '#92400e';
-    rr(352, 448, 376, 74, 18); ctx.fill();
-    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 5; ctx.stroke();
-    ctx.fillStyle = '#fff7ed';
-    ctx.font = '900 52px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('★ PEBBLETON ★', 540, 487);
-    ctx.fillStyle = '#78350f';
-    ctx.fillRect(372, 520, 22, 130); ctx.fillRect(686, 520, 22, 130);
-    // foreground shops
-    drawShop(-12, 470, 340, 520, '#fef3c7', '#dc2626', 'BAKERY', '#ea580c', '#ef4444', '#fff7ed', false);
-    drawShop(772, 470, 348, 520, '#e0f2fe', '#0369a1', 'TOYS', '#f97316', '#f59e0b', '#fff7ed', true);
-    // jail cell far left (gag destination)
-    ctx.fillStyle = '#cbd5e1'; rr(6, 1010, 150, 190, 12); ctx.fill();
-    ctx.fillStyle = '#475569'; rr(6, 1010, 150, 44, 12); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.font = '900 30px system-ui, sans-serif';
-    ctx.fillText('JAIL', 81, 1034);
-    ctx.strokeStyle = '#334155'; ctx.lineWidth = 9;
-    for (var b = 0; b < 4; b++) {
-      ctx.beginPath();
-      ctx.moveTo(34 + b * 32, 1062); ctx.lineTo(34 + b * 32, 1194); ctx.stroke();
-    }
-    // spring pad (denial launch gag)
-    ctx.strokeStyle = '#64748b'; ctx.lineWidth = 8;
-    ctx.beginPath();
-    for (var s2 = 0; s2 <= 5; s2++) {
-      var sy = 1212 - s2 * 13, sx = 238 + (s2 % 2 ? 30 : -30);
-      if (s2 === 0) ctx.moveTo(238, sy); else ctx.lineTo(sx, sy);
-    }
-    ctx.stroke();
-    ctx.fillStyle = '#dc2626'; rr(192, 1128, 96, 20, 9); ctx.fill();
-    // bunting + lamps + trees
-    drawBunting(40, 470, 540, 430, 92, t);
-    drawBunting(540, 430, 1040, 470, 92, t);
-    drawLamp(356, 1006, 0.92, t);
-    drawLamp(724, 1006, 0.92, t);
-    drawTree(96, 1018, 0.76, t);
-    drawTree(968, 1018, 0.86, t);
-    // barrier between queue and desk
-    for (var i = 0; i < 6; i++) {
-      ctx.fillStyle = i % 2 ? '#f8fafc' : '#dc2626';
-      ctx.save();
-      ctx.translate(452 + i * 34, 1028);
-      ctx.transform(1, 0, -0.5, 1, 0, 0);
-      ctx.fillRect(0, 0, 34, 30);
-      ctx.restore();
-    }
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(448, 1024, 12, 110); ctx.fillRect(648, 1024, 12, 110);
-  }
-
-  // Blocky citizen: PFP head when a photo exists, else a drawn face
-  // with randomised skin/hair/hat. (x,y) = feet centre, h = height.
-  function drawCitizen(viewer, look, x, y, h, walk, mood, label) {
-    var bob = Math.abs(Math.sin(walk)) * h * 0.022;
-    var swing = Math.sin(walk);
-    ctx.save();
-    ctx.fillStyle = 'rgba(60,45,20,.3)';
-    ctx.beginPath(); ctx.ellipse(x, y + h * 0.012, h * 0.3, h * 0.045, 0, 0, 6.3); ctx.fill();
-    var legH = h * 0.3, torsoH = h * 0.34, headS = h * 0.3;
-    var hipY = y - legH - bob;
-    // legs (blocky, swinging)
-    [-1, 1].forEach(function (side) {
-      var lx = x + side * h * 0.1 + swing * side * h * 0.07;
-      var lift = Math.max(0, swing * side) * h * 0.05;
-      ctx.fillStyle = shade(look.pants, side < 0 ? 0.88 : 1);
-      rr(lx - h * 0.075, hipY, h * 0.15, legH - lift, h * 0.03); ctx.fill();
-      ctx.fillStyle = '#1f2937';
-      rr(lx - h * 0.085, y - lift - h * 0.055, h * 0.19, h * 0.06, h * 0.025); ctx.fill();
-    });
-    // arms
-    [-1, 1].forEach(function (side) {
-      var ax = x + side * h * 0.27;
-      var ay = hipY - torsoH + h * 0.05;
-      var handY = hipY - h * 0.02 + swing * side * h * 0.05;
-      if (mood === 'celebrate') handY = ay - h * 0.24;
-      ctx.strokeStyle = shade(look.outfit, 0.9);
-      ctx.lineWidth = h * 0.11; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(ax, ay);
-      ctx.lineTo(ax + side * h * 0.06, handY); ctx.stroke();
-      ctx.fillStyle = look.skin;
-      ctx.beginPath(); ctx.arc(ax + side * h * 0.06, handY, h * 0.055, 0, 6.3); ctx.fill();
-    });
-    // torso with stripe + pocket
-    var tx = x - h * 0.24, ty = hipY - torsoH;
-    ctx.fillStyle = look.outfit;
-    rr(tx, ty, h * 0.48, torsoH + h * 0.03, h * 0.06); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.35)';
-    ctx.fillRect(tx, ty + torsoH * 0.62, h * 0.48, h * 0.045);
-    ctx.fillStyle = 'rgba(0,0,0,.22)';
-    rr(x + h * 0.08, ty + torsoH * 0.3, h * 0.11, h * 0.11, h * 0.02); ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.lineWidth = Math.max(2, h * 0.012);
-    rr(tx, ty, h * 0.48, torsoH + h * 0.03, h * 0.06); ctx.stroke();
-    // head
-    var hx = x - headS / 2, hy = ty - headS - bob * 0.4;
-    ctx.fillStyle = look.skin;
-    rr(hx, hy, headS, headS, headS * 0.16); ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.stroke();
-    var drewPhoto = false;
-    if (viewer && viewer.photoUrl) {
-      drewPhoto = TikLive.drawAvatar(ctx, viewer, x, hy + headS / 2, headS * 0.47, {});
-    }
-    if (!drewPhoto) {
-      // hair
-      ctx.fillStyle = look.hair;
-      if (look.hairStyle === 0) {
-        ctx.beginPath();
-        ctx.arc(x, hy + headS * 0.24, headS * 0.52, Math.PI, 0);
-        ctx.lineTo(x + headS * 0.52, hy + headS * 0.3);
-        ctx.lineTo(x - headS * 0.52, hy + headS * 0.3);
-        ctx.closePath(); ctx.fill();
-      } else if (look.hairStyle === 1) {
-        ctx.beginPath(); ctx.arc(x, hy + headS * 0.16, headS * 0.5, Math.PI, 0); ctx.fill();
-        ctx.beginPath(); ctx.arc(x + headS * 0.34, hy - headS * 0.05, headS * 0.2, 0, 6.3); ctx.fill();
-      } else if (look.hairStyle === 2) {
-        for (var sp = -2; sp <= 2; sp++) {
-          ctx.beginPath();
-          ctx.moveTo(x + sp * headS * 0.18 - headS * 0.09, hy + headS * 0.14);
-          ctx.lineTo(x + sp * headS * 0.18, hy - headS * 0.22);
-          ctx.lineTo(x + sp * headS * 0.18 + headS * 0.09, hy + headS * 0.14);
-          ctx.closePath(); ctx.fill();
+  document.addEventListener('click',()=>{if(owner&&blocked)check()},true);
+  function connect(){
+    link=new WebSocket('ws://'+location.host+(location.search.includes('monitor=1')?'/monitor':'/stage'));
+    link.onopen=()=>send('visibility',document.hidden);
+    link.onmessage=msg=>{
+      const {type,data}=JSON.parse(msg.data);
+      if(type==='tank'){
+        owner=false;room=data;seq=0;lastKey='';mirror=null;stopVoice();
+        state=structuredClone(blank);current=null;phase='idle';queue=[];particles=[];floats=[];
+        wanderers=structuredClone(ambient);cooldowns.reset();TikLive.restoreCommentWindow();
+        store=TikLive.createStore('pebbleton-'+(room||'practice'));
+        CREW_KEY='pebbleton-crew-'+(room||'practice');
+        const savedCrew=localStorage.getItem(CREW_KEY);
+        if(room)Object.assign(state,store.load(86400000)||{});
+        resetDepthAll();
+        if(room && savedCrew)try{D.fans=Object.assign(Object.create(null),JSON.parse(savedCrew));saveCrew()}catch{}
+        hideIdCard();hideForm();updateHud();
+      }else if(type==='owner'){
+        owner=data;mirror=null;stopVoice();if(owner){publish();check()}
+      }else if(type==='snapshot'){restore(data)}
+      else if(type==='event'&&owner&&data.seq>seq){
+        seq=data.seq;TikLive.emit(data.e);if(data.e.type==='gift')publish()
+      }else if(type==='ruling'&&owner&&current?.id===data.turn&&phase==='decision'){
+        current.law=data.line;current.waitingVoice=true;
+      }else if(type==='speech'&&owner){
+        if(data.turn && (current?.id!==data.turn || data.kind==='read'&&phase!=='read' || data.kind==='verdict'&&phase!=='decision')){
+          send('spoken',{id:data.id,skipped:true});return;
         }
-      }
-      // face
-      var eyeY = hy + headS * 0.52;
-      ctx.fillStyle = '#1f2937';
-      [-1, 1].forEach(function (side) {
-        ctx.beginPath();
-        ctx.ellipse(x + side * headS * 0.18, eyeY, headS * 0.045, headS * 0.07, 0, 0, 6.3);
-        ctx.fill();
-      });
-      ctx.strokeStyle = '#1f2937'; ctx.lineWidth = Math.max(2.5, h * 0.014);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      if (mood === 'sad' || mood === 'jail') {
-        ctx.arc(x, hy + headS * 0.88, headS * 0.16, Math.PI * 1.15, Math.PI * 1.85);
-      } else if (mood === 'celebrate') {
-        ctx.arc(x, hy + headS * 0.66, headS * 0.17, 0, Math.PI);
-      } else {
-        ctx.arc(x, hy + headS * 0.68, headS * 0.14, Math.PI * 0.15, Math.PI * 0.85);
-      }
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(244,114,182,.5)';
-      [-1, 1].forEach(function (side) {
-        ctx.beginPath();
-        ctx.ellipse(x + side * headS * 0.34, hy + headS * 0.7, headS * 0.09, headS * 0.055, 0, 0, 6.3);
-        ctx.fill();
-      });
-      if (look.glasses) {
-        ctx.strokeStyle = '#111827'; ctx.lineWidth = Math.max(3, h * 0.016);
-        [-1, 1].forEach(function (side) {
-          ctx.beginPath();
-          ctx.arc(x + side * headS * 0.18, eyeY, headS * 0.14, 0, 6.3); ctx.stroke();
+        if(data.kind==='verdict'){current.law=data.line;current.voiced=true}
+        playing=true;caption=data.line;voiceKind=data.kind;refreshHud();
+        speaker.play(data,failed=>{
+          blocked=failed;playing=false;caption='';refreshHud();send('spoken',{id:data.id,failed});
+          if(failed)send('audioLock',true);
         });
-        ctx.beginPath();
-        ctx.moveTo(x - headS * 0.04, eyeY); ctx.lineTo(x + headS * 0.04, eyeY); ctx.stroke();
-      }
-    }
-    // hat
-    if (look.hat === 1) {
-      ctx.fillStyle = shade(look.outfit, 0.75);
-      ctx.beginPath(); ctx.arc(x, hy + headS * 0.1, headS * 0.54, Math.PI, 0); ctx.fill();
-      rr(x - headS * 0.62, hy + headS * 0.06, headS * 0.62, headS * 0.1, headS * 0.05); ctx.fill();
-    } else if (look.hat === 2) {
-      ctx.fillStyle = shade(look.pants, 0.8);
-      rr(hx - headS * 0.04, hy - headS * 0.16, headS * 1.08, headS * 0.34, headS * 0.14); ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.beginPath(); ctx.arc(x, hy - headS * 0.2, headS * 0.13, 0, 6.3); ctx.fill();
-    } else if (look.hat === 3) {
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      var cw = headS * 0.72, cx0 = x - cw / 2, cy0 = hy - headS * 0.05;
-      ctx.moveTo(cx0, cy0);
-      for (var p = 0; p < 3; p++) {
-        ctx.lineTo(cx0 + cw * (p + 0.5) / 3, cy0 - headS * 0.34);
-        ctx.lineTo(cx0 + cw * (p + 1) / 3, cy0);
-      }
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#b45309'; ctx.lineWidth = 3; ctx.stroke();
-    } else if (look.hat === 4) {
-      ctx.fillStyle = '#ec4899';
-      [-1, 1].forEach(function (side) {
-        ctx.beginPath();
-        ctx.ellipse(x + side * headS * 0.24, hy - headS * 0.04,
-          headS * 0.22, headS * 0.13, side * 0.5, 0, 6.3); ctx.fill();
-      });
-      ctx.beginPath(); ctx.arc(x, hy - headS * 0.04, headS * 0.09, 0, 6.3); ctx.fill();
-    }
-    if (label) {
-      ctx.font = '800 ' + Math.round(h * 0.105) + 'px system-ui, sans-serif';
-      var tw = Math.min(h * 1.5, ctx.measureText(label).width + h * 0.16);
-      var ly = hy - h * 0.14;
-      ctx.fillStyle = 'rgba(10,22,48,.78)';
-      rr(x - tw / 2, ly - h * 0.075, tw, h * 0.15, h * 0.075); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, ly + 1, tw - h * 0.08);
-    }
-    ctx.restore();
+      }else if(type==='silence')stopVoice()
+    };
+    link.onclose=()=>{owner=false;stopVoice();setTimeout(connect,1200)};
   }
-
-  function drawOfficer(t) {
-    var x = OFFICER.x, y = OFFICER.y, h = OFFICER.h;
-    var bob = Math.sin(t / 620) * 4;
-    var stamping = now() - officer.stampAt < 520;
-    var stampK = stamping ? Math.sin((now() - officer.stampAt) / 520 * Math.PI) : 0;
-    var waving = now() - officer.waveAt < 1400;
-    // body behind desk
-    var torsoH = h * 0.36, headS = h * 0.31;
-    var ty = y - h * 0.47 + bob;
-    ctx.fillStyle = 'rgba(60,45,20,.3)';
-    ctx.beginPath(); ctx.ellipse(x, y + 6, h * 0.42, h * 0.05, 0, 0, 6.3); ctx.fill();
-    // arms: left rests, right stamps / waves
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1d4ed8'; ctx.lineWidth = h * 0.11;
-    ctx.beginPath(); ctx.moveTo(x - h * 0.27, ty + h * 0.06);
-    ctx.lineTo(x - h * 0.38, ty + torsoH * 0.82); ctx.stroke();
-    var handX = x + h * 0.34, handY = ty + torsoH * 0.8 - stampK * h * 0.3;
-    if (waving) {
-      handX = x + h * 0.42 + Math.sin(t / 110) * h * 0.05;
-      handY = ty - h * 0.3;
-    }
-    ctx.beginPath(); ctx.moveTo(x + h * 0.27, ty + h * 0.06);
-    ctx.lineTo(handX, handY); ctx.stroke();
-    ctx.fillStyle = '#f2c79b';
-    ctx.beginPath(); ctx.arc(x - h * 0.38, ty + torsoH * 0.84, h * 0.055, 0, 6.3); ctx.fill();
-    ctx.beginPath(); ctx.arc(handX, handY, h * 0.055, 0, 6.3); ctx.fill();
-    // stamp in right hand
-    if (!waving) {
-      ctx.fillStyle = '#92400e';
-      rr(handX - h * 0.035, handY - h * 0.13, h * 0.07, h * 0.1, h * 0.02); ctx.fill();
-      ctx.fillStyle = '#dc2626';
-      rr(handX - h * 0.075, handY - h * 0.045, h * 0.15, h * 0.045, h * 0.015); ctx.fill();
-    }
-    // uniform torso
-    ctx.fillStyle = '#2563eb';
-    rr(x - h * 0.27, ty, h * 0.54, torsoH + h * 0.1, h * 0.07); ctx.fill();
-    ctx.fillStyle = '#1e40af';
-    ctx.beginPath();
-    ctx.moveTo(x - h * 0.13, ty); ctx.lineTo(x, ty + torsoH * 0.42);
-    ctx.lineTo(x + h * 0.13, ty); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.moveTo(x - h * 0.09, ty + 2); ctx.lineTo(x, ty + torsoH * 0.36);
-    ctx.lineTo(x + h * 0.09, ty + 2); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#dc2626';
-    ctx.beginPath();
-    ctx.moveTo(x - h * 0.035, ty + h * 0.03); ctx.lineTo(x + h * 0.035, ty + h * 0.03);
-    ctx.lineTo(x + h * 0.02, ty + torsoH * 0.62); ctx.lineTo(x, ty + torsoH * 0.72);
-    ctx.lineTo(x - h * 0.02, ty + torsoH * 0.62); ctx.closePath(); ctx.fill();
-    // gold buttons + badge
-    ctx.fillStyle = '#facc15';
-    [0.3, 0.52, 0.74].forEach(function (k) {
-      ctx.beginPath(); ctx.arc(x - h * 0.17, ty + torsoH * k, h * 0.022, 0, 6.3); ctx.fill();
-      ctx.beginPath(); ctx.arc(x + h * 0.17, ty + torsoH * k, h * 0.022, 0, 6.3); ctx.fill();
-    });
-    ctx.beginPath(); ctx.arc(x + h * 0.18, ty + torsoH * 0.24, h * 0.045, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = '#b45309'; ctx.lineWidth = 3; ctx.stroke();
-    // epaulettes
-    ctx.fillStyle = '#facc15';
-    rr(x - h * 0.3, ty - h * 0.015, h * 0.17, h * 0.05, h * 0.02); ctx.fill();
-    rr(x + h * 0.13, ty - h * 0.015, h * 0.17, h * 0.05, h * 0.02); ctx.fill();
-    // head
-    var hx = x - headS / 2, hy = ty - headS + bob * 0.3;
-    ctx.fillStyle = '#f6cfa5';
-    rr(hx, hy, headS, headS, headS * 0.16); ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 3; ctx.stroke();
-    // ears + nose + moustache
-    ctx.fillStyle = '#f6cfa5';
-    [-1, 1].forEach(function (side) {
-      ctx.beginPath();
-      ctx.ellipse(x + side * headS * 0.52, hy + headS * 0.55, headS * 0.09, headS * 0.13, 0, 0, 6.3);
-      ctx.fill();
-    });
-    ctx.fillStyle = '#e8b07d';
-    ctx.beginPath();
-    ctx.ellipse(x, hy + headS * 0.62, headS * 0.07, headS * 0.1, 0, 0, 6.3); ctx.fill();
-    ctx.fillStyle = '#5b3a1e';
-    rr(x - headS * 0.24, hy + headS * 0.74, headS * 0.48, headS * 0.11, headS * 0.055); ctx.fill();
-    // eyes + brows + glasses
-    var blink = (t % 3400) < 130;
-    ctx.fillStyle = '#1f2937';
-    [-1, 1].forEach(function (side) {
-      if (blink) {
-        ctx.fillRect(x + side * headS * 0.19 - headS * 0.06, hy + headS * 0.5, headS * 0.12, 5);
-      } else {
-        ctx.beginPath();
-        ctx.ellipse(x + side * headS * 0.19, hy + headS * 0.5, headS * 0.045, headS * 0.07, 0, 0, 6.3);
-        ctx.fill();
-      }
-      ctx.strokeStyle = '#5b3a1e'; ctx.lineWidth = Math.max(4, h * 0.016); ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(x + side * headS * 0.3, hy + headS * 0.38);
-      ctx.lineTo(x + side * headS * 0.09, hy + headS * 0.35);
-      ctx.stroke();
-    });
-    ctx.strokeStyle = '#111827'; ctx.lineWidth = Math.max(4, h * 0.018);
-    [-1, 1].forEach(function (side) {
-      ctx.beginPath(); ctx.arc(x + side * headS * 0.19, hy + headS * 0.5, headS * 0.155, 0, 6.3); ctx.stroke();
-    });
-    ctx.beginPath();
-    ctx.moveTo(x - headS * 0.035, hy + headS * 0.5);
-    ctx.lineTo(x + headS * 0.035, hy + headS * 0.5); ctx.stroke();
-    // cap with badge + brim
-    ctx.fillStyle = '#1e3a8a';
-    ctx.beginPath(); ctx.arc(x, hy + headS * 0.16, headS * 0.56, Math.PI, 0); ctx.fill();
-    ctx.fillRect(x - headS * 0.56, hy + headS * 0.1, headS * 1.12, headS * 0.14);
-    ctx.fillStyle = '#172554';
-    ctx.beginPath();
-    ctx.ellipse(x, hy + headS * 0.26, headS * 0.62, headS * 0.1, 0, 0, Math.PI);
-    ctx.fill();
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath(); ctx.arc(x, hy - headS * 0.12, headS * 0.13, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = '#b45309'; ctx.lineWidth = 3; ctx.stroke();
-    ctx.fillStyle = '#92400e';
-    ctx.font = '900 ' + Math.round(headS * 0.16) + 'px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('★', x, hy - headS * 0.115);
-    drawDesk(t);
-  }
-  function drawDesk(t) {
-    var x = OFFICER.x, y = OFFICER.y;
-    var w = 430, topY = y - 168;
-    // desk body
-    ctx.fillStyle = '#b45309';
-    rr(x - w / 2, topY, w, 176, 16); ctx.fill();
-    ctx.fillStyle = '#92400e';
-    rr(x - w / 2, topY + 128, w, 48, 16); ctx.fill();
-    // front panel with town emblem
-    ctx.fillStyle = '#1d4ed8';
-    rr(x - w / 2 + 26, topY + 34, w - 52, 104, 14); ctx.fill();
-    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 5; ctx.stroke();
-    ctx.fillStyle = '#eff6ff';
-    ctx.beginPath(); ctx.arc(x, topY + 86, 42, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = '#facc15'; ctx.lineWidth = 6; ctx.stroke();
-    ctx.font = '44px system-ui, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('🏘️', x, topY + 88);
-    ctx.fillStyle = '#fff';
-    ctx.font = '900 27px system-ui, sans-serif';
-    ctx.fillText('PEBBLETON GATE', x, topY + 22);
-    // desktop
-    ctx.fillStyle = '#d97706';
-    rr(x - w / 2 - 18, topY - 26, w + 36, 34, 12); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.25)';
-    ctx.fillRect(x - w / 2 - 18, topY - 26, w + 36, 9);
-    // papers, bell, coffee, red/green buttons, stamp pad
-    ctx.fillStyle = '#fffdf5';
-    ctx.save(); ctx.translate(x - 128, topY - 34); ctx.rotate(-0.09);
-    ctx.fillRect(-62, -8, 124, 16); ctx.restore();
-    ctx.fillStyle = '#cbd5e1';
-    ctx.beginPath(); ctx.arc(x - 196, topY - 34, 24, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = '#64748b'; ctx.fillRect(x - 224, topY - 36, 56, 9);
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath(); ctx.arc(x - 196, topY - 62, 8, 0, 6.3); ctx.fill();
-    // coffee cup with steam
-    ctx.fillStyle = '#fff';
-    rr(x + 148, topY - 66, 52, 42, 8); ctx.fill();
-    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 4; ctx.stroke();
-    ctx.fillStyle = '#92400e';
-    ctx.beginPath(); ctx.ellipse(x + 174, topY - 64, 24, 7, 0, 0, 6.3); ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(x + 208, topY - 46, 15, -1.2, 1.2); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-    [-12, 10].forEach(function (dx, i) {
-      ctx.beginPath();
-      var sx = x + 174 + dx;
-      ctx.moveTo(sx, topY - 78);
-      ctx.quadraticCurveTo(sx + Math.sin(t / 340 + i * 2) * 9, topY - 104, sx, topY - 128);
-      ctx.stroke();
-    });
-    // verdict buttons
-    [['#22c55e', x + 66], ['#ef4444', x + 116]].forEach(function (b) {
-      ctx.fillStyle = '#334155';
-      ctx.beginPath(); ctx.ellipse(b[1], topY - 26, 24, 9, 0, 0, 6.3); ctx.fill();
-      ctx.fillStyle = b[0];
-      ctx.beginPath(); ctx.arc(b[1], topY - 40, 19, Math.PI, 0); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,.5)';
-      ctx.beginPath(); ctx.arc(b[1] - 6, topY - 50, 6, 0, 6.3); ctx.fill();
-    });
-    // stamp pad
-    ctx.fillStyle = '#1e3a8a';
-    rr(x - 58, topY - 40, 86, 16, 6); ctx.fill();
-  }
+  document.addEventListener('visibilitychange',()=>send('visibility',document.hidden));
 
   function drawParticles(t) {
     particles = particles.filter(function (p) { return t - p.born < p.life; });
@@ -1696,9 +1373,9 @@
       if (!alive && f.fid && TikLive.floats) TikLive.floats.release(f.fid);
       return alive;
     });
-    floats.forEach(function (f) {
+    floats.slice(-1).forEach(function (f) {
       var age = (t - f.born) / f.life;
-      var y = f.y - age * 96;
+      var y = 736 - age*72;
       if (f.fid && TikLive.floats) {
         TikLive.floats.update(f.fid, { x: f.x - 300, y: y - 30, w: 600, h: 60 });
       }
@@ -1708,17 +1385,24 @@
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       var label = f.count > 1 ? f.text + ' ×' + f.count : f.text;
       ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(10,22,48,.85)';
-      ctx.strokeText(label, f.x, y);
+      if(label.length>40)label=label.slice(0,39)+"…";
+      ctx.strokeText(label, 508, y,890);
       ctx.fillStyle = f.color;
-      ctx.fillText(label, f.x, y);
+      ctx.fillText(label, 508, y,890);
       ctx.restore();
     });
   }
+  function trimCrowd(){
+    if(wanderers.length<=9)return;
+    const ordinary=wanderers.findIndex(w=>!w.until);
+    wanderers.splice(Math.max(0,ordinary),1);
+  }
   function updateWanderers(t) {
+    wanderers=wanderers.filter(w=>!w.until||w.until>Date.now());
     wanderers.forEach(function (w) {
       if (t > w.retarget) {
-        w.tx = 150 + rng() * 780;
-        w.ty = 845 + rng() * 130;
+        w.tx = w.until?380+rng()*150:150+rng()*780;
+        w.ty = 936 + rng() * 48;
         w.retarget = t + 2600 + rng() * 3200;
       }
       var dx = w.tx - w.x, dy = w.ty - w.y;
@@ -1736,26 +1420,55 @@
   ['Mabel', 'Old Tom', 'Pippa', 'Bram'].forEach(function (name, i) {
     wanderers.push({ viewer: { name: name, photoUrl: '' }, look: lookFor(name),
       x: 200 + i * 210, y: 880 + (i % 2) * 70, tx: 200 + i * 210,
-      ty: 880 + (i % 2) * 70, h: 198, walk: i * 1.7, retarget: 0 });
+      ty: 880 + (i % 2) * 70, h: 128, walk: i * 1.7, retarget: 0 });
   });
 
+  const ambient=structuredClone(wanderers);
   var lastHudSecond = -1;
-  function frame(t) {
+  function advance(t){
+    if(!owner)return;
+    checkMayor(Date.now());
+    if(state.pendingLikes && Date.now()>=state.likeAt){
+      addLikes(state.pendingLikes);state.pendingLikes=state.likeAt=0;
+    }
     updateFlow(t);
+    if(!sim && t-lastSent>=215)publish();
+  }
+  setInterval(()=>{if(owner&&document.hidden)advance(now())},180);
+  let zoom=1,pan=0,prevFrame=0,booth=1,lastPortrait=-Infinity;
+  function frame(t) {
+    const delta=Math.max(0,Math.min(80,t-prevFrame));prevFrame=t;
+    const focus=phase==='read'?-1:phase==='judge'||phase==='decision'||phase==='stamp'?1:0;
+    const ease=1-Math.exp(-delta/425);
+    zoom+=((focus?(focus<0?1.105:1.13):1.02+.019*Math.sin(t/1950))-zoom)*ease;
+    pan+=(-focus*(zoom-1)*305-pan)*ease;
+    const dx=Math.min((zoom-1)*505,Math.max(-(zoom-1)*505,pan));
+    $('camera').style.transform='translate3d('+dx.toFixed(2)+'px,'+((zoom-1)*-54).toFixed(2)+'px,0) scale('+zoom.toFixed(5)+')';
+    advance(t);
+    if(t-lastUI>160){lastUI=t;refreshHud()}
+
     updateWanderers(t);
-    drawTown(t);
+    officer.scale+=((phase==='idle'?1:.79)-officer.scale)*(1-Math.exp(-delta/165));
+    const stamp=Date.now(),fair=state.fair;
+    const groove=fair.effect?.kind==='disco'&&fair.effect.until>stamp;
+    art.town(t,D.mode,phase,D.hazardUntil>Date.now(),coffeeActive(),['approved','visitor'].includes(current?.verdict));
+    show.behind(fair,t,stamp);
+    if(t-lastPortrait>65){portraits.ballot(fair,t,stamp);lastPortrait=t}
     // depth order: wanderers + queue (back), current, officer+desk
     var actors = [];
     wanderers.forEach(function (w) { actors.push({ y: w.y, w: w }); });
-    queue.forEach(function (q) { actors.push({ y: q.y, q: q }); });
+    queue.slice(0,5).forEach(function (q,i) { actors.push({ y: q.y, q: q, index:i }); });
     actors.sort(function (a, b) { return a.y - b.y; });
     actors.forEach(function (a) {
       if (a.w) {
-        drawCitizen(a.w.viewer, a.w.look, a.w.x, a.w.y, a.w.h, a.w.walk,
-          'neutral', a.w.viewer.name);
+        art.citizen(a.w.viewer, a.w.look, a.w.x, a.w.y-(groove?Math.abs(Math.sin(t/158))*29:0), a.w.h, a.w.walk,
+          'neutral', '', t, true);
+        if(a.w.until)art.timer(a.w.x,a.w.y-a.w.h*1.35-10,Math.ceil((a.w.until-Date.now())/1000));
       } else {
-        drawCitizen(a.q.viewer, a.q.look, a.q.x, a.q.y, a.q.h, a.q.walk,
-          'neutral', a.q.viewer.name);
+        const wave=(770-(state.cheerUntil-Date.now())-a.index*76)/395;
+        const hop=wave>0&&wave<1?Math.sin(wave*Math.PI)*31:groove?Math.abs(Math.sin(t/158+a.index*.56))*32:0;
+        art.citizen(a.q.viewer, a.q.look, a.q.x, a.q.y-hop, a.q.h, a.q.walk,
+          'neutral', '', t, Math.abs(queueSlot(a.index).x-a.q.x)>6||hop>0);
         if (a.q.skip) {
           ctx.font = '900 34px system-ui, sans-serif';
           ctx.textAlign = 'center';
@@ -1763,9 +1476,11 @@
         }
       }
     });
+    booth=Math.max(0,Math.min(1,booth+(current?-delta/224:delta/495)));
+    candidates.booth(fair,t,stamp,booth);
     if (current) {
       var mood = phase === 'stamp' || phase === 'exit'
-        ? (current.verdict === 'approved' ? 'celebrate'
+        ? (['visitor','approved'].includes(current.verdict) ? 'celebrate'
           : current.verdict === 'jail' ? 'jail' : 'sad')
         : 'neutral';
       ctx.save();
@@ -1774,16 +1489,13 @@
         ctx.rotate(current.spin);
         ctx.translate(-current.x, -(current.y - current.h / 2));
       }
-      drawCitizen(current.viewer, current.look, current.x, current.y,
-        current.h, current.walk, mood, current.viewer.name);
+      art.citizen(current.viewer, current.look, current.x, current.y,
+        current.h,current.walk,mood,phase==='exit'?'':current.viewer.name,t,phase==='walkin'||phase==='exit',playing&&voiceKind==='read',current.gold);
       ctx.restore();
-      if (current.gold) {
-        ctx.font = '900 44px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('👑', current.x, current.y - current.h - 58);
-      }
     }
-    drawOfficer(t);
+    officer.mood=current?.verdict;
+    art.officer(t,phase,officer,coffeeActive(),playing&&voiceKind!=='read',phase==='stamp',D.hazardUntil>Date.now());
+    show.foreground(fair,t,stamp);
     drawParticles(t);
     drawFloats(t);
     // coffee window countdown (1s HUD tick)
@@ -1802,6 +1514,7 @@
     requestAnimationFrame(frame);
   }
   updateHud();
+  if(!sim)connect();
   requestAnimationFrame(frame);
 
   // ---------------------------------------------------------- sim demo
@@ -1845,11 +1558,11 @@
     settings: SETTINGS,
     getState: function () {
       return {
-        game: SETTINGS.gameId,
+        game: SETTINGS.gameId,fair:fairStats(state.fair,Date.now()),
         phase: phase,
         queue: queue.length,
         current: current ? current.viewer.name : null,
-        currentRule: current ? current.rule : null,
+        currentRule: current ? current.rule : null,yes:current?.yes||0,no:current?.no||0,
         formNo: state.formNo,
         citizenNo: state.citizenNo,
         citizens: state.citizens,
@@ -1897,7 +1610,7 @@
       };
     },
     reset: function () {
-      queue = []; current = null; phase = 'idle';
+      queue = []; current = null; phase = 'idle';state.fair=newFair();
       state.coffee = 0; state.coffeeUntil = 0;
       state.rulesReceived = 0; state.gifts = 0; state.likes = 0; state.joins = 0;
       state.lastVerdict = ''; state.lastRule = ''; state.lastJob = '';

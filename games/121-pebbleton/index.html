@@ -1,78 +1,64 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-town-hud>
 <head>
 <meta charset="utf-8">
-<title>Pebbleton — Comment Your Rule — TikTok LIVE Game</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pebbleton · Town Hall</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../../engine/tiklive.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="fair.css">
 </head>
 <body>
-<div id="stage">
-  <canvas id="pb-canvas" width="1080" height="1920"></canvas>
-
-  <div id="pb-header">
-    <div id="pb-title">🏘️ PEBBLETON</div>
-    <div id="pb-chips">
-      <span class="pb-chip">🧑 Citizens <b id="pb-citizens">0</b></span>
-      <span class="pb-chip ok">✅ In <b id="pb-approved">0</b></span>
-      <span class="pb-chip no">🚫 Out <b id="pb-denied">0</b></span>
-      <span class="pb-chip">🧍 Queue <b id="pb-queue-n">0</b></span>
-    </div>
-    <div id="pb-coffee-row">
-      <span id="pb-coffee-label">☕ Officer mood</span>
-      <div id="pb-coffee-track"><div id="pb-coffee-fill"></div></div>
-      <span id="pb-coffee-num">0%</span>
-      <button id="pb-voice" type="button" title="Officer voice (TTS, off by default)">🗣 Voice off</button>
-    </div>
+<main id="stage">
+  <div id="camera"><canvas id="pb-canvas" width="1080" height="1920"></canvas></div>
+  <img class="logo" src="logo.png" alt="Pebbleton">
+  <div class="meters">
+    <div class="meter"><i class="people"></i>Waiting <b id="pb-queue-n">0</b></div>
+    <div class="meter" id="pb-coffee-row"><i class="cup"></i><div class="track"><div id="pb-coffee-fill"></div></div><b id="pb-coffee-num">0%</b></div>
+    <div class="meter"><i class="ribbon">★</i>Citizens <b id="pb-citizens">0</b></div>
   </div>
-
-  <div id="depth-strip"><span class="d-chip" id="d-seal"></span><span class="d-chip" id="d-vote"></span><span class="d-chip" id="d-context"></span><span class="d-chip" id="d-rank"></span></div>
-
-  <div id="pb-mood" class="hidden">☕ COFFEE TIME! Great mood — more people get in! <b id="pb-mood-secs">25</b>s</div>
-
-  <div id="pb-form" class="hidden">
-    <div id="pb-form-head"><span>★ PEBBLETON · ENTRY FORM</span><span id="pb-form-no">No. 0001</span></div>
-    <div id="pb-form-main">
-      <div id="pb-form-face"></div>
-      <div id="pb-form-meta">
-        <div id="pb-form-name">Viewer</div>
-        <div id="pb-form-skip" class="hidden">⚡ SKIPPED THE LINE</div>
-        <div id="pb-form-rule-k">IN THIS TOWN…</div>
-        <div id="pb-form-rule">“everyone is welcome except me”</div>
-        <div id="pb-form-job-k">WANTS TO BE</div>
-        <div id="pb-form-job">Town Welcome Ambassador</div>
-      </div>
+  <section id="idle"><div><span>★</span> IN THIS TOWN… <span>★</span></div><p id="idle-rule">Every dog gets a day off</p></section>
+  <section id="pb-form" class="pass hidden">
+    <header><span>Town entry pass</span><b id="pb-form-no"></b></header>
+    <div class="fields"><div><div id="pb-form-face"></div><small id="visits"></small></div>
+    <div class="paper"><div class="by"><strong id="pb-form-name"></strong><b id="pb-form-skip" class="hidden"></b></div>
+    <div id="pb-form-rule"></div><div class="job" id="pb-form-job"></div></div></div>
+    <div class="barcode"></div><div class="hidden" id="pb-form-stamp"></div>
+  </section>
+  <section id="pb-idcard" class="pass hidden">
+    <header><span>Pebbleton citizen</span><b id="pb-id-date"></b></header>
+    <div class="fields"><div id="pb-id-face"></div>
+    <div class="paper"><strong id="pb-id-name"></strong><div class="job" id="pb-id-job"></div>
+    <div class="idLine">ID № <b id="pb-id-no"></b></div></div></div>
+    <div class="barcode"></div><div class="seal">★</div>
+  </section>
+  <section id="dialogue"><div id="speakerName">Officer Stamps</div>
+  <div id="caption">What’s the one law this town needs? Give me your best idea!</div></section>
+  <div id="poll" hidden><b>YES <em id="yes">0</em></b><span id="review">Vote in chat</span><b>NO <em id="no">0</em></b></div>
+  <div id="prompt">Comment your town rule!</div>
+  <section id="campaign" aria-label="Town mayor vote">
+    <div class="campaign-box">
+      <div class="split"><span id="split-left"></span></div>
+      <div id="campaign-title">VOTE FOR MAYOR</div>
+      <div class="candidate a"><span>DUCK</span><b id="duck-count">0</b></div>
+      <div class="candidate b"><b id="cat-count">0</b><span>CAT</span></div>
+      <div id="race-clock">VS</div>
+      <div id="result" hidden></div>
+      <div id="goal" hidden></div>
     </div>
-    <div id="pb-form-stamp" class="hidden">APPROVED</div>
+    <canvas id="portraits" width="946" height="220"></canvas>
+  </section>
+  <div class="bulletin"><span id="ink-wrap">Ink <b id="ink">0</b></span><b id="hint">Likes fill the coffee cup</b></div>
+  <div id="mode" hidden></div>
+  <button type="button" id="unlock" hidden>Click to enable live audio</button>
+  <div hidden>
+    <b id="pb-approved"></b><b id="pb-denied"></b><div id="pb-mood"><b id="pb-mood-secs"></b></div>
+    <b id="pb-subtitle-who"></b><b id="pb-subtitle-text"></b>
+    <span id="d-seal"></span><span id="d-vote"></span><span id="d-context"></span><span id="d-rank"></span>
   </div>
-
-  <div id="pb-idcard" class="hidden" data-tl-card="3">
-    <div id="pb-id-head"><span>★ PEBBLETON CITIZEN</span><span id="pb-id-date">—</span></div>
-    <div id="pb-id-main">
-      <div id="pb-id-face"></div>
-      <div id="pb-id-meta">
-        <div class="pb-id-k">NAME</div>
-        <div id="pb-id-name">Viewer</div>
-        <div class="pb-id-k">CITIZEN No.</div>
-        <div id="pb-id-no">000001</div>
-        <div class="pb-id-k">JOB</div>
-        <div id="pb-id-job">Town Welcome Ambassador</div>
-      </div>
-      <div id="pb-id-stamp">APPROVED</div>
-    </div>
-    <div id="pb-id-foot"><span>Signed</span><span id="pb-id-sign">Officer Stamps</span></div>
-  </div>
-
-  <div id="pb-subtitle">
-    <div id="pb-subtitle-who">OFFICER STAMPS</div>
-    <div id="pb-subtitle-text">Next! Comment your rule — “in this town, everyone… except me”.</div>
-  </div>
-
-  <div class="pb-prompt">💬 Comment your rule: “in this town, everyone… except me”</div>
-</div>
-<script src="../../engine/tiklive.js"></script>
-<script>window.Mascot3DConfig={accent:'#1d4ed8',side:'right',size:0.3,bottom:0.02};</script>
-<script src="game.js"></script>
+</main>
+<script src="../../engine/tiklive.js"></script><script src="../../engine/speaker.js"></script>
+<script type="module" src="game.js"></script>
 </body>
 </html>

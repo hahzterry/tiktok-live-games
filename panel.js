@@ -306,12 +306,26 @@
     save(); renderList(); syncFavBtn();
   }
   function syncFavBtn() {
+    var option = $('familySel').querySelector('option[value="favorites"]');
+    if (option) option.textContent = '★ Favorites (' + store.favorites.length + ')';
     if (!current) return;
     var fav = store.favorites.indexOf(current.slug) >= 0;
     $('btnFav').textContent = fav ? '★' : '☆';
     $('btnFav').classList.toggle('on', fav);
     $('btnFav').setAttribute('aria-pressed', String(fav));
   }
+  // The library shares the saved games list. Keep an open panel in sync
+  // without changing the active game or interrupting the stage.
+  window.addEventListener('storage', function (event) {
+    if (event.key !== STORE_KEY) return;
+    try {
+      var latest = JSON.parse(event.newValue || '{}').favorites;
+      if (!Array.isArray(latest) || JSON.stringify(latest) === JSON.stringify(store.favorites)) return;
+      store.favorites = latest;
+      renderList();
+      syncFavBtn();
+    } catch (e) { /* Ignore incomplete settings written by another window. */ }
+  });
 
   // ------------------------------------------------------------ settings UI
   // field key -> read/write against a settings layer object

@@ -1,0 +1,6 @@
+# Local connectors and studios run only from a checkout. The browser demos
+# use tests/sequences on Pages for their sample interactions.
+exclude:
+  - local
+  - tools
+  - node_modules
