@@ -189,6 +189,15 @@
     if (item.kind === 'follow') {
       return 'Welcome to the family, ' + name + '! Thanks for the follow — you are officially one of us now!';
     }
+    if (item.kind === 'encore') {
+      return 'ENCORE for ' + name + '! You claimed the applause — this bit is yours, superstar!';
+    }
+    if (item.kind === 'golden-mic') {
+      return name + ' takes the GOLDEN MIC! Front row, full spotlight — say hello to chat!';
+    }
+    if (item.kind === 'spotlight') {
+      return 'SPOTLIGHT on ' + name + '! Chat lifted you straight to the front of my queue!';
+    }
     if (item.kind === 'performance') {
       return 'Hype meter FULL! This is your host ' + SETTINGS.hostName +
         ' performing for the best chat on the internet — keep those likes coming!';
@@ -947,6 +956,286 @@
     });
   }
 
+  /* ---- DEPTH PASS (bespoke talking-host): APPLAUSE charge — ENCORE
+     pumps the crowd (+6 applause, 5s per-viewer) and accepted chat,
+     likes, gifts, shares and follows also charge it; at 60-99 ENCORE
+     claims the encore bit for the claimer (their pending comment
+     jumps to the front, or a personal encore line if they have none,
+     +2 hype, +3 in SING mode), at 100 unspent the mic FEEDS BACK
+     (hype -3, floor 0). SING vs DANCE show-bit vote, first to 3,
+     switchable, 45s (sing: likes charge applause double and ENCORE
+     claims +3 hype; dance: shares/follows charge applause double).
+     HECKLER hazard: 3 distinct viewers chanting HECKLE (or the
+     periodic armed heckler, crew 3+) interrupts the show vs BOO x3
+     distinct in 8s (+10 applause) or the heckler steals the spotlight
+     (hype -2 floor 0, front non-jump comment sent to the back).
+     SPOTLIGHT x3 comeback: once the comment queue piles up 4+ deep,
+     chat spotlights the viewer at the back of the queue (their
+     comment jumps to the front, +1 hype), re-arming when the queue
+     drains below 2. A GOLDEN MIC to claim (MIC: pending comment to
+     the front or a golden-mic line, +1 hype, + shield vs the next
+     feedback/heckler penalty) every 5 gifts. Studio Crew XP ranks
+     persisted in localStorage. Depth words are exact-match commands:
+     Nova never queues or reads them aloud as comments, they bypass
+     the one-pending rule, and blocked viewers cannot use them; a
+     sentence containing a depth word is a normal comment. ---- */
+  var CREW_KEY = '083-talking-host-crew';
+  var D = { applause: 0, encoreClaims: 0, overflows: 0, overflowUntil: 0,
+    singVotes: 0, danceVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, boo: null, booWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, heckleBy: {}, heckleVotes: 0,
+    spotlight: null, spotlightTarget: null, spotlightWins: 0, spotlightUsed: false,
+    goldenPending: 0, micClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, encoreAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Newcomer', 'Regular', 'Front Row', 'Superfan', 'Co-Host'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Studio Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🎙️ The golden mic shields the show from the ' + reason + ' — Nova keeps her hype.' });
+    renderDepth();
+    return true;
+  }
+  function addApplause(n) {
+    if (n <= 0) return;
+    if (D.applause + n >= 100) {
+      D.applause = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '👏 The applause hit 100 unspent — the mic FEEDS BACK!' });
+      if (!consumeShield('feedback')) {
+        state.hype = Math.max(0, state.hype - 3); // floor 0
+        setMoment('🎙️ MIC FEEDBACK! Hype -3 — claim ENCORE at 60-99 applause!');
+        feed.push({ viewer: null, text: '🎙️ Feedback screech! Nova loses 3 hype.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.applause += n;
+    renderDepth();
+  }
+  function jumpPendingOrLine(ev, kind) {
+    // Depth reward: the viewer's pending comment jumps to the front;
+    // with none pending, Nova gives them a personal line instead.
+    var idx = state.queue.findIndex(function (q) {
+      return q.viewer && q.viewer.name === ev.viewer.name && q.kind === 'comment';
+    });
+    if (idx !== -1) {
+      var item = state.queue.splice(idx, 1)[0];
+      item.jump = true;
+      state.queue.unshift(item);
+      state.queueJumps++;
+      renderAll(); maybeSpeak();
+      return true;
+    }
+    var line = { viewer: ev.viewer, text: '', kind: kind, jump: true, at: now() };
+    enqueue(line, true);
+    var li = state.queue.indexOf(line);
+    if (li > 0) { state.queue.splice(li, 1); state.queue.unshift(line); renderAll(); }
+    return false;
+  }
+  function checkSpotlight() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.spotlightUsed && state.queue.length < 2) D.spotlightUsed = false;
+    if (D.spotlight || D.spotlightUsed || state.queue.length < 4) return;
+    var target = null;
+    for (var i = state.queue.length - 1; i >= 0; i--) {
+      if (state.queue[i].viewer && state.queue[i].kind === 'comment') {
+        target = state.queue[i].viewer.name; break;
+      }
+    }
+    if (!target) return;
+    D.spotlight = { by: {}, count: 0 };
+    D.spotlightTarget = target;
+    feed.push({ viewer: null, text: '🔦 The queue is ' + state.queue.length +
+      ' deep and ' + target + ' is at the back — chat: SPOTLIGHT x3 to lift them to the front!' });
+    renderDepth();
+  }
+  function startHeckler(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.boo = { by: {}, count: 0 };
+    D.heckleBy = {}; D.heckleVotes = 0;
+    setMoment('📣 A HECKLER interrupts Nova — chat BOO x3 in 8s!');
+    feed.push({ viewer: null, text: '📣 A HECKLER interrupts the show' +
+      (caller ? ' (chanted in by ' + caller + ')' : '') + ' — chat: BOO x3 in 8s or they steal the spotlight!' });
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.applause = 0; D.encoreClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.singVotes = 0; D.danceVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.boo = null;
+    D.booWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.heckleBy = {}; D.heckleVotes = 0;
+    D.spotlight = null; D.spotlightTarget = null; D.spotlightWins = 0; D.spotlightUsed = false;
+    D.goldenPending = 0; D.micClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.encoreAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { applause: document.getElementById('d-applause'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.applause, '🎙️ FEEDBACK!', 'd-bad');
+    else set(dEls.applause, D.applause >= 60 ? '👏 ENCORE ' + D.applause + '!' : '👏 applause ' + D.applause + '/60',
+      D.applause >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎤SING ' + D.singVotes + '·💃DANCE ' + D.danceVotes +
+      (D.mode === 'sing' ? ' 🎤' : D.mode === 'dance' ? ' 💃' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '📣 BOO ' + (D.boo ? D.boo.count : 0) + '/3', 'd-bad');
+    else if (D.spotlight) set(dEls.context, '🔦 SPOTLIGHT ' + D.spotlight.count + '/3!', 'd-ready');
+    else if (D.heckleVotes > 0) set(dEls.context, '📣 HECKLE ' + D.heckleVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🎙️ MIC ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🎙️ golden shield up', 'd-ready');
+    else set(dEls.context, '🎙️ mic ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Studio Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    ensureTalker(ev);
+    if (word === 'ENCORE') {
+      if (D.applause >= 60) {
+        D.applause = 0; D.encoreClaims++; awardXP(ev.viewer, 10);
+        var jumped = jumpPendingOrLine(ev, 'encore');
+        burst('👏'); hypeReaction(2800);
+        setMoment('👏 ENCORE! ' + name + ' claims the applause' +
+          (jumped ? ' — their comment jumps the queue!' : ' — Nova performs for them!'));
+        feed.push({ viewer: null, text: '👏 ENCORE — ' + name +
+          ' claims the applause: ' + (jumped ? 'their comment jumps to the front' : 'a personal encore bit') +
+          ' and +' + (D.mode === 'sing' ? 3 : 2) + ' hype!' });
+        TikLive.audio.fanfare();
+        addHype(D.mode === 'sing' ? 3 : 2, ev);
+        renderAll();
+      } else if (Date.now() - (D.encoreAt[name] || 0) >= 5000) {
+        D.encoreAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '👏 pumps up the crowd — applause ' + (D.applause + 6) + '/60 (ENCORE claims at 60-99).' });
+        addApplause(6);
+      }
+    } else if (word === 'SING' || word === 'DANCE') {
+      var side = word === 'SING' ? 'sing' : 'dance';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'sing') D.singVotes--; else if (prev === 'dance') D.danceVotes--;
+        D.voters[name] = side;
+        if (side === 'sing') D.singVotes++; else D.danceVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'sing' ? '🎤 SING' : '💃 DANCE') +
+          ' — SING ' + D.singVotes + ' · DANCE ' + D.danceVotes + ' (first to 3 sets Nova\'s next bit).' });
+        if (D.singVotes >= 3 || D.danceVotes >= 3) {
+          D.mode = D.singVotes >= 3 ? 'sing' : 'dance';
+          D.modeUntil = Date.now() + 45000;
+          D.singVotes = 0; D.danceVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'sing'
+            ? '🎤 SING bit for 45s — likes charge applause double, ENCORE claims +3 hype.'
+            : '💃 DANCE bit for 45s — shares/follows charge applause double.' });
+          setMoment(D.mode === 'sing' ? '🎤 Chat voted SING — Nova sings her next bit!'
+            : '💃 Chat voted DANCE — Nova dances her next bit!');
+          hypeReaction(2600);
+        }
+      }
+    } else if (word === 'HECKLE') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '📣 security has the hecklers out — not right now.' });
+      else if (!D.heckleBy[name]) {
+        D.heckleBy[name] = 1; D.heckleVotes++;
+        if (D.heckleVotes >= 3) startHeckler(name);
+        else feed.push({ viewer: ev.viewer, text: '📣 HECKLE ' + D.heckleVotes + '/3 — the crowd wants a heckler!' });
+      }
+    } else if (word === 'BOO') {
+      if (Date.now() < D.hazardUntil && D.boo && !D.boo.by[name]) {
+        D.boo.by[name] = 1; D.boo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.boo.count >= 3) {
+          D.hazardUntil = 0; D.boo = null; D.booWins++;
+          setMoment('📣 Heckler booed off — Nova takes her show back!');
+          feed.push({ viewer: null, text: '👎 BOO — chat boos the heckler off stage, +10 applause.' });
+          burst('👏');
+          addApplause(10);
+        } else feed.push({ viewer: ev.viewer, text: '👎 BOO ' + D.boo.count + '/3 — boo the heckler off!' });
+      }
+    } else if (word === 'SPOTLIGHT') {
+      if (D.spotlight && !D.spotlight.by[name]) {
+        D.spotlight.by[name] = 1; D.spotlight.count++;
+        awardXP(ev.viewer, 10);
+        if (D.spotlight.count >= 3) {
+          var target = D.spotlightTarget;
+          D.spotlight = null; D.spotlightTarget = null; D.spotlightUsed = true; D.spotlightWins++;
+          var lifted = jumpPendingOrLine({ viewer: { name: target } }, 'spotlight');
+          burst('🔦'); hypeReaction(2600);
+          setMoment('🔦 SPOTLIGHT! ' + target + ' lifted to the front of the queue!');
+          feed.push({ viewer: null, text: '🔦 SPOTLIGHT — chat lifts ' + target +
+            (lifted ? ' from the back of the queue to the front' : ' into a personal spotlight line') + ', +1 hype!' });
+          TikLive.audio.fanfare();
+          addHype(1, ev);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🔦 SPOTLIGHT ' + D.spotlight.count + '/3 — spotlight for ' + D.spotlightTarget + '!' });
+      }
+    } else if (word === 'MIC') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.micClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var micJumped = jumpPendingOrLine(ev, 'golden-mic');
+        burst('🎙️'); hypeReaction(2800);
+        feed.push({ viewer: null, text: '🎙️ ' + name + ' claims the GOLDEN MIC — ' +
+          (micJumped ? 'their comment jumps to the front' : 'a golden-mic line') +
+          ', +1 hype, and its shine shields the show from the next feedback or heckler.' });
+        setMoment('🎙️ GOLDEN MIC! ' + name + ' takes the golden mic!');
+        TikLive.audio.fanfare();
+        addHype(1, ev);
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic heckler, hazard expiry, bit expiry, spotlight watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHeckler(null);
+    if (D.boo && t >= D.hazardUntil) {
+      D.boo = null; D.hazardWins++;
+      if (!consumeShield('heckler')) {
+        state.hype = Math.max(0, state.hype - 2); // floor 0
+        var frontIdx = state.queue.findIndex(function (q) { return !q.jump && q.kind === 'comment'; });
+        if (frontIdx !== -1 && state.queue.length > 1)
+          state.queue.push(state.queue.splice(frontIdx, 1)[0]);
+        setMoment('📣 The heckler steals the spotlight — hype -2!');
+        feed.push({ viewer: null, text: '📣 The heckler steals the spotlight — Nova loses 2 hype and the front comment goes to the back.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    }
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkSpotlight();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
@@ -955,6 +1244,12 @@
     if (SETTINGS.blockedUsers.indexOf(name) !== -1) {
       feed.push({ viewer: ev.viewer, text: '🚫 blocked — comment skipped' });
       return;
+    }
+    // depth: exact-match commands are never queued or read aloud, and
+    // bypass the one-pending rule so a waiting viewer can still play.
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['ENCORE', 'SING', 'DANCE', 'HECKLE', 'BOO', 'SPOTLIGHT', 'MIC'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
     }
     if (SETTINGS.onePendingPerViewer && state.queue.some(function (q) {
       return q.viewer && q.viewer.name === name && q.kind === 'comment';
@@ -972,6 +1267,9 @@
       renderAll();
       return;
     }
+    if (Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addApplause(3); // depth: accepted chat charges applause
+    }
     feed.push({ viewer: ev.viewer, text: '💬 queued: “' +
       String(ev.text || '').slice(0, 42) + '”' });
     enqueue({ viewer: ev.viewer, text: ev.text, kind: 'comment',
@@ -980,6 +1278,8 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addApplause(Math.min(D.mode === 'sing' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'sing' ? 2 : 1))); // depth: likes charge applause (SING doubles)
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerHype);
     if (batches <= 0) { renderHud(); return; }
@@ -997,6 +1297,13 @@
     talker.gifts++;
     var tier = TikLive.tier(ev.coins);
     state.lastGifter = { name: ev.viewer.name, tier: tier };
+    // depth: gifts charge applause, earn XP, drop golden mics
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) { D.goldenPending++;
+      feed.push({ viewer: null, text: '🎙️ A GOLDEN MIC drops — chat MIC to claim it!' }); }
+    if (tier === 'large') { awardXP(ev.viewer, 20); addApplause(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addApplause(10); }
+    else { awardXP(ev.viewer, 5); addApplause(6); }
     TikLive.audio.chaChing();
     if (tier === 'small') {
       // Queue jump: move their pending comment to the front, or a
@@ -1050,6 +1357,7 @@
   TikLive.on('share', function (ev) {
     state.totalShares++;
     ensureTalker(ev);
+    awardXP(ev.viewer, 3); addApplause(D.mode === 'dance' ? 10 : 5); // depth: shares charge applause (DANCE doubles)
     feed.push({ viewer: ev.viewer, text: '🔁 shared — name read-out next line! 🎙️' });
     setMoment('🔁 ' + ev.viewer.name + ' shares — ' + SETTINGS.hostName +
       ' will read their name out!');
@@ -1060,6 +1368,7 @@
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     ensureTalker(ev);
+    awardXP(ev.viewer, 3); addApplause(D.mode === 'dance' ? 10 : 5); // depth: follows charge applause (DANCE doubles)
     feed.push({ viewer: ev.viewer, text: '➕ followed — welcome by name! 🎙️' });
     setMoment('➕ ' + ev.viewer.name + ' follows — welcome incoming!');
     TikLive.audio.chaChing();
@@ -1160,7 +1469,23 @@
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        applause: D.applause, encoreClaims: D.encoreClaims, overflows: D.overflows,
+        singVotes: D.singVotes, danceVotes: D.danceVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        heckleVotes: D.heckleVotes,
+        boo: D.boo ? D.boo.count : null, booWins: D.booWins, hazardWins: D.hazardWins,
+        spotlight: D.spotlight ? D.spotlight.count : null,
+        spotlightTarget: D.spotlightTarget, spotlightWins: D.spotlightWins,
+        spotlightUsed: D.spotlightUsed,
+        goldenPending: D.goldenPending, micClaims: D.micClaims, giftsSeen: D.giftsSeen,
+        shield: D.shield, shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
@@ -1174,6 +1499,7 @@
       $('th-last').textContent = '🎙️ No comments answered yet — be the first ' +
         SETTINGS.hostName + ' talks to!';
       store.clear();
+      resetDepthAll();
       renderHost();
       setMoment('🎙️ ' + SETTINGS.hostName + ' never dead-airs — ask her anything in chat!');
       renderAll();
@@ -1187,7 +1513,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "th-scene", "cta": "th-cta", "board": "th-leaderboard", "colors": ["#f472b6", "#fbbf24", "#a78bfa", "#ffffff", "#38bdf8"], "shape": "heart", "scale": 659, "combo": "💬 CHAT STREAK", "prompt": "💬 Comment anything — <b>Nova</b> reads your name and answers!<small>🎁 gifts jump the queue + shout-out + new look · ❤️ likes fill the hype meter</small>", "teach": ["💬 Comment — Nova reads your name out loud", "🎁 A gift jumps the queue and changes her look!", "❤️ Likes fill hype — full meter = she goes wild!"], "giftText": {"small": "🎁 {name} gets a shout-out!", "medium": "⏭️ {name} JUMPS THE QUEUE!", "large": "👑 {name}: VIP SHOUT-OUT + NEW LOOK!"}, "socialText": {"share": "🔁 {name} shared the LIVE!", "follow": "💖 {name} followed Nova!"},hero:function(s){return ['🔥 HYPE METER',s.hype,' / '+s.hypeTarget,s.speaking?('🎙️ talking to '+(s.currentName||'chat')):'🎙️ waiting for your comment']},tension:function(s){if(s.hype>=s.hypeTarget*0.85)return '🔥 HYPE ALMOST FULL — NOVA IS ABOUT TO POP OFF!';if(s.queue.length>=4)return '💬 '+s.queue.length+' PEOPLE IN THE QUEUE — GIFTS JUMP IT!';if(s.queue.length===0&&!s.speaking)return '🎙️ NOVA IS WAITING — BE THE FIRST COMMENT!';return null},recap:function(p,s){if(p.hype<s.hypeTarget&&s.hype>=s.hypeTarget)return '🔥 RECAP: HYPE MAXED! '+s.answered+' comments answered · '+s.shoutOuts+' shout-outs · look: '+s.lookName;if(p.lookIndex!==s.lookIndex)return '✨ RECAP: Nova switched to the '+s.lookName+' look! '+s.answered+' answered so far';return null}};
+  var C = {"scene": "th-scene", "cta": "th-cta", "board": "th-leaderboard", "colors": ["#f472b6", "#fbbf24", "#a78bfa", "#ffffff", "#38bdf8"], "shape": "heart", "scale": 659, "combo": "💬 CHAT STREAK", "prompt": "💬 Comment anything — <b>Nova</b> reads your name and answers!<small>👏 ENCORE at 60-99 applause · 🎤SING/💃DANCE vote · 🎙️ golden MIC · BOO hecklers · SPOTLIGHT the queue</small>", "teach": ["💬 Comment — Nova reads your name out loud", "🎁 A gift jumps the queue and changes her look!", "👏 Fill applause to 60-99, type ENCORE — Nova performs for you!"], "giftText": {"small": "🎁 {name} gets a shout-out!", "medium": "⏭️ {name} JUMPS THE QUEUE!", "large": "👑 {name}: VIP SHOUT-OUT + NEW LOOK!"}, "socialText": {"share": "🔁 {name} shared the LIVE!", "follow": "💖 {name} followed Nova!"},hero:function(s){return ['🔥 HYPE METER',s.hype,' / '+s.hypeTarget,s.speaking?('🎙️ talking to '+(s.currentName||'chat')):'🎙️ waiting for your comment']},tension:function(s){if(s.hype>=s.hypeTarget*0.85)return '🔥 HYPE ALMOST FULL — NOVA IS ABOUT TO POP OFF!';if(s.queue.length>=4)return '💬 '+s.queue.length+' PEOPLE IN THE QUEUE — GIFTS JUMP IT!';if(s.queue.length===0&&!s.speaking)return '🎙️ NOVA IS WAITING — BE THE FIRST COMMENT!';return null},recap:function(p,s){if(p.hype<s.hypeTarget&&s.hype>=s.hypeTarget)return '🔥 RECAP: HYPE MAXED! '+s.answered+' comments answered · '+s.shoutOuts+' shout-outs · look: '+s.lookName;if(p.lookIndex!==s.lookIndex)return '✨ RECAP: Nova switched to the '+s.lookName+' look! '+s.answered+' answered so far';return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

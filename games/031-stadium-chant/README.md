@@ -21,6 +21,27 @@ to 2 round wins takes the match.
 - **Other comments** — chant phrases ("ole", "lets go", "goal" …)
   show as chant bubbles; anything else is just chat.
 
+## Depth commands (exact-word comments)
+
+- **WAVE** — comments/likes/gifts/shares/follows build wave charge;
+  at 60–99 WAVE starts a Mexican wave (+12 energy to your stand).
+  Charge hitting 100 unspent fizzles: the crowd sits (-5 both stands).
+- **DRUMS / SWAY** — tempo vote (switchable, tie = neutral, resets
+  each round). DRUMS raises the like cap to 30/s; SWAY boosts
+  gift/share/follow energy +50%.
+- **BOO** — chaos: booing hits the leading stand (-4, then -1/s for
+  12 s, 20 s cooldown). **SING** ×3 distinct viewers drowns it out
+  (+4 back).
+- **STAND UP** — comeback: a stand trailing by 30+ opens a window;
+  3 distinct seated fans of that stand rise for +15 (once per round).
+- **SCARF** — every 5th gift drops a Golden Scarf; first SCARF
+  claims +10 energy and +15 wave charge.
+- **Terrace ranks** — XP from participating promotes viewers:
+  Row Z → Season Ticket → Capo's Mate → Ultra → Terrace Legend.
+
+Proof: `node tests/depth-031.mjs` (26/26, screenshots
+`tests/screenshots/depth/031-*.png`).
+
 ## The loop
 
 Lobby (stands fill) → round auto-starts once both sides have fans →

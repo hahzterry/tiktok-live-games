@@ -119,3 +119,24 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #sg-cta{max-width:874px!important}
+
+/* DEPTH PASS: one compact 48px strip between header and room. Space
+   reclaimed from header/CTA padding+type only — scene height unchanged. */
+#sg-header{padding:8px 30px 2px}
+#sg-title{font-size:44px}
+#sg-hud{margin-top:8px}
+.sg-hud-box{padding:5px 16px}
+#sg-warmth-bar{height:24px;margin:8px 60px 0}
+#sg-next{font-size:24px;margin-top:5px}
+#sg-bottom{padding:6px 24px 12px}
+#sg-cta{padding:10px 18px!important}
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(69,10,10,.95),rgba(120,53,15,.95));
+  border:3px solid rgba(253,230,138,.9);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef3c7;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fde68a;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}

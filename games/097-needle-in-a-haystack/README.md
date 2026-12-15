@@ -79,6 +79,47 @@ square wears the searcher's photo.
 - **Gift during celebration** — banked and applied to the next
   haystack. Volcano over the cap — queued, fires when the cap clears.
 
+## Depth systems (depth pass)
+
+One compact 48px depth strip sits below the header (scene height
+unchanged at 966px). All depth words are exact-match chat commands,
+intercepted before coordinate/HINT handling — they never search a
+square or ask a hint by themselves, and inactive `FENCE`/`LANTERN`/
+`FORK` do nothing (no XP).
+
+- **🧲 Glint charge / `MAGNET`** — likes (+1 per 10), plain chat
+  (+3, 5s gate), successful guesses (+2), `HINT` asks (+2),
+  `MAGNET` pumps (+6, 5s), gifts (+6/+10/+14 by tier), shares and
+  follows (+5) raise the glint. At 60–99, `MAGNET` claims it: the
+  magnet sweeps 3 random unsearched squares clear for the claimer
+  (finding the needle crowns them) and adds +10s to the round
+  timer. At 100 unspent a **hay avalanche** re-covers up to 4
+  searched squares, floored so at least half the searched squares
+  always stay searched — progress is never wiped.
+- **🌾 `RAKE` vs 🔍 `SIFT` tactic vote** — first to 3 distinct
+  viewers, switchable, 45s. RAKE: wind gusts clear 2 patches
+  instead of 1 and the guess cooldown halves (1500→750ms). SIFT:
+  hints glow a precise 2×2 patch (4 cells) instead of the 3×3
+  quadrant.
+- **🐐 Goat hazard** — 3 distinct viewers chanting `GOAT` (or the
+  periodic armed herd) lets goats into the haystack; `FENCE` x3
+  distinct in 8s mends the fence (+10 glint), or the goats trample:
+  glint −15 and up to 3 searched squares re-covered (same
+  half-searched floor). 20s chant cooldown.
+- **🏮 `LANTERN` comeback** — once half the grid (18/36) is searched
+  with the needle still hidden, `LANTERN` x3 distinct lights the
+  quadrant hint, clears 2 squares for the third lighter and adds
+  +15s. Once per round, re-armed each new haystack.
+- **🍴 Golden fork** — every 5 gifts a golden fork appears; `FORK`
+  claims it: a shield against the next avalanche or goat trample,
+  plus a quadrant hint.
+- **🏆 Farmhand XP ranks** — Hay Hand → Searcher → Fork Pro →
+  Needle Hunter → Haystack Legend (0/10/25/50/100 XP), persisted in
+  localStorage. Finder bonus +25 XP.
+
+Proof: `node tests/depth-097.mjs` (45 checks, screenshots
+`tests/screenshots/depth/097-{idle,busy,phone}.png`).
+
 ## Streamer controls
 
 Edit `SETTINGS` at the top of `game.js`: grid size, round timer,

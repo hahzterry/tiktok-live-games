@@ -97,3 +97,16 @@
 
 /* PASS-6: skin scene grows into dead space above bottom panel */
 #pc-skin{height:880px}
+
+/* ==== DEPTH PASS: one compact strip (<=54px), skin gives back the height ==== */
+#depth-strip{position:relative;z-index:5;margin:52px 34px 0; /* clears engine MOOD overlay */height:46px;display:flex;align-items:center;
+  background:linear-gradient(170deg,rgba(19,78,74,.95),rgba(76,10,28,.95));
+  border:2.5px solid rgba(255,209,102,.65);border-radius:16px;padding:0 10px;box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.d-chips{display:flex;flex-wrap:nowrap;gap:5px;justify-content:center;width:100%}
+.d-chip{font-size:17px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,209,102,.45);border-radius:999px;padding:3px 8px;white-space:nowrap}
+.d-chip.d-ready{color:#451a03;background:#ffd166;border-color:#fff;animation:d-pulse 1s ease-in-out infinite alternate}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca;animation:d-pulse .7s ease-in-out infinite alternate}
+@keyframes d-pulse{from{filter:brightness(1)}to{filter:brightness(1.25)}}
+#pc-skin{height:782px} /* strip+margin take 98px; scene bottom stays put */
+.p2-tension{top:474px} /* depth strip sits above skin now */

@@ -102,7 +102,8 @@
     'yolk leaking', 'CRITICAL — about to break'];
   var HIT_LABEL = { spike: '🗡️ spike', ball: '⚪ steel ball',
     bigball: '🔴 BIG steel ball', tap: '👆 tap', welcome: '👋 welcome tap',
-    shareball: '⚪ share ball', studio: '🤖 studio spike' };
+    shareball: '⚪ share ball', studio: '🤖 studio spike',
+    winch: '🔩 winch ball', yolk: '🟡 golden yolk', rally: '📣 rally ball' };
 
   // ------------------------------------------------------------ state
   var state = freshState();
@@ -241,6 +242,8 @@
 
   // ------------------------------------------------------------ egg lifecycle
   function spawnEgg(reason) {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false;
+      D.shoo = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth RALLY re-arms per egg
     state.phase = 'hanging';
     state.hp = SETTINGS.eggHp;
     state.hitsThisEgg = 0;
@@ -259,6 +262,10 @@
     render();
   }
   function breakEgg(breakerName) {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.shoo = null;
+      D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth: no hen bite in ceremony
+    if (breakerName !== 'Studio Spike' && breakerName !== 'Streamer')
+      awardXP({ name: breakerName }, 10); // depth shell-crew XP
     state.phase = 'ceremony';
     state.hp = 0;
     state.breaker = breakerName;
@@ -310,7 +317,8 @@
     hitCombo = (now() - lastComboHitAt < 2600) ? hitCombo + 1 : 1;
     lastComboHitAt = now(); hitComboUntil = now() + 2600;
     if (hitCombo >= 5) canvasFloat('🔥 HIT COMBO x' + hitCombo, 516, 140, '#fdba74', 52);
-    if (hit.kind === 'ball' || hit.kind === 'bigball' || hit.kind === 'shareball') {
+    if (hit.kind === 'ball' || hit.kind === 'bigball' || hit.kind === 'shareball' ||
+        hit.kind === 'winch' || hit.kind === 'yolk' || hit.kind === 'rally') {
       TikLive.audio.thud();
       TikLive.audio.beep(hit.kind === 'bigball' ? 220 : 330, 220);
     } else if (hit.kind === 'tap' || hit.kind === 'welcome') {
@@ -339,24 +347,345 @@
     }
     feed.push({ viewer: v, text: (HIT_LABEL[hit.kind] || '💥') + ' −' + hit.dmg +
       ' · ' + state.hp + ' HP' });
+    checkComeback(); // depth RALLY watch
     render();
   }
   function queueHit(name, kind, dmg) {
     // Paid hits never drop: everything queues FIFO, lands one per
     // hitGapMs while an egg hangs, and carries onto the next egg.
+    var dd = depthDelta(); // depth LANCE/MALLET tactic
+    if (kind === 'spike') dmg = dd.spikeDmg;
+    else if (kind === 'ball' || kind === 'bigball' || kind === 'shareball')
+      dmg = Math.max(1, dmg + dd.ballBonus);
+    else if (kind === 'tap' || kind === 'welcome') dmg = dmg + dd.tapBonus;
     state.hitQueue.push({ name: name, kind: kind, dmg: dmg });
     render();
   }
+
+  /* ---- DEPTH PASS (bespoke egg-smash; hit/gift core unchanged):
+     WINCH crane charge — WINCH pumps (+6, 5s per-viewer gate),
+     hit/smash strikes (+2), plain chat (+3, 5s gate), gifts
+     (+6/+10/+14 by tier), likes (+1 per 10), follows/shares (+5)
+     raise it; at 60-99 WINCH claims it: a queued winch ball (5
+     damage, claimer's name, can take the crown) plus a shell guard
+     vs the next penalty. At 100 unspent the WINCH SNAPS: the egg
+     patches itself +6 HP but never above 75% HP (24/32 — crack
+     progress is floored, never wiped), queued paid hits safe, never
+     ends the egg. LANCE vs MALLET tactic vote, first to 3 distinct,
+     switchable, 45s (lance: spike strikes 2 damage but steel balls
+     -2; mallet: steel balls +2 and taps +1). MAMA HEN hazard: 3
+     distinct chanting HEN (or the periodic hen while an egg hangs)
+     vs SHOO x3 distinct in 8s (+10 charge, third shooer queues a
+     tap) or she bites (charge -15, egg patches +4 HP capped at
+     75%). RALLY x3 comeback: opens while an egg hangs when the
+     weakest hitter (strip/damage, studio/streamer excluded) trails
+     the top hitter by 8+ damage — RALLY x3 distinct queues the
+     weakest a rally ball (5 damage, their name), once per egg,
+     re-armed each new egg. A golden YOLK to claim every 5 gifts
+     (YOLK: queued golden-yolk ball 7 damage + shell guard). Shell
+     Crew XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE the
+     hit/smash parsing — and no depth word (WINCH/LANCE/MALLET/HEN/
+     SHOO/RALLY/YOLK) is hit/smash or starts with them — so a depth
+     word never strikes the egg by itself; "winch please" is plain
+     chat. Inactive SHOO/RALLY/YOLK are no-ops with no XP. ---- */
+  var CREW_KEY = '117-egg-smash-crew';
+  var D = { charge: 0, winchClaims: 0, overflows: 0, overflowUntil: 0,
+    lanceVotes: 0, malletVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,
+    shooWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, yolkClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, winchAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Hatchling', 'Tapper', 'Cracker', 'Smasher', 'Crown Chaser'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🐣 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the shell crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { spikeDmg: 1, ballBonus: 0, tapBonus: 0 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'lance') { d.spikeDmg = 2; d.ballBonus = -2; }
+    else if (D.mode === 'mallet') { d.ballBonus = 2; d.tapBonus = 1; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🛡️ The shell guard absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function patchEgg(amt) {
+    // Floored progress: a patch can never raise the egg above 75% HP,
+    // so earned cracks are never wiped; queued paid hits are untouched.
+    if (state.phase !== 'hanging') return 0;
+    var cap = Math.floor(SETTINGS.eggHp * 0.75);
+    var before = state.hp;
+    state.hp = Math.min(cap, state.hp + amt);
+    if (state.hp < before) state.hp = before; // already above the cap: no heal, no harm
+    return state.hp - before;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔩💨 Winch charge hit 100 unspent — WINCH SNAP!' });
+      if (!consumeShield('winch snap')) {
+        var healed = patchEgg(Math.max(2, Math.round(SETTINGS.eggHp * 0.19)));
+        if (state.phase === 'hanging')
+          setBanner('💥 WINCH SNAPPED! Egg patches +' + healed + ' HP — claim WINCH at 60-99!', 'cracked');
+        feed.push({ viewer: null, text: '💥 Winch snap: egg patches +' + healed +
+          ' HP (never above 75% — cracks kept). Queued paid hits safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function weakestHitter() {
+    var names = [];
+    state.strip.forEach(function (n) { if (names.indexOf(n) === -1) names.push(n); });
+    Object.keys(state.damageBy).forEach(function (n) {
+      if (names.indexOf(n) === -1) names.push(n); });
+    names = names.filter(function (n) {
+      return n !== 'Studio Spike' && n !== 'Streamer'; });
+    if (names.length < 2) return null;
+    var weak = null, lead = null;
+    names.forEach(function (n) {
+      var dmg = state.damageBy[n] || 0;
+      if (!weak || dmg < weak.dmg) weak = { name: n, dmg: dmg };
+      if (!lead || dmg > lead.dmg) lead = { name: n, dmg: dmg };
+    });
+    return { weak: weak, lead: lead };
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed || state.phase !== 'hanging') return;
+    var w = weakestHitter();
+    if (!w || w.lead.dmg - w.weak.dmg < 8) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: w.weak.name };
+    feed.push({ viewer: null, text: '📣 ' + w.weak.name + ' trails ' + w.lead.name +
+      ' by ' + (w.lead.dmg - w.weak.dmg) + ' damage — chat comeback: RALLY x3 to queue them a rally ball!' });
+    setStatus('📣 RALLY x3 to lift trailing ' + w.weak.name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shoo = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🐔 MAMA HEN swoops in to guard her egg — chat SHOO x3 in 8s!');
+    feed.push({ viewer: null, text: '🐔 MAMA HEN' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' guards the egg — chat: SHOO x3 in 8s or she patches it!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.shoo = null; D.hazardWins++;
+    if (consumeShield('mama hen')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var healed = patchEgg(Math.max(1, Math.round(SETTINGS.eggHp * 0.125)));
+    setStatus('🐔 Mama hen patches the egg +' + healed + ' HP and steals the winch charge!');
+    feed.push({ viewer: null, text: '🐔 Hen bite: winch charge -15, egg patches +' + healed +
+      ' HP (never above 75%). Queued paid hits safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.winchClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.lanceVotes = 0; D.malletVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.yolkClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.winchAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { winch: document.getElementById('d-winch'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.winch, '💥 WINCH SNAPPED!', 'd-bad');
+    else set(dEls.winch, D.charge >= 60 ? '🔩 WINCH ' + D.charge + '!' : '🔩 winch ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚔️LANCE ' + D.lanceVotes + '·🔨MALLET ' + D.malletVotes +
+      (D.mode === 'lance' ? ' ⚔️' : D.mode === 'mallet' ? ' 🔨' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐔 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '📣 RALLY ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🐔 HEN ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🟡 YOLK ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🛡️ shell guard up', 'd-ready');
+    else set(dEls.context, '🟡 yolk ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Shell Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    state.lastEvent = 'depth:' + word.toLowerCase() + ':' + name;
+    if (word === 'WINCH') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.winchClaims++; D.shield = true; awardXP(ev.viewer, 10);
+        queueHit(name, 'winch', 5);
+        confetti(10);
+        feed.push({ viewer: null, text: '🔩 WINCH! ' + name +
+          ' cranks the crane — winch ball queued (5 damage, their name) and the shell guard is up!' });
+        setStatus('🔩 WINCH! ' + name + ' drops the winch ball!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.winchAt[name] || 0) >= 5000) {
+        D.winchAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🔩 pumps the winch charge — ' +
+          (D.charge + 6) + '/60 (WINCH claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'LANCE' || word === 'MALLET') {
+      var vside = word === 'LANCE' ? 'lance' : 'mallet';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'lance') D.lanceVotes--; else if (prev === 'mallet') D.malletVotes--;
+        D.voters[name] = vside;
+        if (vside === 'lance') D.lanceVotes++; else D.malletVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'lance' ? '⚔️ LANCE' : '🔨 MALLET') +
+          ' — LANCE ' + D.lanceVotes + ' · MALLET ' + D.malletVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.lanceVotes >= 3 || D.malletVotes >= 3) {
+          D.mode = D.lanceVotes >= 3 ? 'lance' : 'mallet';
+          D.modeUntil = Date.now() + 45000;
+          D.lanceVotes = 0; D.malletVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'lance'
+            ? '⚔️ LANCE tactic for 45s — spike strikes 2 damage, but steel balls -2!'
+            : '🔨 MALLET tactic for 45s — steel balls +2 and taps +1!' });
+          render();
+        }
+      }
+    } else if (word === 'HEN') {
+      if (state.phase === 'ceremony' || Date.now() < D.hazardUntil ||
+          Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🐔 mama hen is already on guard — no hen right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🐔 HEN ' + D.chantVotes +
+          '/3 — wings flap over the studio…' });
+      }
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          queueHit(name, 'tap', 1);
+          setStatus('🐔 SHOO! Chat scares mama hen off — ' + name + ' taps the egg!');
+          feed.push({ viewer: null, text: '🐔 SHOO — chat scares mama hen off: +10 winch ' +
+            'charge and a tap queued for ' + name + '.' });
+          addCharge(10);
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🐔 SHOO ' + D.shoo.count + '/3 — scare her off!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          rememberViewer({ name: target, photoUrl: '' });
+          queueHit(target, 'rally', 5);
+          confetti(12);
+          feed.push({ viewer: null, text: '📣 RALLY — chat comeback! ' +
+            voters.join(', ') + ' lift trailing ' + target +
+            ': rally ball queued (5 damage, their name — crown shot)!' });
+          setStatus('📣 RALLY! Trailing ' + target + ' gets a rally ball!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'YOLK') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.yolkClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        queueHit(name, 'yolk', 7);
+        confetti(12);
+        feed.push({ viewer: null, text: '🟡 ' + name +
+          ' claims the golden YOLK — golden-yolk ball queued (7 damage, their name) ' +
+          'and the shell guard shields the next winch snap or hen bite.' });
+        setStatus('🟡 YOLK! ' + name + ' takes the golden yolk!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🟡 A golden YOLK gleams over the tray — chat: YOLK to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+  }
+  renderDepth();
+  // depth: periodic hen, hazard expiry, tactic expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'hanging' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.shoo && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
 
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE hit/smash parsing
+    // (none is hit/smash or starts with them), so a depth word never
+    // strikes the egg by itself
+    if (['WINCH', 'LANCE', 'MALLET', 'HEN', 'SHOO', 'RALLY', 'YOLK'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim().toLowerCase();
     if (text === 'hit' || text === 'smash' || text.indexOf('hit ') === 0 ||
         text.indexOf('smash ') === 0) {
       if (state.cooldowns.check('hit:' + viewer.name, SETTINGS.hitCooldownMs)) {
         state.lastEvent = 'comment-hit:' + viewer.name;
+        awardXP(ev.viewer, 2); addCharge(2); // depth: strikes crank the winch
         queueHit(viewer.name, 'spike', SETTINGS.commentHitDamage);
       } else {
         state.blockedHits++;
@@ -367,12 +696,16 @@
       }
     } else {
       state.lastEvent = 'comment:' + viewer.name;
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) { // depth: chat cranks the winch
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       feed.push({ viewer: viewer, text: '💬 ' + (ev.text || '').slice(0, 42) });
       render();
     }
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes crank the winch
     state.likeProgress += batch;
     while (state.likeProgress >= SETTINGS.likeTapEvery) {
       state.likeProgress -= SETTINGS.likeTapEvery;
@@ -405,6 +738,7 @@
       HIT_LABEL[kind] + ' incoming (−' + SETTINGS.giftDamage[tier] + ' HP)!');
     feed.push({ viewer: viewer, text: '🎁 ' + tier + ' gift (' +
       TikLive.fmtNum(ev.coins || 0) + ' coins) — steel ball!' });
+    depthGift(ev, tier); // depth: gifts crank the winch, earn XP, drop yolks
     queueHit(viewer.name, kind, SETTINGS.giftDamage[tier]);
   });
   TikLive.on('follow', function (ev) {
@@ -412,6 +746,7 @@
     state.totalFollows++;
     state.lastEvent = 'follow:' + viewer.name;
     feed.push({ viewer: viewer, text: '➕ followed — welcome tap!' });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows crank the winch
     queueHit(viewer.name, 'welcome', SETTINGS.followTapDamage);
   });
   TikLive.on('share', function (ev) {
@@ -420,6 +755,7 @@
     state.lastEvent = 'share:' + viewer.name;
     setMoment('🔁 ' + viewer.name + ' shared — steel ball for the sharer!');
     feed.push({ viewer: viewer, text: '🔁 shared — steel-ball hit!' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares crank the winch
     queueHit(viewer.name, 'shareball', SETTINGS.shareBallDamage);
   });
   TikLive.on('join', function (ev) {
@@ -880,7 +1216,8 @@
       var big = state.fx.kind === 'bigball';
       var ix = state.fx.kind === 'spike' || state.fx.kind === 'studio' ? eggX + 218
         : state.fx.kind === 'tap' || state.fx.kind === 'welcome' ? eggX - 228 : eggX;
-      var iy = state.fx.kind === 'ball' || big || state.fx.kind === 'shareball'
+      var iy = state.fx.kind === 'ball' || big || state.fx.kind === 'shareball' ||
+        state.fx.kind === 'winch' || state.fx.kind === 'yolk' || state.fx.kind === 'rally'
         ? eggY - 272 : eggY - 96;
       spawnBurst(ix, iy, big ? 42 : 24,
         ['#fff7ed', '#fde68a', '#d6a860', '#f59e0b'], big ? 7.5 : 5, 0.16, 17, 'shard');
@@ -1074,7 +1411,8 @@
           ctx.fillStyle = '#fde047'; star(eggX + 222, eggY - 96, 62 * jab + 12, t / 130, 8); ctx.fill();
           ctx.fillStyle = '#fff7ed'; star(eggX + 222, eggY - 96, 34 * jab + 6, -t / 160, 8); ctx.fill();
         } else if (state.fx.kind === 'ball' || state.fx.kind === 'bigball' ||
-                   state.fx.kind === 'shareball') {
+                   state.fx.kind === 'shareball' || state.fx.kind === 'winch' ||
+                   state.fx.kind === 'yolk' || state.fx.kind === 'rally') {
           var big2 = state.fx.kind === 'bigball';
           var br = big2 ? 118 : 78;
           var by = 96 + (eggY - 272 - 96) * Math.min(1, hitP * 1.7);
@@ -1084,8 +1422,13 @@
           }
           ctx.fillStyle = 'rgba(0,0,0,.28)'; ell(eggX, eggY - 238, br * 0.8, 20); ctx.fill();
           var grad = ctx.createRadialGradient(eggX - br * 0.38, by - br * 0.42, 8, eggX, by, br);
-          grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.45, '#cbd5e1');
-          grad.addColorStop(0.8, '#64748b'); grad.addColorStop(1, '#1e293b');
+          if (state.fx.kind === 'yolk') {
+            grad.addColorStop(0, '#fffbeb'); grad.addColorStop(0.45, '#fde047');
+            grad.addColorStop(0.8, '#f59e0b'); grad.addColorStop(1, '#92400e');
+          } else {
+            grad.addColorStop(0, '#ffffff'); grad.addColorStop(0.45, '#cbd5e1');
+            grad.addColorStop(0.8, '#64748b'); grad.addColorStop(1, '#1e293b');
+          }
           ctx.fillStyle = grad; ell(eggX, by, br, br); ctx.fill();
           ctx.strokeStyle = 'rgba(15,23,42,.55)'; ctx.lineWidth = 5; ctx.stroke();
           ctx.strokeStyle = 'rgba(71,85,105,.8)'; ctx.lineWidth = 7;     // equator seam + rivets
@@ -1224,7 +1567,7 @@
     else if (state.hp <= 10)
       cta.innerHTML = '👑 FINAL HITS — comment <b>hit</b> or send a 🎁 ball to take the crown!';
     else
-      cta.innerHTML = '💬 “hit” / “smash” = spike · 🎁 steel ball (large = BIG) · ❤️ likes tap · 🔁 share ball';
+      cta.innerHTML = '💬 hit/smash · 🎁 ball · 🔩 WINCH 60-99 · ⚔️LANCE/🔨MALLET';
     var attract = $('es-attract');
     if (state.phase === 'hanging' && state.hitsThisEgg === 0 && !state.strip.length) {
       attract.style.display = 'flex';
@@ -1306,6 +1649,7 @@
     reset: function () {
       state = freshState();
       store.clear();
+      if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh egg)
       $('es-ceremony').classList.add('hidden');
       renderStrip();
       spawnEgg('🥚 Fresh egg, fresh crown race. Comment HIT or SMASH!');
@@ -1332,7 +1676,28 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        damageBy: Object.assign({}, state.damageBy),
+        queued: state.hitQueue.map(function (q) {
+          return { name: q.name, kind: q.kind, dmg: q.dmg }; }),
+        charge: D.charge, winchClaims: D.winchClaims, overflows: D.overflows,
+        lanceVotes: D.lanceVotes, malletVotes: D.malletVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, yolkClaims: D.yolkClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

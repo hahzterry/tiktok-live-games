@@ -48,7 +48,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     flagLimit: 40,                // max named flags planted in the meadow
     maxMachines: 3,               // up to 3 mowers/tractors at once, rest queue
     followCutBurst: 2000,         // follow = instant burst of cutting around your flag
-    chimeEvery: 100000            // gentle chime every 100,000 blades cut
+    chimeEvery: 100000,           // gentle chime every 100,000 blades cut
+    // depth pass: AIM zones / weather tug / golden patch / crew ranks / bloom
+    aimMs: 15000, aimBoost: 1.25,          // AIM LEFT/CENTER/RIGHT steers trimmer, +25% hand cutting
+    weatherVotes: 3, weatherMs: 20000,     // 3x RAIN or 3x SUN (distinct) flips the weather
+    rainRegrowPerSec: 400, rainMachineFactor: 0.7, heatCutBoost: 1.4, // rain regrows + mud; heat dries grass
+    patchEveryCut: 25000, patchMs: 25000, patchDigs: 5, patchBurst: 5000, // golden patch: 5 distinct DIG
+    bloomSeeds: 8, bloomBurst: 4000, bloomImmuneMs: 20000 // shares seed a Bloom: burst + regrow immunity
   };
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startGrass = TikLive.goalTarget(1000000); // pass14: host goal target (config 0 = default startGrass)
 
@@ -76,8 +82,39 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     machineQueue: [], // queued machine types waiting for a slot
     contributions: {},// name -> {viewer, points}
     lastChimeAt: 0,
-    flowers: []       // {x, y, color, until} wildflower bursts
+    flowers: [],      // {x, y, color, until} wildflower bursts
+    // depth pass state
+    aimZone: null, aimVotes: { left: 0, center: 0, right: 0 }, aimUntil: 0, aims: 0,
+    weather: 'clear', weatherUntil: 0, rainVotes: {}, sunVotes: {}, weatherFlips: 0,
+    patch: null, nextPatchAtCut: SETTINGS.patchEveryCut, patchesFound: 0, patchesMissed: 0, lastDigBurst: 0,
+    seeds: 0, blooms: 0, bloomImmuneUntil: 0, regrowBlocked: 0, lastRegrow: 0, lastFollowBurst: 0
   };
+  var RANKS = [
+    { tier: 0, name: 'Sprout', icon: '🌱', at: 0, flag: '#e03131' },
+    { tier: 1, name: 'Trimmer', icon: '✂️', at: 10, flag: '#1971c2' },
+    { tier: 2, name: 'Mower Captain', icon: '🚜', at: 30, flag: '#e8590c' },
+    { tier: 3, name: 'Meadow Legend', icon: '👑', at: 70, flag: '#f2b705' }
+  ];
+  function rankOf(points) { var r = RANKS[0]; RANKS.forEach(function (x) { if (points >= x.at) r = x; }); return r; }
+  function addPoints(viewer, points) {
+    if (!viewer || !points) return;
+    var c = state.contributions[viewer.name] || { viewer: viewer, points: 0 };
+    c.points += points; state.contributions[viewer.name] = c;
+  }
+  function crewTop() {
+    return Object.keys(state.contributions).map(function (k) {
+      var c = state.contributions[k], r = rankOf(c.points);
+      return { name: k, points: c.points, rank: r.name, rankTier: r.tier, icon: r.icon };
+    }).sort(function (a, b) { return b.points - a.points; });
+  }
+  function resetDepth() {
+    state.aimZone = null; state.aimVotes = { left: 0, center: 0, right: 0 }; state.aimUntil = 0; state.aims = 0;
+    state.weather = 'clear'; state.weatherUntil = 0; state.rainVotes = {}; state.sunVotes = {}; state.weatherFlips = 0;
+    state.patch = null; state.nextPatchAtCut = SETTINGS.patchEveryCut;
+    state.patchesFound = 0; state.patchesMissed = 0; state.lastDigBurst = 0;
+    state.seeds = 0; state.blooms = 0; state.bloomImmuneUntil = 0;
+    state.regrowBlocked = 0; state.lastRegrow = 0; state.lastFollowBurst = 0;
+  }
 
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
@@ -583,7 +620,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     // waving pennant
     var w1 = reducedMotion.matches ? 0 : Math.sin(t * 6 + f.x) * 7;
     var w2 = reducedMotion.matches ? 0 : Math.sin(t * 6 + f.x + 1.4) * 10;
-    ctx.fillStyle = '#e03131'; ctx.beginPath();
+    var rankCol = rankOf((state.contributions[name] || {}).points || 0).flag;
+    ctx.fillStyle = rankCol; ctx.beginPath();
     ctx.moveTo(2, -98);
     ctx.quadraticCurveTo(34, -96 + w1, 66, -84 + w2);
     ctx.quadraticCurveTo(34, -76 + w1, 2, -66);
@@ -860,6 +898,29 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ell(f.x + 13 * s, f.y + 24 * s, 13 * s, 6 * s, '#40c057', 0.5);
       drawFlowerHead(f.x, f.y - 8 * s, s * 1.25, f.color, 7);
     });
+    // depth: AIM zone band
+    if (state.aimZone && Date.now() < state.aimUntil) {
+      var zx = state.aimZone === 'left' ? 0 : state.aimZone === 'center' ? 360 : 720;
+      var zg = ctx.createLinearGradient(zx, 700, zx, 1920);
+      zg.addColorStop(0, 'rgba(255,240,150,.05)'); zg.addColorStop(1, 'rgba(255,240,150,.30)');
+      ctx.fillStyle = zg; ctx.fillRect(zx, 700, 360, 1220);
+      ctx.strokeStyle = 'rgba(255,224,102,.85)'; ctx.lineWidth = 5; ctx.setLineDash([22, 16]);
+      ctx.strokeRect(zx + 8, 708, 344, 1204); ctx.setLineDash([]);
+      pillText('🎯 AIM ' + state.aimZone.toUpperCase() + ' +25%', zx + 180, 768, 30, 'rgba(90,60,0,.85)', '#ffe066');
+    }
+    // depth: golden patch
+    if (state.patch) {
+      var pp = state.patch, pulse = 1 + Math.sin(t * 5) * 0.08;
+      ell(pp.x, pp.y, 150 * pulse, 52 * pulse, 'rgba(255,205,40,.45)');
+      ell(pp.x, pp.y, 105 * pulse, 36 * pulse, 'rgba(255,225,110,.65)');
+      ell(pp.x, pp.y, 58 * pulse, 20 * pulse, 'rgba(255,246,190,.9)');
+      for (var gs = 0; gs < 7; gs++) {
+        var ga = t * 2.2 + gs * 0.9;
+        circ(pp.x + Math.cos(ga) * 110, pp.y - 34 + Math.sin(ga * 1.7) * 30, 6, 'rgba(255,230,120,.95)');
+      }
+      pillText('✨ GOLD! Type DIG ' + Object.keys(pp.diggers).length + '/' + SETTINGS.patchDigs,
+        Math.max(310, Math.min(770, pp.x)), pp.y - 96, 34, 'rgba(90,60,0,.9)', '#ffe066');
+    }
     drawBunny(t);
     // viewer flags
     Object.keys(state.flags).forEach(function (name) { drawFlag(state.flags[name], name, t); });
@@ -879,8 +940,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
     // trimmer sweep drives the gardener
     if (!reducedMotion.matches && TikLive.isConnected()) trimmerX += trimmerDir * (2 + Math.min(18, speed / 600));
-    if (trimmerX > 830) trimmerDir = -1;
-    if (trimmerX < 250) trimmerDir = 1;
+    var aimLo = 250, aimHi = 830; // depth: AIM zone fences the sweep
+    if (state.aimZone && Date.now() < state.aimUntil) {
+      if (state.aimZone === 'left') { aimLo = 170; aimHi = 330; }
+      else if (state.aimZone === 'center') { aimLo = 420; aimHi = 660; }
+      else { aimLo = 750; aimHi = 910; }
+      if (trimmerX < aimLo - 60) trimmerDir = 1;
+      if (trimmerX > aimHi + 60) trimmerDir = -1;
+    }
+    if (trimmerX > aimHi) trimmerDir = -1;
+    if (trimmerX < aimLo) trimmerDir = 1;
     if (!reducedMotion.matches && TikLive.isConnected()) trimmerAngle += .06 + Math.min(.63, speed / 9000);
     drawGardener(t, speed);
     drawFx();
@@ -907,16 +976,38 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var vig = ctx.createRadialGradient(540, 980, 620, 540, 980, 1250);
     vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(10,40,20,.20)');
     ctx.fillStyle = vig; ctx.fillRect(0, 0, 1080, 1920);
+    // depth: weather overlay (rain streaks regrow; heatwave shimmers)
+    if (state.weather === 'rain') {
+      ctx.fillStyle = 'rgba(40,80,140,.16)'; ctx.fillRect(0, 0, 1080, 1920);
+      ctx.strokeStyle = 'rgba(190,225,255,.75)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      for (var rd = 0; rd < 90; rd++) {
+        var rx = (rd * 137 + Math.floor(t * 620)) % 1140 - 30;
+        var ry = (rd * 211 + Math.floor(t * 980)) % 1980 - 30;
+        ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - 13, ry + 44); ctx.stroke();
+      }
+    } else if (state.weather === 'heat') {
+      var hg = ctx.createRadialGradient(912, 404, 60, 912, 404, 900);
+      hg.addColorStop(0, 'rgba(255,170,40,.42)'); hg.addColorStop(1, 'rgba(255,120,0,0)');
+      ctx.fillStyle = hg; ctx.fillRect(0, 0, 1080, 1920);
+    }
+    if (Date.now() < state.bloomImmuneUntil) {
+      ctx.strokeStyle = 'rgba(244,114,182,.55)'; ctx.lineWidth = 14;
+      ctx.strokeRect(10, 10, 1060, 1900);
+    }
   }
 
   // ------------------------------------------------------------ cutting math
   function currentRate() {
     if (state.phase !== 'cutting') return 0;
-    var r = SETTINGS.baseCutRate + likeBoost * SETTINGS.likeCutValue;
+    var hand = SETTINGS.baseCutRate + likeBoost * SETTINGS.likeCutValue;
+    if (state.aimZone && Date.now() < state.aimUntil) hand *= SETTINGS.aimBoost;   // depth: aimed patch
+    if (state.weather === 'heat') hand *= SETTINGS.heatCutBoost;                  // depth: dry grass cuts fast
+    var machine = 0;
     state.machines.forEach(function (m) {
-      r += m.type === 'tractor' ? SETTINGS.tractorCutRate : SETTINGS.mowerCutRate;
+      machine += m.type === 'tractor' ? SETTINGS.tractorCutRate : SETTINGS.mowerCutRate;
     });
-    return r;
+    if (state.weather === 'rain') machine *= SETTINGS.rainMachineFactor;         // depth: mud slows machines
+    return hand + machine;
   }
   function cutGrass(amount, byViewer, points) {
     if (state.phase !== 'cutting') return;
@@ -938,6 +1029,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
   function regrow(amount, viewer) {
     if (state.phase !== 'cutting') return false;
+    if (Date.now() < state.bloomImmuneUntil) { // depth: Bloom shield eats regrow, no cooldown spent
+      state.regrowBlocked++;
+      feed.push({ viewer: viewer, text: '🌸 BLOOM SHIELD — regrow fizzled!' });
+      spawnFx('petal', 540, 1050, 12, '#f9a8d4');
+      return false;
+    }
+    if (state.weather === 'heat') amount = Math.floor(amount / 2); // depth: heatwave wilts regrowth
     if (!cooldowns.check('regrow', SETTINGS.regrowCooldownMs)) {
       feed.push({ viewer: viewer, text: 'regrow is on cooldown — try again in a bit! 🌱' });
       return false;
@@ -945,6 +1043,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var before = state.grassLeft;
     state.grassLeft = Math.min(state.startTotal, state.grassLeft + amount); // never above the meadow total
     state.totalRegrown += state.grassLeft - before;
+    state.lastRegrow = state.grassLeft - before;
     if (state.grassLeft > before) regrowthAt = Date.now();
     feed.push({ viewer: viewer, text: '🌱 REGROWTH WAVE! +' + TikLive.fmtNum(state.grassLeft - before) + ' grass!' });
     for (var i = 0; i < 24; i++) {
@@ -982,7 +1081,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     document.getElementById('gt-overlay-top').innerHTML = '<div class="gt-ov-head">TOP HELPERS</div>' +
       (top.length ? top.map(function (c, i) {
         return '<div class="gt-ov-row">' + (i + 1) + '. ' + TikLive.avatarHTML(c.viewer, 40) + ' ' +
-          TikLive.escapeHtml(c.viewer.name) + ' — ' + TikLive.fmtNum(c.points) + ' pts</div>';
+          TikLive.escapeHtml(c.viewer.name) + ' ' + rankOf(c.points).icon + ' ' + rankOf(c.points).name + ' — ' + TikLive.fmtNum(c.points) + ' pts</div>';
       }).join('') : '<div class="gt-ov-row">The trimmer did it solo this time</div>');
     document.getElementById('gt-overlay-note').textContent = 'Fresh meadow in ' + state.winLeft + 's — next one is bigger!';
     overlayEl.classList.remove('hidden');
@@ -1002,6 +1101,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.flags = {};
     state.flagOrder = [];
     state.flowers = [];
+    resetDepth();
     state.meadowStartedAt = Date.now();
     overlayEl.classList.add('hidden');
     feed.push({ viewer: null, text: '🌿 Fresh meadow #' + state.meadow + ' — ' + TikLive.fmtNum(state.startTotal) + ' blades!' });
@@ -1018,21 +1118,118 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ HUD
   function renderHud() {
     counterEl.textContent = TikLive.fmtNum(Math.ceil(state.grassLeft)) + ' left';
-    bar.set(state.startTotal - state.grassLeft, state.startTotal);
+    bar.set(Math.floor(state.startTotal - state.grassLeft), state.startTotal);
     bar.setLabel('MEADOW #' + state.meadow + ' — ' + TikLive.fmtNum(state.startTotal) + ' blades');
     rateEl.textContent = state.phase === 'won'
       ? '🏆 MEADOW CLEARED!'
       : '✂️ cutting ' + TikLive.fmtNum(Math.round(currentRate())) + ' / sec' +
         (likeBoost > 0 ? '  •  ❤️ boost x' + likeBoost : '') +
         (state.machines.length ? '  •  🚜 ' + state.machines.length + ' machine' + (state.machines.length > 1 ? 's' : '') : '');
+    renderDepthStrip();
     machinesEl.innerHTML = state.machines.map(function (m) {
       var left = Math.max(0, Math.ceil((m.until - Date.now()) / 1000));
       return '<span class="gt-machine-chip">' + (m.type === 'tractor' ? '🚜 Tractor' : '🚜 Mower') + ' ' + left + 's</span>';
     }).join('') + (state.machineQueue.length ? '<span class="gt-machine-chip">⏳ ' + state.machineQueue.length + ' queued</span>' : '');
   }
 
+  // ------------------------------------------------------------ depth strip
+  var dAim = document.getElementById('d-aim'), dWeather = document.getElementById('d-weather'),
+      dGold = document.getElementById('d-gold'), dBloom = document.getElementById('d-bloom'),
+      dCrew = document.getElementById('d-crew');
+  function secs(until) { return Math.max(0, Math.ceil((until - Date.now()) / 1000)); }
+  function renderDepthStrip() {
+    if (!dAim) return;
+    dAim.textContent = state.aimZone && Date.now() < state.aimUntil
+      ? '🎯 AIM ' + state.aimZone.toUpperCase() + ' x' + state.aimVotes[state.aimZone] + ' ' + secs(state.aimUntil) + 's'
+      : '🎯 AIM —';
+    dWeather.textContent = state.weather === 'rain'
+      ? '🌧️ RAIN +' + SETTINGS.rainRegrowPerSec + '/s ' + secs(state.weatherUntil) + 's'
+      : state.weather === 'heat'
+        ? '☀️ HEATWAVE +40% ' + secs(state.weatherUntil) + 's'
+        : '🌧️ RAIN ' + Object.keys(state.rainVotes).length + '/' + SETTINGS.weatherVotes +
+          ' ☀️ SUN ' + Object.keys(state.sunVotes).length + '/' + SETTINGS.weatherVotes;
+    dGold.textContent = state.patch
+      ? '✨ GOLD DIG ' + Object.keys(state.patch.diggers).length + '/' + SETTINGS.patchDigs + ' ' + secs(state.patch.until) + 's'
+      : '✨ GOLD in ' + TikLive.fmtNum(Math.max(0, state.nextPatchAtCut - Math.floor(state.totalCut)));
+    dBloom.textContent = Date.now() < state.bloomImmuneUntil
+      ? '🌸 BLOOM SHIELD ' + secs(state.bloomImmuneUntil) + 's'
+      : '🌸 Seeds ' + state.seeds + '/' + SETTINGS.bloomSeeds;
+    var top = crewTop()[0];
+    dCrew.textContent = top ? '👑 ' + top.icon + ' ' + top.name.slice(0, 10) + ' ' + top.points + 'pts'
+      : '👑 Crew pts!';
+  }
+
+  // depth: chat commands. Returns flag-x override (AIM zone) or null.
+  function depthCommand(ev) {
+    var text = String(ev.text || '').trim();
+    var name = ev.viewer.name, now = Date.now();
+    var aim = text.match(/^(?:aim\s+)?(left|center|centre|right)\b/i);
+    if (/^aim\b/i.test(text) && aim) {
+      var zone = aim[1].toLowerCase() === 'centre' ? 'center' : aim[1].toLowerCase();
+      if (!state.aimZone || now >= state.aimUntil) state.aimVotes = { left: 0, center: 0, right: 0 };
+      if (cooldowns.check('aim:' + name, 4000)) {
+        state.aimVotes[zone]++; state.aims++;
+        var best = zone; // majority wins, tie goes to the latest call
+        ['left', 'center', 'right'].forEach(function (z) { if (state.aimVotes[z] > state.aimVotes[best]) best = z; });
+        state.aimZone = best; state.aimUntil = now + SETTINGS.aimMs;
+        addPoints(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: '🎯 AIM ' + zone.toUpperCase() + ' — trimmer swings ' + best + '!' });
+      }
+      return zone === 'left' ? 70 + Math.random() * 260 : zone === 'center' ? 430 + Math.random() * 220 : 750 + Math.random() * 260;
+    }
+    if (/^(rain|sun)\b/i.test(text)) {
+      var kind = /^rain/i.test(text) ? 'rain' : 'sun';
+      var votes = kind === 'rain' ? state.rainVotes : state.sunVotes;
+      if (!votes[name]) {
+        votes[name] = now; addPoints(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (kind === 'rain' ? '🌧️ RAIN vote ' : '☀️ SUN vote ') +
+          Object.keys(votes).length + '/' + SETTINGS.weatherVotes });
+        if (Object.keys(votes).length >= SETTINGS.weatherVotes) flipWeather(kind);
+      }
+      return null;
+    }
+    if (/^(dig|gold)\b/i.test(text)) {
+      if (state.patch && !state.patch.diggers[name]) {
+        state.patch.diggers[name] = now; addPoints(ev.viewer, 3);
+        spawnFx('spark', state.patch.x, state.patch.y - 50, 8, '#ffd93d');
+        feed.push({ viewer: ev.viewer, text: '⛏️ DIG ' + Object.keys(state.patch.diggers).length + '/' + SETTINGS.patchDigs + ' on the golden patch!' });
+        if (Object.keys(state.patch.diggers).length >= SETTINGS.patchDigs) {
+          var px = state.patch.x, py = state.patch.y;
+          state.patch = null; state.patchesFound++; state.lastDigBurst = SETTINGS.patchBurst;
+          addPoints(ev.viewer, 10);
+          spawnFx('spark', px, py - 60, 22, '#ffe066');
+          feed.push({ viewer: ev.viewer, text: '✨ GOLDEN PATCH UNEARTHED! −' + TikLive.fmtNum(SETTINGS.patchBurst) + ' blades!' });
+          TikLive.audio.fanfare();
+          cutGrass(SETTINGS.patchBurst, ev.viewer, 0);
+        }
+      } else if (!state.patch) {
+        feed.push({ viewer: ev.viewer, text: '✨ No golden patch yet — keep cutting!' });
+      }
+      return null;
+    }
+    if (cooldowns.check('crew:' + name, 15000)) addPoints(ev.viewer, 1); // flag-planting crew point
+    return null;
+  }
+  function flipWeather(kind) {
+    state.rainVotes = {}; state.sunVotes = {}; state.weatherFlips++;
+    if (kind === 'rain') {
+      state.weather = 'rain'; state.weatherUntil = Date.now() + SETTINGS.weatherMs;
+      feed.push({ viewer: null, text: '🌧️ RAIN SHOWER! Grass regrows, machines bog down — type SUN to clear it!' });
+      TikLive.audio.sad();
+    } else if (state.weather === 'rain') {
+      state.weather = 'clear'; state.weatherUntil = 0;
+      feed.push({ viewer: null, text: '☀️ SUN breaks through — rain cleared!' });
+      TikLive.audio.fanfare();
+    } else {
+      state.weather = 'heat'; state.weatherUntil = Date.now() + SETTINGS.weatherMs;
+      feed.push({ viewer: null, text: '☀️ HEATWAVE! Dry grass cuts +40%, regrowth wilts!' });
+      TikLive.audio.fanfare();
+    }
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
+    var aimFlagX = depthCommand(ev); // depth: AIM/RAIN/SUN/DIG (flag still plants below)
     // first comment plants a named flag; commenting again repositions it
     if (Object.keys(state.flags).length >= SETTINGS.flagLimit && !state.flags[ev.viewer.name]) {
       var oldest = state.flagOrder.shift();
@@ -1040,7 +1237,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     state.flags[ev.viewer.name] = {
       viewer: ev.viewer,
-      x: 60 + Math.random() * 900,
+      x: aimFlagX != null ? aimFlagX : 60 + Math.random() * 900,
       y: 700 + Math.random() * 950,
       born: Date.now()
     };
@@ -1059,6 +1256,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       clippings.push({ x: trimmerX + (Math.random() - 0.5) * 200, y: 1700, vx: (Math.random() - 0.5) * 4, vy: -3 - Math.random() * 3, life: 1 });
     }
     spawnFx('heart', gardenerX, 1240, Math.min(3 + Math.floor(n / 25), 9), '#f43f5e');
+    if (cooldowns.check('likecrew:' + ev.viewer.name, 10000)) addPoints(ev.viewer, 1);
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
@@ -1073,20 +1271,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           regrow(SETTINGS.regrowSmall, ev.viewer);
         } else if (tier === 'medium') {
           spawnMachine('mower', ev.viewer);
-          var c = state.contributions[ev.viewer.name] || { viewer: ev.viewer, points: 0 };
-          c.points += 20; state.contributions[ev.viewer.name] = c;
+          addPoints(ev.viewer, 20);
         } else {
           spawnMachine('tractor', ev.viewer);
-          var c2 = state.contributions[ev.viewer.name] || { viewer: ev.viewer, points: 0 };
-          c2.points += 40; state.contributions[ev.viewer.name] = c2;
+          addPoints(ev.viewer, 40);
         }
         save();
       }
     });
   });
   TikLive.on('follow', function (ev) {
-    // burst of cutting around your flag
-    cutGrass(SETTINGS.followCutBurst, ev.viewer, 5);
+    // burst of cutting around your flag, +500 per crew rank tier (depth)
+    var tier = rankOf((state.contributions[ev.viewer.name] || {}).points || 0).tier;
+    state.lastFollowBurst = SETTINGS.followCutBurst + tier * 500;
+    cutGrass(state.lastFollowBurst, ev.viewer, 5);
     feed.push({ viewer: ev.viewer, text: 'followed — cutting burst around their flag! ✂️' });
     var flag = state.flags[ev.viewer.name] || { x: trimmerX, y: 1750 };
     for (var i = 0; i < 12; i++) {
@@ -1102,6 +1300,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     spawnFx('petal', 540, 1050, 16, '#f9a8d4');
     feed.push({ viewer: ev.viewer, text: 'shared — wildflower burst! 🌸' });
+    // depth: shares bank seeds; a full bank blooms (burst + regrow shield)
+    state.seeds++;
+    if (state.seeds >= SETTINGS.bloomSeeds) {
+      state.seeds = 0; state.blooms++;
+      state.bloomImmuneUntil = Date.now() + SETTINGS.bloomImmuneMs;
+      for (var bi = 0; bi < 16; bi++) {
+        state.flowers.push({ x: 60 + Math.random() * 960, y: 720 + Math.random() * 900, color: colors[bi % colors.length], until: Date.now() + 30000, born: Date.now() });
+      }
+      feed.push({ viewer: ev.viewer, text: '🌸 BLOOM FESTIVAL! −' + TikLive.fmtNum(SETTINGS.bloomBurst) + ' blades + regrow shield!' });
+      TikLive.audio.fanfare();
+      cutGrass(SETTINGS.bloomBurst, ev.viewer, 15);
+    }
   });
   TikLive.on('join', function (ev) {
     feed.push({ viewer: ev.viewer, text: 'joined the meadow! Comment to plant YOUR flag 🚩' });
@@ -1120,6 +1330,28 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       if (state.winLeft <= 0) newMeadow();
       renderHud();
       return;
+    }
+    // depth: weather expiry + rain regrowth tug (Bloom shield blocks it)
+    if (state.weather !== 'clear' && now >= state.weatherUntil) {
+      state.weather = 'clear'; state.weatherUntil = 0;
+      feed.push({ viewer: null, text: '🌤️ Weather settles back to clear.' });
+    }
+    if (state.weather === 'rain' && now >= state.bloomImmuneUntil) {
+      var beforeRain = state.grassLeft;
+      state.grassLeft = Math.min(state.startTotal, state.grassLeft + SETTINGS.rainRegrowPerSec * dt);
+      state.totalRegrown += state.grassLeft - beforeRain;
+    }
+    // depth: golden patch spawns on cut milestones, sinks if un-dug
+    if (!state.patch && state.totalCut >= state.nextPatchAtCut) {
+      state.nextPatchAtCut += SETTINGS.patchEveryCut;
+      state.patch = { x: 210 + Math.random() * 660, y: 895 + Math.random() * 85,
+        until: now + SETTINGS.patchMs, diggers: {} };
+      feed.push({ viewer: null, text: '✨ A GOLDEN PATCH glints in the meadow — type DIG x' + SETTINGS.patchDigs + '!' });
+      TikLive.audio.beep(1560, 220);
+    }
+    if (state.patch && now >= state.patch.until) {
+      state.patch = null; state.patchesMissed++;
+      feed.push({ viewer: null, text: '✨ The golden patch sank back into the grass…' });
     }
     // base cut rate always moves the counter, even in an empty room
     var cut = currentRate() * dt;
@@ -1179,7 +1411,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         flags: Object.keys(state.flags).length,
         machines: state.machines.map(function (m) { return m.type; }),
         machinesQueued: state.machineQueue.length,
-        likeBoost: likeBoost, cutRate: Math.round(currentRate())
+        likeBoost: likeBoost, cutRate: Math.round(currentRate()),
+        aimZone: (state.aimZone && Date.now() < state.aimUntil) ? state.aimZone : null,
+        aimVotes: { left: state.aimVotes.left, center: state.aimVotes.center, right: state.aimVotes.right },
+        aims: state.aims,
+        weather: state.weather, weatherFlips: state.weatherFlips,
+        rainVotes: Object.keys(state.rainVotes).length, sunVotes: Object.keys(state.sunVotes).length,
+        patchActive: !!state.patch, patchDigs: state.patch ? Object.keys(state.patch.diggers).length : 0,
+        patchesFound: state.patchesFound, patchesMissed: state.patchesMissed, lastDigBurst: state.lastDigBurst,
+        seeds: state.seeds, blooms: state.blooms, bloomImmune: Date.now() < state.bloomImmuneUntil,
+        regrowBlocked: state.regrowBlocked, lastRegrow: state.lastRegrow,
+        lastFollowBurst: state.lastFollowBurst, crewTop: crewTop().slice(0, 5)
       };
     },
     reset: function () {
@@ -1198,6 +1440,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.flags = {};
       state.flagOrder = [];
       state.flowers = [];
+      resetDepth();
       state.meadowStartedAt = Date.now();
       overlayEl.classList.add('hidden');
       store.clear();
@@ -1214,7 +1457,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   colors: ['#4ade80','#a3e635','#fde047','#f9a8d4','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: null, muteBtn: true,
-  teach: ['Tap LIKE = faster trimmer!','Comment = plant YOUR flag!','Medium gift = ride-on MOWER!','Big gift = TRACTOR! Small = regrow!'],
+  teach: ['Tap LIKE = faster trimmer!','Comment = plant YOUR flag!','Type AIM LEFT / RAIN / SUN / DIG!','Share = seeds, 8 = BLOOM shield!','Big gift = TRACTOR! Small = regrow!'],
   target: function(){ return {x:460,y:1050}; },
   dizzy: function(ev){ return ev.type==='gift'&&(ev.tier==='small'||/regrow|grow/i.test(ev.text||'')); },
   label: function(ev){
@@ -1224,11 +1467,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (ev.type==='gift') return ev.tier==='large'?'🚜 TRACTOR ROLLING!':'🚜 MOWER DEPLOYED!';
     if (ev.type==='follow') return '✂️ −2,000 BLADES!';
     if (ev.type==='share') return '🌸 WILDFLOWER BURST!';
+    if (ev.type==='comment'&&/^aim\b/i.test(ev.text||'')) return '🎯 AIM '+(ev.text.match(/left|center|centre|right/i)||[''])[0].toUpperCase()+'!';
+    if (ev.type==='comment'&&/^rain\b/i.test(ev.text||'')) return '🌧️ RAIN VOTE!';
+    if (ev.type==='comment'&&/^sun\b/i.test(ev.text||'')) return '☀️ SUN VOTE!';
+    if (ev.type==='comment'&&/^(dig|gold)\b/i.test(ev.text||'')) return '⛏️ DIGGING!';
     if (ev.type==='comment') return '🚩 '+ev.viewer.name+"'s patch!";
     if (ev.type==='like') return '✂️ CUTTING FASTER!';
     return null; },
   hero: function(s){ return null; }, // pass6: blades left is the DOM header
   tension: function(s){ if (s.phase==='won') return null;
+    if (s.patchActive) return '✨ GOLDEN PATCH — type DIG x5!';
+    if (s.weather==='rain') return '🌧️ RAIN REGROWING — type SUN x3!';
     var pct=s.startTotal? (s.grassLeft||0)/s.startTotal : 1;
     if (pct<0.05&&(s.grassLeft||0)>0) return '🏁 MEADOW ALMOST CLEAR — '+Math.round(pct*100)+'% LEFT!';
     if ((s.cutRate||0)>=15000) return '✂️ TURBO CUTTING!'; // pass7: rate lives in header

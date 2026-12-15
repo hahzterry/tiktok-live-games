@@ -82,6 +82,203 @@
   document.getElementById('hc-feed').appendChild(feed.root);
   document.getElementById('hc-top').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke hill-clash): NITRO charged by chat — REV builds
+     it (+8, 1.5s/viewer; normal comments +3, likes/gifts/share/follow add
+     more), LAUNCH at 60-99 shoves the flag 12pts for your team, hitting
+     100 unspent is an ENGINE BLOWN (flag knocked 8pts back, your team's
+     vehicles stall at half push for 8s); MUD vs GRIP terrain vote, first
+     to 3 for 45s (mud: instant push x1.5, vehicle push x0.7; grip:
+     vehicle push x1.4); periodic ROCKSLIDE (also chat-summoned BOULDER)
+     choking vehicle push to x0.4 vs CLEAR x3 distinct viewers, expiry
+     slides the flag 8pts toward centre; RALLY x3 comeback for the losing
+     team once the flag is 45+ against them (+18pts, once per round); a
+     GOLDEN GEAR to claim (GEAR, +10pts) every 5 gifts; Hill Crew XP
+     ranks persisted in localStorage. Depth words are exact-match only and
+     still join/auto-balance the speaker onto a team first. ---- */
+  var CREW_KEY = '041-hill-clash-hill-crew';
+  var D = { charge: 0, launches: 0, blown: 0, blownUntil: 0, stallTeam: null, stallUntil: 0,
+    mudVotes: 0, gripVotes: 0, mode: null, modeUntil: 0, voters: {},
+    slides: 0, lastSlideAt: 0, hazardUntil: 0, clear: null, clearWins: 0, slideWins: 0,
+    nextSlideAt: Date.now() + 50000, slideCallers: {},
+    rally: null, rallySaves: 0, rallyUsed: false,
+    gearsPending: 0, gearsClaimed: 0, crew: {}, rankUps: 0, chargeAt: {}, revAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Pusher', 'Climber', 'Summit Ace', 'King of the Hill'];
+  var RANK_SHORT = ['Rookie', 'Pusher', 'Climber', 'Ace', 'King'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Hill Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function checkRally() {
+    if (D.rally || D.rallyUsed) return;
+    if (state.phase !== 'clash' && state.phase !== 'overtime') return;
+    if (Math.abs(state.position) < 45) return;
+    D.rally = { team: state.position > 0 ? 'B' : 'A', by: {}, count: 0 };
+    feed.push({ viewer: null, text: '📣 ' + teamName(D.rally.team) + ' is getting buried at ' +
+      Math.round(Math.abs(state.position)) + ' — ' + teamName(D.rally.team) +
+      ' chat: RALLY x3 for a comeback shove (+18)!' });
+    renderDepth();
+  }
+  function factoredPush(team) { // vehicle push after terrain/rockslide/stall — bars + loop agree
+    var now = Date.now();
+    var m = (D.mode === 'grip' ? 1.4 : D.mode === 'mud' ? 0.7 : 1) *
+      (now < D.hazardUntil ? 0.4 : 1) *
+      (D.stallTeam === team && now < D.stallUntil ? 0.5 : 1);
+    return effectivePush(team) * m;
+  }
+  function addCharge(n, team) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.blown++; D.blownUntil = Date.now() + 8000;
+      D.stallTeam = team; D.stallUntil = Date.now() + 8000;
+      if (team && (state.phase === 'clash' || state.phase === 'overtime')) {
+        state.position = clamp(state.position - (team === 'A' ? 1 : -1) * 8, -100, 100);
+        renderGauge();
+      }
+      feed.push({ viewer: null, text: '💥 ENGINE BLOWN! The nitro hit 100 unspent — ' +
+        (team ? teamName(team) : 'the hill') + ' stalls at half push for 8s and the flag knocks back 8!' });
+      TikLive.audio.thud(); burst('🌋', 8);
+      if (!checkWin()) checkRally();
+    } else D.charge += n;
+    renderDepth();
+  }
+  function startSlide(caller) {
+    var now = Date.now();
+    D.lastSlideAt = now; D.hazardUntil = now + 15000; D.slides++;
+    D.nextSlideAt = now + 60000;
+    D.clear = { by: {}, teams: {}, count: 0 };
+    if (caller) D.slideCallers[caller] = (D.slideCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🪨 ROCKSLIDE' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — boulders choke the hill, vehicle push crawling! Chat: CLEAR x3 to shift the rocks!' });
+    TikLive.audio.thud(); burst('🌋', 8);
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.launches = 0; D.blown = 0; D.blownUntil = 0; D.stallTeam = null; D.stallUntil = 0;
+    D.mudVotes = 0; D.gripVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.slides = 0; D.lastSlideAt = 0; D.hazardUntil = 0; D.clear = null; D.clearWins = 0; D.slideWins = 0;
+    D.nextSlideAt = Date.now() + 50000; D.slideCallers = {};
+    D.rally = null; D.rallySaves = 0; D.rallyUsed = false;
+    D.gearsPending = 0; D.gearsClaimed = 0; D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.revAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.blownUntil) set(dEls.charge, '💥 BLOWN!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '🚀 LAUNCH ' + D.charge + '!' : '🔥 nitro ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🟤MUD ' + D.mudVotes + '·🛞GRIP ' + D.gripVotes +
+      (D.mode === 'mud' ? ' 🟤' : D.mode === 'grip' ? ' 🛞' : ''), D.mode ? 'd-ready' : '');
+    if (D.rally) set(dEls.context, '📣 RALLY ' + D.rally.count + '/3 ' + teamName(D.rally.team) + '!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🪨 CLEAR ' + (D.clear ? D.clear.count : 0) + '/3', 'd-bad');
+    else if (D.gearsPending > 0) set(dEls.context, '⚙️ GEAR ×' + D.gearsPending + '!', 'd-ready');
+    else set(dEls.context, '⚙️ gear ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Hill Crew XP', '');
+  }
+  function handleDepthWord(ev, word, team) {
+    var name = ev.viewer.name;
+    if (word === 'REV') {
+      if (Date.now() - (D.revAt[name] || 0) >= 1500) {
+        D.revAt[name] = Date.now(); awardXP(ev.viewer, 2); addCharge(8, team);
+        feed.push({ viewer: ev.viewer, text: '🔥 REV! Nitro at ' + D.charge + '/60 — LAUNCH in the 60-99 window!' });
+      }
+    } else if (word === 'LAUNCH') {
+      if (D.charge < 60) feed.push({ viewer: ev.viewer, text: '🔥 nitro at ' + D.charge + '/60 — REV to build it up first!' });
+      else if (state.phase !== 'clash' && state.phase !== 'overtime')
+        feed.push({ viewer: ev.viewer, text: '🚀 no round running — hold that nitro!' });
+      else {
+        D.charge = 0; D.launches++; awardXP(ev.viewer, 10);
+        feed.push({ viewer: null, text: '🚀 NITRO LAUNCH! ' + name + ' fires ' + teamName(team) + ' up the hill — flag shoves 12!' });
+        burst('💨', 8); TikLive.audio.fanfare();
+        applyPush(team, 30, name);
+      }
+    } else if (word === 'MUD' || word === 'GRIP') {
+      var side = word === 'MUD' ? 'mud' : 'grip';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'mud') D.mudVotes--; else if (prev === 'grip') D.gripVotes--;
+        D.voters[name] = side;
+        if (side === 'mud') D.mudVotes++; else D.gripVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'mud' ? '🟤 MUD' : '🛞 GRIP') +
+          ' terrain — MUD ' + D.mudVotes + ' · GRIP ' + D.gripVotes + ' (first to 3 sets the hill!)' });
+        if (D.mudVotes >= 3 || D.gripVotes >= 3) {
+          D.mode = D.mudVotes >= 3 ? 'mud' : 'grip';
+          D.modeUntil = Date.now() + 45000;
+          D.mudVotes = 0; D.gripVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'mud'
+            ? '🟤 MUDDY HILL for 45s — instant push x1.5, but vehicles slip (push x0.7)!'
+            : '🛞 GRIPPY HILL for 45s — tyres bite, vehicle push x1.4!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'BOULDER') {
+      if (state.phase !== 'clash' && state.phase !== 'overtime')
+        feed.push({ viewer: ev.viewer, text: '🪨 no round running — the boulders stay put!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastSlideAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🪨 the slope needs a breather — rockslide recharging!' });
+      else startSlide(name);
+    } else if (word === 'CLEAR') {
+      if (Date.now() < D.hazardUntil && D.clear && !D.clear.by[name]) {
+        D.clear.by[name] = 1; D.clear.teams[name] = team; D.clear.count++;
+        awardXP(ev.viewer, 5);
+        if (D.clear.count >= 3) {
+          var aCount = Object.keys(D.clear.teams).filter(function (n) { return D.clear.teams[n] === 'A'; }).length;
+          var maj = aCount > 1 ? 'A' : aCount < 2 ? 'B' : team;
+          D.hazardUntil = 0; D.clear = null; D.clearWins++;
+          feed.push({ viewer: null, text: '🪨 ROCKS CLEARED! The hill breathes again — ' + teamName(maj) + ' shoves the flag 6 for leading the clear!' });
+          burst('💨', 8); TikLive.audio.pop();
+          applyPush(maj, 15, null);
+        } else feed.push({ viewer: ev.viewer, text: '🪨 CLEAR ' + D.clear.count + '/3 — shift those boulders!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && team !== D.rally.team)
+        feed.push({ viewer: ev.viewer, text: '📣 RALLY is for ' + teamName(D.rally.team) + ' — they are the ones buried!' });
+      else if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var rt = D.rally.team;
+          D.rally = null; D.rallySaves++; D.rallyUsed = true;
+          feed.push({ viewer: null, text: '📣 RALLY! ' + teamName(rt) + ' storms back up the hill — flag shoves 18!' });
+          burst('🎉', 10); TikLive.audio.fanfare();
+          applyPush(rt, 45, null);
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count + '/3 — ' + teamName(D.rally.team) + ', dig deep!' });
+      }
+    } else if (word === 'GEAR') {
+      if (D.gearsPending > 0) {
+        D.gearsPending--; D.gearsClaimed++;
+        awardXP(ev.viewer, 15);
+        feed.push({ viewer: null, text: '⚙️ ' + name + ' claimed the GOLDEN GEAR — ' + teamName(team) + ' flag shoves 10!' });
+        burst('🎉', 8); TikLive.audio.chaChing();
+        applyPush(team, 25, name);
+      }
+    }
+    renderDepth(); save();
+  }
+
   // ------------------------------------------------------------ helpers
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function teamOf(name) {
@@ -138,12 +335,13 @@
     if (state.phase !== 'clash' && state.phase !== 'overtime') return;
     if (!team || units <= 0) return;
     var mult = state.phase === 'overtime' ? 2 : 1;
+    if (D.mode === 'mud') mult *= 1.5; // depth: muddy hill, instant push bites harder
     var delta = units * SETTINGS.pushToPosition * mult * (team === 'A' ? 1 : -1);
     state.position = clamp(state.position + delta, -100, 100);
     if (viewerName) { markPusher(team, viewerName); credit(viewerName, units); }
     spawnPushFx(team, units);
     renderGauge(); renderPushBars();
-    checkWin();
+    if (!checkWin()) checkRally(); // depth: buried team gets its RALLY window
   }
   function effectivePush(team) {
     var now = Date.now();
@@ -165,6 +363,7 @@
     state.phase = 'clash';
     state.roundEndsAt = Date.now() + armRoundMs();
     state.roundPushers = { A: {}, B: {} };
+    D.rally = null; D.rallyUsed = false; // depth: one RALLY comeback per round
     // Rebuild vehicles: members keep theirs, empty teams get weak NPCs.
     ['A', 'B'].forEach(function (team) {
       state.vehicles[team] = state.vehicles[team].filter(function (v) { return v.kind === 'member'; });
@@ -237,8 +436,8 @@
     markerEl.style.left = (50 + state.position / 2) + '%';
   }
   function renderPushBars() {
-    var a = effectivePush('A');
-    var b = effectivePush('B');
+    var a = factoredPush('A'); // depth: bars show terrain/rockslide/stall-adjusted push
+    var b = factoredPush('B');
     var max = Math.max(1, a, b);
     document.getElementById('hc-push-a-fill').style.width = Math.round((a / max) * 100) + '%';
     document.getElementById('hc-push-b-fill').style.width = Math.round((b / max) * 100) + '%';
@@ -273,7 +472,7 @@
     board.render(rows);
   }
   function renderAll() {
-    renderHud(); renderGauge(); renderPushBars(); renderVehicles(); renderTopPushers();
+    renderHud(); renderGauge(); renderPushBars(); renderVehicles(); renderTopPushers(); renderDepth();
   }
 
   // ------------------------------------------------------------ events
@@ -297,10 +496,19 @@
     else if (words.indexOf(SETTINGS.teamB.word) !== -1) preferred = 'B';
     var team = assignTeam(ev, preferred);
     markPusher(team, ev.viewer.name);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'REV' || depthWord === 'LAUNCH' || depthWord === 'MUD' || depthWord === 'GRIP' ||
+        depthWord === 'BOULDER' || depthWord === 'CLEAR' || depthWord === 'RALLY' || depthWord === 'GEAR') {
+      handleDepthWord(ev, depthWord, team);
+      return;
+    }
     if (preferred) {
       feed.push({ viewer: ev.viewer, text: '💬 joined ' + teamName(team) + '!' });
     } else if (teamOf(ev.viewer.name) === team) {
       feed.push({ viewer: ev.viewer, text: '💬 auto-balanced to ' + teamName(team) + ' — type ' + SETTINGS.teamA.word + ' or ' + SETTINGS.teamB.word + ' to pick a side!' });
+    }
+    if (!preferred && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3, team); // depth: chat charges nitro
     }
     save();
   });
@@ -310,6 +518,7 @@
     var team = teamOf(ev.viewer.name) || assignTeam(ev, null);
     markPusher(team, ev.viewer.name);
     credit(ev.viewer.name, n * SETTINGS.likePush);
+    addCharge(Math.min(25, Math.floor(n / 10)), team); // depth: likes charge nitro
     if (team === 'A') likeMeterA.add(n); else likeMeterB.add(n);
     save();
   });
@@ -317,6 +526,14 @@
     state.totalGifts++;
     var team = teamOf(ev.viewer.name) || assignTeam(ev, null);
     markPusher(team, ev.viewer.name);
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18, team); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12, team); }
+    else { awardXP(ev.viewer, 5); addCharge(8, team); }
+    if (state.totalGifts % 5 === 0 && D.gearsPending < 3) {
+      D.gearsPending++;
+      feed.push({ viewer: null, text: '⚙️ Every 5th gift drops a GOLDEN GEAR on the summit — first GEAR claims +10 flag!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'small') {
@@ -365,6 +582,7 @@
   TikLive.on('share', function (ev) {
     state.totalShares++;
     var team = teamOf(ev.viewer.name) || assignTeam(ev, null);
+    awardXP(ev.viewer, 3); addCharge(5, team); // depth
     applyPush(team, SETTINGS.sharePush, ev.viewer.name);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! +' + SETTINGS.sharePush + ' push for ' + teamName(team) });
     save();
@@ -372,6 +590,7 @@
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     var team = teamOf(ev.viewer.name) || assignTeam(ev, null);
+    awardXP(ev.viewer, 5); addCharge(8, team); // depth
     applyPush(team, SETTINGS.followPush, ev.viewer.name);
     feed.push({ viewer: ev.viewer, text: '➕ followed — vehicle spawned + ' + SETTINGS.followPush + ' push for ' + teamName(team) + '!' });
     renderVehicles(); save();
@@ -386,14 +605,26 @@
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze clash point and timer
     var now = Date.now();
+    // depth: periodic rockslide, hazard expiry, terrain expiry
+    if ((state.phase === 'clash' || state.phase === 'overtime') && now >= D.nextSlideAt &&
+        now >= D.hazardUntil && now - D.lastSlideAt >= 20000) startSlide(null);
+    if (D.clear && now >= D.hazardUntil) {
+      D.clear = null; D.slideWins++;
+      state.position -= Math.sign(state.position) * Math.min(8, Math.abs(state.position));
+      feed.push({ viewer: null, text: '🪨 The rockslide wins — the flag slides 8 back toward centre!' });
+      renderGauge(); checkRally();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     if (state.phase === 'clash' || state.phase === 'overtime') {
-      var effA = effectivePush('A');
-      var effB = effectivePush('B');
+      var effA = factoredPush('A'); // depth: terrain + rockslide + stall
+      var effB = factoredPush('B');
       var mult = state.phase === 'overtime' ? 2 : 1;
       var net = (effA - effB) * 0.25 * SETTINGS.continuousPushRate * mult;
       state.position = clamp(state.position + net, -100, 100);
       renderGauge(); renderPushBars();
       if (checkWin()) return;
+      checkRally(); // depth: continuous push can bury a team too
       if (now >= state.roundEndsAt) {
         if (state.phase === 'clash') {
           if (Math.abs(state.position) < 0.01) {
@@ -1194,14 +1425,32 @@
         roundsPlayed: state.roundsPlayed,
         membersA: Object.keys(state.members.A).length,
         membersB: Object.keys(state.members.B).length,
-        pushA: Math.round(effectivePush('A') * 10) / 10,
-        pushB: Math.round(effectivePush('B') * 10) / 10,
+        pushA: Math.round(factoredPush('A') * 10) / 10,
+        pushB: Math.round(factoredPush('B') * 10) / 10,
         topPushers: Object.keys(state.pushCredit)
           .sort(function (a, b) { return state.pushCredit[b] - state.pushCredit[a]; })
           .slice(0, 5).map(function (n) { return { name: n, value: Math.round(state.pushCredit[n]) }; }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        positionExact: state.position,
+        charge: D.charge, launches: D.launches, blown: D.blown,
+        blownActive: Date.now() < D.blownUntil,
+        stallTeam: Date.now() < D.stallUntil ? D.stallTeam : null,
+        mudVotes: D.mudVotes, gripVotes: D.gripVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        slides: D.slides, slideActive: Date.now() < D.hazardUntil,
+        slideInMs: Math.max(0, D.nextSlideAt - Date.now()),
+        clear: D.clear ? D.clear.count : 0, clearWins: D.clearWins, slideWins: D.slideWins,
+        rally: D.rally ? { team: D.rally.team, count: D.rally.count } : null,
+        rallySaves: D.rallySaves,
+        gearsPending: D.gearsPending, gearsClaimed: D.gearsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topSlideCaller: (function () { var t = topOf(D.slideCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1224,6 +1473,7 @@
       state.totalFollows = 0;
       likeCap.A = { windowAt: 0, applied: 0 };
       likeCap.B = { windowAt: 0, applied: 0 };
+      resetDepthAll();
       store.clear();
       startRound();
     }

@@ -109,3 +109,15 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #de-cta{max-width:874px!important}
+
+/* DEPTH PASS: one 48px strip between header and scene (scene not shrunk) */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(2,6,23,.95),rgba(30,58,138,.95));
+  border:3px solid rgba(251,191,36,.9);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#e0f2fe;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}

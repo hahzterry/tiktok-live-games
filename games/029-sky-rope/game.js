@@ -64,8 +64,65 @@
   var cooldowns = TikLive.createCooldowns();
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
+  /* ---- DEPTH PASS: BREATHE calm-air meter (60+ sweet spot, 100 = panic
+     gasp), DASH/CREEP pace vote, FLOCK chaos vs SHOO x3, CATCH x3
+     comeback when wobbling, LANTERN every 5 gifts, Rope Crew XP ---- */
+  var D = { calm: 0, breaths: 0, panics: 0,
+    dashVotes: 0, creepVotes: 0, mode: null, voters: {},
+    shoo: null, shooWins: 0, flocks: 0, lastFlockAt: 0, flockUntil: 0, flockSign: 1,
+    catchCrew: null, catchSaves: 0, catchUsed: false,
+    lanternPending: 0, lanternClaimed: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Spotter', 'Rigger', 'Skywalker', 'Rope Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addCalm(n) {
+    if (D.calm + n >= 100) { // gamble: BREATHE at 60-99 or the walker panics
+      D.calm = 0; D.panics++;
+      var sign = state.balance !== 0 ? Math.sign(state.balance) : (Math.random() < 0.5 ? -1 : 1);
+      state.balance = Math.max(-96, Math.min(96, state.balance + sign * 35));
+      feed.push({ viewer: null, text: '😱 PANIC GASP! Calm air hit 100 unspent — the walker startles sideways!' });
+      TikLive.audio.thud();
+    } else D.calm += n;
+  }
+  function resetVotes() { D.dashVotes = 0; D.creepVotes = 0; D.mode = null; D.voters = {}; }
+  function speedMul() { return D.mode === 'dash' ? 1.5 : D.mode === 'creep' ? 0.65 : 1; }
+  function driftMul() { return D.mode === 'dash' ? 1.25 : D.mode === 'creep' ? 0.6 : 1; }
+  var dEls = { calm: document.getElementById('d-calm'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.calm, D.calm >= 60 ? '🌬️ BREATHE ' + D.calm + '!' : '🌬️ calm ' + D.calm + '/60',
+      D.calm >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️DASH ' + D.dashVotes + '·CREEP ' + D.creepVotes +
+      (D.mode === 'dash' ? ' 💨' : D.mode === 'creep' ? ' 🐌' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.catchCrew) set(dEls.context, '🆘 CATCH ' + D.catchCrew.count + '/3!', 'd-bad');
+    else if (Date.now() < D.flockUntil) set(dEls.context,
+      '🐦 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.lanternPending > 0) set(dEls.context, '🏮 LANTERN ×' + D.lanternPending + '!', 'd-ready');
+    else set(dEls.context, '🏮 lantern ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Rope ', '') + '·' + top.v + 'XP'
+      : '🏆 Rope Crew XP', '');
+  }
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
+    addCalm(Math.min(25, Math.floor(batch / 10))); // likes fill the calm air
     var pull = batch * SETTINGS.likeSteadyPerLike;
     state.balance = moveToward(state.balance, 0, pull);
     feed.push({ viewer: null, text: '❤️ +' + batch + ' likes — the walker steadies a little' });
@@ -158,6 +215,7 @@
     state.balance = 0;
     state.gustUntil = 0;
     state.hazards = [];
+    D.catchCrew = null; D.catchUsed = false; D.flockUntil = 0; D.shoo = null; resetVotes();
     if (state.attemptsLeft <= 0) {
       state.round++;
       state.attemptsLeft = SETTINGS.attemptsPerRound;
@@ -185,6 +243,7 @@
     state.balance = 0;
     state.wind = baselineWind() * (Math.random() < 0.5 ? -1 : 1);
     state.hazards = [];
+    D.catchCrew = null; D.catchUsed = false; D.flockUntil = 0; D.shoo = null; resetVotes();
     renderHud();
     save();
   }
@@ -215,6 +274,7 @@
     if (state.hazards.length) active.push('🐦 INCOMING');
     hazardEl.style.display = active.length ? 'block' : 'none';
     hazardEl.textContent = active.join('  •  ');
+    renderDepth();
   }
   // ------------------------------------------------------------ presentation fx
   var fx = [];
@@ -803,11 +863,104 @@
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     state.participants[ev.viewer.name] = true;
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    if (cmd === 'BREATHE') {
+      if (D.calm < 60) { feed.push({ viewer: ev.viewer, text: '🌬️ calm air at ' + D.calm + '/60 — comments, likes and follows fill it!' }); }
+      else {
+        D.calm = 0; D.breaths++;
+        state.balance *= 0.35; state.gustUntil = 0;
+        state.progress = Math.min(0.99, state.progress + 0.02);
+        awardXP(ev.viewer, 10);
+        var bp = walkerPos(); spawnFx(bp.x, bp.y - 280, 'heart', 12, null, 'BREATHE!');
+        feed.push({ viewer: ev.viewer, text: '🌬️ ' + name + ' called BREATHE — deep breath, walker recentres and steps on!' });
+        TikLive.audio.pop();
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'DASH' || cmd === 'CREEP') {
+      var side = cmd === 'DASH' ? 'dash' : 'creep';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'dash') D.dashVotes--; else if (prev === 'creep') D.creepVotes--;
+        D.voters[name] = side;
+        if (side === 'dash') D.dashVotes++; else D.creepVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.dashVotes > D.creepVotes ? 'dash' : D.creepVotes > D.dashVotes ? 'creep' : null;
+        feed.push({ viewer: ev.viewer, text: (side === 'dash' ? '💨 DASH' : '🐌 CREEP') +
+          ' vote — DASH ' + D.dashVotes + ' · CREEP ' + D.creepVotes +
+          (D.mode === 'dash' ? ' (faster steps, wilder sway!)' : D.mode === 'creep' ? ' (slow steps, steadier rope!)' : ' (tied — normal pace)') });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'FLOCK') {
+      if (Date.now() < D.flockUntil || Date.now() - D.lastFlockAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🐦 the pigeons are regrouping — chaos needs a breather!' });
+      } else {
+        D.lastFlockAt = Date.now(); D.flockUntil = Date.now() + 12000;
+        D.flocks++; D.chaos[name] = (D.chaos[name] || 0) + 1;
+        D.shoo = { by: {}, count: 0 };
+        D.flockSign = Date.now() < state.gustUntil ? Math.sign(state.gustStrength) || 1
+          : (Math.random() < 0.5 ? -1 : 1);
+        state.balance = Math.max(-96, Math.min(96, state.balance + D.flockSign * 30));
+        state.pigeonsCircling = 7;
+        feed.push({ viewer: null, text: '🐦 ' + name + ' called a FLOCK! Pigeons swarm the rope — chat: SHOO ×3 to scatter them!' });
+        TikLive.audio.thud();
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'SHOO') {
+      if (Date.now() < D.flockUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.flockUntil = 0; D.shoo = null; D.shooWins++;
+          state.pigeonsCircling = 3;
+          state.balance *= 0.7;
+          feed.push({ viewer: null, text: '🙌 SHOO CREW scatters the flock — the walker steadies!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🙌 SHOO ' + D.shoo.count + '/3 — keep shooing!' });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'CATCH') {
+      if (D.catchCrew && !D.catchCrew.by[name]) {
+        D.catchCrew.by[name] = 1; D.catchCrew.count++;
+        awardXP(ev.viewer, 10);
+        if (D.catchCrew.count >= 3) {
+          D.catchCrew = null; D.catchSaves++;
+          state.balance *= 0.25; state.gustUntil = 0;
+          var cp2 = walkerPos(); spawnFx(cp2.x, cp2.y - 260, 'heart', 14, null, 'CAUGHT!');
+          feed.push({ viewer: null, text: '🆘 CATCH CREW grabs the pole — walker saved from the fall!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🆘 CATCH ' + D.catchCrew.count + '/3 — hands on the pole!' });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'LANTERN') {
+      if (D.lanternPending > 0) {
+        D.lanternPending--; D.lanternClaimed++;
+        state.balance *= 0.6;
+        awardXP(ev.viewer, 15);
+        feed.push({ viewer: ev.viewer, text: '🏮 ' + name + ' claimed the LANTERN — warm light steadies the walker, calm air rises!' });
+        TikLive.audio.chaChing();
+        addCalm(30);
+      }
+      renderHud(); save(); return;
+    }
+    awardXP(ev.viewer, 1); addCalm(3); // a cheering comment fills the calm air
     feed.push({ viewer: ev.viewer, text: '💬 ' + ev.text });
+    renderHud();
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    D.chaos[ev.viewer.name] = (D.chaos[ev.viewer.name] || 0) + 1;
+    addCalm(ev.tier === 'small' ? 4 : ev.tier === 'medium' ? 6 : 10); // crowd gasps
+    if (state.totalGifts % 5 === 0 && D.lanternPending < 3) {
+      D.lanternPending++;
+      feed.push({ viewer: null, text: '🏮 Every 5th gift floats up a LANTERN — first LANTERN claims it!' });
+    }
     var tier = ev.tier;
     if (tier === 'small') {
       var kind = SETTINGS.giftSmallHazard;
@@ -847,6 +1000,7 @@
   TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
   TikLive.on('follow', function (ev) {
     state.participants[ev.viewer.name] = true;
+    awardXP(ev.viewer, 5); addCalm(8);
     state.balance = state.balance * SETTINGS.followBoost;
     var fp = walkerPos(); spawnFx(fp.x, fp.y - 280, 'heart', 10, null, 'STEADY!');
     feed.push({ viewer: ev.viewer, text: '➕ followed — balance boost! The walker steadies.' });
@@ -855,6 +1009,7 @@
     save();
   });
   TikLive.on('share', function (ev) {
+    awardXP(ev.viewer, 3); addCalm(5);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — the crowd cheers from the rooftops!' });
   });
   TikLive.on('join', function (ev) {
@@ -897,8 +1052,11 @@
     var keyInput = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     var input = Math.max(-1, Math.min(1, mouseInput + keyInput));
     // Balance physics: wind + noise drift, streamer correction, gentle assist.
+    if (D.shoo && now >= D.flockUntil) { D.shoo = null; state.pigeonsCircling = 3; }
+    var flockDrift = now < D.flockUntil ? D.flockSign * 10 : 0;
     var noise = (Math.random() - 0.5) * 14;
-    var drift = (currentWindForce() + noise) * SETTINGS.balanceDriftSpeed;
+    var drift = (currentWindForce() + noise + flockDrift) * SETTINGS.balanceDriftSpeed * driftMul()
+      * (D.catchCrew ? 0.5 : 1); // catch crew hands near the pole brake the sway
     state.balance += drift * dt;
     state.balance -= input * SETTINGS.balanceRecoverySpeed * dt;
     state.balance -= state.balance * SETTINGS.autoBalanceAssist * dt;
@@ -914,8 +1072,13 @@
     });
     // Advance while balanced.
     if (Math.abs(state.balance) < SETTINGS.safeAdvanceLimit) {
-      var speed = (1 / SETTINGS.baseCrossSeconds) * (1 - Math.abs(state.balance) / 110);
+      var speed = (1 / SETTINGS.baseCrossSeconds) * (1 - Math.abs(state.balance) / 110) * speedMul();
       state.progress += speed * dt;
+    }
+    // Comeback window: wobbling hard opens CATCH x3 (once per attempt).
+    if (!D.catchCrew && !D.catchUsed && Math.abs(state.balance) >= 50) {
+      D.catchCrew = { by: {}, count: 0 }; D.catchUsed = true;
+      feed.push({ viewer: null, text: '🆘 The walker is wobbling — chat: CATCH ×3 to grab the pole!' });
     }
     // Fall or cross.
     if (Math.abs(state.balance) >= 100) { doFall(); return; }
@@ -958,7 +1121,20 @@
         windsFired: state.windsFired, stormsFired: state.stormsFired,
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
         totalComments: state.totalComments,
-        participants: Object.keys(state.participants).length
+        participants: Object.keys(state.participants).length,
+        calm: D.calm, breaths: D.breaths, panics: D.panics,
+        dashVotes: D.dashVotes, creepVotes: D.creepVotes, mode: D.mode,
+        speedMul: speedMul(), driftMul: driftMul(),
+        shoo: D.shoo ? D.shoo.count : 0, shooWins: D.shooWins,
+        flocks: D.flocks, flockActive: Date.now() < D.flockUntil,
+        catch: D.catchCrew ? D.catchCrew.count : null, catchSaves: D.catchSaves,
+        lanternPending: D.lanternPending, lanternClaimed: D.lanternClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -982,6 +1158,13 @@
       state.stormsFired = 0;
       state.falling = false;
       state.participants = {};
+      state.pigeonsCircling = 3;
+      D.calm = 0; D.breaths = 0; D.panics = 0;
+      resetVotes();
+      D.shoo = null; D.shooWins = 0; D.flocks = 0; D.lastFlockAt = 0; D.flockUntil = 0;
+      D.catchCrew = null; D.catchSaves = 0; D.catchUsed = false;
+      D.lanternPending = 0; D.lanternClaimed = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
+      cooldowns.reset();
       winOverlayEl.classList.add('hidden');
       fallOverlayEl.classList.add('hidden');
       statusEl.textContent = 'Move your mouse left / right (or ← → keys) to correct the sway. Walker only advances while balanced.';

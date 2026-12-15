@@ -190,6 +190,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function addTribute(points, why) {
     if (points <= 0 || state.closing) return;
     if (!state.started) return; // a ceremony only starts once a viewer joins
+    // Depth vote modes: HYMN sweetens gifts, SILENCE deepens share/follow.
+    if (typeof D !== 'undefined' && D && D.mode === 'hymn' && why === 'gift') {
+      points += 2;
+      feed.push({ viewer: null, text: '🎶 HYMN bonus +2 tribute!' });
+    } else if (typeof D !== 'undefined' && D && D.mode === 'silence' &&
+               (why === 'share' || why === 'follow')) {
+      points += 2;
+      feed.push({ viewer: null, text: '🤍 SILENCE bonus +2 tribute!' });
+    }
     state.tributePoints = Math.min(SETTINGS.tributeTarget, state.tributePoints + points);
     var pct = tributePct();
     var newPhase = phaseForPct(pct);
@@ -224,6 +233,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     renderHud(); save();
   }
   function newCeremony() {
+    resetCeremonyDepth(); // depth: fresh glow/vote/draft/relight/lantern/shield each ceremony (keepers persist)
     state.closing = false;
     state.started = realMourners().length > 0;
     state.tributePoints = 0;
@@ -327,9 +337,238 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (state.mournerOrder.length) feed.push({ viewer: null, text: '🕯️ The ceremony resumes where it left off.' });
   }
 
+  /* ---- DEPTH PASS (bespoke last farewell, tone kept respectful): VIGIL
+     glow — TOLL calls the bell (+6 glow, 5s per-viewer, joins the
+     mourners) and normal comments/likes/gifts/shares/follows also charge
+     it; at 60-99 TOLL tolls the church bell (+4 tribute, caller takes up
+     a lit candle and steps 2 places toward the bier), at 100 unspent the
+     candles GUTTER in a sudden flare (-4 tribute). HYMN vs SILENCE vote,
+     first to 3, switchable, 45s (hymn: gifts +2 tribute; silence:
+     share/follow +2 tribute). Periodic cold DRAFT (also chat-spotted
+     DRAFT once 3+ real mourners stand) vs SHELTER x3 distinct in 8s
+     (+10 glow) or the draft costs -3 tribute and gutters 3 placed
+     candles. RELIGHT x3 comeback: once 6+ real mourners stand, the back
+     3 real mourners are brought to the front with lit candles
+     (+3 tribute), once per ceremony. A GOLDEN LANTERN to claim
+     (LANTERN: front of the procession, lit candle, shield vs the next
+     gutter/draft penalty) every 5 gifts. Vigil Keeper XP ranks persisted
+     in localStorage. All depth words exact-match, no-op while closing. ---- */
+  var KEEPER_KEY = '056-last-farewell-keepers';
+  var D = { glow: 0, tolls: 0, gutters: 0, gutterUntil: 0,
+    hymnVotes: 0, silenceVotes: 0, mode: null, modeUntil: 0, voters: {},
+    drafts: 0, lastDraftAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, draftWins: 0,
+    nextDraftAt: Date.now() + 50000, draftCallers: {},
+    relight: null, relightWins: 0, relightUsed: false,
+    goldenPending: 0, lanternClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    keepers: {}, rankUps: 0, chargeAt: {}, tollAt: {} };
+  try { var savedKeepers = JSON.parse(localStorage.getItem(KEEPER_KEY) || '{}');
+    if (savedKeepers && typeof savedKeepers === 'object') D.keepers = savedKeepers; } catch (e) { D.keepers = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Mourner', 'Candle Bearer', 'Lantern Keeper', 'Bell Keeper', 'Keeper of the Vigil'];
+  function saveKeepers() { try { localStorage.setItem(KEEPER_KEY, JSON.stringify(D.keepers)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.keepers[viewer.name] || (D.keepers[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' among the Vigil Keepers.' }); }
+    saveKeepers();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return !state.closing; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏮 The golden lantern shields the candles from the ' + reason + ' — the vigil holds.' });
+    renderDepth();
+    return true;
+  }
+  function loseTribute(n) {
+    state.tributePoints = Math.max(0, state.tributePoints - n);
+    state.phaseIndex = phaseForPct(tributePct());
+    renderHud(); save();
+  }
+  function addGlow(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.glow + n >= 100) {
+      D.glow = 0; D.gutters++; D.gutterUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌬️ The vigil glow flared to 100 unspent — the candles gutter!' });
+      if (!consumeShield('guttering flare')) {
+        loseTribute(4);
+        feed.push({ viewer: null, text: '🕯️ Hands cup the flames until they steady — tribute -4.' });
+      }
+    } else D.glow += n;
+    renderDepth();
+  }
+  function moveTowardFront(name, steps) {
+    var moved = false;
+    for (var k = 0; k < steps; k++) {
+      var i = state.mournerOrder.indexOf(name);
+      if (i <= 0) break;
+      var tmp = state.mournerOrder[i - 1];
+      state.mournerOrder[i - 1] = state.mournerOrder[i];
+      state.mournerOrder[i] = tmp;
+      moved = true;
+    }
+    if (moved) { renderMourners(); renderRoster(); }
+    return moved;
+  }
+  function checkRelight() {
+    if (!depthActive() || D.relight || D.relightUsed || realMourners().length < 6) return;
+    D.relight = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🕯️ The back rows stand in shadow — chat: RELIGHT x3 to bring the last 3 mourners forward with lit candles.' });
+    renderDepth();
+  }
+  function startDraft(caller) {
+    var now = Date.now();
+    D.lastDraftAt = now; D.hazardUntil = now + 8000; D.drafts++;
+    D.nextDraftAt = now + 60000;
+    D.shelter = { by: {}, count: 0 };
+    if (caller) D.draftCallers[caller] = (D.draftCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌬️ A cold DRAFT slips through the square' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: SHELTER x3 in 8s or candles will gutter!' });
+    renderDepth();
+  }
+  function resetCeremonyDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.glow = 0; D.gutterUntil = 0;
+    D.hymnVotes = 0; D.silenceVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.shelter = null; D.nextDraftAt = Date.now() + 50000;
+    D.relight = null; D.relightUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.tollAt = {};
+  }
+  function resetDepthAll() {
+    resetCeremonyDepth();
+    D.tolls = 0; D.gutters = 0;
+    D.drafts = 0; D.lastDraftAt = 0; D.shelterWins = 0; D.draftWins = 0; D.draftCallers = {};
+    D.relightWins = 0; D.lanternClaims = 0; D.shieldedPenalties = 0;
+    D.keepers = {}; D.rankUps = 0;
+    try { localStorage.removeItem(KEEPER_KEY); } catch (e) {}
+  }
+  var dEls = { glow: document.getElementById('d-glow'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.gutterUntil) set(dEls.glow, '🌬️ GUTTERED!', 'd-bad');
+    else set(dEls.glow, D.glow >= 60 ? '🔔 TOLL ' + D.glow + '!' : '🕯️ vigil ' + D.glow + '/60',
+      D.glow >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎶HYMN ' + D.hymnVotes + '·🤍SILENCE ' + D.silenceVotes +
+      (D.mode === 'hymn' ? ' 🎶' : D.mode === 'silence' ? ' 🤍' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌬️ SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.relight) set(dEls.context, '🕯️ RELIGHT ' + D.relight.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🏮 LANTERN ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏮 lantern shield up', 'd-ready');
+    else set(dEls.context, '🏮 lantern ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.keepers, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Vigil Keepers XP', '');
+  }
+  // Depth words are exact-match only ("toll please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🕊️ the farewell is closing — hold that word for the next ceremony.' }); return; }
+    if (word === 'TOLL') {
+      if (D.glow >= 60) {
+        D.glow = 0; D.tolls++; awardXP(ev.viewer, 10);
+        addMourner(ev, { candle: true });
+        var stepped = moveTowardFront(name, 2);
+        bell();
+        feed.push({ viewer: null, text: '🔔 TOLL — ' + name + ' tolls the church bell over the square, +4 tribute' +
+          (stepped ? ', and steps toward the bier with a lit candle.' : ', candle lit.') });
+        setMoment('🔔 The bell tolls over the village…');
+        addTribute(4, 'toll');
+        checkRelight();
+      } else if (Date.now() - (D.tollAt[name] || 0) >= 5000) {
+        D.tollAt[name] = Date.now();
+        addMourner(ev);
+        feed.push({ viewer: ev.viewer, text: '🔔 reaches for the bell rope — vigil glow ' + (D.glow + 6) + '/60 (TOLL rings at 60-99).' });
+        addGlow(6);
+        checkRelight();
+      }
+    } else if (word === 'HYMN' || word === 'SILENCE') {
+      var side = word === 'HYMN' ? 'hymn' : 'silence';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'hymn') D.hymnVotes--; else if (prev === 'silence') D.silenceVotes--;
+        D.voters[name] = side;
+        if (side === 'hymn') D.hymnVotes++; else D.silenceVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'hymn' ? '🎶 HYMN' : '🤍 SILENCE') +
+          ' — HYMN ' + D.hymnVotes + ' · SILENCE ' + D.silenceVotes + ' (first to 3 sets the ceremony tone).' });
+        if (D.hymnVotes >= 3 || D.silenceVotes >= 3) {
+          D.mode = D.hymnVotes >= 3 ? 'hymn' : 'silence';
+          D.modeUntil = Date.now() + 45000;
+          D.hymnVotes = 0; D.silenceVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'hymn'
+            ? '🎶 HYMN for 45s — every gift earns +2 bonus tribute.'
+            : '🤍 SILENCE for 45s — share/follow earn +2 bonus tribute.' });
+          if (D.mode === 'hymn') hymnPhrase();
+        }
+      }
+    } else if (word === 'DRAFT') {
+      if (realMourners().length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌬️ the air is still — gather 3 real mourners first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastDraftAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌬️ the draft has passed — the air settles.' });
+      else startDraft(name);
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.hazardUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.hazardUntil = 0; D.shelter = null; D.shelterWins++;
+          feed.push({ viewer: null, text: '🤲 SHELTER — hands cup every flame, the draft passes, +10 vigil glow.' });
+          addGlow(10);
+        } else feed.push({ viewer: ev.viewer, text: '🤲 SHELTER ' + D.shelter.count + '/3 — cup the flames!' });
+      }
+    } else if (word === 'RELIGHT') {
+      if (D.relight && !D.relight.by[name]) {
+        D.relight.by[name] = 1; D.relight.count++;
+        awardXP(ev.viewer, 10);
+        if (D.relight.count >= 3) {
+          D.relight = null; D.relightUsed = true; D.relightWins++;
+          var back = realMourners().slice(-3);
+          back.forEach(function (n) { state.mourners[n].candle = true; });
+          state.mournerOrder = state.mournerOrder.filter(function (n) { return back.indexOf(n) < 0; });
+          state.mournerOrder = back.concat(state.mournerOrder);
+          feed.push({ viewer: null, text: '🕯️ RELIGHT — ' + back.join(', ') +
+            ' are brought from the shadowed back rows to the front, candles lit, +3 tribute.' });
+          renderMourners(); renderRoster();
+          addTribute(3, 'relight');
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ RELIGHT ' + D.relight.count + '/3 — bring them forward.' });
+      }
+    } else if (word === 'LANTERN') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.lanternClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        addMourner(ev, { candle: true });
+        state.mournerOrder = [name].concat(state.mournerOrder.filter(function (n) { return n !== name; }));
+        feed.push({ viewer: null, text: '🏮 ' + name + ' takes up the GOLDEN LANTERN — front of the procession, and its light shields the candles from the next gutter or draft.' });
+        renderMourners(); renderRoster(); renderHud();
+        checkRelight();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['TOLL', 'HYMN', 'SILENCE', 'DRAFT', 'SHELTER', 'RELIGHT', 'LANTERN'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     if (state.closing && !SETTINGS.autoStartNextCeremony) newCeremony();
     var isJoin = true;
     if (SETTINGS.joinWords.length) {
@@ -343,11 +582,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
       TikLive.audio.beep(262, 240);
       save();
     }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addGlow(3); // depth: comments charge the vigil
+    }
+    checkRelight(); renderDepth();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
     likeMeter.add(n);
+    if (depthActive()) addGlow(Math.min(10, Math.floor(n / 20))); // depth: likes charge the vigil
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
@@ -356,6 +600,18 @@ release:function(id){if(id&&api())api().release(id);}};})();
     momentQueue.push({
       run: function () {
         var name = ev.viewer.name;
+        if (depthActive()) { // depth: gifts charge the vigil, earn XP, raise golden lanterns
+          var dtier = TikLive.tier(ev.coins);
+          if (dtier === 'large') { awardXP(ev.viewer, 20); addGlow(14); }
+          else if (dtier === 'medium') { awardXP(ev.viewer, 8); addGlow(10); }
+          else { awardXP(ev.viewer, 5); addGlow(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '🏮 Every 5th gift raises a GOLDEN LANTERN — first LANTERN takes it up (front + shield).' });
+          }
+          renderDepth();
+        }
         if (!state.contributors[name]) state.contributors[name] = { viewer: viewerObj(ev), coins: 0 };
         state.contributors[name].coins += ev.coins;
         state.contributors[name].viewer = viewerObj(ev);
@@ -399,6 +655,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
           hymnPhrase();
           addTribute(SETTINGS.giftTributePoints.large, 'gift');
         }
+        checkRelight(); renderDepth();
         renderLeaderboard(); renderHud(); save();
       }
     });
@@ -408,7 +665,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
     addMourner(ev);
     feed.push({ viewer: ev.viewer, text: '🤍 shared this moment of remembrance. +' + SETTINGS.shareTributePoints + ' tribute' });
     TikLive.audio.beep(294, 280);
+    if (depthActive()) { awardXP(ev.viewer, 3); addGlow(5); } // depth: shares charge the vigil
     addTribute(SETTINGS.shareTributePoints, 'share');
+    checkRelight(); renderDepth();
     save();
   });
   TikLive.on('follow', function (ev) {
@@ -419,7 +678,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ? '🕯️ followed — now holding a lit candle.'
       : '🕯️ followed and joins holding a lit candle.' });
     TikLive.audio.beep(262, 280);
+    if (depthActive()) { awardXP(ev.viewer, 5); addGlow(5); } // depth: follows charge the vigil
     addTribute(SETTINGS.followTributePoints, 'follow');
+    checkRelight(); renderDepth();
     save();
   });
   TikLive.on('join', function (ev) {
@@ -434,6 +695,22 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (!TikLive.isConnected()) return; // disconnect: freeze the closing timer
     if (state.closing && SETTINGS.autoStartNextCeremony &&
         Date.now() >= state.closingEndsAt) newCeremony();
+    // depth: periodic draft, hazard expiry, tone expiry, relight watch
+    var now = Date.now();
+    if (depthActive() && realMourners().length >= 3 &&
+        now >= D.nextDraftAt && now >= D.hazardUntil && now - D.lastDraftAt >= 20000) startDraft(null);
+    if (D.shelter && now >= D.hazardUntil) {
+      D.shelter = null; D.draftWins++;
+      feed.push({ viewer: null, text: '🌬️ The draft sweeps the square — tribute -3, placed candles gutter.' });
+      if (!consumeShield('cold draft')) {
+        loseTribute(3);
+        if (state.candles.length) { state.candles = state.candles.slice(3); renderCandles(); }
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRelight();
+    renderDepth();
   }, 250);
 
   // ------------------------------------------------------------ canvas art
@@ -1207,6 +1484,26 @@ release:function(id){if(id&&api())api().release(id);}};})();
       lfCandle(cxp, 968, .85, t, i * 1.73, c.name);
     });
 
+    // depth visuals: golden lanterns waiting, lantern shield, cold draft
+    for (var li = 0; li < Math.min(D.goldenPending, 3); li++) {
+      var lx = 296 + li * 74, ly = 124 + Math.sin(t * 1.6 + li * 2.1) * 6;
+      lfCirc(lx, ly, 44, 'rgba(251,191,36,.28)');
+      lctx.font = '54px serif'; lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
+      lctx.fillText('🏮', lx, ly);
+    }
+    if (D.shield) {
+      lctx.beginPath(); lctx.ellipse(LFW / 2, 596, 300, 150, 0, 0, Math.PI * 2);
+      lctx.lineWidth = 4; lctx.strokeStyle = 'rgba(253,230,138,.55)'; lctx.stroke();
+    }
+    if (Date.now() < D.hazardUntil) {
+      lctx.strokeStyle = 'rgba(186,230,253,.65)'; lctx.lineWidth = 5; lctx.lineCap = 'round';
+      for (var di = 0; di < 5; di++) {
+        var dy = 540 + di * 74, dx = ((t * 340 + di * 260) % (LFW + 320)) - 160;
+        lctx.beginPath(); lctx.moveTo(dx, dy);
+        lctx.quadraticCurveTo(dx + 90, dy - 22, dx + 190, dy); lctx.stroke();
+      }
+    }
+
     // flying doves
     lfDoves = lfDoves.filter(function (d) { return d.t < d.life; });
     lfDoves.forEach(function (d) {
@@ -1258,7 +1555,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   SETTINGS.aiMourners.forEach(function (name) {
     addMourner({ viewer: { name: name, photoUrl: '' } }, { ai: true, candle: true });
   });
-  renderMourners(); renderCandles(); renderRoster(); renderLeaderboard(); renderHud();
+  renderMourners(); renderCandles(); renderRoster(); renderLeaderboard(); renderHud(); renderDepth();
   feed.push({ viewer: null, text: '🕯️ Welcome. Comment to join the mourners — gifts bring candles, song, doves and blessing.' });
 
   window.__tikliveDemoSequence = [
@@ -1305,7 +1602,25 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        glow: D.glow, tolls: D.tolls, gutters: D.gutters,
+        hymnVotes: D.hymnVotes, silenceVotes: D.silenceVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        drafts: D.drafts, draftActive: Date.now() < D.hazardUntil,
+        shelter: D.shelter ? D.shelter.count : null,
+        shelterWins: D.shelterWins, draftWins: D.draftWins,
+        draftInMs: Math.max(0, D.nextDraftAt - Date.now()),
+        topDraftCaller: (function () { var t = topOf(D.draftCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        relight: D.relight ? D.relight.count : null,
+        relightWins: D.relightWins, relightUsed: D.relightUsed,
+        goldenPending: D.goldenPending, lanternClaims: D.lanternClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        keepers: JSON.parse(JSON.stringify(D.keepers)),
+        topKeeper: (function () { var t = topOf(D.keepers, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1325,11 +1640,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
       });
       setMoment('🕯️ The village gathers in quiet…');
       lfParticles = []; lfDoves = []; lfJoinAt = {}; lfShownAt = {}; lfPrevCandles = 0;
+      resetDepthAll();
       store.clear();
       SETTINGS.aiMourners.forEach(function (name) {
         addMourner({ viewer: { name: name, photoUrl: '' } }, { ai: true, candle: true });
       });
-      renderMourners(); renderCandles(); renderRoster(); renderLeaderboard(); renderHud();
+      renderMourners(); renderCandles(); renderRoster(); renderLeaderboard(); renderHud(); renderDepth();
     }
   });
 })();

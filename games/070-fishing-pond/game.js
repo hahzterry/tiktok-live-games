@@ -346,6 +346,7 @@
       state.roundStartedAt = Date.now();
       state.phaseEndsAt = Date.now() + armRoundMs();
     }
+    resetSessionDepth(); // depth: fresh tide/vote/heron/splash/bobber/shield each round (crew XP persists)
     setMoment('🎣 Round ' + state.round + ' — kilos reset, rods out!');
     feed.push({ viewer: null, text: '🎣 Round ' + state.round + ' begins — kilos reset!' });
     renderAll(); save();
@@ -414,9 +415,283 @@
     state.sessionKilos = saved.sessionKilos || 0;
   }
 
+
+  /* ---- DEPTH PASS (bespoke fishing-pond): pond TIDE charge — REEL taps
+     the tide (+6, 5s per-viewer) and normal chat/likes/gifts/shares/
+     follows also charge it; at 60-99 REEL lands a +5.0 kg tide haul for
+     the claimer, at 100 unspent the TIDE SURGES and washes 6 kg off the
+     leader. LURE vs BAIT vote, first to 3, switchable, 45s (lure: likes
+     charge tide double; bait: shares/follows charge tide double).
+     HERON hazard (periodic, also chat-spotted HERON once 3+ dock crew
+     stand) vs SCARE x3 distinct in 8s (+10 tide) or the heron steals
+     3 kg from the leader. SPLASH x3 comeback: once the leader is 20+ kg
+     ahead of the trailing seated angler, chat splashes for a +10 kg
+     comeback haul for that angler, once per round. A GOLDEN BOBBER to
+     claim (BOBBER: +2 kg haul + shield vs the next surge/heron penalty)
+     every 5 gifts. Dock Crew XP ranks persisted in localStorage. All
+     depth words exact-match (none collide with ME/FISH), no-op outside
+     fishing (ceremony guard); a new round resets depth, crew persists. ---- */
+  var CREW_KEY = '070-fishing-pond-crew';
+  var D = { tide: 0, tideClaims: 0, overflows: 0, overflowUntil: 0,
+    lureVotes: 0, baitVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, scare: null, scareWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, heronCallers: {},
+    comeback: null, comebackTarget: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, bobberClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, reelAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Pond Rookie', 'Bait Hand', 'Angler Pro', 'Dock Captain', 'Pond Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Dock Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'fishing'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden bobber shields the pond from the ' + reason + ' — the kilos hold.' });
+    renderDepth();
+    return true;
+  }
+  function addDepthKg(ev, kg) {
+    var name = ev.viewer.name;
+    var a = state.anglers[name] || ensureAngler(ev);
+    if (!a) { // waiting list: kilos still count, like a gift catch
+      a = { name: name, viewer: { name: name, photoUrl: ev.viewer.photoUrl || '',
+          color: TikLive.colorFor(name) },
+        kilos: 0, catches: 0, biggestKg: 0, biggestSpecies: '',
+        bot: false, lastCatchAt: 0, nibbleUntil: 0, joinedAt: Date.now(),
+        waitingRecord: true };
+      state.anglers[name] = a;
+    }
+    a.kilos = Math.round((a.kilos + kg) * 10) / 10;
+    state.totalKilos = Math.round((state.totalKilos + kg) * 10) / 10;
+    state.sessionKilos = Math.round((state.sessionKilos + kg) * 10) / 10;
+    return a;
+  }
+  function stealLeaderKg(kg) {
+    var lead = leader();
+    if (!lead || lead.kilos <= 0) return 0;
+    var amt = Math.min(kg, lead.kilos);
+    lead.kilos = Math.round((lead.kilos - amt) * 10) / 10;
+    state.totalKilos = Math.max(0, Math.round((state.totalKilos - amt) * 10) / 10);
+    return amt;
+  }
+  function addTide(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.tide + n >= 100) {
+      D.tide = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌊 The tide hit 100 unspent — TIDE SURGE across the dock!' });
+      if (!consumeShield('tide surge')) {
+        var washed = stealLeaderKg(6);
+        setMoment('🌊 TIDE SURGE! ' + (washed ? fmtKg(washed) + ' washed off the leader!' : 'Bait everywhere!'));
+        feed.push({ viewer: null, text: '🌊 Surge water sloshes the dock' +
+          (washed ? ' — ' + fmtKg(washed) + ' washed off the leader.' : '.') });
+        renderAll();
+      }
+    } else D.tide += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.comeback || D.comebackUsed) return;
+    if (state.seatOrder.length < 3) return;
+    var lead = leader();
+    if (!lead) return;
+    var trailing = null;
+    state.seatOrder.forEach(function (n) {
+      var a = state.anglers[n];
+      if (a && a !== lead && (!trailing || a.kilos < trailing.kilos)) trailing = a;
+    });
+    if (!trailing || lead.kilos - trailing.kilos < 20) return;
+    D.comeback = { by: {}, count: 0 };
+    D.comebackTarget = trailing.name;
+    feed.push({ viewer: null, text: '📣 ' + trailing.name + ' trails by ' +
+      fmtKg(lead.kilos - trailing.kilos) + ' — chat: SPLASH x3 for a +10 kg comeback haul!' });
+    renderDepth();
+  }
+  function startHeron(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.scare = { by: {}, count: 0 };
+    if (caller) D.heronCallers[caller] = (D.heronCallers[caller] || 0) + 1;
+    setMoment('🦩 HERON swooping in — chat SCARE x3 in 8s!');
+    feed.push({ viewer: null, text: '🦩 A HERON dives at the catch bucket' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: SCARE x3 in 8s or it steals 3 kg from the leader!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.tide = 0; D.overflowUntil = 0;
+    D.lureVotes = 0; D.baitVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.scare = null; D.nextHazardAt = Date.now() + 50000;
+    D.comeback = null; D.comebackTarget = null; D.comebackUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.reelAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.tideClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.scareWins = 0; D.hazardWins = 0; D.heronCallers = {};
+    D.comebackWins = 0; D.bobberClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { tide: document.getElementById('d-tide'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.tide, '🌊 TIDE SURGE!', 'd-bad');
+    else set(dEls.tide, D.tide >= 60 ? '🌊 TIDE ' + D.tide + ' REEL!' : '🌊 tide ' + D.tide + '/60',
+      D.tide >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎣LURE ' + D.lureVotes + '·🪱BAIT ' + D.baitVotes +
+      (D.mode === 'lure' ? ' 🎣' : D.mode === 'bait' ? ' 🪱' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🦩 SCARE ' + (D.scare ? D.scare.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '💦 SPLASH ' + D.comeback.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ BOBBER ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ bobber ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Dock Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🎣 ceremony time — hold that word for the next round.' }); return; }
+    if (word === 'REEL') {
+      if (D.tide >= 60) {
+        D.tide = 0; D.tideClaims++; awardXP(ev.viewer, 10);
+        var a = addDepthKg(ev, 5);
+        setMoment('🌊 REEL! ' + name + ' lands the tide haul — +5.0 kg!');
+        feed.push({ viewer: null, text: '🌊 REEL — ' + name +
+          ' hauls in the tide catch, +5.0 kg (total ' + fmtKg(a.kilos) + ')!' });
+        TikLive.audio.beep(880, 300);
+        renderAll(); save();
+      } else if (Date.now() - (D.reelAt[name] || 0) >= 5000) {
+        D.reelAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🌊 stirs the tide — tide ' + (D.tide + 6) + '/60 (REEL lands at 60-99).' });
+        addTide(6);
+      }
+    } else if (word === 'LURE' || word === 'BAIT') {
+      var side = word === 'LURE' ? 'lure' : 'bait';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'lure') D.lureVotes--; else if (prev === 'bait') D.baitVotes--;
+        D.voters[name] = side;
+        if (side === 'lure') D.lureVotes++; else D.baitVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'lure' ? '🎣 LURE' : '🪱 BAIT') +
+          ' — LURE ' + D.lureVotes + ' · BAIT ' + D.baitVotes + ' (first to 3 sets the pond style).' });
+        if (D.lureVotes >= 3 || D.baitVotes >= 3) {
+          D.mode = D.lureVotes >= 3 ? 'lure' : 'bait';
+          D.modeUntil = Date.now() + 45000;
+          D.lureVotes = 0; D.baitVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'lure'
+            ? '🎣 LURE for 45s — every like charges the tide double, shiny and fast.'
+            : '🪱 BAIT for 45s — every share/follow charges the tide double, worms for all.' });
+        }
+      }
+    } else if (word === 'HERON') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🦩 no heron in sight — gather 3 dock crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🦩 the sky is clear — no heron right now.' });
+      else startHeron(name);
+    } else if (word === 'SCARE') {
+      if (Date.now() < D.hazardUntil && D.scare && !D.scare.by[name]) {
+        D.scare.by[name] = 1; D.scare.count++;
+        awardXP(ev.viewer, 5);
+        if (D.scare.count >= 3) {
+          D.hazardUntil = 0; D.scare = null; D.scareWins++;
+          setMoment('🦩 Heron scared off — the catch bucket is safe!');
+          feed.push({ viewer: null, text: '🦩 SCARE — the heron flaps away empty-beaked, +10 tide.' });
+          addTide(10);
+        } else feed.push({ viewer: ev.viewer, text: '🦩 SCARE ' + D.scare.count + '/3 — scare the heron!' });
+      }
+    } else if (word === 'SPLASH') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var target = D.comebackTarget;
+          D.comeback = null; D.comebackTarget = null; D.comebackUsed = true; D.comebackWins++;
+          var ta = state.anglers[target];
+          addDepthKg({ viewer: { name: target, photoUrl: ta ? ta.viewer.photoUrl : '' } }, 10);
+          setMoment('💦 SPLASH! ' + target + ' hauls a +10 kg comeback catch!');
+          feed.push({ viewer: null, text: '💦 SPLASH — chat splashes ' + target +
+            ' back into the race with a +10.0 kg comeback haul!' });
+          TikLive.audio.fanfare();
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '💦 SPLASH ' + D.comeback.count + '/3 — splash for ' + D.comebackTarget + '!' });
+      }
+    } else if (word === 'BOBBER') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.bobberClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var ba = addDepthKg(ev, 2);
+        setMoment('✨ ' + name + ' claims the GOLDEN BOBBER — +2.0 kg + shield!');
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN BOBBER — +2.0 kg (total ' +
+          fmtKg(ba.kilos) + '), and its shine shields the pond from the next surge or heron.' });
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic heron, hazard expiry, pond-style expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startHeron(null);
+    if (depthActive() && D.scare && now >= D.hazardUntil) {
+      D.scare = null; D.hazardWins++;
+      if (!consumeShield('heron')) {
+        var stolen = stealLeaderKg(3);
+        setMoment('🦩 The heron steals ' + (stolen ? fmtKg(stolen) : 'a fish') + ' from the leader!');
+        feed.push({ viewer: null, text: '🦩 The heron snatches ' +
+          (stolen ? fmtKg(stolen) + ' from the leader\'s bucket!' : 'at an empty bucket and leaves hungry.') });
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['REEL', 'LURE', 'BAIT', 'HERON', 'SCARE', 'SPLASH', 'BOBBER'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addTide(3); // depth: chat charges the tide
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     var isJoin = SETTINGS.joinKeywords.some(function (k) { return words.indexOf(k) !== -1; });
     if (isJoin) {
@@ -430,6 +705,8 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addTide(Math.min(D.mode === 'lure' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'lure' ? 2 : 1))); // depth: likes charge tide (LURE doubles)
     if (!SETTINGS.likeNibbleEnabled) { renderHud(); return; }
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
@@ -459,6 +736,17 @@
     state.totalGifts++;
     ensureAngler(ev);
     var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: gifts charge tide, earn XP, drop golden bobbers
+      if (tier === 'large') { awardXP(ev.viewer, 20); addTide(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addTide(10); }
+      else { awardXP(ev.viewer, 5); addTide(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN BOBBER — first BOBBER takes it (+2 kg + shield).' });
+      }
+      renderDepth();
+    }
     setMoment('🎣 ' + ev.viewer.name + ' casts — something ' +
       (tier === 'large' ? 'HUGE' : tier === 'medium' ? 'big' : 'small') + ' is biting!');
     queueCatch(ev, tier, tier + ' gift');
@@ -475,10 +763,12 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addTide(D.mode === 'bait' ? 10 : 5); } // depth: shares charge tide (BAIT doubles)
     freeCatch(ev, '🔁', 'shared the pond');
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addTide(D.mode === 'bait' ? 10 : 5); } // depth: follows charge tide (BAIT doubles)
     freeCatch(ev, '➕', 'followed');
   });
   TikLive.on('join', function (ev) {
@@ -1244,11 +1534,31 @@
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        tide: D.tide, tideClaims: D.tideClaims, overflows: D.overflows,
+        lureVotes: D.lureVotes, baitVotes: D.baitVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        scare: D.scare ? D.scare.count : null,
+        scareWins: D.scareWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topHeronCaller: (function () { var t = topOf(D.heronCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comebackTarget,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, bobberClaims: D.bobberClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       bootAt = Date.now();
       $('fp-ceremony').classList.add('hidden');
       $('fp-lastcatch').textContent = '🐟 No catch yet — send a gift and reel one in!';

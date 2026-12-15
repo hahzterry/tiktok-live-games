@@ -119,7 +119,8 @@
     'or tap the screen to keep the ice cream frozen ❄️',
     'or follow Mya to join the Scoop Family!',
     'or comment your favourite flavour 🍓🥭🍫',
-    'or comment !menu, !top or !goal 📋'
+    'or comment !menu, !top or !goal 📋',
+    'or comment CHURN, SUNNY or SHADE 🍦'
   ];
 
   // ------------------------------------------------------------ state
@@ -623,6 +624,7 @@
     state.queue.forEach(function (q) { if (q.name === viewer.name) q.hopUntil = now() + 1400; });
     afterSaleSystems(viewer, count, flavour);
     checkLevelUp();
+    if (typeof checkComeback === 'function') checkComeback(); // depth REFILL watch
     render();
     save();
   }
@@ -654,13 +656,302 @@
     state.partyUntil = now() + SETTINGS.partyMs;
   }
 
+
+  /* ---- DEPTH PASS (bespoke ice-cream cart; share/flavour/gift core,
+     Share Train, Golden Scoop, featured flavour unchanged): CHURN
+     soft-serve charge — CHURN pumps (+6, 5s per-viewer gate), plain
+     chat + flavour sales (+3, chat 5s gate), gifts (+6/+10/+14 by
+     tier), likes (+1 per 10), shares/follows (+5) raise it; at 60-99
+     CHURN claims it: +8 scoops for the claimer, freeze meter refilled
+     full, claimer prominent in the queue. At 100 unspent a BRAIN
+     FREEZE empties the freeze meter toward its floor of 20 (scoops,
+     board, queue, combo and Golden Scoop never touched). SUNNY vs
+     SHADE plaza-pitch vote, first to 3 distinct, switchable, 45s
+     (SUNNY: share sales +1 scoop; SHADE: flavour sales +1 scoop and
+     likes refill freeze x2). SEAGULL raid hazard: 3 distinct chanting
+     SEAGULL (or the periodic raid once the live is active) vs SHOO x3
+     distinct in 8s (+10 charge, freeze +50) or it bites (charge -15
+     floored at 0, freeze -60 floored at 20, progress safe). REFILL x3
+     comeback: opens when the weakest scooper on the board trails the
+     leader by 20+ — REFILL x3 distinct pays that scooper +6 scoops
+     and a prominent queue spot, once per stage, re-armed on level-up.
+     A golden SUNDAE to claim every 5 gifts (SUNDAE: +6 scoops,
+     prominent queue spot, plus a sundae shield vs the next brain
+     freeze or seagull bite) — distinct from the every-100-scoops
+     Golden Scoop. Scoop Crew XP ranks persisted in localStorage.
+     All depth words exact-match (case-insensitive) and are intercepted
+     BEFORE !commands and flavour substring matching — and no depth
+     word (CHURN/SUNNY/SHADE/SEAGULL/SHOO/REFILL/SUNDAE) contains a
+     flavour name — so a depth word never sells a scoop, fires a
+     command or joins the queue by itself; only a successful CHURN /
+     SUNDAE claim (or the REFILL target) takes a queue spot. Inactive
+     SHOO/REFILL/SUNDAE are no-ops with no XP. ---- */
+  var CREW_KEY = '119-myas-ice-cream-cart-crew';
+  var D = { charge: 0, churnClaims: 0, overflows: 0, overflowUntil: 0,
+    sunnyVotes: 0, shadeVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,
+    shooWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsedStage: -1,
+    sundaePending: 0, sundaeClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, churnAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Taster', 'Scooper', 'Cone Artist', 'Sundae Star', 'Gelato Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🍦 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Scoop Crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { shareBonus: 0, flavourBonus: 0, freezeMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'sunny') d.shareBonus = 1;
+    else if (D.mode === 'shade') { d.flavourBonus = 1; d.freezeMult = 2; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🍨 The golden sundae shield absorbs the ' + reason + '.' });
+    announce('🍨 The golden sundae shield absorbs the ' + reason + '!');
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🧠❄️ Churn charge hit 100 unspent — BRAIN FREEZE!' });
+      if (!consumeShield('brain freeze')) {
+        state.freeze = Math.max(20, state.freeze - 80); // floored: progress safe
+        announce('🧠❄️ BRAIN FREEZE! The churn overflowed — freeze meter drained. Claim CHURN at 60-99!');
+        bubble('🧠❄️ Brain freeze! Tap to refreeze!');
+        feed.push({ viewer: null, text: '🧠❄️ Brain freeze: freeze meter drained toward its floor of 20. Scoops, board, queue and combo safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsedStage === state.stageIndex) return;
+    var rows = boardRows();
+    if (rows.length < 2) return;
+    var leader = rows[0], weakest = rows[rows.length - 1];
+    if (weakest.value <= 0 || leader.value - weakest.value < 20) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: weakest.name };
+    feed.push({ viewer: null, text: '🥄 @' + weakest.name + ' trails @' + leader.name +
+      ' by ' + (leader.value - weakest.value) + ' scoops — chat comeback: REFILL x3 to lift them!' });
+    announce('🥄 REFILL x3 to lift trailing @' + weakest.name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shoo = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    announce('🐦 SEAGULL RAID! Chat SHOO x3 in 8s to save the scoops!');
+    bubble('🐦 Seagulls! SHOO them away!');
+    feed.push({ viewer: null, text: '🐦 SEAGULL RAID' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SHOO x3 in 8s or the gulls bite!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.shoo = null; D.hazardWins++;
+    if (consumeShield('seagull raid')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.freeze = Math.max(20, state.freeze - 60); // floored: progress safe
+    announce('🐦 The seagulls bite — churn charge -15, freeze meter drained (floored at 20)!');
+    feed.push({ viewer: null, text: '🐦 Seagull bite: churn charge -15, freeze -60 floored at 20. Scoops, board and queue safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.churnClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.sunnyVotes = 0; D.shadeVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsedStage = -1;
+    D.sundaePending = 0; D.sundaeClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.churnAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { churn: document.getElementById('d-churn'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.churn, '🧠 BRAIN FREEZE!', 'd-bad');
+    else set(dEls.churn, D.charge >= 60 ? '🍦 CHURN ' + D.charge + '!' : '🍦 churn ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '☀️SUNNY ' + D.sunnyVotes + '·🌳SHADE ' + D.shadeVotes +
+      (D.mode === 'sunny' ? ' ☀️' : D.mode === 'shade' ? ' 🌳' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐦 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🥄 REFILL ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🐦 SEAGULL ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.sundaePending > 0) set(dEls.context, '🍨 SUNDAE ×' + D.sundaePending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🍨 sundae shield up', 'd-ready');
+    else set(dEls.context, '🍨 sundae ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Scoop Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    state.lastEvent = 'depth:' + word.toLowerCase() + ':' + name;
+    if (word === 'CHURN') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.churnClaims++; awardXP(ev.viewer, 10);
+        sellScoops(ev.viewer, 8, state.featuredFlavour, 'churned the soft-serve 🍦');
+        state.freeze = SETTINGS.freezeGoal;
+        joinQueue(ev.viewer, SETTINGS.roseQueueMs); // prominent, like a rose
+        confettiBurst(46);
+        announce('🍦 CHURN! @' + name + ' churns the soft-serve — +8 scoops, freeze meter full!');
+        bubble('🍦 @' + name + ' churned it perfectly!');
+        feed.push({ viewer: null, text: '🍦 CHURN! ' + name + ' claims the churn: +8 scoops, freeze refilled, front of the queue!' });
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.churnAt[name] || 0) >= 5000) {
+        D.churnAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🍦 pumps the churn — ' +
+          (D.charge + 6) + '/60 (CHURN claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SUNNY' || word === 'SHADE') {
+      var vside = word === 'SUNNY' ? 'sunny' : 'shade';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'sunny') D.sunnyVotes--; else if (prev === 'shade') D.shadeVotes--;
+        D.voters[name] = vside;
+        if (vside === 'sunny') D.sunnyVotes++; else D.shadeVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'sunny' ? '☀️ SUNNY' : '🌳 SHADE') +
+          ' — SUNNY ' + D.sunnyVotes + ' · SHADE ' + D.shadeVotes +
+          ' (first to 3 sets the pitch).' });
+        if (D.sunnyVotes >= 3 || D.shadeVotes >= 3) {
+          D.mode = D.sunnyVotes >= 3 ? 'sunny' : 'shade';
+          D.modeUntil = Date.now() + 45000;
+          D.sunnyVotes = 0; D.shadeVotes = 0; D.voters = {};
+          announce(D.mode === 'sunny'
+            ? '☀️ SUNNY pitch for 45s — share sales pay +1 scoop!'
+            : '🌳 SHADE pitch for 45s — flavour sales pay +1, taps refreeze x2!');
+          feed.push({ viewer: null, text: D.mode === 'sunny'
+            ? '☀️ SUNNY pitch for 45s — share sales +1 scoop!'
+            : '🌳 SHADE pitch for 45s — flavour sales +1 scoop, likes refreeze x2!' });
+          render();
+        }
+      }
+    } else if (word === 'SEAGULL') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🐦 the gulls circle — no raid right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🐦 SEAGULL ' + D.chantVotes +
+          '/3 — the gulls gather…' });
+      }
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          state.freeze = Math.min(SETTINGS.freezeGoal, state.freeze + 50);
+          announce('🐦💨 SHOO! Chat scares the seagulls off — +10 churn charge, freeze topped up!');
+          feed.push({ viewer: null, text: '🐦💨 SHOO — chat breaks the seagull raid: +10 churn charge, freeze +50.' });
+          addCharge(10);
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🐦 SHOO ' + D.shoo.count + '/3 — save the scoops!' });
+      }
+    } else if (word === 'REFILL') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsedStage = state.stageIndex; D.comebackWins++;
+          var tv = state.viewers[target] || { name: target, photoUrl: '' };
+          sellScoops(tv, 6, state.featuredFlavour, 'got a REFILL second scoop 🥄');
+          joinQueue(tv, SETTINGS.roseQueueMs); // prominent, like a rose
+          confettiBurst(46);
+          announce('🥄 REFILL! ' + voters.join(', ') + ' lift @' + target + ' — +6 scoops, front of the queue!');
+          feed.push({ viewer: null, text: '🥄 REFILL — chat comeback! ' +
+            voters.join(', ') + ' lift trailing @' + target + ': +6 scoops, prominent queue spot!' });
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🥄 REFILL ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'SUNDAE') {
+      if (D.sundaePending > 0) {
+        D.sundaePending--; D.sundaeClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        sellScoops(ev.viewer, 6, state.featuredFlavour, 'claimed the golden SUNDAE 🍨');
+        joinQueue(ev.viewer, SETTINGS.roseQueueMs); // prominent, like a rose
+        confettiBurst(56); fireworks(2);
+        announce('🍨 SUNDAE! @' + name + ' claims the golden sundae — +6 scoops and a shield vs the next brain freeze or gull raid!');
+        bubble('🍨 @' + name + ' got the golden sundae!');
+        feed.push({ viewer: null, text: '🍨 SUNDAE! ' + name + ' claims the golden sundae: +6 scoops, front of the queue, shield up!' });
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.sundaePending++;
+      feed.push({ viewer: null, text: '🍨 A golden SUNDAE lands on the cart — chat: SUNDAE to claim it!' });
+      announce('🍨 A golden SUNDAE is on the cart — comment SUNDAE to claim +6 scoops and a shield!');
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+  }
+  renderDepth();
+  // depth: periodic seagull raid, hazard expiry, pitch expiry, comeback watch
+  setInterval(function () {
+    var t = Date.now();
+    if (state.lastEvent && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.shoo && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('share', function (ev) {
     state.totalShares++;
     state.sharesBy[ev.viewer.name] = (state.sharesBy[ev.viewer.name] || 0) + 1;
     state.lastEvent = 'share:' + ev.viewer.name;
     var flavour = randomFlavour();
-    var count = featuredCount(flavour, SETTINGS.scoopsPerShare);
+    var count = featuredCount(flavour, SETTINGS.scoopsPerShare) + depthDelta().shareBonus; // depth SUNNY
     sellScoops(ev.viewer, count, flavour, 'shared the live');
     onShareCombo(ev.viewer);
     var wonGolden = tryGoldenWin(ev.viewer);
@@ -670,6 +961,7 @@
       (state.combo >= 2 ? ' 🚂 Train x' + state.combo + '!' : '') +
       (wonGolden ? ' 👑 GOLDEN SCOOP WINNER!' : '') +
       ' Thanks! ' + SETTINGS.catchphrase);
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise churn charge
     render();
   });
   TikLive.on('follow', function (ev) {
@@ -693,6 +985,7 @@
       confettiBurst(56);
       TikLive.audio.fanfare();
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise churn charge
     render();
   });
   TikLive.on('join', function (ev) {
@@ -704,7 +997,7 @@
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.likes += batch;
     state.freeze = Math.min(SETTINGS.freezeGoal,
-      state.freeze + batch * SETTINGS.freezePerLike);
+      state.freeze + batch * SETTINGS.freezePerLike * depthDelta().freezeMult); // depth SHADE
     state.likeMilestones = Math.floor(state.likes / SETTINGS.likeMilestone);
     while (state.likeGoalIdx < SETTINGS.likeGoals.length &&
            state.likes >= SETTINGS.likeGoals[state.likeGoalIdx]) {
@@ -717,6 +1010,7 @@
       fxBurst('💗', 14);
       heartBurst(516, 560);
     }
+    addCharge(Math.floor(batch / 10)); // depth: likes raise churn charge
     render();
   });
   TikLive.on('like', function (ev) {
@@ -726,6 +1020,13 @@
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     state.lastEvent = 'comment:' + ev.viewer.name;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE !commands and flavour
+    // substring matching (none contains a flavour name), so a depth word
+    // never sells a flavour scoop or fires a command by itself
+    if (['CHURN', 'SUNNY', 'SHADE', 'SEAGULL', 'SHOO', 'REFILL', 'SUNDAE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').toLowerCase().trim();
     if (text.charAt(0) === '!' && handleCommand(ev.viewer, text.split(' ')[0])) {
       joinQueue(ev.viewer, 0);
@@ -738,7 +1039,7 @@
     });
     if (flavour && state.cooldowns.check('flavour:' + ev.viewer.name,
         SETTINGS.commentCooldownMs)) {
-      var count = featuredCount(flavour, SETTINGS.scoopsPerFlavourComment);
+      var count = featuredCount(flavour, SETTINGS.scoopsPerFlavourComment) + depthDelta().flavourBonus; // depth SHADE
       sellScoops(ev.viewer, count, flavour, 'commented the flavour');
       var wonGolden = tryGoldenWin(ev.viewer);
       announce('@' + ev.viewer.name + ' called ' + flavour + ' — ' +
@@ -746,8 +1047,14 @@
           SETTINGS.featuredMultiplier + ')!' : 'scoop served!') +
         (wonGolden ? ' 👑 GOLDEN SCOOP WINNER!' : '') +
         ' ' + SETTINGS.catchphrase);
+      awardXP(ev.viewer, 2); addCharge(3); // depth: flavour sales raise churn charge
       render();
     } else {
+      // plain chat raises churn charge (5s gate); a flavour word on
+      // cooldown is spam-guarded and earns nothing
+      if (!flavour && Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) {
+        D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       joinQueue(ev.viewer, 0);
       render();
     }
@@ -794,6 +1101,7 @@
       fireworks(isSuper ? 5 : 3);
       confettiBurst(isSuper ? 80 : 50);
     }
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop golden sundaes
     render();
   });
 
@@ -880,6 +1188,7 @@
           return '<div class="ic-rose-row">🌹 @' + TikLive.escapeHtml(n) + '</div>';
         }).join('')
       : '<div class="ic-rose-row">Send a Rose to appear here!</div>';
+    if (typeof renderDepth === 'function') renderDepth();
   }
 
   // ------------------------------------------------------------ canvas art
@@ -2224,6 +2533,7 @@
     settings: SETTINGS,
     reset: function () {
       state = freshState();
+      if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP
       store.clear();
       $('ic-party').classList.add('hidden');
       $('ic-alert').classList.add('hidden');
@@ -2277,7 +2587,27 @@
         sessionScoops: state.sessionScoops,
         biggestGift: state.biggestGift,
         muted: TikLive.audio.isMuted(), tts: ttsEnabled,
-        clean: document.body.classList.contains('ic-clean')
+        clean: document.body.classList.contains('ic-clean'),
+        board: Object.assign({}, state.board),
+        charge: D.charge, churnClaims: D.churnClaims, overflows: D.overflows,
+        sunnyVotes: D.sunnyVotes, shadeVotes: D.shadeVotes,
+        mode: (D.mode && now() < D.modeUntil) ? D.mode : null,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - now()),
+        chantVotes: D.chantVotes,
+        shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackUsed: D.comebackUsedStage === state.stageIndex,
+        comebackWins: D.comebackWins,
+        sundaePending: D.sundaePending, sundaeClaims: D.sundaeClaims,
+        giftsSeen: D.giftsSeen,
+        shield: D.shield, shieldedPenalties: D.shieldedPenalties,
+        fanXP: JSON.parse(JSON.stringify(D.fans)),
+        topFan: topFan()
       };
     }
   });

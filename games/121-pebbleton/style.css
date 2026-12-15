@@ -46,6 +46,23 @@
   border-radius: 999px; padding: 5px 18px; cursor: pointer; white-space: nowrap;
 }
 
+/* ---------- depth strip: ONE 48px row in the sky below the header,
+   above the form/arch, clear of the action rail; scene/header unshrunk ---------- */
+#depth-strip {
+  position: absolute; left: 28px; top: 266px; z-index: 23; width: 836px; height: 48px;
+  display: flex; gap: 4px; justify-content: space-between; align-items: center;
+}
+.d-chip {
+  box-sizing: border-box; flex: 0 1 auto; min-width: 0; height: 48px;
+  display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 20px; font-weight: 900; color: #dbeafe;
+  background: rgba(15,45,100,.85); border: 3px solid rgba(255,255,255,.45);
+  border-radius: 999px; padding: 0 10px;
+}
+#depth-strip .d-chip.tl-card-yielded { visibility: visible !important; }
+.d-chip.d-ready { color: #422006; background: #fde047; border-color: #fff; }
+.d-chip.d-bad { color: #fff; background: #7f1d1d; border-color: #fda4af; }
+
 /* ---------- coffee-time pill ---------- */
 #pb-mood {
   position: absolute; right: 20px; top: 408px; z-index: 22; width: 400px;

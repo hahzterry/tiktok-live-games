@@ -363,6 +363,7 @@
 
   // ------------------------------------------------------------ shift flow
   function startSetup() {
+    resetSessionDepth(); // depth: fresh suds/vote/grease/rally/sponge/shield each shift (crew XP persists)
     state.phase = 'setup';
     state.phaseEndsAt = Date.now() + SETTINGS.setupMs;
     state.waiting = [];
@@ -708,9 +709,272 @@
     if (key === ' ' || key === 'spacebar') setScrubHeld(false);
   });
 
+
+  /* ---- DEPTH PASS (bespoke dish-panic): sink SUDS charge — SUDS taps
+     the soap (+6 suds, 5s per-viewer) and normal chat/likes/gifts/shares/
+     follows also charge it; at 60-99 SUDS is a power scrub for the
+     claimer (current plate +40% scrub, scrub power +0.8, boss mood +6),
+     at 100 unspent the suds OVERFLOW (power wiped, mood -10, current
+     plate re-dirtied -25%). FOAM vs STEAM vote, first to 3, switchable,
+     45s (foam: likes charge suds double; steam: shares/follows charge
+     suds double). GREASE SLICK hazard (periodic, also chat-spotted
+     GREASE once 3+ sink crew stand) vs MOP x3 distinct in 8s (+10 suds)
+     or the slick bins the oldest waiting plate as failed. RALLY x3
+     comeback: once the conveyor piles up 3+ deep (or 2+ plates failed)
+     chat rallies for +8s on the shift clock and a banked auto-rinse,
+     once per shift. A GOLDEN SPONGE to claim (SPONGE: priority helper
+     credit + banked auto-rinse + shield vs the next overflow/grease
+     penalty) every 5 gifts. Sink Crew XP ranks persisted in
+     localStorage. All depth words exact-match, no-op outside the shift
+     (setup/results celebration guard); a new shift resets depth, crew
+     persists. ---- */
+  var CREW_KEY = '068-dish-panic-crew';
+  var D = { suds: 0, sudsClaims: 0, overflows: 0, overflowUntil: 0,
+    foamVotes: 0, steamVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, mop: null, mopWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, greaseCallers: {},
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, spongeClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, sudsAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Suds Rookie', 'Scrubber', 'Dish Pro', 'Sink Captain', 'Kitchen Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Sink Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'shift'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden sponge shields the kitchen from the ' + reason + ' — the shift holds.' });
+    renderDepth();
+    return true;
+  }
+  function addSuds(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.suds + n >= 100) {
+      D.suds = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫧 The suds hit 100 unspent — SUDS OVERFLOW across the sink!' });
+      if (!consumeShield('suds overflow')) {
+        state.power = 0; mood(-10);
+        if (state.current && state.current.stage === 'scrub')
+          state.current.scrub = Math.max(0, state.current.scrub - 25);
+        bossSay('SUDS EVERYWHERE! 🫧😱');
+        feed.push({ viewer: null, text: '🧽 Foam flood! Scrub power wiped and the plate needs re-scrubbing.' });
+        renderAll();
+      }
+    } else D.suds += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.rally || D.rallyUsed) return;
+    if (state.waiting.length < 3 && state.failed < 2) return;
+    if (state.stacked >= SETTINGS.plateTarget) return;
+    D.rally = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '📣 The conveyor is piling up — chat: RALLY x3 for +8s on the clock and a banked auto-rinse!' });
+    renderDepth();
+  }
+  function startGrease(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.mop = { by: {}, count: 0 };
+    if (caller) D.greaseCallers[caller] = (D.greaseCallers[caller] || 0) + 1;
+    banner('🛢️ GREASE SLICK spreading — chat MOP x3 in 8s!', true);
+    bossSay('GREASE! MOP IT UP! 🧹😱');
+    feed.push({ viewer: null, text: '🛢️ A GREASE SLICK spreads across the floor' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: MOP x3 in 8s or a waiting plate slips and fails!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.suds = 0; D.overflowUntil = 0;
+    D.foamVotes = 0; D.steamVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.mop = null; D.nextHazardAt = Date.now() + 50000;
+    D.rally = null; D.rallyUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.sudsAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.sudsClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.mopWins = 0; D.hazardWins = 0; D.greaseCallers = {};
+    D.rallyWins = 0; D.spongeClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { suds: document.getElementById('d-suds'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.suds, '🫧 SUDS OVERFLOW!', 'd-bad');
+    else set(dEls.suds, D.suds >= 60 ? '🫧 SUDS ' + D.suds + '!' : '🫧 suds ' + D.suds + '/60',
+      D.suds >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🫧FOAM ' + D.foamVotes + '·♨️STEAM ' + D.steamVotes +
+      (D.mode === 'foam' ? ' 🫧' : D.mode === 'steam' ? ' ♨️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🧹 MOP ' + (D.mop ? D.mop.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + D.rally.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ SPONGE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ sponge ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Sink Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: viewerObj(ev), text: '🍽️ no shift running — hold that word for the washing.' }); return; }
+    if (word === 'SUDS') {
+      if (D.suds >= 60) {
+        D.suds = 0; D.sudsClaims++; awardXP(ev.viewer, 10);
+        state.power = Math.min(SETTINGS.likePowerCap, state.power + 0.8);
+        mood(6);
+        if (state.current && state.current.stage === 'scrub') {
+          state.current.scrub = Math.min(100, state.current.scrub + 40);
+          if (state.current.scrub >= 100) {
+            state.current.stage = 'rinse';
+            state.assistReadyAt = Date.now() + SETTINGS.assistActionDelayMs;
+          }
+        } else state.autoRinseTokens++;
+        feed.push({ viewer: null, text: '🫧 SUDS — ' + name +
+          ' unleashes a power scrub, scrub power up, boss approves!' });
+        burst('✨', 10);
+        TikLive.audio.beep(880, 300);
+        renderAll(); save();
+      } else if (Date.now() - (D.sudsAt[name] || 0) >= 5000) {
+        D.sudsAt[name] = Date.now();
+        feed.push({ viewer: viewerObj(ev), text: '🫧 pumps the soap — suds ' + (D.suds + 6) + '/60 (SUDS lands at 60-99).' });
+        addSuds(6);
+      }
+    } else if (word === 'FOAM' || word === 'STEAM') {
+      var side = word === 'FOAM' ? 'foam' : 'steam';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'foam') D.foamVotes--; else if (prev === 'steam') D.steamVotes--;
+        D.voters[name] = side;
+        if (side === 'foam') D.foamVotes++; else D.steamVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: viewerObj(ev), text: (side === 'foam' ? '🫧 FOAM' : '♨️ STEAM') +
+          ' — FOAM ' + D.foamVotes + ' · STEAM ' + D.steamVotes + ' (first to 3 sets the sink style).' });
+        if (D.foamVotes >= 3 || D.steamVotes >= 3) {
+          D.mode = D.foamVotes >= 3 ? 'foam' : 'steam';
+          D.modeUntil = Date.now() + 45000;
+          D.foamVotes = 0; D.steamVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'foam'
+            ? '🫧 FOAM for 45s — every like charges suds double, bubbles everywhere.'
+            : '♨️ STEAM for 45s — every share/follow charges suds double, hot and fast.' });
+        }
+      }
+    } else if (word === 'GREASE') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: viewerObj(ev), text: '🛢️ no grease in sight — gather 3 sink crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: viewerObj(ev), text: '🛢️ the floor gleams — no grease right now.' });
+      else startGrease(name);
+    } else if (word === 'MOP') {
+      if (Date.now() < D.hazardUntil && D.mop && !D.mop.by[name]) {
+        D.mop.by[name] = 1; D.mop.count++;
+        awardXP(ev.viewer, 5);
+        if (D.mop.count >= 3) {
+          D.hazardUntil = 0; D.mop = null; D.mopWins++;
+          banner('🧹 Grease mopped — floor safe, keep washing!');
+          feed.push({ viewer: null, text: '🧹 MOP — crew mops the slick away, the kitchen stands, +10 suds.' });
+          addSuds(10);
+        } else feed.push({ viewer: viewerObj(ev), text: '🧹 MOP ' + D.mop.count + '/3 — mop the grease!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          state.shiftEndsAt += 8000;
+          state.autoRinseTokens++;
+          mood(8);
+          banner('📣 RALLY! +8s on the clock — wash, wash, wash!');
+          bossSay('The crowd rallies! Eight more seconds! 📣');
+          feed.push({ viewer: null, text: '📣 RALLY — chat buys +8s on the shift clock and banks an auto-rinse!' });
+          burst('🎉', 10);
+          renderAll(); save();
+        } else feed.push({ viewer: viewerObj(ev), text: '📣 RALLY ' + D.rally.count + '/3 — rally the washer!' });
+      }
+    } else if (word === 'SPONGE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.spongeClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        credit(state.helpers, ev, 30);
+        state.autoRinseTokens++;
+        mood(8);
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN SPONGE — priority helper credit, ' +
+          'a banked auto-rinse, and its shine shields the kitchen from the next overflow or grease.' });
+        burst('✨', 11);
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic grease slick, hazard expiry, sink-style expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startGrease(null);
+    if (depthActive() && D.mop && now >= D.hazardUntil) {
+      D.mop = null; D.hazardWins++;
+      if (!consumeShield('grease slick')) {
+        if (state.waiting.length) {
+          state.waiting.shift();
+          feed.push({ viewer: null, text: '🛢️ The grease slick sends a waiting plate sliding — binned as failed!' });
+          failPlate('slipped in the grease');
+        } else {
+          if (state.current && state.current.stage === 'scrub')
+            state.current.scrub = Math.max(0, state.current.scrub - 50);
+          mood(-12);
+          feed.push({ viewer: null, text: '🛢️ The grease slick splashes the sink — half the scrubbing undone!' });
+        }
+        banner('🛢️ Grease wins — a plate slipped!');
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ viewer events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SUDS', 'FOAM', 'STEAM', 'GREASE', 'MOP', 'RALLY', 'SPONGE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addSuds(3); // depth: chat charges the suds
+    }
     // No join keyword exists for this game — any comment makes the boss
     // react, with a tiny hype tick (setting).
     bossSay('“' + (ev.text || '').slice(0, 34) + '” — back to work, ' +
@@ -727,6 +991,8 @@
   TikLive.on('like', function (ev) {
     var count = ev.count || 1;
     state.totalLikes += count;
+    if (depthActive()) addSuds(Math.min(D.mode === 'foam' ? 20 : 10,
+      Math.floor(count / 20) * (D.mode === 'foam' ? 2 : 1))); // depth: likes charge suds (FOAM doubles)
     likeMeter.add(count);
     credit(state.helpers, ev, Math.max(1, Math.round(count / 10)));
     renderBoards();
@@ -735,6 +1001,17 @@
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: gifts charge suds, earn XP, drop golden sponges
+      if (tier === 'large') { awardXP(ev.viewer, 20); addSuds(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addSuds(10); }
+      else { awardXP(ev.viewer, 5); addSuds(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN SPONGE — first SPONGE takes it (priority + shield).' });
+      }
+      renderDepth();
+    }
     var kind = SETTINGS.giftDisasters[tier];
     queueFx.push({ run: function () {
       burst(DISASTER_META[kind].icon, tier === 'large' ? 12 : 8);
@@ -744,11 +1021,13 @@
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addSuds(D.mode === 'steam' ? 10 : 5); } // depth: shares charge suds (STEAM doubles)
     applyAutoRinse(ev, 'shared');
     renderAll();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addSuds(D.mode === 'steam' ? 10 : 5); } // depth: follows charge suds (STEAM doubles)
     applyAutoRinse(ev, 'followed');
     renderAll();
   });
@@ -1584,12 +1863,31 @@
         totalComments: state.totalComments,
         totalShares: state.totalShares,
         totalFollows: state.totalFollows,
-        totalJoins: state.totalJoins
+        totalJoins: state.totalJoins,
+        suds: D.suds, sudsClaims: D.sudsClaims, overflows: D.overflows,
+        foamVotes: D.foamVotes, steamVotes: D.steamVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        mop: D.mop ? D.mop.count : null,
+        mopWins: D.mopWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topGreaseCaller: (function () { var t = topOf(D.greaseCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rally: D.rally ? D.rally.count : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, spongeClaims: D.spongeClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       var shift = 1;
       state = freshState();
+      resetDepthAll();
       state.shiftNumber = shift;
       store.clear();
       startSetup();

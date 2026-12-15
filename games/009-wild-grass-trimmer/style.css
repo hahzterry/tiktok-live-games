@@ -112,3 +112,15 @@
 /* PASS-5: feed strip out; prompt clear of bottom UI */
 #gt-feed{display:none!important}
 #gt-bottom{padding-bottom:120px}
+
+/* ==== DEPTH PASS 009: command strip above the CTA (chat zone stays clear) ==== */
+#depth-strip{margin-top:12px;background:linear-gradient(170deg,rgba(12,48,24,.92),rgba(20,70,32,.92));
+  border:3px solid rgba(190,242,100,.65);border-radius:20px;padding:10px 12px 9px;
+  box-shadow:0 8px 24px rgba(10,60,25,.45)}
+#d-row1{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.d-chip{font-size:23px;font-weight:800;color:#ecfccb;background:rgba(255,255,255,.10);
+  border:2px solid rgba(190,242,100,.4);border-radius:999px;padding:4px 13px;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.d-chip.gold{color:#fef08a;border-color:rgba(250,204,21,.75);background:rgba(120,80,0,.45)}
+.d-cmds{margin-top:7px;text-align:center;font-size:25px;white-space:nowrap;font-weight:700;color:#dcfce7}
+.d-cmds b{color:#fde047}

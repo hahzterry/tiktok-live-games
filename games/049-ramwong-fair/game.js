@@ -102,6 +102,122 @@
   document.getElementById('rf-feed').appendChild(feed.root);
   document.getElementById('rf-gifters').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke ramwong): KLONG DRUM charge built by comments/
+     likes/gifts — DRUM at 60-99 fires +15% energy + spotlight, 100 unspent
+     is a TEMPO BLOWOUT (-20%); LANTERN vs GARLAND vote, first to 3,
+     switchable, 45s (lantern: energy gains x1.5; garland: decay + energy
+     losses halved); periodic MONSOON RAIN (also chat-summoned RAIN) vs
+     UMBRELLA x3 distinct in 10s (+8%) or -20%; ENCORE x3 comeback (+25%)
+     after energy crashes 20+ below a 60+ peak, once per crash (re-arms at 70+ recovery); a GOLDEN
+     GARLAND to claim (GOLD, +15%, garland + spotlight + shield vs the next
+     energy loss) every 5 gifts; Fair Crew XP ranks persisted in
+     localStorage. Depth words exact-match; trigger words are no-ops while
+     a celebration runs (charge still builds, capped at 99). ---- */
+  var CREW_KEY = '049-ramwong-fair-fair-crew';
+  var D = { drum: 0, drums: 0, blowouts: 0, blowoutUntil: 0,
+    lanternVotes: 0, garlandVotes: 0, mode: null, modeUntil: 0, voters: {},
+    rains: 0, lastRainAt: 0, hazardUntil: 0, umbrella: null, umbrellaWins: 0, rainWins: 0,
+    nextRainAt: Date.now() + 50000, rainCallers: {},
+    encore: null, encoreSaves: 0, encoreUsed: false, peakEnergy: SETTINGS.energyStart,
+    goldPending: 0, goldClaimed: 0, shield: false, shieldedLosses: 0,
+    garlandSaves: 0, lanternBoosts: 0,
+    crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Fair Guest', 'Floor Dancer', 'Lantern Bearer', 'Stage Star', 'Ramwong Legend'];
+  var RANK_SHORT = ['Guest', 'Dancer', 'Lantern', 'Star', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Fair Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function checkComeback() {
+    if (D.encore || D.encoreUsed || state.celebrating) return;
+    if (D.peakEnergy < 60 || state.energy > D.peakEnergy - 20 || state.energy > 55) return;
+    D.encore = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🎤 Energy crashed to ' + Math.round(state.energy) + '% from a ' +
+      Math.round(D.peakEnergy) + '% peak — chat: ENCORE x3 to bring the floor back (+25%)!' });
+  }
+  function loseEnergy(n, source) {
+    if (n <= 0) return 0;
+    var loss = n;
+    if (D.mode === 'garland') { loss = Math.ceil(loss / 2); D.garlandSaves++; }
+    if (D.shield) {
+      D.shield = false; D.shieldedLosses++;
+      feed.push({ viewer: null, text: '🌼 The GOLDEN GARLAND shield absorbs the ' + source + ' — no energy lost!' });
+      return 0;
+    }
+    var floor = realDancerCount() === 0 ? SETTINGS.emptyEnergyFloor : 0;
+    var before = state.energy;
+    state.energy = Math.max(floor, state.energy - loss);
+    renderHud(); checkComeback();
+    return before - state.energy;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (state.celebrating) { D.drum = Math.min(99, D.drum + n); return; }
+    if (D.drum + n >= 100) {
+      D.drum = 0; D.blowouts++; D.blowoutUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '💥 TEMPO BLOWOUT! The klong drum hit 100 unspent — the beat bursts and energy drops 20%!' });
+      TikLive.audio.thud();
+      loseEnergy(20, 'tempo blowout');
+    } else D.drum += n;
+  }
+  function startRain(caller) {
+    var now = Date.now();
+    D.lastRainAt = now; D.hazardUntil = now + 10000; D.rains++;
+    D.nextRainAt = now + 60000;
+    D.umbrella = { by: {}, count: 0 };
+    if (caller) D.rainCallers[caller] = (D.rainCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌧️ MONSOON RAIN' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' over the fair! Chat: UMBRELLA x3 in 10s or energy drops 20%!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthAll() {
+    D.drum = 0; D.drums = 0; D.blowouts = 0; D.blowoutUntil = 0;
+    D.lanternVotes = 0; D.garlandVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.rains = 0; D.lastRainAt = 0; D.hazardUntil = 0; D.umbrella = null;
+    D.umbrellaWins = 0; D.rainWins = 0; D.nextRainAt = Date.now() + 50000; D.rainCallers = {};
+    D.encore = null; D.encoreSaves = 0; D.encoreUsed = false; D.peakEnergy = SETTINGS.energyStart;
+    D.goldPending = 0; D.goldClaimed = 0; D.shield = false; D.shieldedLosses = 0;
+    D.garlandSaves = 0; D.lanternBoosts = 0; D.chargeAt = {};
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { drum: document.getElementById('d-drum'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.blowoutUntil) set(dEls.drum, '💥 BLOWOUT!', 'd-bad');
+    else set(dEls.drum, D.drum >= 60 ? '🥁 DRUM ' + D.drum + '!' : '🥁 drum ' + D.drum + '/60',
+      D.drum >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🏮LANTERN ' + D.lanternVotes + '·🌸GARLAND ' + D.garlandVotes +
+      (D.mode === 'lantern' ? ' 🏮' : D.mode === 'garland' ? ' 🌸' : ''), D.mode ? 'd-ready' : '');
+    if (D.encore) set(dEls.context, '🎤 ENCORE ' + D.encore.count + '/3!', 'd-ready');
+    else if (D.umbrella) set(dEls.context, '🌧️ UMBRELLA ' + D.umbrella.count + '/3', 'd-bad');
+    else if (D.goldPending > 0) set(dEls.context, '🌼 GOLD ×' + D.goldPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🌼 shield ready', 'd-ready');
+    else set(dEls.context, '🌼 gold ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Fair Crew XP', '');
+  }
+
   // ------------------------------------------------------------ helpers
   function realDancerCount() {
     return state.dancerOrder.filter(function (n) { return state.dancers[n] && !state.dancers[n].ai; }).length;
@@ -143,7 +259,11 @@
   }
   function addEnergy(n, source) {
     if (n <= 0) return;
+    if (D.mode === 'lantern') { var boosted = Math.ceil(n * 1.5);
+      if (boosted > n) D.lanternBoosts++; n = boosted; } // depth: LANTERN gains x1.5
     state.energy = Math.min(100, state.energy + n);
+    if (state.energy > D.peakEnergy) D.peakEnergy = state.energy;
+    if (source !== 'encore' && state.energy >= 70) D.encoreUsed = false; // depth: ENCORE re-arms on recovery
     if (state.energy >= SETTINGS.celebrationThreshold && !state.celebrating) startCelebration(source);
     renderHud();
   }
@@ -163,6 +283,7 @@
   function endCelebration() {
     state.celebrating = false;
     state.energy = SETTINGS.celebrationEnergyAfter;
+    D.peakEnergy = state.energy; // depth: celebration settle is not a crash
     celebrationEl.classList.add('hidden');
     document.getElementById('rf-stage-wrap').classList.remove('rf-fast');
     renderHud();
@@ -326,9 +447,98 @@
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("drum please" stays a normal comment).
+  // Depth commenters still join the dance floor like any commenter.
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (state.celebrating) { feed.push({ viewer: ev.viewer, text: '🎆 celebration running — hold that thought!' }); return; }
+    if (word === 'DRUM') {
+      if (D.drum < 60) feed.push({ viewer: ev.viewer, text: '🥁 drum at ' + D.drum + '/60 — comments, likes and gifts build the beat!' });
+      else {
+        D.drum = 0; D.drums++; awardXP(ev.viewer, 10);
+        var spot = spotlightRandomDancer(); confetti(12);
+        feed.push({ viewer: null, text: '🥁 DRUM! ' + name + ' drops the klong beat — +15% energy' +
+          (spot ? ' and ' + spot.viewer.name + ' takes the spotlight!' : '!') });
+        TikLive.audio.fanfare();
+        addEnergy(15, 'drum');
+      }
+    } else if (word === 'LANTERN' || word === 'GARLAND') {
+      var side = word === 'LANTERN' ? 'lantern' : 'garland';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'lantern') D.lanternVotes--; else if (prev === 'garland') D.garlandVotes--;
+        D.voters[name] = side;
+        if (side === 'lantern') D.lanternVotes++; else D.garlandVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'lantern' ? '🏮 LANTERN' : '🌸 GARLAND') +
+          ' — LANTERN ' + D.lanternVotes + ' · GARLAND ' + D.garlandVotes + ' (first to 3 sets the fair!)' });
+        if (D.lanternVotes >= 3 || D.garlandVotes >= 3) {
+          D.mode = D.lanternVotes >= 3 ? 'lantern' : 'garland';
+          D.modeUntil = Date.now() + 45000;
+          D.lanternVotes = 0; D.garlandVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'lantern'
+            ? '🏮 LANTERN FAIR for 45s — every energy gain x1.5, light it up!'
+            : '🌸 GARLAND FAIR for 45s — energy decay and losses halved, hold the floor!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'RAIN') {
+      if (state.energy < 30)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the floor is too quiet for monsoon rain — raise the energy first!' });
+      else if (D.umbrella || Date.now() - D.lastRainAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the sky needs a breather — rain recharging!' });
+      else startRain(name);
+    } else if (word === 'UMBRELLA') {
+      if (D.umbrella && !D.umbrella.by[name]) {
+        D.umbrella.by[name] = 1; D.umbrella.count++;
+        awardXP(ev.viewer, 5);
+        if (D.umbrella.count >= 3) {
+          D.hazardUntil = 0; D.umbrella = null; D.umbrellaWins++;
+          feed.push({ viewer: null, text: '☂️ UMBRELLAS UP! The floor rides out the monsoon — +8% energy!' });
+          TikLive.audio.pop();
+          addEnergy(8, 'umbrella');
+        } else feed.push({ viewer: ev.viewer, text: '☂️ UMBRELLA ' + D.umbrella.count + '/3 — cover the dancers!' });
+      }
+    } else if (word === 'ENCORE') {
+      if (D.encore && !D.encore.by[name]) {
+        D.encore.by[name] = 1; D.encore.count++;
+        awardXP(ev.viewer, 10);
+        if (D.encore.count >= 3) {
+          D.encore = null; D.encoreSaves++; D.encoreUsed = true;
+          confetti(16); fireworks(4);
+          feed.push({ viewer: null, text: '🎤 ENCORE! The crowd brings the band back — +25% energy!' });
+          TikLive.audio.fanfare();
+          addEnergy(25, 'encore');
+        } else feed.push({ viewer: ev.viewer, text: '🎤 ENCORE ' + D.encore.count + '/3 — louder!' });
+      }
+    } else if (word === 'GOLD') {
+      if (D.goldPending > 0) {
+        D.goldPending--; D.goldClaimed++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var d = state.dancers[name];
+        if (d) { d.garland = true; d.spotlightUntil = Date.now() + 6000; state.spotlightName = name;
+          setTimeout(function () { if (state.spotlightName === name) { state.spotlightName = null; renderDancers(); } }, 6000);
+          renderDancers(); }
+        confetti(14);
+        feed.push({ viewer: null, text: '🌼 ' + name + ' claimed the GOLDEN GARLAND — +15% energy, spotlight, and a shield vs the next energy loss!' });
+        TikLive.audio.chaChing();
+        addEnergy(15, 'golden garland');
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var d = addDancer(ev);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'DRUM' || depthWord === 'LANTERN' || depthWord === 'GARLAND' ||
+        depthWord === 'RAIN' || depthWord === 'UMBRELLA' || depthWord === 'ENCORE' || depthWord === 'GOLD') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     var songTitle = parseSongRequest(ev.text);
     if (songTitle) {
       if (requestSong(ev.viewer.name, songTitle)) {
@@ -345,6 +555,7 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes stir the drum
     likeMeter.add(n);
     save();
   });
@@ -352,6 +563,15 @@
     state.totalGifts++;
     state.giftTotals[ev.viewer.name] = (state.giftTotals[ev.viewer.name] || 0) + ev.coins;
     addDancer(ev);
+    // depth: gifts build the drum, earn Fair Crew XP, drop golden garlands
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+    else { awardXP(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.goldPending < 3) {
+      D.goldPending++;
+      feed.push({ viewer: null, text: '🌼 Every 5th gift drops a GOLDEN GARLAND — first GOLD claims +15% + spotlight + shield!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'small') {
@@ -382,12 +602,14 @@
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); renderDepth(); // depth: Fair Crew XP
     addEnergy(SETTINGS.shareEnergy, 'share');
     feed.push({ viewer: ev.viewer, text: '🔁 shared the fair! +' + SETTINGS.shareEnergy + '% energy!' });
     save();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); renderDepth(); // depth: Fair Crew XP
     addDancer(ev, { garland: true });
     feed.push({ viewer: ev.viewer, text: '➕ followed and joins the floor with a flower garland! 🌸' });
     TikLive.audio.pop();
@@ -403,6 +625,7 @@
     var now = Date.now();
     // Energy decay: slower in an empty room, floored at 20% there.
     var decayRate = realDancerCount() === 0 ? SETTINGS.emptyDecayPerSec : SETTINGS.energyDecayPerSec;
+    if (D.mode === 'garland') decayRate *= 0.5; // depth: GARLAND decay halved
     if (!state.celebrating) {
       state.energy = Math.max(realDancerCount() === 0 ? SETTINGS.emptyEnergyFloor : 0,
         state.energy - decayRate * 0.25);
@@ -421,6 +644,17 @@
       renderDancers();
     }
     if (!state.celebrating && now >= state.songEndsAt) endSong();
+    // depth: periodic monsoon, rain expiry, fair-mode expiry, encore watch
+    if (!state.celebrating && realDancerCount() > 0 && state.energy >= 30 && now >= D.nextRainAt &&
+        !D.umbrella && now - D.lastRainAt >= 20000) startRain(null);
+    if (D.umbrella && !state.celebrating && now >= D.hazardUntil) {
+      D.umbrella = null; D.rainWins++;
+      feed.push({ viewer: null, text: '🌧️ The monsoon soaks the dance floor — energy drops 20%!' });
+      loseEnergy(20, 'monsoon rain');
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
     renderHud();
   }, 250);
 
@@ -924,7 +1158,7 @@
   SETTINGS.aiDancers.forEach(function (name) {
     addDancer({ viewer: { name: name, photoUrl: '' } }, { ai: true });
   });
-  renderHud(); renderDancers(); renderRequests(); renderGifters();
+  renderHud(); renderDancers(); renderRequests(); renderGifters(); renderDepth();
   feed.push({ viewer: null, text: '🎡 Welcome to the Ramwong Fair! Comment to dance, request a song!' });
 
   window.__tikliveDemoSequence = [
@@ -960,7 +1194,26 @@
         spotlight: state.spotlightName,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        drum: D.drum, drums: D.drums, blowouts: D.blowouts,
+        blowoutActive: Date.now() < D.blowoutUntil,
+        lanternVotes: D.lanternVotes, garlandVotes: D.garlandVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        rains: D.rains, rainActive: !!D.umbrella,
+        rainInMs: Math.max(0, D.nextRainAt - Date.now()),
+        umbrella: D.umbrella ? D.umbrella.count : null,
+        umbrellaWins: D.umbrellaWins, rainWins: D.rainWins,
+        encore: D.encore ? D.encore.count : null, encoreSaves: D.encoreSaves,
+        encoreUsed: D.encoreUsed, peakEnergy: Math.round(D.peakEnergy),
+        goldPending: D.goldPending, goldClaimed: D.goldClaimed,
+        shield: D.shield, shieldedLosses: D.shieldedLosses,
+        garlandSaves: D.garlandSaves, lanternBoosts: D.lanternBoosts,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topRainCaller: (function () { var t = topOf(D.rainCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -991,11 +1244,12 @@
       celebrationEl.classList.add('hidden');
       stageWrapEl.style.removeProperty('--rf-light');
       stageWrapEl.classList.remove('rf-fast');
+      resetDepthAll();
       store.clear();
       SETTINGS.aiDancers.forEach(function (name) {
         addDancer({ viewer: { name: name, photoUrl: '' } }, { ai: true });
       });
-      renderHud(); renderDancers(); renderRequests(); renderGifters();
+      renderHud(); renderDancers(); renderRequests(); renderGifters(); renderDepth();
     }
   });
 })();

@@ -24,6 +24,37 @@ Best-of-3 matches: first to 2 round wins takes the match.
 - **➕ Follow** — join the trailing side (if new) with a wide block.
 - **Join** — prompt to type a side word.
 
+### Depth systems (chat words, exact match)
+
+- **🪝 Crane Power / `HOIST`** — plain chat, likes, gifts, shares
+  and follows charge the crane; `HOIST` pumps it +6 under 60, and
+  at **60–99** claims the CRANE HOIST for your tower: in battle
+  your sliding block is perfect-placed dead centre, in the lobby
+  you bank a refund token + wider next block + top lock. At **100
+  unspent the cable snaps**: each tower loses a refund token and
+  its queued width, sliders wobble (stacked blocks are safe).
+- **🧱 `WIDE` vs ⏩ `FAST` vote** — first to 3 (switchable) sets
+  the build style for 45s: WIDE spawns every block +40px wider,
+  FAST auto-drops both cranes 120ms sooner.
+- **🌬️ `WIND` gust vs 🦺 `BRACE` x3** — three distinct viewers
+  chanting `WIND` (or the periodic gust) sends a gust at both
+  towers; `BRACE` x3 distinct in 8s holds them steady (+10 crane
+  power), otherwise crane power −15, sliders wobble and the taller
+  tower's top block topples (a lock is spent instead; the last
+  block always stands).
+- **🪜 `SCAFFOLD` x3 comeback** — once a tower trails by 2+
+  blocks in battle, chat scaffolds it a free locked block, once
+  per round.
+- **🧱 Golden Brick / `BRICK`** — every 5 gifts drops a golden
+  brick; first `BRICK` claims it for their tower (refund token,
+  lock, wider steadier block) plus a shield against the next
+  cable snap or gust.
+- **🏆 Site Crew XP** — chat, votes, braces, scaffolds, claims and
+  gifts earn XP toward Rookie → Hod Carrier → Bricklayer → Foreman
+  → Master Builder, persisted across reloads. Effective depth
+  words from a new viewer join them to the trailing tower;
+  inactive `BRACE`/`SCAFFOLD`/`BRICK` join nobody.
+
 ## Streamer controls
 
 - **⌨️ `A` / `←`** drops RED, **`L` / `→`** drops BLUE; on-screen
@@ -51,6 +82,11 @@ Best-of-3 matches: first to 2 round wins takes the match.
 | Follow | Wide block (joins trailing side) | — |
 | Join (room entry) | — | "TYPE 1 / 2" prompt |
 | Streamer `A`/`←`, `L`/`→` | Drop RED / BLUE now | Pre-empts auto-drop |
+| Comment `HOIST` | Pump crane +6, or claim at 60–99 | Perfect-place in battle; snap at 100 |
+| Comment `WIDE` / `FAST` | Build-style vote, first to 3 | +40px blocks / −120ms auto-drop, 45s |
+| Comment `WIND` x3 / `BRACE` x3 | Summon gust / brace against it | Gust: −15 power, taller top block falls |
+| Comment `SCAFFOLD` x3 | Free locked block for trailing tower | Trails by 2+, once per round |
+| Comment `BRICK` | Claim golden brick (every 5 gifts) | Refund + lock + shield |
 
 All values are suggested defaults (not stated on the source page)
 and editable in `SETTINGS` at the top of `game.js`. Perfect drops

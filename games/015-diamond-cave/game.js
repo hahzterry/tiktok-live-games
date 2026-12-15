@@ -52,6 +52,26 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     commentCooldownMs: 30000,    // 1 named diamond per viewer per 30s
     commentAdd: 1,               // named diamond adds 1 back to the pile
     shareVacuum: 25,             // share vacuums this many instantly
+    // ---- depth pass systems ----
+    veinPhases: [                // crystal vein cycle: suction multiplier rotates
+      { id: 'rich', label: '💎 RICH VEIN', mult: 2, secs: 25 },
+      { id: 'hard', label: '🪨 HARD ROCK', mult: 0.5, secs: 20 },
+      { id: 'glitter', label: '✨ GLITTER VEIN', mult: 1.25, secs: 25 }
+    ],
+    geodeThresholds: [0.75, 0.5, 0.25], // pile fraction left that cracks a geode open
+    geodeWindowMs: 45000,        // comment CRACK before it seals again
+    geodeBonusFrac: 0.03,        // CRACK vacuums 3% of the mountain
+    clogPerGift: { small: 6, medium: 12, large: 18 }, // filter strain per gift
+    flushAt: 70,                 // comment FLUSH at/above this for the burst
+    flushFracPerPoint: 0.0004,   // burst = clog x mountain x this x vein mult
+    cloggedMs: 10000,            // filter hits 100 unflushed: suction halved this long
+    lightsToRestore: 5,          // unique LIGHT comments end a power cut early
+    forkWindowMs: 20000,         // LEFT/RIGHT vote after a shower/avalanche
+    forkVotesToResolve: 5,       // ...or resolves early at this many votes
+    forkCooldownMs: 60000,
+    forkSafeFrac: 0.01,          // LEFT: safe vacuum 1% of the mountain
+    forkRiskWinFrac: 0.06,       // RIGHT: 50% vacuum 6% ...
+    forkRiskLoseFrac: 0.03,      // ...50% +3% back (capped at mountain size)
     autoBuy: false,              // streamer (or auto-buy) spends banked diamonds
     winDelayMs: 10000,           // win screen length before the next mountain
     persistMs: 5 * 60 * 1000,    // persist counter / banked / shop 5 min across reloads
@@ -112,6 +132,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     namedDiamonds: [],           // {name} dropped into the pile
     namedCooldowns: {},
     events: 0,
+    // ---- depth pass state ----
+    veinIdx: 0, veinUntil: Date.now() + 25000,
+    geode: null, geodeDone: {}, geodesFound: 0, geodesSealed: 0,
+    clog: 0, cloggedUntil: 0, flushes: 0, flushedTotal: 0, cloggedCount: 0,
+    miners: {}, rankUps: 0,            // name -> {xp, rank}; persists across mountains
+    lights: {}, lightsRestored: 0,     // unique LIGHT viewers this power cut
+    fork: null, forksResolved: 0, forkResult: null, forkCooldownUntil: 0,
     wins: saved.wins || 0,
     vacuumedTotal: 0
   };
@@ -198,6 +225,104 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       large: state.largeGiftCount % 2 === 0 ? '🌪️ tornado' : '😈 avalanche'
     };
   }
+  // ---- depth: miner ranks (XP from every action, persists across mountains) ----
+  var RANKS = [
+    { name: 'Pebble Picker', icon: '🪨', xp: 0 },
+    { name: 'Gem Hunter', icon: '⛏️', xp: 10 },
+    { name: 'Crystal Cutter', icon: '🔷', xp: 30 },
+    { name: 'Diamond Baron', icon: '👑', xp: 75 },
+    { name: 'Cave Legend', icon: '💎', xp: 150 }
+  ];
+  function gainXp(viewer, n) {
+    if (!viewer || !viewer.name || !n) return;
+    var m = state.miners[viewer.name] || (state.miners[viewer.name] = { xp: 0, rank: 0 });
+    m.xp += n;
+    var r = 0;
+    RANKS.forEach(function (rk, i) { if (m.xp >= rk.xp) r = i; });
+    if (r > m.rank) {
+      m.rank = r; state.rankUps++;
+      dcFloater(540, 250, RANKS[r].icon + ' ' + viewer.name + ' is now ' + RANKS[r].name + '!', '#fde047', 44);
+      feed.push({ viewer: viewer, text: RANKS[r].icon + ' promoted to ' + RANKS[r].name + '! (' + m.xp + ' miner XP)' });
+      TikLive.audio.chaChing();
+    }
+  }
+  function topMiner() {
+    var best = null;
+    Object.keys(state.miners).forEach(function (n) {
+      if (!best || state.miners[n].xp > state.miners[best].xp) best = n;
+    });
+    return best ? { name: best, xp: state.miners[best].xp, rank: RANKS[state.miners[best].rank].name,
+      icon: RANKS[state.miners[best].rank].icon } : null;
+  }
+  function vein() { return SETTINGS.veinPhases[state.veinIdx]; }
+  function isClogged() { return Date.now() < state.cloggedUntil; }
+  function addClog(n) {
+    if (state.phase !== 'mining' || isClogged()) return;
+    state.clog = Math.min(100, state.clog + n);
+    if (state.clog >= 100) {
+      state.clog = 0; state.cloggedCount++;
+      state.cloggedUntil = Date.now() + SETTINGS.cloggedMs;
+      dcFloater(760, 430, '🌀 FILTER CLOGGED!', '#fca5a5', 50);
+      dcShake(9, 500); dcComboBreak();
+      dcCallout('🌀 FILTER CLOGGED — SUCTION HALVED!', true);
+      feed.push({ viewer: { name: 'Cave' }, text: '🌀 the vacuum filter clogged solid! Suction halved for ' + (SETTINGS.cloggedMs / 1000) + 's — FLUSH at 70+ next time!' });
+      TikLive.audio.thud();
+    }
+  }
+  function checkGeode() {
+    if (state.phase !== 'mining' || state.geode || state.remaining <= 0) return;
+    for (var i = 0; i < SETTINGS.geodeThresholds.length; i++) {
+      var th = SETTINGS.geodeThresholds[i];
+      if (!state.geodeDone[th] && state.remaining <= state.mountainTotal * th) {
+        state.geodeDone[th] = true;
+        state.geode = { threshold: th, until: Date.now() + SETTINGS.geodeWindowMs };
+        dcFloater(540, 300, '🥚 GEODE CRACKED OPEN!', '#f0abfc', 50);
+        dcBurst(672, 442, 44, ['#f0abfc', '#7dd3fc', '#fde047', '#ffffff'], 1.4);
+        dcCallout('🥚 GEODE OPEN — COMMENT CRACK!', false, 3200);
+        feed.push({ viewer: { name: 'Cave' }, text: '🥚 a giant geode cracked open at ' + Math.round(th * 100) + '% left! First CRACK vacuums ' + TikLive.fmtNum(Math.round(state.mountainTotal * SETTINGS.geodeBonusFrac)) + '!' });
+        TikLive.audio.fanfare();
+        return;
+      }
+    }
+  }
+  function openFork(viewer) {
+    if (state.phase !== 'mining' || state.fork || Date.now() < state.forkCooldownUntil) return;
+    state.fork = { left: 0, right: 0, voters: {}, until: Date.now() + SETTINGS.forkWindowMs, openedBy: viewer ? viewer.name : '' };
+    state.forkCooldownUntil = Date.now() + SETTINGS.forkCooldownMs;
+    dcCallout('🛤️ CAVE FORK — VOTE LEFT OR RIGHT!', false, 3200);
+    feed.push({ viewer: { name: 'Cave' }, text: '🛤️ the sabotage split the cave! LEFT = safe −' + TikLive.fmtNum(Math.round(state.mountainTotal * SETTINGS.forkSafeFrac)) + ' · RIGHT = gamble −' + TikLive.fmtNum(Math.round(state.mountainTotal * SETTINGS.forkRiskWinFrac)) + ' or +' + TikLive.fmtNum(Math.round(state.mountainTotal * SETTINGS.forkRiskLoseFrac)) + '!' });
+  }
+  function resolveFork() {
+    var f = state.fork; if (!f) return;
+    state.fork = null; state.forksResolved++;
+    var side = f.right > f.left ? 'right' : 'left'; // tie goes safe
+    Object.keys(f.voters).forEach(function (n) { gainXp({ name: n }, 3); });
+    if (side === 'left') {
+      var safe = Math.round(state.mountainTotal * SETTINGS.forkSafeFrac);
+      state.forkResult = { side: 'left', left: f.left, right: f.right, delta: -safe };
+      dcFloater(540, 330, '🛤️ LEFT TUNNEL −' + TikLive.fmtNum(safe) + '!', '#bbf7d0', 50);
+      dcCallout('🛤️ LEFT WINS — SAFE TUNNEL!');
+      feed.push({ viewer: { name: 'Cave' }, text: '🛤️ LEFT tunnel (' + f.left + '–' + f.right + '): safely vacuumed ' + TikLive.fmtNum(safe) + '!' });
+      vacuumDiamonds(safe, null);
+    } else if (Math.random() < 0.5) {
+      var win = Math.round(state.mountainTotal * SETTINGS.forkRiskWinFrac);
+      state.forkResult = { side: 'right', left: f.left, right: f.right, delta: -win };
+      dcFloater(540, 330, '🎲 RIGHT PAYS OFF −' + TikLive.fmtNum(win) + '!', '#fde047', 52);
+      dcBurst(540, 480, 56, ['#fde047', '#7dd3fc', '#ffffff'], 1.6); dcShake(7, 420);
+      dcCallout('🎲 RIGHT TUNNEL — JACKPOT VEIN!');
+      feed.push({ viewer: { name: 'Cave' }, text: '🎲 RIGHT tunnel (' + f.right + '–' + f.left + ') hit a jackpot vein: −' + TikLive.fmtNum(win) + '!' });
+      vacuumDiamonds(win, null);
+    } else {
+      var lose = Math.round(state.mountainTotal * SETTINGS.forkRiskLoseFrac);
+      var added = addDiamonds(lose, null);
+      state.forkResult = { side: 'right', left: f.left, right: f.right, delta: added };
+      dcFloater(540, 330, '🎲 CAVE-IN! +' + TikLive.fmtNum(added) + '!', '#fca5a5', 52);
+      dcShake(13, 700); dcComboBreak();
+      dcCallout('🎲 RIGHT TUNNEL — CAVE-IN!', true);
+      feed.push({ viewer: { name: 'Cave' }, text: '🎲 RIGHT tunnel (' + f.right + '–' + f.left + ') caved in: +' + TikLive.fmtNum(added) + ' back!' });
+      TikLive.audio.thud();
+    }
+  }
   var dcMuteBtn = document.getElementById('dc-mute');
   function dcSyncMute() { dcMuteBtn.textContent = TikLive.audio.isMuted() ? '🔇' : '🔊'; }
   dcMuteBtn.addEventListener('click', function () { TikLive.audio.setMuted(!TikLive.audio.isMuted()); dcSyncMute(); });
@@ -215,8 +340,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function vacuumRate() {
     if (state.phase !== 'mining' || isPowerCut()) return 0;
     var likeBoost = Date.now() < state.suctionUntil ? state.suctionPower : 0;
-    return SETTINGS.vacuums[state.vacuumIdx].rate * upgradeMult() + likeBoost +
+    var raw = SETTINGS.vacuums[state.vacuumIdx].rate * upgradeMult() + likeBoost +
       activeDrones().length * SETTINGS.droneRate + (isTornado() ? SETTINGS.tornadoRate : 0);
+    return raw * vein().mult * (isClogged() ? 0.5 : 1);
   }
   function addDiamonds(n, viewer) {
     // avalanche / shower at the starting total: cap at the mountain's starting size
@@ -237,7 +363,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (viewer) state.helpers[viewer.name] = (state.helpers[viewer.name] || 0) + got;
     spawnDiamonds(Math.min(14, Math.ceil(got)));
     renderStrips();
-    if (state.remaining <= 0) winMountain();
+    if (state.remaining <= 0) winMountain(); else checkGeode();
   }
   function spawnDiamonds(n) {
     if (motion.matches) return;
@@ -267,6 +393,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     dcShake(7, 420); dcComboBreak(); dcMoodOverride = 'worried'; dcMoodUntil = Date.now() + 1800;
     dcCallout('😈 CRYSTAL SHOWER — PILE GROWS!', true);
     TikLive.audio.sad();
+    openFork(viewer);
   }
   function doBucket(viewer) {
     fx.bucketAt = Date.now();
@@ -282,6 +409,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var until = now + SETTINGS.powerCutSeconds * 1000;
     var cutMs = Math.max(0, until - Math.max(now, state.powerCutUntil));
     state.powerCutUntil = until;
+    state.lights = {}; // fresh lantern crew for this cut
     // helpers pause and resume after: freeze drone + tornado timers for the cut
     state.drones.forEach(function (d) { d.until += cutMs; });
     if (isTornado()) state.tornadoUntil += cutMs;
@@ -308,6 +436,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     dcShake(16, 850); dcComboBreak(); dcMoodOverride = 'worried'; dcMoodUntil = Date.now() + 2400;
     dcCallout('😈 AVALANCHE — MOUNTAIN BURIED!', true, 3000);
     TikLive.audio.thud();
+    openFork(viewer);
   }
   function topList(map, n) {
     return Object.keys(map).sort(function (a, b) { return map[b] - map[a]; }).slice(0, n)
@@ -413,7 +542,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     document.getElementById('dc-win-sub').textContent = 'Mountain ' + state.mountain + ' cleared — ' + TikLive.fmtNum(state.vacuumedTotal) + ' diamonds vacuumed!';
     document.getElementById('dc-win-lists').innerHTML =
       '💪 Top helpers: ' + (topList(state.helpers, 3) || '—') + '<br>😈 Top saboteurs: ' + (topList(state.saboteurs, 3) || '—') +
-      '<br>💎 Best gem rush: x' + dcBestCombo;
+      '<br>💎 Best gem rush: x' + dcBestCombo +
+      '<br>🥚 Geodes cracked: ' + state.geodesFound + ' · 🌀 Flushes: ' + state.flushes +
+      ' · 🛤️ Forks: ' + state.forksResolved + ' · 🔦 Lantern rescues: ' + state.lightsRestored +
+      (topMiner() ? '<br>' + topMiner().icon + ' Top miner: ' + TikLive.escapeHtml(topMiner().name) + ' (' + topMiner().rank + ', ' + topMiner().xp + ' XP)' : '');
     dcBurst(540, 430, 90, ['#7dd3fc', '#fde047', '#f0abfc', '#86efac', '#ffffff'], 2);
     dcShake(10, 650); dcCallout('🏆 MOUNTAIN CLEARED!', false, 3600);
     dcFloater(540, 250, '💎💎💎', '#fde047', 76);
@@ -432,6 +564,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.drones = [];
     state.tornadoUntil = 0;
     state.powerCutUntil = 0;
+    state.geode = null; state.geodeDone = {};
+    state.clog = 0; state.cloggedUntil = 0;
+    state.lights = {}; state.fork = null; state.forkCooldownUntil = 0;
     winEl.classList.add('hidden');
     dcCombo = 0; dcBestCombo = 0; dcComboEl.className = 'hidden'; dcTensionKey = '';
     dcRemainShown = state.remaining;
@@ -457,7 +592,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         state.vacuumedTotal += got;
         if (Math.random() < rate * dt * 0.35) spawnDiamonds(1);
         if (now - clinkAt > 700 && particles.length) { clinkAt = now; TikLive.audio.beep(1800 + Math.random() * 600, 40); }
-        if (state.remaining <= 0) winMountain();
+        if (state.remaining <= 0) winMountain(); else checkGeode();
       }
       if (state.autoBuy) { // auto-buy spends banked diamonds on the next kit
         while (tryBuy('vacuum')) { /* keep buying while affordable */ }
@@ -468,6 +603,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       if (now - state.wonAt >= SETTINGS.winDelayMs) nextMountain();
     }
     state.drones = activeDrones();
+    // ---- depth timers ----
+    if (now >= state.veinUntil) {
+      state.veinIdx = (state.veinIdx + 1) % SETTINGS.veinPhases.length;
+      state.veinUntil = now + vein().secs * 1000;
+      dcFloater(540, 210, vein().label + ' ×' + vein().mult + ' suction!', vein().id === 'hard' ? '#fca5a5' : '#fde047', 46);
+      feed.push({ viewer: { name: 'Cave' }, text: vein().label + '! Suction ×' + vein().mult + ' for ' + vein().secs + 's' });
+    }
+    if (state.geode && now >= state.geode.until) {
+      state.geode = null; state.geodesSealed++;
+      dcFloater(672, 300, '🥚 geode sealed shut…', '#c4b5fd', 42);
+      feed.push({ viewer: { name: 'Cave' }, text: '🥚 the geode sealed shut — CRACK faster next time!' });
+      checkGeode(); // a deeper threshold may already be crossed
+    }
+    if (state.fork && now >= state.fork.until) resolveFork();
     if (!isPowerCut()) {
       miningClock += dt;
       if (!motion.matches) nozzleX = 540 + Math.sin(miningClock * .91) * 192;
@@ -513,12 +662,62 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ? '🔌 POWER CUT ' + Math.ceil((state.powerCutUntil - Date.now()) / 1000) + 's — vacuum paused!'
       : (isTornado() ? '🌪️ TORNADO ' + Math.ceil((state.tornadoUntil - Date.now()) / 1000) + 's' : '') +
         (activeDrones().length ? ' 🤖 ' + activeDrones().length + ' drone' + (activeDrones().length > 1 ? 's' : '') + ' working' : '');
+    // ---- depth strip ----
+    var dVein = document.getElementById('d-vein'), dGeode = document.getElementById('d-geode'),
+      dClog = document.getElementById('d-clog'), dMiner = document.getElementById('d-miner'),
+      dFork = document.getElementById('d-fork'), dLight = document.getElementById('d-light');
+    if (dVein) {
+      var vSecs = Math.max(0, Math.ceil((state.veinUntil - Date.now()) / 1000));
+      dVein.textContent = vein().label + ' ×' + vein().mult + ' ' + vSecs + 's';
+      dVein.className = 'd-chip' + (vein().id === 'rich' ? ' d-ready' : vein().id === 'hard' ? ' d-bad' : '');
+      if (state.geode) {
+        dGeode.textContent = '🥚 GEODE OPEN — CRACK! ' + Math.max(0, Math.ceil((state.geode.until - Date.now()) / 1000)) + 's';
+        dGeode.className = 'd-chip d-ready';
+      } else {
+        var nextTh = SETTINGS.geodeThresholds.filter(function (th) { return !state.geodeDone[th]; })[0];
+        dGeode.textContent = nextTh ? '🥚 geode at ' + Math.round(nextTh * 100) + '% left · ' + state.geodesFound + ' cracked'
+          : '🥚 all geodes done · ' + state.geodesFound + ' cracked';
+        dGeode.className = 'd-chip';
+      }
+      if (isClogged()) {
+        dClog.textContent = '🌀 CLOGGED ' + Math.ceil((state.cloggedUntil - Date.now()) / 1000) + 's — suction halved';
+        dClog.className = 'd-chip d-bad';
+      } else if (state.clog >= SETTINGS.flushAt) {
+        dClog.textContent = '🌀 FLUSH READY ' + Math.floor(state.clog) + '!';
+        dClog.className = 'd-chip d-ready';
+      } else {
+        dClog.textContent = '🌀 filter ' + Math.floor(state.clog) + '/' + SETTINGS.flushAt;
+        dClog.className = 'd-chip';
+      }
+      var tm = topMiner();
+      dMiner.textContent = tm ? tm.icon + ' ' + tm.rank + ' ' + tm.name + ' ' + tm.xp + 'XP' : '⛏️ miner: comment!';
+      dMiner.className = 'd-chip';
+      if (state.fork) {
+        dFork.textContent = '🛤️ LEFT ' + state.fork.left + ' · RIGHT ' + state.fork.right + ' — vote!';
+        dFork.className = 'd-chip d-ready';
+      } else {
+        dFork.textContent = '🛤️ fork: sabotage opens a vote';
+        dFork.className = 'd-chip';
+      }
+      if (isPowerCut()) {
+        dLight.textContent = '🔦 LIGHT! ' + Object.keys(state.lights).length + '/' + SETTINGS.lightsToRestore;
+        dLight.className = 'd-chip d-bad';
+      } else {
+        dLight.textContent = '🔦 lanterns ready';
+        dLight.className = 'd-chip';
+      }
+    }
     // persistent prompt teaches the next job in every gift tier
     var dcJobs = dcNextJobs();
     var dcVac = nextVacuum(), dcUp = nextUpgrade();
     var dcBuyable = (dcVac && state.banked >= dcVac.price) ? dcVac.name : (dcUp && state.banked >= dcUp.price) ? dcUp.name : '';
     var dcNextCta = state.phase !== 'mining' ? '🏆 Mountain cleared — next mountain incoming!'
-      : isPowerCut() ? '🔌 Power cut! Next medium gift = ' + dcJobs.medium + ' • ❤️ likes ready the suction'
+      : isPowerCut() ? '🔦 POWER CUT — comment LIGHT! ' + Object.keys(state.lights).length + '/' + SETTINGS.lightsToRestore + ' lanterns to restore power'
+      : state.geode ? '🥚 GEODE OPEN — first to comment CRACK vacuums ' + TikLive.fmtNum(Math.round(state.mountainTotal * SETTINGS.geodeBonusFrac)) + '!'
+      : state.fork ? '🛤️ CAVE FORK — vote LEFT (safe) or RIGHT (gamble)! ' + state.fork.left + '–' + state.fork.right
+      : state.clog >= SETTINGS.flushAt ? '🌀 FILTER FULL — comment FLUSH for a suction burst!'
+      : vein().id === 'rich' ? '💎 RICH VEIN ×2 suction — ❤️ likes + 🎁 gifts now! Next small = ' + dcJobs.small
+      : vein().id === 'hard' ? '🪨 HARD ROCK ×0.5 suction — hold big gifts! Next small = ' + dcJobs.small
       : state.remaining <= state.mountainTotal * 0.1 ? '🔥 Almost clear! ❤️ likes = suction • 🎁 next large = ' + dcJobs.large
       : dcBuyable ? '🛒 Banked enough for ' + dcBuyable + '! Buy it below • 🎁 next small = ' + dcJobs.small
       : '💬 Comment = YOUR diamond • ❤️ Likes = suction • 🎁 Small: ' + dcJobs.small + ' • Medium: ' + dcJobs.medium + ' • Large: ' + dcJobs.large;
@@ -1140,6 +1339,57 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         drawGem(sp.x + (k - 3.5) * 34, sp.y + 26 + ((k * 23) % 40), 9, k, k % 5);
       }
     });
+    // ---- depth: vein tint, open geode, fork signs, clog smoke ----
+    if (vein().id === 'rich' && state.phase === 'mining') {
+      for (var vs = 0; vs < 10; vs++) sparkle(240 + rnd(vs * 7) * 600, pileTop + 40 + rnd(vs * 11) * 240, 13, 0.35 + Math.abs(Math.sin(t * 3 + vs)) * 0.55);
+    } else if (vein().id === 'hard' && state.phase === 'mining') {
+      ctx.fillStyle = 'rgba(87,83,78,.16)'; ctx.fillRect(120, pileTop - 30, 840, pileH + 30);
+    }
+    if (state.geode) {
+      var gx = 672, gy = 442, pulse = 1 + Math.sin(t * 5) * 0.045;
+      var gGlow = ctx.createRadialGradient(gx, gy, 6, gx, gy, 150);
+      gGlow.addColorStop(0, 'rgba(240,171,252,.55)'); gGlow.addColorStop(1, 'rgba(240,171,252,0)');
+      ctx.fillStyle = gGlow; ctx.fillRect(gx - 155, gy - 155, 310, 310);
+      ctx.save(); ctx.translate(gx, gy); ctx.scale(pulse, pulse);
+      ctx.fillStyle = '#57534e';
+      ctx.beginPath(); ctx.ellipse(0, 0, 86, 104, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#78716c';
+      ctx.beginPath(); ctx.ellipse(-24, -34, 52, 66, -0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#3b0764';
+      ctx.beginPath(); ctx.ellipse(0, 0, 58, 76, 0, 0, Math.PI * 2); ctx.fill();
+      for (var gc = 0; gc < 10; gc++) {
+        var ga = gc / 10 * 6.283, gr = 36 + (gc % 3) * 12;
+        crystalShard(Math.cos(ga) * gr * 0.8, Math.sin(ga) * gr + 26, 34 + (gc % 4) * 9, 11, Math.cos(ga) * 0.5, gc % 5);
+      }
+      drawGem(0, -6, 36, Math.sin(t * 2.4) * 0.16, 1);
+      ctx.strokeStyle = '#292524'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-70, -78); ctx.lineTo(-30, -38); ctx.lineTo(-52, 4); ctx.lineTo(-18, 44); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(66, -70); ctx.lineTo(34, -30); ctx.lineTo(54, 16); ctx.lineTo(24, 52); ctx.stroke();
+      ctx.restore();
+      ctx.font = '900 34px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(20,8,36,.92)';
+      var gLabel = '🥚 CRACK! ' + Math.max(0, Math.ceil((state.geode.until - Date.now()) / 1000)) + 's';
+      ctx.strokeText(gLabel, gx, gy - 128); ctx.fillStyle = '#f0abfc'; ctx.fillText(gLabel, gx, gy - 128);
+      ctx.textAlign = 'left';
+    }
+    if (state.fork) {
+      [['◀ LEFT', state.fork.left, 222, '#86efac'], ['RIGHT ▶', state.fork.right, 858, '#fde047']].forEach(function (sg) {
+        ctx.fillStyle = '#5b3a1e'; ctx.fillRect(sg[2] - 9, 330, 18, 120);
+        ctx.fillStyle = 'rgba(69,26,3,.94)'; rr(sg[2] - 118, 252, 236, 84, 16); ctx.fill();
+        ctx.strokeStyle = sg[3]; ctx.lineWidth = 4; rr(sg[2] - 118, 252, 236, 84, 16); ctx.stroke();
+        ctx.fillStyle = sg[3]; ctx.font = '900 36px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(sg[0] + ' ' + sg[1], sg[2], 306);
+        ctx.textAlign = 'left';
+      });
+    }
+    if ((state.clog >= SETTINGS.flushAt || isClogged()) && state.phase === 'mining') {
+      for (var sm = 0; sm < 6; sm++) {
+        var smAge = ((t * 0.55 + sm / 6) % 1);
+        ctx.save(); ctx.globalAlpha = (1 - smAge) * 0.5;
+        ellipse(904 + Math.sin(sm * 2.4 + t * 2) * 22, 596 - smAge * 150, 20 + smAge * 34, 15 + smAge * 24, isClogged() ? '#78716c' : '#a8a29e');
+        ctx.restore();
+      }
+    }
     // foreground crystals + rocks
     crystalCluster(52 - dcPar * 2.2, 902, 0.62, 33);
     crystalCluster(1040 - dcPar * 2.2, 906, 0.55, 47);
@@ -1194,6 +1444,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('like', function (ev) {
     state.events++; dcNoteEvent(); likeMeter.add(ev.count || 1);
+    gainXp(ev.viewer, 1);
+    addClog(Math.min(4, (ev.count || 1) / 100));
     if ((ev.count || 1) >= 20) {
       dcFloater(540, 360, '❤️ SUCTION +' + (ev.count || 1) + '!', '#f9a8d4', 48);
       dcBurst(nozzleX, 300, 18, ['#f9a8d4', '#7dd3fc', '#ffffff'], .9);
@@ -1207,6 +1459,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     dcAnticipateUntil = Date.now() + 650;
     dcFloater(540, 150, dcJob0 + ' incoming…', '#fef3c7', tier === 'large' ? 50 : 42);
     TikLive.audio.beep(tier === 'large' ? 880 : tier === 'medium' ? 660 : 520, 110);
+    gainXp(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 10 : 20);
+    addClog(SETTINGS.clogPerGift[tier]);
     if (tier === 'small') {
       state.smallGiftCount++;
       if (state.smallGiftCount % 2 === 1) doDrone(ev.viewer); else doCrystalShower(ev.viewer);
@@ -1221,9 +1475,69 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('comment', function (ev) {
     state.events++;
     var now = Date.now();
+    var cmd = String(ev.text || '').trim().toUpperCase().match(/^(CRACK|FLUSH|LIGHT|LEFT|RIGHT)\b/);
+    if (cmd) {
+      dcNoteEvent();
+      var word = cmd[1];
+      if (word === 'CRACK') {
+        if (state.geode && state.phase === 'mining') {
+          var bonus = Math.round(state.mountainTotal * SETTINGS.geodeBonusFrac);
+          state.geode = null; state.geodesFound++;
+          gainXp(ev.viewer, 15);
+          dcFloater(540, 300, '🥚 CRACKED! −' + TikLive.fmtNum(bonus) + '!', '#f0abfc', 54);
+          dcBurst(672, 442, 58, ['#f0abfc', '#7dd3fc', '#fde047', '#ffffff'], 1.6);
+          dcShake(8, 460); dcComboBump(); dcCallout('🥚 ' + ev.viewer.name.toUpperCase() + ' CRACKED THE GEODE!');
+          feed.push({ viewer: ev.viewer, text: '🥚 CRACKED the geode! −' + TikLive.fmtNum(bonus) + ' diamonds!' });
+          TikLive.audio.chaChing();
+          vacuumDiamonds(bonus, ev.viewer);
+        }
+      } else if (word === 'FLUSH') {
+        if (state.phase === 'mining' && !isPowerCut() && !isClogged() && state.clog >= SETTINGS.flushAt) {
+          var burst = Math.round(state.clog * state.mountainTotal * SETTINGS.flushFracPerPoint * vein().mult);
+          state.clog = 0; state.flushes++; state.flushedTotal += burst;
+          gainXp(ev.viewer, 10);
+          dcFloater(760, 430, '🌀 FLUSH! −' + TikLive.fmtNum(burst) + '!', '#7dd3fc', 54);
+          dcBurst(880, 560, 52, ['#7dd3fc', '#fde047', '#ffffff'], 1.5);
+          dcShake(7, 420); dcComboBump(); dcCallout('🌀 FILTER FLUSHED — SUCTION BURST!');
+          feed.push({ viewer: ev.viewer, text: '🌀 FLUSHED the filter! −' + TikLive.fmtNum(burst) + ' diamonds in the burst!' });
+          TikLive.audio.fanfare();
+          vacuumDiamonds(burst, ev.viewer);
+        }
+      } else if (word === 'LIGHT') {
+        if (isPowerCut() && !state.lights[ev.viewer.name]) {
+          state.lights[ev.viewer.name] = true;
+          gainXp(ev.viewer, 2);
+          var lit = Object.keys(state.lights).length;
+          dcFloater(540, 330, '🔦 ' + ev.viewer.name + ' lit a lantern! ' + lit + '/' + SETTINGS.lightsToRestore, '#fde68a', 44);
+          feed.push({ viewer: ev.viewer, text: '🔦 lit a lantern! ' + lit + '/' + SETTINGS.lightsToRestore });
+          TikLive.audio.pop();
+          if (lit >= SETTINGS.lightsToRestore) {
+            var cutLeft = Math.max(0, state.powerCutUntil - now);
+            state.powerCutUntil = 0; state.lightsRestored++;
+            // helpers were frozen for the whole cut; un-freeze the unused part
+            state.drones.forEach(function (d) { d.until -= cutLeft; });
+            if (state.tornadoUntil > now) state.tornadoUntil -= cutLeft;
+            dcBurst(540, 420, 48, ['#fde68a', '#7dd3fc', '#ffffff'], 1.4);
+            dcComboBump(); dcCallout('🔦 LANTERNS LIT — POWER RESTORED!');
+            feed.push({ viewer: { name: 'Cave' }, text: '🔦 the lantern crew restored power early!' });
+            TikLive.audio.fanfare();
+          }
+        }
+      } else { // LEFT / RIGHT fork vote, one per viewer
+        if (state.fork && !state.fork.voters[ev.viewer.name]) {
+          state.fork.voters[ev.viewer.name] = word.toLowerCase();
+          if (word === 'LEFT') state.fork.left++; else state.fork.right++;
+          dcFloater(word === 'LEFT' ? 300 : 780, 530, (word === 'LEFT' ? '◀ ' : '▶ ') + ev.viewer.name + ' votes ' + word + '!', word === 'LEFT' ? '#86efac' : '#fde047', 40);
+          feed.push({ viewer: ev.viewer, text: '🛤️ votes ' + word + ' (' + state.fork.left + '–' + state.fork.right + ')' });
+          if (state.fork.left + state.fork.right >= SETTINGS.forkVotesToResolve) resolveFork();
+        }
+      }
+      return; // commands never drop a named diamond or burn the cooldown
+    }
     if (state.namedCooldowns[ev.viewer.name] && now - state.namedCooldowns[ev.viewer.name] < SETTINGS.commentCooldownMs) return;
     state.namedCooldowns[ev.viewer.name] = now;
     dcNoteEvent();
+    gainXp(ev.viewer, 1);
     state.namedDiamonds.push({ name: ev.viewer.name, bornAt: Date.now(), photoUrl: ev.viewer.photoUrl });
     dcFloater(540, 390, '💎 ' + ev.viewer.name + '!', '#fde047', 44);
     dcBurst(540, 470, 20, ['#fde047', '#7dd3fc', '#ffffff'], .95);
@@ -1232,7 +1546,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     feed.push({ viewer: ev.viewer, text: 'dropped their diamond in the cave! 💎' });
   });
   TikLive.on('follow', function (ev) {
-    state.events++; dcNoteEvent();
+    state.events++; dcNoteEvent(); gainXp(ev.viewer, 5);
     dcFloater(540, 330, '✨ ' + ev.viewer.name + ' joined the crew!', '#bae6fd', 42);
     dcComboBump();
     sparkles.push({ x: 300 + Math.random() * 480, y: 300 + Math.random() * 200, at: Date.now() });
@@ -1240,7 +1554,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     TikLive.audio.pop();
   });
   TikLive.on('share', function (ev) {
-    state.events++; dcNoteEvent();
+    state.events++; dcNoteEvent(); gainXp(ev.viewer, 5);
     dcFloater(540, 380, '📣 −' + SETTINGS.shareVacuum + ' shared!', '#bbf7d0', 46);
     dcBurst(540, 500, 24, ['#86efac', '#7dd3fc', '#ffffff'], 1);
     dcComboBump();
@@ -1278,7 +1592,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         suctionPower: state.suctionPower, wins: state.wins,
         vacuumedTotal: Math.round(state.vacuumedTotal),
         namedDiamonds: state.namedDiamonds.length, events: state.events,
-        smallGifts: state.smallGiftCount, medGifts: state.medGiftCount, largeGifts: state.largeGiftCount
+        smallGifts: state.smallGiftCount, medGifts: state.medGiftCount, largeGifts: state.largeGiftCount,
+        vein: vein().id, veinMult: vein().mult,
+        veinSecsLeft: Math.max(0, Math.ceil((state.veinUntil - Date.now()) / 1000)),
+        vacuumRate: Math.round(vacuumRate() * 10) / 10,
+        geode: state.geode ? { threshold: state.geode.threshold,
+          secsLeft: Math.max(0, Math.ceil((state.geode.until - Date.now()) / 1000)) } : null,
+        geodesFound: state.geodesFound, geodesSealed: state.geodesSealed,
+        clog: Math.floor(state.clog), clogged: isClogged(), cloggedCount: state.cloggedCount,
+        flushes: state.flushes, flushedTotal: state.flushedTotal,
+        miners: JSON.parse(JSON.stringify(state.miners)), rankUps: state.rankUps, topMiner: topMiner(),
+        lights: Object.keys(state.lights).length, lightsRestored: state.lightsRestored,
+        fork: state.fork ? { left: state.fork.left, right: state.fork.right,
+          secsLeft: Math.max(0, Math.ceil((state.fork.until - Date.now()) / 1000)) } : null,
+        forksResolved: state.forksResolved, forkResult: state.forkResult
       };
     },
     reset: function () {
@@ -1300,9 +1627,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.helpers = {};
       state.saboteurs = {};
       state.namedDiamonds = [];
+      state.namedCooldowns = {};
       state.vacuumedTotal = 0;
       state.wins = 0;
       state.events = 0;
+      state.veinIdx = 0; state.veinUntil = Date.now() + SETTINGS.veinPhases[0].secs * 1000;
+      state.geode = null; state.geodeDone = {}; state.geodesFound = 0; state.geodesSealed = 0;
+      state.clog = 0; state.cloggedUntil = 0; state.flushes = 0; state.flushedTotal = 0; state.cloggedCount = 0;
+      state.miners = {}; state.rankUps = 0;
+      state.lights = {}; state.lightsRestored = 0;
+      state.fork = null; state.forksResolved = 0; state.forkResult = null; state.forkCooldownUntil = 0;
       dcCombo = 0; dcBestCombo = 0; dcComboEl.className = 'hidden'; dcTensionKey = '';
       dcRemainShown = state.remaining; dcBankShown = 0; dcFloaters = []; dcParts = [];
       winEl.classList.add('hidden');

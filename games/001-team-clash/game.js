@@ -51,7 +51,18 @@ var SETTINGS = {
   autoBalance: true,          // AI fighters fill the small/empty side
   aiMinFighters: 3,           // each side always fields at least this many fighters
   maxFighters: 60,            // on-screen fighter cap (rest stay in the roster count)
-  joinText: 'Comment A or B to join the battle!',
+  joinText: 'Comment A or B to join! ATK\u00b7DEF\u00b7HEAL',
+  // --- depth pass (bespoke systems, all default-on, tunable) ---
+  stanceCooldownMs: 8000,
+  stanceMult: { BAL: 1, ATK: 1.6, DEF: 0.6, HEAL: 0.4 },
+  defBlockPer: 0.04, defBlockCap: 0.24,
+  healPerTick: 2,
+  surgeDeficit: 150, surgeRelease: 100, surgeMult: 1.25,
+  chainWindowMs: 6000, chainStep: 0.15, chainCap: 0.6,
+  levelThresholds: [0, 100, 250, 500], levelStep: 0.25,
+  captainMinDamage: 100,
+  final30Ms: 30000, final30Mult: 1.5,
+  overtimeAudienceMs: 20000,
   rosterKeepMs: 60000         // keep rosters this long across disconnect/reload
 };
 
@@ -77,7 +88,13 @@ var S = {
   winner: null,
   lastWinner: null,
   overtime: false,
-  events: 0
+  events: 0,
+  roundAttackers: {},
+  chain: { A: { count: 0, until: 0 }, B: { count: 0, until: 0 } },
+  surge: { A: false, B: false },
+  captains: { A: null, B: null },
+  final30Announced: false,
+  overtimeAudienceUntil: 0
 };
 
 var store = TikLive.createStore(SETTINGS.gameId);
@@ -155,7 +172,7 @@ function addFighter(side, viewer, isAI) {
   if (memberCount(side) >= SETTINGS.maxFighters) return null;
   var m = {
     name: viewer.name, photoUrl: viewer.photoUrl || '', color: viewer.color || TikLive.colorFor(viewer.name),
-    isAI: !!isAI, joinedAt: Date.now(), switches: 0, lastSwitchAt: 0
+    isAI: !!isAI, joinedAt: Date.now(), switches: 0, lastSwitchAt: 0, stance: 'BAL'
   };
   t.members[viewer.name] = m;
   rosterVersion++;
@@ -210,6 +227,7 @@ function joinOrSwitch(viewer, side) {
     }
     if (window.__art) __art.join(side, name);
     removeFighter(cur, name);
+    if (S.captains[cur] === name) S.captains[cur] = null;
     m.switches++;
     m.lastSwitchAt = Date.now();
     S.teams[side].members[name] = m;
@@ -230,12 +248,83 @@ function joinOrSwitch(viewer, side) {
   save();
 }
 
+// ---------------------------------------------------------------- depth pass
+var STANCE_ALIAS = { ATK: 'ATK', ATTACK: 'ATK', DEF: 'DEF', DEFEND: 'DEF', GUARD: 'DEF',
+  HEAL: 'HEAL', MEDIC: 'HEAL', BAL: 'BAL', BALANCE: 'BAL' };
+var STANCE_ICON = { ATK: '\u2694', DEF: '\u{1F6E1}', HEAL: '\u271A', BAL: '' };
+function stanceOf(m) { return (m && STANCE_ALIAS[m.stance]) || 'BAL'; }
+function stanceCounts(side) {
+  var c = { ATK: 0, DEF: 0, HEAL: 0, BAL: 0 };
+  Object.keys(S.teams[side].members).forEach(function (n) { c[stanceOf(S.teams[side].members[n])]++; });
+  return c;
+}
+function levelFor(roundDmg) {
+  var lv = 1;
+  SETTINGS.levelThresholds.forEach(function (th, i) { if (roundDmg >= th) lv = i + 1; });
+  return lv;
+}
+function levelOf(name) { return levelFor(S.roundAttackers[name] || 0); }
+function isFinal30() {
+  if (S.phase !== 'fight' || SETTINGS.roundLengthMs < 60000) return false;
+  var left = S.paused ? S.remainingMs : S.roundEndsAt - Date.now();
+  return left > 0 && left <= SETTINGS.final30Ms;
+}
+function chainCount(side) { return Date.now() < S.chain[side].until ? S.chain[side].count : 0; }
+function resetDepth() {
+  S.roundAttackers = {};
+  S.chain = { A: { count: 0, until: 0 }, B: { count: 0, until: 0 } };
+  S.surge = { A: false, B: false };
+  S.captains = { A: null, B: null };
+  S.final30Announced = false;
+  S.overtimeAudienceUntil = 0;
+}
+function updateSurge() {
+  if (S.phase === 'victory') return;
+  ['A', 'B'].forEach(function (side) {
+    var deficit = S.teams[otherSide(side)].roundDamage - S.teams[side].roundDamage;
+    if (!S.surge[side] && deficit >= SETTINGS.surgeDeficit) {
+      S.surge[side] = true;
+      var nm = side === 'A' ? SETTINGS.teamA.name : SETTINGS.teamB.name;
+      banner('\u26A1 UNDERDOG SURGE \u2014 ' + nm + ' damage +25%!');
+      feed.push({ viewer: null, text: nm + ' is surging: +25% damage until the gap closes!' });
+      TikLive.audio.beep(660, 160);
+    } else if (S.surge[side] && deficit < SETTINGS.surgeRelease) {
+      S.surge[side] = false;
+      feed.push({ viewer: null, text: (side === 'A' ? SETTINGS.teamA.name : SETTINGS.teamB.name) + ' surge ended \u2014 gap closed.' });
+    }
+  });
+}
+function setStance(viewer, stance) {
+  var side = teamOf(viewer.name);
+  if (!side) {
+    if (cooldowns.check('stancehint:' + viewer.name, 15000))
+      feed.push({ viewer: viewer, text: viewer.name + ' \u2014 comment A or B first, then ATK / DEF / HEAL!' });
+    return;
+  }
+  var m = S.teams[side].members[viewer.name];
+  if (stanceOf(m) === stance) return;
+  if (!cooldowns.check('stance:' + viewer.name, SETTINGS.stanceCooldownMs)) {
+    feed.push({ viewer: viewer, text: viewer.name + ' \u2014 stance change on cooldown (8s).' });
+    return;
+  }
+  m.stance = stance;
+  rosterVersion++;
+  TikLive.audio.pop();
+  var what = stance === 'ATK' ? 'ATK \u2014 fighter damage up!'
+    : stance === 'DEF' ? 'DEF \u2014 blocking for the team!'
+    : stance === 'HEAL' ? 'HEAL \u2014 mending team HP!' : 'BAL \u2014 balanced stance.';
+  feed.push({ viewer: viewer, text: viewer.name + ' switches to ' + what });
+  save();
+}
+
 // ---------------------------------------------------------------- damage
 function moraleMult(side) {
   var t = S.teams[side];
   var mult = 1;
   if (Date.now() < t.moraleUntil) mult += t.morale / 100;
   if (Date.now() < t.buffUntil) mult *= t.buffMult;
+  if (S.surge[side]) mult *= SETTINGS.surgeMult;
+  if (isFinal30()) mult *= SETTINGS.final30Mult;
   return mult;
 }
 
@@ -251,14 +340,37 @@ function applyDamage(fromSide, toSide, amount, attackerViewer, kind) {
   if (S.phase === 'victory' || S.paused || amount <= 0) return;
   var from = S.teams[fromSide];
   var to = S.teams[toSide];
+  if (kind) {
+    if (S.surge[fromSide]) amount *= SETTINGS.surgeMult;
+    if (isFinal30()) amount *= SETTINGS.final30Mult;
+  }
+  var block = Math.min(SETTINGS.defBlockCap, stanceCounts(toSide).DEF * SETTINGS.defBlockPer);
+  if (block > 0) amount *= (1 - block);
   to.hp = Math.max(0, to.hp - amount);
   from.damage += amount;
   from.roundDamage += amount;
   if (attackerViewer) {
     recordAttacker(attackerViewer, amount);
+    var prevLv = levelOf(attackerViewer.name);
+    S.roundAttackers[attackerViewer.name] = (S.roundAttackers[attackerViewer.name] || 0) + amount;
+    var newLv = levelOf(attackerViewer.name);
+    if (newLv > prevLv) {
+      feed.push({ viewer: attackerViewer, text: '\u2B50 ' + attackerViewer.name + ' reached Lv' + newLv + ' \u2014 fighter damage up!' });
+      if (newLv >= 3) banner('\u2B50 ' + attackerViewer.name + ' is Lv' + newLv + '!');
+      TikLive.audio.beep(520 + newLv * 90, 120);
+    }
+    if (teamOf(attackerViewer.name) === fromSide &&
+        S.roundAttackers[attackerViewer.name] >= SETTINGS.captainMinDamage &&
+        S.captains[fromSide] !== attackerViewer.name &&
+        (!S.captains[fromSide] || S.roundAttackers[attackerViewer.name] > (S.roundAttackers[S.captains[fromSide]] || 0))) {
+      S.captains[fromSide] = attackerViewer.name;
+      feed.push({ viewer: attackerViewer, text: '\u{1F451} ' + attackerViewer.name + ' is ' +
+        (fromSide === 'A' ? SETTINGS.teamA.name : SETTINGS.teamB.name) + ' Captain!' });
+    }
     if (kind) animateDamage(fromSide, amount, kind, attackerViewer);
   }
   if (S.phase === 'overtime' || to.hp <= 0) endRound(fromSide);
+  else updateSurge();
   return true;
 }
 
@@ -290,8 +402,9 @@ function finishTimer() {
   if (metricA === metricB) {
     S.phase = 'overtime';
     S.overtime = true;
-    $('phaseLabel').textContent = 'OVERTIME — NEXT HIT WINS';
-    banner('TIE! Overtime — next damage wins!');
+    S.overtimeAudienceUntil = Date.now() + SETTINGS.overtimeAudienceMs;
+    $('phaseLabel').textContent = 'OVERTIME — VIEWER HIT WINS';
+    banner('TIE! Overtime — next VIEWER hit wins!');
     TikLive.audio.beep(880, 200);
     return;
   }
@@ -322,6 +435,10 @@ function endRound(winnerSide) {
         return '<div class="tc-vrow">' + (i + 1) + '. ' + TikLive.escapeHtml(a.name) + ' — ' + TikLive.fmtNum(Math.round(a.damage)) + ' dmg</div>';
       }).join('')
     : '<div class="tc-vrow">No viewer attackers yet — AI fought this round.</div>';
+  if (S.captains.A || S.captains.B)
+    $('victorySub').textContent += '  \u00b7  Captains: ' +
+      (S.captains.A ? '\u{1F451}' + S.captains.A + ' (A)' : '\u2014') + ' vs ' +
+      (S.captains.B ? '\u{1F451}' + S.captains.B + ' (B)' : '\u2014');
   $('victoryNext').textContent = 'Next round starts in ' + Math.round(SETTINGS.victoryMs / 1000) + 's — teams stay the same.';
   $('victory').hidden = false;
   if (window.__art) __art.celebrate(winnerSide);
@@ -346,11 +463,12 @@ function startRound() {
     t.hp = SETTINGS.teamHp;
     t.roundDamage = 0;
     t.morale = 0; t.moraleUntil = 0; t.buffUntil = 0;
-    Object.keys(t.members).forEach(function (n) { t.members[n].switches = 0; });
+    Object.keys(t.members).forEach(function (n) { t.members[n].switches = 0; t.members[n].stance = 'BAL'; });
   });
+  resetDepth();
   $('victory').hidden = true;
   $('phaseLabel').textContent = 'FIGHT!';
-  feed.push({ viewer: null, text: 'Round ' + S.round + ' begins — fight!' });
+  feed.push({ viewer: null, text: 'Round ' + S.round + ' begins — fight! Pick ATK / DEF / HEAL!' });
   balanceTeams();
   renderHUD();
   save();
@@ -376,6 +494,7 @@ function resetGame() {
   S.teams = { A: newTeam(), B: newTeam() };
   S.totalLikes = 0; S.totalGifts = 0; S.totalComments = 0; S.totalShares = 0; S.totalFollows = 0;
   S.attackers = {};
+  resetDepth();
   $('victory').hidden = true;
   $('phaseLabel').textContent = 'FIGHT!';
   feed.push({ viewer: null, text: 'Game reset — round 1!' });
@@ -390,12 +509,30 @@ function combatTick() {
   if (S.paused || S.phase === 'victory') { renderHUD(); return; }
   var now = Date.now();
   if (S.phase === 'fight' && now >= S.roundEndsAt) { finishTimer(); renderHUD(); return; }
-  ['A', 'B'].forEach(function (side) {
-    var count = memberCount(side);
-    if (!count) return;
-    var dmg = count * SETTINGS.fighterDps * moraleMult(side);
-    applyDamage(side, otherSide(side), dmg, null);
-  });
+  if (isFinal30() && !S.final30Announced) {
+    S.final30Announced = true;
+    banner('\u{1F525} FINAL 30s \u2014 ALL DAMAGE \u00d71.5!');
+    feed.push({ viewer: null, text: 'Final 30 seconds \u2014 damage \u00d71.5 for both teams!' });
+    TikLive.audio.beep(880, 220);
+  }
+  var audienceOT = S.phase === 'overtime' && now < S.overtimeAudienceUntil;
+  if (!audienceOT) {
+    ['A', 'B'].forEach(function (side) {
+      var medics = stanceCounts(side).HEAL;
+      if (medics && S.teams[side].hp > 0)
+        S.teams[side].hp = Math.min(SETTINGS.teamHp, S.teams[side].hp + medics * SETTINGS.healPerTick);
+    });
+    ['A', 'B'].forEach(function (side) {
+      var sum = 0;
+      Object.keys(S.teams[side].members).forEach(function (n) {
+        var m = S.teams[side].members[n];
+        var lvMult = m.isAI ? 1 : 1 + SETTINGS.levelStep * (levelOf(n) - 1);
+        sum += SETTINGS.fighterDps * SETTINGS.stanceMult[stanceOf(m)] * lvMult;
+      });
+      if (!sum) return;
+      applyDamage(side, otherSide(side), sum * moraleMult(side), null);
+    });
+  }
   // Random fighter lunge for life.
   var fighters = document.querySelectorAll('.tc-fighter');
   if (fighters.length) {
@@ -442,8 +579,14 @@ function renderHUD() {
   else if (S.phase === 'overtime') $('timer').textContent = 'OT';
   else $('timer').textContent = '—';
   if (S.paused) $('phaseLabel').textContent = 'PAUSED';
-  else if (S.phase === 'fight') $('phaseLabel').textContent = 'FIGHT!';
-  else if (S.phase === 'overtime') $('phaseLabel').textContent = 'NEXT HIT WINS';
+  else if (S.phase === 'fight') $('phaseLabel').textContent = isFinal30() ? 'FINAL 30 \u00d71.5 DMG' : 'FIGHT!';
+  else if (S.phase === 'overtime') $('phaseLabel').textContent =
+    Date.now() < S.overtimeAudienceUntil ? 'OT \u2014 VIEWER HIT WINS' : 'NEXT HIT WINS';
+  $('timer').classList.toggle('tc-final30', isFinal30() && !S.paused);
+  document.querySelector('.tc-team-a').classList.toggle('tc-surging', !!S.surge.A);
+  document.querySelector('.tc-team-b').classList.toggle('tc-surging', !!S.surge.B);
+  if (S.surge.A) $('teamACount').textContent = memberCount('A') + ' fighters \u26A1SURGE';
+  if (S.surge.B) $('teamBCount').textContent = memberCount('B') + ' fighters \u26A1SURGE';
   ['A', 'B'].forEach(function (side) {
     var now = S.paused ? pausedAt : Date.now();
     var team = S.teams[side];
@@ -459,7 +602,10 @@ function renderHUD() {
   $('momentumScore').textContent = TikLive.fmtNum(Math.round(a)) + ' — ' + TikLive.fmtNum(Math.round(b));
   var top = topAttackers(5).map(function (a) { return { name: a.name, photoUrl: a.photoUrl, value: Math.round(a.damage) }; });
   lb.render(top);
-  $('queueInfo').textContent = pendingGifts.length ? 'Attacks queued: ' + pendingGifts.length : '';
+  var chainBits = ['A', 'B'].filter(function (sd) { return chainCount(sd) >= 2; })
+    .map(function (sd) { return '\u{1F525}' + sd + ' chain \u00d7' + chainCount(sd); });
+  $('queueInfo').textContent = chainBits.join('  ') ||
+    (pendingGifts.length ? 'Attacks queued: ' + pendingGifts.length : '');
 }
 
 // ---------------------------------------------------------------- events
@@ -503,9 +649,15 @@ function doGiftAttack(ev, atk) {
     S.teams[from].buffUntil = Date.now() + (atk.buffMs || 10000);
     S.teams[from].buffMult = atk.buffMult || 1.5;
   }
-  applyDamage(from, to, atk.damage, ev.viewer, ev.tier);
+  var nowMs = Date.now(), ch = S.chain[from];
+  ch.count = nowMs < ch.until ? ch.count + 1 : 1;
+  ch.until = nowMs + SETTINGS.chainWindowMs;
+  var chainMult = 1 + Math.min(SETTINGS.chainCap, (ch.count - 1) * SETTINGS.chainStep);
+  applyDamage(from, to, atk.damage * chainMult, ev.viewer, ev.tier);
   feed.push({ viewer: ev.viewer, text: ev.viewer.name + ' sent a ' + atk.label + ' for ' +
-    (from === 'A' ? SETTINGS.teamA.name : SETTINGS.teamB.name) + '!' });
+    (from === 'A' ? SETTINGS.teamA.name : SETTINGS.teamB.name) + '!' +
+    (ch.count >= 2 ? ' \u{1F525} Chain \u00d7' + ch.count + ' (+' + Math.round((chainMult - 1) * 100) + '% dmg)' : '') });
+  if (ch.count === 3) banner('\u{1F525} ' + (from === 'A' ? SETTINGS.teamA.name : SETTINGS.teamB.name) + ' GIFT CHAIN \u00d73!');
   if (ev.tier === 'large') { shake(true); TikLive.audio.thud(); TikLive.audio.beep(180, 300); }
   else if (ev.tier === 'medium') { shake(false); TikLive.audio.thud(); }
   else TikLive.audio.pop();
@@ -517,7 +669,10 @@ TikLive.on('comment', function (ev) {
   S.events++;
   S.totalComments++;
   var t = (ev.text || '').trim().toUpperCase();
+  var combo = t.match(/^([AB])\s+(ATK|ATTACK|DEF|DEFEND|GUARD|HEAL|MEDIC|BAL|BALANCE)$/);
   if (t === 'A' || t === 'B') joinOrSwitch(ev.viewer, t);
+  else if (combo) { joinOrSwitch(ev.viewer, combo[1]); setStance(ev.viewer, STANCE_ALIAS[combo[2]]); }
+  else if (STANCE_ALIAS[t]) setStance(ev.viewer, STANCE_ALIAS[t]);
   renderHUD();
 });
 
@@ -580,6 +735,7 @@ $('btnStart').addEventListener('click', function () {
     if (team.buffUntil > pausedAt) team.buffUntil += elapsed;
     if (team.moraleUntil > pausedAt) team.moraleUntil += elapsed;
   });
+  if (S.overtimeAudienceUntil > pausedAt) S.overtimeAudienceUntil += elapsed;
   S.paused = false;
   renderHUD();
 });
@@ -603,7 +759,7 @@ function save() {
     round: S.round, phase: S.phase === 'victory' ? 'fight' : S.phase,
     teams: S.teams, totalLikes: S.totalLikes, totalGifts: S.totalGifts,
     totalComments: S.totalComments, totalShares: S.totalShares, totalFollows: S.totalFollows,
-    attackers: S.attackers, lastWinner: S.lastWinner
+    attackers: S.attackers, roundAttackers: S.roundAttackers, lastWinner: S.lastWinner
   });
 }
 setInterval(save, 15000);
@@ -620,6 +776,7 @@ setInterval(save, 15000);
     S.totalShares = saved.totalShares || 0;
     S.totalFollows = saved.totalFollows || 0;
     S.attackers = saved.attackers || {};
+    S.roundAttackers = saved.roundAttackers || {};
     S.lastWinner = saved.lastWinner || null;
   } catch (e) { /* corrupt save: start fresh */ }
 })();
@@ -649,8 +806,13 @@ TikLive.registerGame(SETTINGS.gameId, {
       overtime: S.overtime,
       winner: S.winner,
       lastWinner: S.lastWinner,
-      teamA: { hp: Math.round(S.teams.A.hp), damage: Math.round(S.teams.A.damage), members: memberCount('A'), viewers: viewerCount('A') },
-      teamB: { hp: Math.round(S.teams.B.hp), damage: Math.round(S.teams.B.damage), members: memberCount('B'), viewers: viewerCount('B') },
+      teamA: { hp: Math.round(S.teams.A.hp), damage: Math.round(S.teams.A.damage), roundDamage: Math.round(S.teams.A.roundDamage), members: memberCount('A'), viewers: viewerCount('A'), stances: stanceCounts('A'), surge: S.surge.A, chain: chainCount('A'), captain: S.captains.A },
+      teamB: { hp: Math.round(S.teams.B.hp), damage: Math.round(S.teams.B.damage), roundDamage: Math.round(S.teams.B.roundDamage), members: memberCount('B'), viewers: viewerCount('B'), stances: stanceCounts('B'), surge: S.surge.B, chain: chainCount('B'), captain: S.captains.B },
+      final30: isFinal30(),
+      overtimeAudienceOnly: S.phase === 'overtime' && Date.now() < S.overtimeAudienceUntil,
+      levels: Object.keys(S.roundAttackers).map(function (n) {
+        return { name: n, roundDamage: Math.round(S.roundAttackers[n]), level: levelOf(n) };
+      }).sort(function (x, y) { return y.roundDamage - x.roundDamage; }).slice(0, 5),
       totalLikes: S.totalLikes,
       totalGifts: S.totalGifts,
       totalComments: S.totalComments,
@@ -1009,8 +1171,13 @@ renderHUD();
     var bob = reduced ? 0 : Math.abs(Math.sin(t / 300 + ph)) * 7;
     var jump = mood === 'celebrate' && !reduced ? Math.abs(Math.sin(t / 210 + ph)) * 34 : 0;
     var flinch = mood === 'hit' ? -dir * 13 : 0;
-    // shadow
+    // shadow (+ stance ring: red ATK / blue DEF / green HEAL)
     ell(x, groundY + 8, 62 * s, 13 * s, 'rgba(4,6,18,.42)');
+    var stanceCol = { ATK: '#ff5964', DEF: '#4da3ff', HEAL: '#3ddc84' }[stanceOf(m)];
+    if (stanceCol) {
+      ctx.beginPath(); ctx.ellipse(x, groundY + 8, 54 * s, 13 * s, 0, 0, TAU);
+      ctx.strokeStyle = stanceCol; ctx.globalAlpha = .55; ctx.lineWidth = 4; ctx.stroke(); ctx.globalAlpha = 1;
+    }
     ctx.save();
     ctx.translate(x + flinch * s, groundY - (bob + jump) * s);
     ctx.scale(dir * s, s);
@@ -1167,7 +1334,10 @@ renderHUD();
   }
 
   function drawLabel(m, side, x, groundY) {
-    var label = m.name.length > 13 ? m.name.slice(0, 12) + '…' : m.name;
+    var badge = (S.captains[side] === m.name ? '\u{1F451}' : '') +
+      (memberCount(side) > 9 ? '' : (STANCE_ICON[stanceOf(m)] || '')) +
+      (!m.isAI && levelOf(m.name) > 1 ? ' Lv' + levelOf(m.name) : '');
+    var label = (m.name.length > 13 ? m.name.slice(0, 12) + '\u2026' : m.name) + (badge ? ' ' + badge : '');
     ctx.font = '800 25px system-ui, sans-serif';
     var w = Math.max(130, ctx.measureText(label).width + 86); // pass13: avatar disc slot
     x = Math.max(w / 2 + 6, Math.min(W - w / 2 - 6, x)); // pass10: label never clipped at stage edge
@@ -1285,6 +1455,9 @@ renderHUD();
         ctx.fillStyle = p.color; ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
         ctx.restore();
       } else if (p.shape === 'heart') heart(p.x, p.y, p.size, p.color);
+      else if (p.shape === 'cross') { ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - p.size * .32, p.y - p.size, p.size * .64, p.size * 2);
+        ctx.fillRect(p.x - p.size, p.y - p.size * .32, p.size * 2, p.size * .64); }
       else circ(p.x, p.y, p.size * (1 - p.life / p.max * .6), p.color);
     }
     ctx.globalAlpha = 1;
@@ -1346,7 +1519,7 @@ renderHUD();
       var lay = layout(side);
       // buff / morale aura
       var team = S.teams[side], nowMs = Date.now();
-      if (nowMs < team.buffUntil || nowMs < team.moraleUntil) {
+      if (nowMs < team.buffUntil || nowMs < team.moraleUntil || S.surge[side]) {
         var aura = ctx.createRadialGradient(lay.cx, 720, 60, lay.cx, 720, 330);
         aura.addColorStop(0, side === 'A' ? 'rgba(255,120,90,.30)' : 'rgba(90,170,255,.30)');
         aura.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1355,6 +1528,17 @@ renderHUD();
           x: lay.cx - 200 + Math.random() * 400, y: 850, vx: 0, vy: -2.4 - Math.random() * 2,
           life: 0, max: 46, size: 6 + Math.random() * 6, color: '#ffd32a', grav: -.02, shape: 'dot', rot: 0 });
       }
+      var sc = stanceCounts(side);
+      if (sc.DEF > 0 && !victory) {
+        var shX = lay.cx + (side === 'A' ? 244 : -244);
+        ctx.beginPath(); ctx.ellipse(shX, 712, 36, 152, 0, 0, TAU);
+        ctx.fillStyle = side === 'A' ? 'rgba(255,89,100,.13)' : 'rgba(77,163,255,.13)'; ctx.fill();
+        ctx.strokeStyle = side === 'A' ? 'rgba(255,89,100,.65)' : 'rgba(77,163,255,.65)';
+        ctx.lineWidth = 5 + Math.min(6, sc.DEF * 2); ctx.stroke();
+      }
+      if (sc.HEAL > 0 && !victory && !reduced && Math.random() < .35)
+        particles.push({ x: lay.cx - 180 + Math.random() * 360, y: 800, vx: 0, vy: -1.8 - Math.random(),
+          life: 0, max: 52, size: 11, color: '#3ddc84', grav: -.01, shape: 'cross', rot: 0 });
       var mood = 'fight';
       if (victory) mood = S.winner === side ? 'celebrate' : 'dizzy';
       else if (now < flashUntil[side]) mood = 'hit';
@@ -1400,7 +1584,7 @@ renderHUD();
   colors: ['#f87171','#60a5fa','#fde047','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#arena', muteBtn: false,
-  teach: ['Comment A or B to join a team!','Likes damage the enemy team!','Big gift = HEAVY STRIKE + buff!','Follow = +5 morale for your team!'],
+  teach: ['Comment A or B to join a team!','Then ATK, DEF or HEAL = your stance!','Likes damage the enemy team!','Gift train = CHAIN bonus damage!','Trailing team gets UNDERDOG SURGE +25%!','Big gift = HEAVY STRIKE + buff!'],
   target: function(ev){ var t=(ev.text||'').trim().toUpperCase();
     if (ev.type==='comment'&&t==='A') return {x:270,y:900};
     if (ev.type==='comment'&&t==='B') return {x:810,y:900};

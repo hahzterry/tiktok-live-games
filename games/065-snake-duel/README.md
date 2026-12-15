@@ -67,6 +67,42 @@ total gift value wins.
 - **Hazard elimination** from the prompt is not implemented (no
   hazards in the arena); rounds end on the timer or sudden death.
 
+## Depth pass (venom / vote / eagle / rally / golden egg / crew)
+
+One 48px depth strip between header and scene (scene height unchanged
+at 1016px; header tightened to reclaim the footprint). All depth words
+are exact-match (trimmed, case-insensitive whole comment); inactive
+words are no-ops with no XP. Depth is inactive during round/duel
+celebrations (`break`/`duel-end`); a new duel lobby resets depth but
+keeps crew XP. `window.__tiklive.state()` exposes all depth fields;
+`reset()` clears depth, crew and storage.
+
+- **🧪 VENOM / `STRIKE`** — chat +3 (5s/viewer), likes +1 per 20
+  (cap 10), gifts +6/+10/+14 by tier, share/follow +5, `STRIKE` taps
+  +6 under 60 (5s/viewer). At 60–99 `STRIKE` is a fang strike for the
+  claimer's snake: +20 pts, +2 length, 5s speed boost, 4-orb burst.
+  Hitting 100 unspent = **VENOM OVERFLOW**: leading snake −10 pts,
+  sheds 3 segments, its top supporter −10 pts.
+- **🦷 `FANG` vs 🌀 `COIL` vote** — first to 3, switchable, 45s style.
+  FANG: gifts +5 bonus venom and +5 supporter pts. COIL: likes charge
+  venom double.
+- **🦅 Stadium `EAGLE` vs `DIVE` x3** — periodic (armed ~50s) or
+  chat-spotted once 3+ Snake Crew stand; 3 distinct `DIVE` in 8s =
+  +10 venom, else the eagle scatters the leading snake (−12 pts,
+  −2 length, top supporter −10 pts).
+- **📣 `RALLY` x3 comeback** — once a side trails by 15+ pts, 3
+  distinct `RALLY` give it +15 pts, +2 length, speed boost. Once per
+  duel.
+- **🥚 GOLDEN EGG every 5 gifts** — first `EGG` claims it: golden orb
+  at your snake, crown, +20 supporter pts, and a shield absorbing the
+  next overflow/eagle penalty.
+- **🏆 Snake Crew XP** — Hatchling → Scale Polisher → Fang Trainer →
+  Venom Keeper → Serpent Master (0/10/25/50/100 XP), persisted in
+  localStorage key `065-snake-duel-crew`.
+
+Proof: `node tests/depth-065.mjs` (42 checks, screenshots
+`tests/screenshots/depth/065-*.png`).
+
 ## Streamer controls
 
 Edit `SETTINGS` at the top of `game.js`: the country pair

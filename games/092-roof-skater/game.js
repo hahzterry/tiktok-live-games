@@ -202,6 +202,7 @@
     state.phase = 'card';
     state.x = 0; state.y = 0; state.vy = 0; state.grounded = true;
     state.checkpoint = 0; state.stumbleUntil = 0;
+    if (typeof D !== 'undefined' && D) { D.towUsed = false; if (D.tow && D.tow.level !== level) D.tow = null; } // depth: TOW re-arms per level
     state.phaseEndsAt = now() + SETTINGS.levelCardMs;
     $('r-ceremony').className = 'hidden';
     $('r-banner').textContent = '🏙️ LEVEL ' + level + ' / ' + SETTINGS.totalLevels +
@@ -337,7 +338,7 @@
     }
     if (state.phase === 'run') {
       var speed = SETTINGS.baseSpeed *
-        (now() < state.boostUntil ? 1 + SETTINGS.boostFraction : 1) *
+        (now() < state.boostUntil ? 1 + depthBoostFraction() : 1) * // depth SPEED vote
         (now() < state.stumbleUntil ? 0.45 : 1);
       // Unattended fallback: auto-pilot ollies gaps (never gift-triggered;
       // a stumbling skater cannot jump, so knockdowns can cause falls).
@@ -381,7 +382,7 @@
     state.pushes++;
     state.lastActor = ev.viewer;
     if (state.phase === 'run') {
-      state.x = Math.max(0, state.x - SETTINGS.pushBackUnits);
+      state.x = Math.max(0, state.x - (depthGrip() ? SETTINGS.pushBackUnits / 2 : SETTINGS.pushBackUnits)); // depth GRIP vote
       var g = gapAt(state.x);
       if (g) state.x = g.from - 1; // pushed to the edge, not into the void
     }
@@ -411,7 +412,7 @@
     credit(state.saboteurs, ev);
     state.knockdowns++;
     state.lastActor = ev.viewer;
-    state.stumbleUntil = now() + SETTINGS.knockdownMs;
+    state.stumbleUntil = now() + (depthGrip() ? SETTINGS.knockdownMs / 2 : SETTINGS.knockdownMs); // depth GRIP vote
     feed.push({ viewer: ev.viewer, text: '💥 KNOCKDOWN gust — skater stumbling!' });
     setMoment('💥 ' + ev.viewer.name + ' knocked the skater down — stumbling!');
     setLast('💥 Knockdown by ' + ev.viewer.name + ' — a gap now means a fall!');
@@ -436,16 +437,316 @@
     render();
   }
 
+
+  /* ---- DEPTH PASS (bespoke roof-skater; 50-level run loop unchanged):
+     WAX charge — likes (+1 per 10), plain chat (+3, 5s per-viewer gate)
+     and TRICK pumps (+6, 5s) wax the board, gifts (+6/+10/+14 by tier),
+     shares and follows (+5) too; at 60-99 TRICK claims a TRICK SURGE
+     (skater ollies +6 units gap-safe, boost, claimer joins the crew),
+     at 100 unspent the wax MELTS: skater slips back 4 units floored
+     at the checkpoint (never below it, lives untouched), boost lost.
+     SPEED vs GRIP crew vote, first to 3 distinct, switchable, 45s
+     (speed: like boost +25% instead of +10%; grip: push-backs and
+     knockdown stumbles halved). PIGEON SWARM hazard: 3 distinct
+     viewers chanting PIGEONS (or the periodic armed swarm, crew 3+)
+     vs BRACE x3 distinct in 8s (+10 charge) or it bites (startled
+     stumble, slip back 3 floored at checkpoint, charge -15).
+     TOW x3 comeback: with 3+ crew and the weakest crew score
+     (saves+sabotages) 4+ behind the top crew score, TOW x3 distinct
+     tows the locked weakest crew member +3 saver points — once per
+     level, re-armed when a level starts. A GOLDEN WHEEL to claim
+     (WHEEL: safety net rigged, boost, shield vs the next melt or
+     swarm bite) every 5 gifts. Skater XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive) and
+     are intercepted BEFORE the SKATE/SAVE comment path, so a depth
+     word never joins the crew or rescues by itself (only a
+     successful TRICK/WHEEL benefit joins the crew); inactive
+     BRACE/TOW/WHEEL are no-ops. ---- */
+  var CREW_KEY = '092-roof-skater-crew';
+  var D = { charge: 0, trickClaims: 0, overflows: 0, overflowUntil: 0,
+    speedVotes: 0, gripVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null,
+    braceWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    tow: null, towWins: 0, towUsed: false,
+    goldenPending: 0, wheelClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chatAt: {}, trickAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Roller', 'Park Rat', 'Pro Skater', 'Roof Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' on the rooftops.' }); }
+    saveCrew();
+  }
+  function depthBoostFraction() {
+    return (typeof D !== 'undefined' && D && D.mode === 'speed') ? 0.25 : SETTINGS.boostFraction;
+  }
+  function depthGrip() { return typeof D !== 'undefined' && !!D && D.mode === 'grip'; }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🛞 The golden wheel shields the skater from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Depth slip-back: floored at the checkpoint, never into a gap,
+  // lives/level progress already banked are never destroyed.
+  function slipBack(n) {
+    if (state.phase === 'falling') return 0;
+    var before = state.x;
+    state.x = Math.max(state.checkpoint, state.x - n);
+    var g = gapAt(state.x);
+    if (g) state.x = Math.max(state.checkpoint, g.from - 1);
+    return Math.round((before - state.x) * 10) / 10;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫠 Wax charge hit 100 unspent — WAX MELT!' });
+      if (!consumeShield('wax melt')) {
+        var slipped = slipBack(4);
+        state.boostUntil = 0;
+        setMoment('🫠 WAX MELT! Board slips back ' + slipped + ' (checkpoint safe) — claim TRICK at 60-99!');
+        feed.push({ viewer: null, text: '🫠 Melt: skater slips back ' + slipped + ' units, floored at the checkpoint, boost lost, lives safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function crewScore(name) { return (state.savers[name] || 0) + (state.saboteurs[name] || 0); }
+  function checkTow() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.tow || D.towUsed) return;
+    var names = Object.keys(state.crew);
+    if (names.length < 3) return;
+    var weakest = null, top = null;
+    names.forEach(function (n) {
+      var sc = crewScore(n);
+      if (!weakest || sc < weakest.score) weakest = { name: n, score: sc };
+      if (!top || sc > top.score) top = { name: n, score: sc };
+    });
+    if (!weakest || !top || top.score - weakest.score < 4) return;
+    D.tow = { target: weakest.name, level: state.level, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🪢 ' + weakest.name + ' is ' +
+      (top.score - weakest.score) + ' points behind ' + top.name +
+      ' in the crew — chat comeback: TOW x3 to tow them +3!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.brace = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🐦 PIGEON SWARM! Birds dive at the skater — chat BRACE x3 in 8s!');
+    feed.push({ viewer: null, text: '🐦 PIGEON SWARM' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: BRACE x3 in 8s or the skater startles!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.brace = null; D.hazardWins++;
+    if (consumeShield('pigeon swarm')) return;
+    var slipped = slipBack(3);
+    if (state.phase === 'run') state.stumbleUntil = Date.now() + SETTINGS.knockdownMs;
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('🐦 The swarm startles the skater — stumble, slip back ' + slipped + ', wax -15!');
+    feed.push({ viewer: null, text: '🐦 Swarm bite: stumble + slip back ' + slipped +
+      ' (checkpoint safe), wax charge -15 (lives safe).' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.trickClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.speedVotes = 0; D.gripVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.brace = null;
+    D.braceWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.tow = null; D.towWins = 0; D.towUsed = false;
+    D.goldenPending = 0; D.wheelClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chatAt = {}; D.trickAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { trick: document.getElementById('d-trick'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.trick, '🫠 MELT!', 'd-bad');
+    else set(dEls.trick, D.charge >= 60 ? '🛹 TRICK ' + D.charge + '!' : '🕯️ wax ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡SPEED ' + D.speedVotes + '·🧲GRIP ' + D.gripVotes +
+      (D.mode === 'speed' ? ' ⚡' : D.mode === 'grip' ? ' 🧲' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐦 BRACE ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.tow) set(dEls.context, '🪢 TOW ' + D.tow.count + '/3 →' + D.tow.target.slice(0, 8), 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🐦 PIGEONS ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🛞 WHEEL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🛞 golden shield up', 'd-ready');
+    else set(dEls.context, '🛞 wheel ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Skater XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'TRICK') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.trickClaims++; awardXP(ev.viewer, 10);
+        if (!state.crew[name]) state.crew[name] = ev.viewer;
+        if (state.phase === 'falling') { rescue(ev, '🛹 TRICK SURGE'); }
+        else {
+          state.x = Math.min(SETTINGS.levelLength - 2, state.x + 6);
+          var g = gapAt(state.x);
+          if (g) state.x = Math.min(SETTINGS.levelLength - 2, g.to + 1);
+          state.boostUntil = Date.now() + SETTINGS.boostMs;
+        }
+        burst('🛹');
+        feed.push({ viewer: null, text: '🛹 TRICK SURGE — ' + name +
+          ' calls the trick: skater ollies +6 units with a boost!' });
+        setMoment('🛹 TRICK SURGE! ' + name + ' sends the skater +6!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.trickAt[name] || 0) >= 5000) {
+        D.trickAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🕯️ waxes the board — ' +
+          (D.charge + 6) + '/60 (TRICK surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SPEED' || word === 'GRIP') {
+      var vside = word === 'SPEED' ? 'speed' : 'grip';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'speed') D.speedVotes--; else if (prev === 'grip') D.gripVotes--;
+        D.voters[name] = vside;
+        if (vside === 'speed') D.speedVotes++; else D.gripVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'speed' ? '⚡ SPEED' : '🧲 GRIP') +
+          ' — SPEED ' + D.speedVotes + ' · GRIP ' + D.gripVotes +
+          ' (first to 3 sets the board).' });
+        if (D.speedVotes >= 3 || D.gripVotes >= 3) {
+          D.mode = D.speedVotes >= 3 ? 'speed' : 'grip';
+          D.modeUntil = Date.now() + 45000;
+          D.speedVotes = 0; D.gripVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'speed'
+            ? '⚡ SPEED board for 45s — like boosts are +25%!'
+            : '🧲 GRIP board for 45s — push-backs and stumbles halved!' });
+          render();
+        }
+      }
+    } else if (word === 'PIGEONS') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐦 the rooftops are calm — no swarm right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🐦 PIGEONS ' + D.chantVotes +
+          '/3 — the crowd is calling the swarm in!' });
+      }
+    } else if (word === 'BRACE') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++;
+          setMoment('🐦 Braced! The swarm breaks around the skater!');
+          feed.push({ viewer: null, text: '🐦 BRACE — chat braces the skater, +10 wax charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🐦 BRACE ' + D.brace.count + '/3 — brace the skater!' });
+      }
+    } else if (word === 'TOW') {
+      if (D.tow && !D.tow.by[name]) {
+        D.tow.by[name] = 1; D.tow.count++;
+        D.tow.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.tow.count >= 3) {
+          var target = D.tow.target, voters = D.tow.voters;
+          D.tow = null; D.towUsed = true; D.towWins++;
+          state.savers[target] = (state.savers[target] || 0) + 3;
+          burst('🪢');
+          feed.push({ viewer: null, text: '🪢 TOW — chat comeback! ' +
+            voters.join(', ') + ' tow ' + target + ' +3 saver points!' });
+          setMoment('🪢 TOW! ' + target + ' is towed back into the crew race!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🪢 TOW ' + D.tow.count + '/3 — tow ' + D.tow.target + '!' });
+      }
+    } else if (word === 'WHEEL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.wheelClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        if (!state.crew[name]) state.crew[name] = ev.viewer;
+        state.safetyNet = true;
+        state.boostUntil = Date.now() + SETTINGS.boostMs;
+        burst('🛞');
+        feed.push({ viewer: null, text: '🛞 ' + name +
+          ' claims the GOLDEN WHEEL — safety net rigged, boost, and its shine shields the skater from the next melt or swarm.' });
+        setMoment('🛞 GOLDEN WHEEL! ' + name + ' takes the golden wheel!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🛞 A GOLDEN WHEEL rolls onto the roof — chat: WHEEL to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 8 : 5);
+    addCharge(tier === 'large' ? 14 : tier === 'medium' ? 10 : 6);
+    checkTow();
+  }
+  renderDepth();
+  // depth: periodic swarm, hazard expiry, board-mode expiry, tow watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.brace && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    if (D.tow && !state.crew[D.tow.target]) D.tow = null; // target left the crew; re-evaluate
+    checkTow();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     remember(ev);
     var t = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE SKATE/SAVE (no crew join/rescue)
+    if (['TRICK', 'SPEED', 'GRIP', 'PIGEONS', 'BRACE', 'TOW', 'WHEEL'].indexOf(t) >= 0) {
+      handleDepthWord(ev, t); render(); return;
+    }
     if (t === 'SKATE') {
       if (!state.crew[ev.viewer.name]) {
         state.crew[ev.viewer.name] = ev.viewer;
         feed.push({ viewer: ev.viewer, text: '🛹 joined the crew!' });
         setMoment('🛹 ' + ev.viewer.name + ' joined the crew rail!');
+        checkTow(); // depth comeback watch
       }
     } else if (t.indexOf('SAVE') >= 0) {
       if (state.phase === 'falling') {
@@ -453,6 +754,7 @@
           feed.push({ viewer: ev.viewer, text: '🛟 SAVE already used this level!' });
         } else {
           state.saveUsed[ev.viewer.name] = state.level;
+          awardXP(ev.viewer, 5); // depth XP
           rescue(ev, '🛟');
         }
       } else {
@@ -460,6 +762,9 @@
       }
     } else {
       feed.push({ viewer: ev.viewer, text: '💬 ' + String(ev.text || '').slice(0, 40) });
+      if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat waxes board
+        D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
     }
     render();
   });
@@ -473,6 +778,7 @@
       setMoment('❤️ Like boost — skater speeds up!');
       TikLive.audio.pop();
     }
+    addCharge(Math.floor(batch / 10)); // depth: likes wax the board
     render();
   });
   TikLive.on('like', function (ev) { remember(ev); likeMeter.add(ev.count || 1); });
@@ -484,6 +790,7 @@
     if (tier === 'medium') knockdown(ev);
     else if ((tier === 'small' ? smallJob : largeJob) === 'save') saveGift(ev);
     else pushBack(ev);
+    depthGift(ev, tier); // depth: gifts wax board, earn XP, drop golden wheels
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
@@ -491,6 +798,7 @@
     state.crowd++;
     feed.push({ viewer: ev.viewer, text: '➕ followed — joins the rooftop crowd! 👏' });
     setMoment('👏 ' + ev.viewer.name + ' joins the rooftop crowd (' + state.crowd + ')!');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows wax board
     TikLive.audio.pop(); burst('👏');
     render();
   });
@@ -499,6 +807,7 @@
     remember(ev);
     feed.push({ viewer: ev.viewer, text: '🔁 shared — confetti over the rooftops! 🎉' });
     setMoment('🔁 ' + ev.viewer.name + ' shared — confetti!');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares wax board
     TikLive.audio.pop(); burst('🎉'); artFx('confetti');
     render();
   });
@@ -969,6 +1278,7 @@
   }
   function render() {
     renderHud();
+    if (typeof renderDepth === 'function') renderDepth();
     saversBoard.render(rowsOf(state.savers));
     saboteursBoard.render(rowsOf(state.saboteurs));
     $('r-crew-faces').innerHTML = Object.keys(state.crew).slice(0, 8).map(function (n) {
@@ -979,6 +1289,7 @@
   function reset() {
     var best = state.bestTimes;
     state = freshState();
+    if (typeof D !== 'undefined' && D) resetDepthAll();
     state.bestTimes = best;
     startLevel(SETTINGS.startLevel);
   }
@@ -997,7 +1308,27 @@
         levelsCleared: state.levelsCleared,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        boostFraction: depthBoostFraction(),
+        stumbleRemainingMs: Math.max(0, state.stumbleUntil - Date.now()),
+        charge: D.charge, trickClaims: D.trickClaims, overflows: D.overflows,
+        speedVotes: D.speedVotes, gripVotes: D.gripVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        brace: D.brace ? D.brace.count : null,
+        braceWins: D.braceWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        tow: D.tow ? D.tow.count : null,
+        towTarget: D.tow ? D.tow.target : null,
+        towWins: D.towWins, towUsed: D.towUsed,
+        goldenPending: D.goldenPending, wheelClaims: D.wheelClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crewXP: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var tp = topOf(D.crew, true);
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     }
   });

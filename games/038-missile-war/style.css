@@ -157,3 +157,29 @@
 .mw-top-name{flex:0 1 auto;max-width:150px}
 .mw-top-val{display:none} /* dmg already in HP/DPM header; strip is identity */
 .mw-top-empty{padding:14px 8px}
+
+/* DEPTH PASS: ONE compact strip (~48px), single row, no header growth */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(69,10,10,.94),rgba(124,45,18,.92));
+  border:3px solid rgba(250,204,21,.8);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef3c7;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca}
+
+/* depth compaction: reclaim the strip's height from header/hero, scene not shrunk */
+#mw-header{padding:8px 30px 4px}
+#mw-title{font-size:42px}
+#mw-hp-row{margin-top:8px}
+.mw-hp-side{padding:8px 18px}
+.mw-team-name{font-size:27px}
+.mw-hp-track{height:24px;margin-top:6px}
+.mw-hp-num{font-size:25px;margin-top:4px}
+#mw-timer{font-size:44px}
+#mw-banner{margin-top:7px;padding:6px;font-size:23px}
+.p2-hero{padding:5px 22px!important;margin-top:6px!important}
+.p2-hero-num{font-size:46px!important}
+#mw-cta{font-size:30px!important} /* depth prompts stay one line, scene keeps its height */

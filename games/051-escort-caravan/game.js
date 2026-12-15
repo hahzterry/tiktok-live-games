@@ -76,6 +76,216 @@ release:function(id){if(id&&api())api().release(id);}};})();
   document.getElementById('ec-feed').appendChild(feed.root);
   document.getElementById('ec-leaderboard').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke caravan road): MOMENTUM charged by comments/
+     likes/gifts — GALLOP at 60-99 surges +8% of the road and patches the
+     weakest cart +10, 100 unspent is a STAMPEDE (spooked horses: front
+     cart 10 dmg + roadblock-slow 5s); SHORTCUT vs HIGHROAD route vote,
+     first to 3, switchable, 45s (shortcut: speed x1.6 but cart damage
+     x1.5; highroad: speed x0.75 but cart damage halved); periodic
+     ROCKSLIDE (also chat-summoned ROCKSLIDE) vs CLEAR x3 distinct in
+     12s or the front cart takes 20 and the road slows; RALLY x3
+     comeback (+25 HP all alive carts, shield, +5% road) once per run
+     when a cart is looted or alive HP drops to 40%; a GOLDEN HORSESHOE
+     to claim (HORSESHOE, +15 HP all alive carts, shield, +4% road)
+     every 5 gifts; Road Crew XP ranks persisted in localStorage. All
+     depth words exact-match, guarded to the rolling phase. ---- */
+  var CREW_KEY = '051-escort-caravan-road-crew';
+  var D = { momentum: 0, gallops: 0, stampedes: 0, stampedeUntil: 0,
+    shortcutVotes: 0, highroadVotes: 0, mode: null, modeUntil: 0, voters: {},
+    rockslides: 0, lastRockslideAt: 0, hazardUntil: 0, clear: null,
+    clearWins: 0, rockslideHits: 0, nextRockslideAt: Date.now() + 50000,
+    rockslideCallers: {},
+    rally: null, rallySaves: 0, rallyUsed: false,
+    giftsThisRun: 0, horseshoesPending: 0, horseshoesClaimed: 0,
+    crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Trailhand', 'Outrider', 'Road Warden', 'Caravan Captain', 'Gate Legend'];
+  var RANK_SHORT = ['Trail', 'Outrider', 'Warden', 'Captain', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Road Crew!' }); }
+    saveCrew();
+  }
+  function dTopOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function surgeDistance(pct) {
+    state.distancePct = Math.min(100, state.distancePct + pct);
+    if (state.distancePct >= 100 && aliveCarts().length && state.phase === 'rolling') endRun('guards');
+  }
+  function checkRally() {
+    if (D.rally || D.rallyUsed || state.phase !== 'rolling') return;
+    var alive = aliveCarts();
+    if (!alive.length) return;
+    var hp = alive.reduce(function (s, c) { return s + c.hp; }, 0);
+    var max = alive.reduce(function (s, c) { return s + c.maxHp; }, 0);
+    if (state.cartsLost < 1 && hp > max * 0.4) return;
+    D.rally = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '📯 The caravan is reeling (' + alive.length +
+      ' cart(s) left, ' + hp + ' HP) — chat: RALLY x3 to regroup (+25 HP, shield, +5% road)!' });
+  }
+  function addCharge(n) {
+    if (state.phase !== 'rolling' || n <= 0) return;
+    if (D.momentum + n >= 100) {
+      D.momentum = 0; D.stampedes++; D.stampedeUntil = Date.now() + 8000;
+      state.slowedUntil = Date.now() + 5000;
+      feed.push({ viewer: null, text: '🐎💨 STAMPEDE! Momentum hit 100 unspent — spooked horses bolt, front cart takes 10 and the caravan crawls!' });
+      TikLive.audio.thud();
+      damageCart(frontCart(), 10, '🐎 STAMPEDE! Spooked horses smash a cart for 10!');
+    } else D.momentum += n;
+  }
+  function startRockslide(caller) {
+    var now = Date.now();
+    D.lastRockslideAt = now; D.hazardUntil = now + 12000; D.rockslides++;
+    D.nextRockslideAt = now + 60000;
+    D.clear = { by: {}, count: 0 };
+    if (caller) D.rockslideCallers[caller] = (D.rockslideCallers[caller] || 0) + 1;
+    banner('🪨 ROCKSLIDE! CLEAR x3 or the front cart takes 20!');
+    feed.push({ viewer: null, text: '🪨 ROCKSLIDE' + (caller ? ' (called down by ' + caller + ')' : '') +
+      ' — boulders block the road! Chat: CLEAR x3 within 12s or the front cart takes 20 and the road slows!' });
+    burst('🪨', 5);
+    TikLive.audio.thud();
+  }
+  function resetRunDepth() {
+    D.momentum = 0; D.stampedeUntil = 0;
+    D.shortcutVotes = 0; D.highroadVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.clear = null; D.nextRockslideAt = Date.now() + 50000;
+    D.rally = null; D.rallyUsed = false;
+    D.giftsThisRun = 0; D.horseshoesPending = 0; D.chargeAt = {};
+  }
+  function resetDepthAll() {
+    resetRunDepth();
+    D.gallops = 0; D.stampedes = 0;
+    D.rockslides = 0; D.lastRockslideAt = 0; D.clearWins = 0; D.rockslideHits = 0;
+    D.rockslideCallers = {};
+    D.rallySaves = 0; D.horseshoesClaimed = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.stampedeUntil) set(dEls.charge, '🐎 STAMPEDE!', 'd-bad');
+    else set(dEls.charge, D.momentum >= 60 ? '🐴 GALLOP ' + D.momentum + '!' :
+      '🐴 momentum ' + D.momentum + '/60', D.momentum >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡SHORTCUT ' + D.shortcutVotes + '·🏔️HIGHROAD ' + D.highroadVotes +
+      (D.mode === 'shortcut' ? ' ⚡' : D.mode === 'highroad' ? ' 🏔️' : ''), D.mode ? 'd-ready' : '');
+    if (D.rally) set(dEls.context, '📯 RALLY ' + D.rally.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🪨 CLEAR ' + (D.clear ? D.clear.count : 0) + '/3', 'd-bad');
+    else if (D.horseshoesPending > 0) set(dEls.context, '🧲 HORSESHOE ×' + D.horseshoesPending + '!', 'd-ready');
+    else if (state.shield) set(dEls.context, '🛡️ shield ready', 'd-ready');
+    else set(dEls.context, '🧲 horseshoe ' + (D.giftsThisRun % 5) + '/5 gifts', '');
+    var top = dTopOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Road Crew XP', '');
+  }
+  // Depth words are exact-match only ("gallop please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (state.phase !== 'rolling') {
+      feed.push({ viewer: ev.viewer, text: '🐴 the caravan is not rolling yet — pick GUARD or BANDIT first!' });
+      return;
+    }
+    if (word === 'GALLOP') {
+      if (D.momentum < 60) feed.push({ viewer: ev.viewer, text: '🐴 momentum at ' + D.momentum + '/60 — comments, likes and gifts build it!' });
+      else {
+        D.momentum = 0; D.gallops++; awardXP(ev.viewer, 10);
+        var wc = weakestCart();
+        if (wc) wc.hp = Math.min(wc.maxHp, wc.hp + 10);
+        banner('🐴 GALLOP! ' + name + ' spurs the caravan +8% road!');
+        feed.push({ viewer: null, text: '🐴 GALLOP! ' + name + ' spurs the horses — caravan surges +8% of the road, weakest cart patched +10 HP!' });
+        burst('🐴', 6);
+        TikLive.audio.fanfare();
+        surgeDistance(8);
+      }
+    } else if (word === 'SHORTCUT' || word === 'HIGHROAD') {
+      var route = word === 'SHORTCUT' ? 'shortcut' : 'highroad';
+      var prev = D.voters[name];
+      if (prev !== route) {
+        if (prev === 'shortcut') D.shortcutVotes--; else if (prev === 'highroad') D.highroadVotes--;
+        D.voters[name] = route;
+        if (route === 'shortcut') D.shortcutVotes++; else D.highroadVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (route === 'shortcut' ? '⚡ SHORTCUT' : '🏔️ HIGHROAD') +
+          ' — SHORTCUT ' + D.shortcutVotes + ' · HIGHROAD ' + D.highroadVotes + ' (first to 3 sets the route!)' });
+        if (D.shortcutVotes >= 3 || D.highroadVotes >= 3) {
+          D.mode = D.shortcutVotes >= 3 ? 'shortcut' : 'highroad';
+          D.modeUntil = Date.now() + 45000;
+          D.shortcutVotes = 0; D.highroadVotes = 0; D.voters = {};
+          banner(D.mode === 'shortcut' ? '⚡ SHORTCUT! Fast road, harder hits!' : '🏔️ HIGHROAD! Slow and safe!');
+          feed.push({ viewer: null, text: D.mode === 'shortcut'
+            ? '⚡ SHORTCUT for 45s — caravan speed x1.6, but cart damage x1.5!'
+            : '🏔️ HIGHROAD for 45s — caravan speed x0.75, but cart damage halved!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'ROCKSLIDE') {
+      if (state.distancePct < 5)
+        feed.push({ viewer: ev.viewer, text: '🪨 the caravan just departed — no cliffs to shake loose yet!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastRockslideAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🪨 the cliffs need a breather — rockslide recharging!' });
+      else startRockslide(name);
+    } else if (word === 'CLEAR') {
+      if (Date.now() < D.hazardUntil && D.clear && !D.clear.by[name]) {
+        D.clear.by[name] = 1; D.clear.count++;
+        awardXP(ev.viewer, 5);
+        if (D.clear.count >= 3) {
+          D.hazardUntil = 0; D.clear = null; D.clearWins++;
+          var wc2 = weakestCart();
+          if (wc2) wc2.hp = Math.min(wc2.maxHp, wc2.hp + 10);
+          banner('🪨 Road cleared! Caravan surges +3%!');
+          feed.push({ viewer: null, text: '🪨 CLEARED! The crew shifts the boulders — caravan surges +3% of the road, weakest cart patched +10 HP!' });
+          burst('✨', 5);
+          TikLive.audio.pop();
+          surgeDistance(3);
+        } else feed.push({ viewer: ev.viewer, text: '🪨 CLEAR ' + D.clear.count + '/3 — heave those boulders!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          D.rally = null; D.rallySaves++; D.rallyUsed = true;
+          aliveCarts().forEach(function (c) { c.hp = Math.min(c.maxHp, c.hp + 25); });
+          state.shield = true;
+          banner('📯 RALLY! Caravan regroups — +25 HP, shield up!');
+          feed.push({ viewer: null, text: '📯 RALLY! The road crew regroups the caravan — every cart +25 HP, shield raised, +5% of the road!' });
+          burst('📯', 6);
+          TikLive.audio.fanfare();
+          surgeDistance(5);
+        } else feed.push({ viewer: ev.viewer, text: '📯 RALLY ' + D.rally.count + '/3 — sound the horn again!' });
+      }
+    } else if (word === 'HORSESHOE') {
+      if (D.horseshoesPending > 0) {
+        D.horseshoesPending--; D.horseshoesClaimed++;
+        awardXP(ev.viewer, 15);
+        aliveCarts().forEach(function (c) { c.hp = Math.min(c.maxHp, c.hp + 15); });
+        state.shield = true;
+        banner('🧲 ' + name + ' claims the GOLDEN HORSESHOE!');
+        feed.push({ viewer: null, text: '🧲 ' + name + ' claimed the GOLDEN HORSESHOE — every cart +15 HP, shield raised, +4% of the road!' });
+        burst('🧲', 6);
+        TikLive.audio.chaChing();
+        surgeDistance(4);
+      }
+    }
+    renderDepth(); renderAll(); save();
+  }
+
   function freshCarts() {
     var carts = [];
     for (var i = 0; i < SETTINGS.cartsPerRun; i++) {
@@ -171,6 +381,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (state.phase === 'waiting' && realPlayers().length >= 1) {
       state.phase = 'rolling';
       state.runStartedAt = Date.now(); armRoundMs();
+      D.nextRockslideAt = Date.now() + 50000; // depth: periodic rockslide armed from departure
       banner('🐴 The caravan rolls out! Guard it to the gate!');
       feed.push({ viewer: null, text: '🐴 Run #' + state.runNumber + ' departs — ' +
         SETTINGS.cartsPerRun + ' treasure carts on the road!' });
@@ -209,6 +420,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function damageCart(cart, dmg, label) {
     if (!cart || state.phase === 'results') return;
+    // depth: route vote bends incoming damage (shortcut x1.5, highroad halved)
+    if (D.mode === 'shortcut') dmg = Math.ceil(dmg * 1.5);
+    else if (D.mode === 'highroad') dmg = Math.ceil(dmg / 2);
     if (state.shield) {
       state.shield = false;
       banner('🛡️ Shield blocks the attack!');
@@ -233,6 +447,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       feed.push({ viewer: null, text: '💥 Cart #' + cart.id + ' takes ' + dmg +
         ' damage (' + cart.hp + '/' + cart.maxHp + ' HP)!' });
     }
+    checkRally(); // depth: a looted cart / battered caravan opens RALLY
     renderAll();
   }
   function repairCart(cart, amount, label) {
@@ -246,6 +461,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
 
   function endRun(winner) {
     if (state.phase === 'results') return;
+    D.hazardUntil = 0; D.clear = null; D.rally = null; // depth: no hazard/comeback into intermission
+    D.mode = null; D.modeUntil = 0; D.shortcutVotes = 0; D.highroadVotes = 0; D.voters = {};
     state.phase = 'results';
     state.winner = winner;
     state.resultsEndsAt = Date.now() + SETTINGS.resultsMs;
@@ -285,6 +502,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.players = keepPlayers;
     state.playerOrder = keepOrder;
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
+    resetRunDepth(); // depth: fresh momentum/vote/hazard/rally/horseshoe each run (crew persists)
     els.results.classList.add('hidden');
     feed.push({ viewer: null, text: '🐴 A new caravan loads up for run #' + run +
       ' — ambushes hit harder now!' });
@@ -357,7 +575,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     });
     board.render(rows);
   }
-  function renderAll() { renderHud(); renderFlanks(); renderCaravan(); renderLeaderboard(); }
+  function renderAll() { renderHud(); renderFlanks(); renderCaravan(); renderLeaderboard(); renderDepth(); }
 
   // ------------------------------------------------------------ events
   function sideFromText(text) {
@@ -385,6 +603,13 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'GALLOP' || depthWord === 'SHORTCUT' || depthWord === 'HIGHROAD' ||
+        depthWord === 'ROCKSLIDE' || depthWord === 'CLEAR' || depthWord === 'RALLY' ||
+        depthWord === 'HORSESHOE') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var side = sideFromText(ev.text);
     if (side) {
       var wasNew = !state.players[ev.viewer.name] ||
@@ -401,13 +626,18 @@ release:function(id){if(id&&api())api().release(id);}};})();
         feed.push({ viewer: ev.viewer, text: '👀 watches from the roadside — comment GUARD or BANDIT to pick a side!' });
       }
     }
+    // depth: ordinary chat stirs momentum + Road Crew XP (5s per viewer)
+    if (state.phase === 'rolling' && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     renderAll();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10))); // depth: likes stir momentum
     var p = state.players[ev.viewer.name];
-    if (!p || p.ai) { renderHud(); return; }
+    if (!p || p.ai) { renderHud(); renderDepth(); return; }
     state.likeRemainder[p.side] += n;
     var gain = Math.floor(state.likeRemainder[p.side] / SETTINGS.likesPerTenPoints) * 10;
     if (gain > 0) {
@@ -428,6 +658,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
       }
       if (!p) return;
       maybeStartRun();
+      if (state.phase === 'rolling') { // depth: gifts stir momentum, earn crew XP, drop horseshoes
+        var dTier = TikLive.tier(ev.coins);
+        awardXP(ev.viewer, dTier === 'large' ? 20 : dTier === 'medium' ? 8 : 5);
+        D.giftsThisRun++;
+        if (D.giftsThisRun % 5 === 0 && D.horseshoesPending < 3) {
+          D.horseshoesPending++;
+          feed.push({ viewer: null, text: '🧲 Every 5th gift drops a GOLDEN HORSESHOE — first HORSESHOE claims +15 HP all carts, shield and +4% road!' });
+        }
+        addCharge(dTier === 'large' ? 18 : dTier === 'medium' ? 12 : 8);
+      }
       var actingSide = SETTINGS.giftAppliesTo === 'opposite'
         ? (p.side === 'guard' ? 'bandit' : 'guard') : p.side;
       var tier = TikLive.tier(ev.coins);
@@ -476,6 +716,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
     feed.push({ viewer: ev.viewer, text: '🔁 shared the escort! +' + SETTINGS.sharePoints +
       ' pts to the ' + p.side + 's!' });
+    if (state.phase === 'rolling') awardXP(ev.viewer, 3); // depth: Road Crew XP
     addSidePoints(ev.viewer.name, p.side, SETTINGS.sharePoints, 'share');
     renderAll();
   });
@@ -487,6 +728,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       feed.push({ viewer: ev.viewer, text: '➕ followed! Your first side pick counts DOUBLE — GUARD or BANDIT?' });
     } else {
       feed.push({ viewer: ev.viewer, text: '➕ followed! +' + SETTINGS.followPointsIfJoined + ' pts to the ' + p.side + 's!' });
+      if (state.phase === 'rolling') awardXP(ev.viewer, 5); // depth: Road Crew XP
       addSidePoints(ev.viewer.name, p.side, SETTINGS.followPointsIfJoined, 'follow');
     }
     TikLive.audio.pop();
@@ -506,7 +748,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
     lastTick = now;
     if (!TikLive.isConnected()) return; // disconnect: freeze carts + HP
     if (state.phase === 'rolling') {
-      var speed = SETTINGS.caravanSpeedPctPerSec * (now < state.slowedUntil ? SETTINGS.roadblockSlowFactor : 1);
+      // depth: periodic rockslide, hazard expiry penalty, route-mode expiry
+      if (realPlayers().length > 0 && state.distancePct >= 5 && now >= D.nextRockslideAt &&
+          now >= D.hazardUntil && now - D.lastRockslideAt >= 20000) startRockslide(null);
+      if (D.clear && now >= D.hazardUntil) {
+        D.clear = null; D.rockslideHits++;
+        state.slowedUntil = now + 5000;
+        feed.push({ viewer: null, text: '🪨 The rockslide crashes down — front cart takes 20 and the caravan crawls through the rubble!' });
+        damageCart(frontCart(), 20, '🪨 ROCKSLIDE hits a cart for 20!');
+        if (state.phase !== 'rolling') return;
+      }
+      if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+      var speed = SETTINGS.caravanSpeedPctPerSec * (now < state.slowedUntil ? SETTINGS.roadblockSlowFactor : 1) *
+        (D.mode === 'shortcut' ? 1.6 : D.mode === 'highroad' ? 0.75 : 1); // depth: route vote bends speed
       state.distancePct = Math.min(100, state.distancePct + speed * dt / 1000);
       if (state.distancePct >= 100 && aliveCarts().length) {
         // Guards win ties: arrival is checked before any same-tick damage.
@@ -516,7 +770,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         var hpMax = SETTINGS.cartsPerRun * SETTINGS.cartHp;
         endRun(hpLeft > hpMax / 2 || (SETTINGS.guardsWinTies && hpLeft === hpMax / 2) ? 'guards' : 'bandits');
       }
-      renderHud(); renderCaravan();
+      renderHud(); renderCaravan(); renderDepth();
     } else if (state.phase === 'results' && SETTINGS.autoStartNextRun && now >= state.resultsEndsAt) {
       nextRun();
     }
@@ -1139,12 +1393,32 @@ release:function(id){if(id&&api())api().release(id);}};})();
         topGuard: topOf('guard'), topBandit: topOf('bandit'),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, travellers: state.travellers
+        totalFollows: state.totalFollows, travellers: state.travellers,
+        momentum: D.momentum, gallops: D.gallops, stampedes: D.stampedes,
+        stampedeActive: Date.now() < D.stampedeUntil,
+        slowed: Date.now() < state.slowedUntil,
+        shortcutVotes: D.shortcutVotes, highroadVotes: D.highroadVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        speedFactor: D.mode === 'shortcut' ? 1.6 : D.mode === 'highroad' ? 0.75 : 1,
+        rockslides: D.rockslides, rockslideActive: Date.now() < D.hazardUntil,
+        rockslideInMs: Math.max(0, D.nextRockslideAt - Date.now()),
+        clear: D.clear ? D.clear.count : 0, clearWins: D.clearWins,
+        rockslideHits: D.rockslideHits,
+        rally: D.rally ? D.rally.count : null, rallySaves: D.rallySaves, rallyUsed: D.rallyUsed,
+        giftsThisRun: D.giftsThisRun,
+        horseshoesPending: D.horseshoesPending, horseshoesClaimed: D.horseshoesClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = dTopOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topRockslideCaller: (function () { var t = dTopOf(D.rockslideCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
       state = freshState();
       cooldowns.reset();
+      resetDepthAll();
       els.results.classList.add('hidden');
       els.banner.classList.add('hidden');
       store.clear();

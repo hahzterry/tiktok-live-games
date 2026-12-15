@@ -340,7 +340,9 @@
     // Banked protect effects land now; queued ghosts pour in.
     var pending = state.pendingEffects.splice(0, state.pendingEffects.length);
     pending.forEach(function (fn) { fn(); });
+    if (typeof applyDepthBanked === 'function') applyDepthBanked(); // depth banked haunt benefits land too
     drainGhostQueue();
+    if (typeof checkComeback === 'function') checkComeback(); // depth MOONRISE watch
     TikLive.audio.beep(392, 300);
     TikLive.audio.beep(392, 300);
     render();
@@ -348,6 +350,7 @@
   function endRound(outcome) {
     // Delivery is checked before a catch in the tick, so reaching the
     // door on the same tick a ghost touches him counts as delivered.
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.torch = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth: no blackout bite in results
     state.phase = 'results';
     state.outcome = outcome;
     var winner = outcome === 'caught' ? 'haunt' : 'protect';
@@ -414,6 +417,7 @@
     } else {
       state.round++;
     }
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; D.torch = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth MOONRISE re-arms per round
     state.phase = 'sidepick';
     state.distance = 0;
     state.health = SETTINGS.riderHealth;
@@ -530,16 +534,372 @@
     score(viewer.name, side, 15);
   }
 
+
+  /* ---- DEPTH PASS (bespoke midnight-delivery; HAUNT/PROTECT chase
+     unchanged): LANTERN moon-charge — LANTERN pumps (+6, 5s per-viewer
+     gate), plain chat (+3, 5s gate), gifts (+6/+10/+14 by tier),
+     likes (+1 per 10), shares/follows (+5) raise it; at 60-99 LANTERN
+     claims it for the CLAIMER'S side (a sideless claimer auto-backs
+     exactly like a sideless gifter — unjoinedGiftSide, or the forced
+     giftSideMode side — and joins that roster only on the claim):
+     PROTECT = repair 20 nerve + light barrier x2 (banked off-chase
+     via protectEffect, like protect gifts); HAUNT = nerve drain 12
+     floored at 20 (never a catch by itself) + strip 1 barrier charge
+     (banked off-chase, lands at chase start). At 100 unspent a
+     MOONBURST: the leading side is checked — protect ahead: nerve
+     -12 floored at 25 + strip 1 barrier; haunt ahead: nerve +15
+     repaired + fog cleared; tied: nerve -6 floored at 25. Penalties
+     never touch series/distance, the paid gift queue, queued ghosts
+     or banked protect effects, and can never end the round.
+     DASH vs SNEAK tactic vote, first to 3 distinct, switchable, 45s
+     (dash: rider speed x1.18 but ghosts track x1.25; sneak: rider
+     x0.88 but ghosts track x0.55). BLACKOUT hazard: 3 distinct
+     chanting BLACKOUT (or the periodic blackout during a chase) vs
+     TORCH x3 distinct in 8s (+10 charge, repair 6) or it bites
+     (charge -15, nerve -8 floored at 20, strip 1 barrier). MOONRISE
+     x3 comeback: opens for the trailing side — series down 2+, or in
+     the chase nerve <=45 (protect trailing) / distance >=260m with
+     nerve >=60 (haunt trailing) — MOONRISE x3 distinct pays that
+     side its benefit (protect repair 18 + barrier x1 banked; haunt
+     drain 10 floored at 20 + strip 1), once per round, re-armed each
+     round. A MOONKEY to claim every 5 gifts (MOONKEY: moon shield vs
+     the next moonburst/blackout bite + the claimer's side benefit,
+     small: repair 10 + barrier x1 / drain 6 floored at 20 + strip 1;
+     sideless claimer auto-backs like a gift). Night Crew XP ranks
+     persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE the HAUNT/PROTECT
+     substring matching — and no depth word (LANTERN/DASH/SNEAK/
+     BLACKOUT/TORCH/MOONRISE/MOONKEY) contains HAUNT or PROTECT — so
+     a depth word never joins/switches a side, spawns a ghost or adds
+     rider speed by itself; only a successful LANTERN/MOONKEY claim
+     auto-backs a sideless claimer, like a gift. Inactive TORCH/
+     MOONRISE/MOONKEY are no-ops with no XP. ---- */
+  var CREW_KEY = '112-midnight-delivery-crew';
+  var D = { charge: 0, lanternClaims: 0, overflows: 0, overflowUntil: 0,
+    dashVotes: 0, sneakVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, torch: null,
+    torchWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, moonkeyClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, banked: [],
+    fans: {}, rankUps: 0, chatAt: {}, lanternAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Night Owl', 'Lantern Bearer', 'Moon Courier', 'Ghost Whisperer', 'Midnight Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the night crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { speedMult: 1, ghostTrackMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'dash') { d.speedMult = 1.18; d.ghostTrackMult = 1.25; }
+    else if (D.mode === 'sneak') { d.speedMult = 0.88; d.ghostTrackMult = 0.55; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🗝️ The moonkey shield absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function leadingSide() {
+    if (state.series.haunt !== state.series.protect)
+      return state.series.haunt > state.series.protect ? 'haunt' : 'protect';
+    if (state.roundPoints.haunt !== state.roundPoints.protect)
+      return state.roundPoints.haunt > state.roundPoints.protect ? 'haunt' : 'protect';
+    if (state.phase === 'chase' && state.health <= 45) return 'haunt';
+    if (state.phase === 'chase' && state.distance >= 280) return 'protect';
+    return null;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🏮💨 Moon-charge hit 100 unspent — MOONBURST!' });
+      if (!consumeShield('moonburst')) {
+        var lead = leadingSide();
+        if (lead === 'protect') {
+          state.health = Math.max(25, state.health - 12);
+          if (state.shieldCharges > 0) state.shieldCharges--;
+        } else if (lead === 'haunt') { repair(15); state.fogUntil = 0; }
+        else state.health = Math.max(25, state.health - 6);
+        setBanner('🌕 MOONBURST! The leading side is checked — claim LANTERN at 60-99!');
+        feed.push({ viewer: null, text: '🌕 Moonburst: ' + (lead ? lead.toUpperCase() +
+          ' was leading and is checked (nerve floored, never a catch)' : 'tied night, nerve -6 floored at 25') +
+          '. Queued paid gifts/ghosts and banked effects safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function claimSide(viewer, via) {
+    // Side-aware claim: the claimer's own side; sideless auto-backs
+    // exactly like a sideless gifter (forced giftSideMode included).
+    if (SETTINGS.giftSideMode === 'protect' || SETTINGS.giftSideMode === 'haunt') {
+      if (!state.sides[viewer.name]) joinSide(viewer, SETTINGS.giftSideMode, via);
+      return SETTINGS.giftSideMode;
+    }
+    return state.sides[viewer.name] || autoSide(viewer, SETTINGS.unjoinedGiftSide, via);
+  }
+  function sideBenefit(viewer, side, kind) {
+    var repairAmt = kind === 'lantern' ? 20 : kind === 'comeback' ? 18 : 10;
+    var barrierAmt = kind === 'lantern' ? 2 : 1;
+    var drainAmt = kind === 'lantern' ? 12 : kind === 'comeback' ? 10 : 6;
+    if (side === 'protect') {
+      protectEffect(function () { repair(repairAmt); addShield(barrierAmt, viewer.name); });
+    } else {
+      var fn = function () {
+        state.health = Math.max(20, state.health - drainAmt); // floored: never a catch
+        if (state.shieldCharges > 0) state.shieldCharges--;
+      };
+      if (state.phase === 'chase') fn(); else D.banked.push(fn);
+    }
+  }
+  function applyDepthBanked() {
+    if (typeof D === 'undefined' || !D) return;
+    var banked = D.banked.splice(0, D.banked.length);
+    banked.forEach(function (fn) { fn(); });
+  }
+  function trailingSide() {
+    if (state.phase === 'results') return null;
+    if (Math.abs(state.series.haunt - state.series.protect) >= 2)
+      return state.series.haunt < state.series.protect ? 'haunt' : 'protect';
+    if (state.phase !== 'chase') return null;
+    if (state.health <= 45) return 'protect';
+    if (state.distance >= 260 && state.health >= 60) return 'haunt';
+    return null;
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    var target = trailingSide();
+    if (!target) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: target };
+    feed.push({ viewer: null, text: '🌅 ' + target.toUpperCase() +
+      ' is trailing — chat comeback: MOONRISE x3 to lift them!' });
+    setStatus('🌅 MOONRISE x3 to lift trailing ' + target.toUpperCase() + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.torch = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🌑 BLACKOUT! Every streetlight dies — chat TORCH x3 in 8s!');
+    feed.push({ viewer: null, text: '🌑 BLACKOUT' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: TORCH x3 in 8s or the dark bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.torch = null; D.hazardWins++;
+    if (consumeShield('blackout')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.health = Math.max(20, state.health - 8); // floored: never a catch
+    if (state.shieldCharges > 0) state.shieldCharges--;
+    setStatus('🌑 The blackout bites — charge -15, nerve -8 (floored at 20)!');
+    feed.push({ viewer: null, text: '🌑 Blackout bite: moon-charge -15, nerve -8 floored at 20, barrier -1. Queued paid gifts/ghosts and banked effects safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.lanternClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.dashVotes = 0; D.sneakVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.torch = null;
+    D.torchWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.moonkeyClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.banked = [];
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.lanternAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { lantern: document.getElementById('d-lantern'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.lantern, '🌕 MOONBURST!', 'd-bad');
+    else set(dEls.lantern, D.charge >= 60 ? '🏮 LANTERN ' + D.charge + '!' : '🏮 lantern ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '💨DASH ' + D.dashVotes + '·🌑SNEAK ' + D.sneakVotes +
+      (D.mode === 'dash' ? ' 💨' : D.mode === 'sneak' ? ' 🌑' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🔦 TORCH ' + (D.torch ? D.torch.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🌅 MOONRISE ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌑 BLACKOUT ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🗝️ MOONKEY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🗝️ moon shield up', 'd-ready');
+    else set(dEls.context, '🗝️ moonkey ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Night Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = rememberViewer(ev.viewer);
+    if (word === 'LANTERN') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.lanternClaims++; awardXP(ev.viewer, 10);
+        var side = claimSide(viewer, 'lantern auto-back');
+        sideBenefit(viewer, side, 'lantern');
+        burst('🏮', 8);
+        feed.push({ viewer: null, text: '🏮 LANTERN! ' + name + ' claims the moon-charge for ' +
+          side.toUpperCase() + (side === 'protect' ? ' — repair 20 + barrier x2!' :
+            ' — nerve drain 12 (floored at 20) + barrier stripped!') });
+        setStatus('🏮 LANTERN! ' + name + ' lights up the street for ' + side.toUpperCase() + '!');
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      } else if (Date.now() - (D.lanternAt[name] || 0) >= 5000) {
+        D.lanternAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🏮 pumps the moon-charge — ' +
+          (D.charge + 6) + '/60 (LANTERN claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'DASH' || word === 'SNEAK') {
+      var vside = word === 'DASH' ? 'dash' : 'sneak';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'dash') D.dashVotes--; else if (prev === 'sneak') D.sneakVotes--;
+        D.voters[name] = vside;
+        if (vside === 'dash') D.dashVotes++; else D.sneakVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'dash' ? '💨 DASH' : '🌑 SNEAK') +
+          ' — DASH ' + D.dashVotes + ' · SNEAK ' + D.sneakVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.dashVotes >= 3 || D.sneakVotes >= 3) {
+          D.mode = D.dashVotes >= 3 ? 'dash' : 'sneak';
+          D.modeUntil = Date.now() + 45000;
+          D.dashVotes = 0; D.sneakVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'dash'
+            ? '💨 DASH tactic for 45s — rider speed x1.18, but ghosts track x1.25!'
+            : '🌑 SNEAK tactic for 45s — rider speed x0.88, but ghosts track x0.55!' });
+          render();
+        }
+      }
+    } else if (word === 'BLACKOUT') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🌑 the streetlights hold — no blackout right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌑 BLACKOUT ' + D.chantVotes +
+          '/3 — the streetlights flicker…' });
+      }
+    } else if (word === 'TORCH') {
+      if (Date.now() < D.hazardUntil && D.torch && !D.torch.by[name]) {
+        D.torch.by[name] = 1; D.torch.count++;
+        awardXP(ev.viewer, 5);
+        if (D.torch.count >= 3) {
+          D.hazardUntil = 0; D.torch = null; D.torchWins++;
+          setStatus('🔦 TORCH — chat relights the street, chase on!');
+          feed.push({ viewer: null, text: '🔦 TORCH — chat relights the street, +10 moon-charge, repair 6.' });
+          protectEffect(function () { repair(6); });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🔦 TORCH ' + D.torch.count + '/3 — relight the street!' });
+      }
+    } else if (word === 'MOONRISE') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          sideBenefit(viewer, target, 'comeback');
+          burst('🌅', 8);
+          feed.push({ viewer: null, text: '🌅 MOONRISE — chat comeback! ' +
+            voters.join(', ') + ' lift trailing ' + target.toUpperCase() +
+            (target === 'protect' ? ': repair 18 + barrier x1!' :
+              ': nerve drain 10 (floored at 20) + barrier stripped!') });
+          setStatus('🌅 MOONRISE! Trailing ' + target.toUpperCase() + ' finds a second wind!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🌅 MOONRISE ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'MOONKEY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.moonkeyClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var mside = claimSide(viewer, 'moonkey auto-back');
+        sideBenefit(viewer, mside, 'moonkey');
+        burst('🗝️', 8);
+        feed.push({ viewer: null, text: '🗝️ ' + name +
+          ' claims the MOONKEY for ' + mside.toUpperCase() +
+          (mside === 'protect' ? ' — repair 10 + barrier x1, and' :
+            ' — nerve drain 6 (floored at 20) + barrier stripped, and') +
+          ' its shine shields the night from the next moonburst or blackout.' });
+        setStatus('🗝️ MOONKEY! ' + name + ' takes the golden moonkey!');
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🗝️ A MOONKEY glints on the wet road — chat: MOONKEY to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic blackout, hazard expiry, tactic expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'chase' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.torch && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE HAUNT/PROTECT substring
+    // matching (none contains HAUNT/PROTECT), so a depth word never
+    // joins/switches a side, spawns a ghost or adds rider speed
+    if (['LANTERN', 'DASH', 'SNEAK', 'BLACKOUT', 'TORCH', 'MOONRISE', 'MOONKEY'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').toUpperCase();
     var wantsHaunt = /\bHAUNT\b/.test(text);
     var wantsProtect = /\bPROTECT\b/.test(text);
     var side = wantsHaunt ? 'haunt' : (wantsProtect ? 'protect' : null);
     if (side) {
-      joinSide(viewer, side, 'comment');
+      if (joinSide(viewer, side, 'comment')) awardXP(ev.viewer, 2); // depth night-crew XP
       if (state.sides[viewer.name] === side &&
           state.cooldowns.check('kw:' + viewer.name, SETTINGS.commentCooldownMs)) {
         score(viewer.name, side, 10);
@@ -564,10 +924,16 @@
         }
       }
     } else if (state.sides[viewer.name]) {
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) { // depth: plain chat raises moon-charge
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       score(viewer.name, state.sides[viewer.name], 2);
       floatText((state.sides[viewer.name] === 'haunt' ? '👻 ' : '💡 ') + viewer.name);
       feed.push({ viewer: viewer, text: '💬 ' + (ev.text || '').slice(0, 42) });
     } else {
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) { // depth: plain chat raises moon-charge
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       setMoment('🌙 ' + viewer.name + ' — comment HAUNT or PROTECT to pick a side!');
       feed.push({ viewer: viewer, text: '💬 ' + (ev.text || '').slice(0, 42) });
     }
@@ -575,6 +941,7 @@
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise moon-charge
     state.likeProgress += batch;
     while (state.likeProgress >= SETTINGS.likesPerStreetlight) {
       state.likeProgress -= SETTINGS.likesPerStreetlight;
@@ -597,6 +964,7 @@
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     rememberViewer(ev.viewer);
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop moonkeys
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
     render();
   });
@@ -611,6 +979,7 @@
     setMoment('➕ ' + viewer.name + ' followed — riding with ' +
       side.toUpperCase() + '!');
     feed.push({ viewer: viewer, text: '➕ followed → ' + side.toUpperCase() });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise moon-charge
     TikLive.audio.chaChing();
     render();
   });
@@ -622,6 +991,7 @@
     state.lastEvent = 'share:' + side + ':' + viewer.name;
     sideBurst(viewer, side, 'shared');
     feed.push({ viewer: viewer, text: '🔁 shared — ' + side + ' burst' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise moon-charge
     TikLive.audio.pop();
     render();
   });
@@ -652,6 +1022,7 @@
   }
   function resetNight() {
     state = freshState();
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh night)
     store.clear();
     $('md-ceremony').classList.add('hidden');
     setBanner('🌙 PICK A SIDE — comment HAUNT or PROTECT!');
@@ -693,6 +1064,7 @@
   function currentSpeed() {
     var pct = boostPct();
     var speed = SETTINGS.baseSpeed * (1 + pct / 100);
+    if (typeof depthDelta === 'function') speed *= depthDelta().speedMult; // depth DASH/SNEAK
     if (now() < state.fogUntil) speed *= SETTINGS.fogSpeedFactor;
     return speed;
   }
@@ -756,7 +1128,7 @@
       g.vx = Math.max(26, closing);
       g.x += g.vx * dt;
       var gy = state.rider.y - g.y;
-      var track = g.big ? 78 : 56;
+      var track = (g.big ? 78 : 56) * (typeof depthDelta === 'function' ? depthDelta().ghostTrackMult : 1); // depth DASH/SNEAK
       g.y += Math.max(-track * dt, Math.min(track * dt, gy)) +
         Math.sin(t / 420 + g.seed) * 26 * dt;
       var d = Math.sqrt((g.x - state.rider.x) * (g.x - state.rider.x) +
@@ -2309,6 +2681,7 @@
       prevOrder[pair[0]] = rows.map(function (r) { return r.name; });
     });
     updateTensionAttractPrompt();
+    if (typeof renderDepth === 'function') renderDepth();
   }
   function updateTensionAttractPrompt() {
     var remain = SETTINGS.deliveryDistance - state.distance;
@@ -2325,10 +2698,10 @@
     tEl.textContent = msg;
     tEl.style.display = msg ? 'block' : 'none';
     var cta = $('md-cta');
-    if (state.phase === 'sidepick') cta.innerHTML = '💬 Comment <b>HAUNT</b> 👻 or <b>PROTECT</b> 🛡️ to pick your side!';
-    else if (state.phase === 'chase' && state.health <= 40) cta.innerHTML = '🛡️ PROTECT him — comment PROTECT or gift a barrier!';
-    else if (state.phase === 'chase') cta.innerHTML = '👻 HAUNT = ghost · 🛡️ PROTECT = shield/speed · 🎁 gifts boost YOUR side';
-    else cta.innerHTML = '🌙 Next round soon — comment HAUNT or PROTECT to switch sides!';
+    if (state.phase === 'sidepick') cta.innerHTML = '💬 <b>HAUNT</b> 👻 / <b>PROTECT</b> 🛡️ pick a side · 🏮 LANTERN claims moon-charge 60-99 · 💨 DASH / 🌑 SNEAK vote · 🗝️ MOONKEY golden claim';
+    else if (state.phase === 'chase' && state.health <= 40) cta.innerHTML = '🛡️ PROTECT him! · 🏮 LANTERN 60-99 · 🔦 TORCH vs BLACKOUT · 🌅 MOONRISE comeback · 🗝️ MOONKEY';
+    else if (state.phase === 'chase') cta.innerHTML = '👻 HAUNT = ghost · 🛡️ PROTECT = shield/speed · 🎁 gifts boost YOUR side · 🏮 LANTERN · 💨 DASH/🌑 SNEAK · 🌑 BLACKOUT vs 🔦 TORCH';
+    else cta.innerHTML = '🌙 Next round soon — HAUNT/PROTECT switch sides · 🏮 LANTERN · 🌅 MOONRISE · 🗝️ MOONKEY';
     var attract = $('md-attract');
     if (state.phase === 'sidepick' && !Object.keys(state.sides).length) {
       attract.style.display = 'flex';
@@ -2428,7 +2801,25 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, lanternClaims: D.lanternClaims, overflows: D.overflows,
+        dashVotes: D.dashVotes, sneakVotes: D.sneakVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, torch: D.torch ? D.torch.count : null,
+        torchWins: D.torchWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, moonkeyClaims: D.moonkeyClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties, bankedDepth: D.banked.length,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

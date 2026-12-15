@@ -22,6 +22,33 @@ and a little builder hero runs over and taps it into place.
 - **Join** — drops no block (only comments drop blocks, per the
   source); the feed notes you joined the build site.
 
+## Depth pass (2026-12-15)
+
+One compact 48px strip under the header (scene grew 1535→1555px, not shrunk):
+
+- **Mixer pressure + `POUR`** — comments (+3, per-viewer 5s), likes, gifts,
+  shares and follows pressurise the mixer. `POUR` at 60–99 pours concrete
+  (+8% fill); hitting 100 unspent is a **Mixer Burst** (−8% fill topples
+  off). Bonuses earned during the celebration bank into the next box.
+- **`TOWER` / `GOLD` build-plan vote** — first side to 3 votes sets the
+  plan for 45s: tower makes `BIG` blocks fill +3%, gold makes golden
+  blocks fill +3% and follow gold +2% each.
+- **Tremor** — periodic hazard once the pile is 15%+ (also chat-summoned
+  with `QUAKE` at 10%+, 20s cooldown); `BRACE` ×3 distinct viewers holds
+  the pile (+3% fill). Uncountered in 15s: −10% topples off.
+- **`REBUILD` ×3 comeback** — when a burst/tremor knocks the pile 8%+
+  below its peak (peak 25%+), three distinct `REBUILD` comments shore it
+  back up (+10% fill, once per box).
+- **Golden Brick** — every 5th gift drops one; first `BRICK` claims +6%.
+- **Build Crew ranks** — XP for comments/votes/gifts/saves; Apprentice →
+  Bricklayer → Foreman → Site Boss → Master Builder, persisted in
+  localStorage.
+
+Depth words are exact-match only (`pour please` stays a normal comment and
+drops a block) and never collide with `BIG`.
+Proof: `node tests/depth-044.mjs` — 33/33, screenshots
+`tests/screenshots/depth/044-{idle,feature,rebuild,quake,flood,phone}.png`.
+
 ## The loop
 
 Blocks drop → tumble with simple physics and settle on the pile →

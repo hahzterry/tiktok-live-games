@@ -17,10 +17,30 @@ storms to knock them into the safety net.
   Storms have a global cooldown.
 - **❤️ Likes** — steady the walker slightly (batched likes pull the
   balance meter back toward centre).
-- **💬 Comments** — skyline ticker only; no balance effect.
+- **💬 Comments** — cheering fills the **calm-air meter** (+3); exact-word
+  commands below drive the depth systems.
+- **🌬️ BREATHE** (comment) — at calm 60–99: deep breath, balance
+  recentres (×0.35), gust cleared, +2% progress. Calm hitting 100
+  unspent = **PANIC GASP**: walker startles sideways (+35 balance).
+  Calm fills from comments, likes, follows, shares and crowd gasps
+  on gifts.
+- **🗳️ DASH / CREEP** (comment vote, switchable) — DASH leading:
+  steps ×1.5 but sway drift ×1.25; CREEP leading: steps ×0.65,
+  drift ×0.6. Tie = normal pace. Votes reset each attempt.
+- **🐦 FLOCK** (comment, chaos, 20s cooldown) — pigeon flock shoves
+  the walker (±30, rides any active gust) and keeps pushing for
+  12s; **SHOO ×3** distinct viewers scatters it and steadies balance.
+- **🆘 CATCH ×3** (comment) — when |balance| ≥ 50 the catch window
+  opens (once per attempt, sway braked while open); 3 distinct
+  CATCHes grab the pole: balance ×0.25, gust cleared.
+- **🏮 LANTERN** (comment) — every 5th gift floats up a lantern;
+  first LANTERN claims it: balance ×0.6, +30 calm.
+- **🏆 Rope Crew ranks** — helpers earn XP (Rookie → Spotter →
+  Rigger → Skywalker → Rope Legend); gifters/FLOCK callers tally
+  as chaos instead. Shown on the one-row depth strip under the hero.
 - **Follow** — brief balance boost (pulls the balance meter toward
   centre).
-- **Share / Join** — ticker only.
+- **Share** — +3 XP, +5 calm. **Join** — ticker only.
 
 Every hazard carries the sender's name, and the walker wobbles
 visibly toward the side the hazard hits.

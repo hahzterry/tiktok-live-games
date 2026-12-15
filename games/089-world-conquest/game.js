@@ -475,6 +475,7 @@
       TikLive.audio.sad();
     }
     renderAll(); save();
+    if (typeof D !== 'undefined' && D) checkComeback(); // depth comeback watch
     setTimeout(hideDice, 1100);
     if (ownedBy(attacker.name).length >= state.territories.length) {
       crownRuler(attacker, true);
@@ -552,6 +553,7 @@
     });
     setMoment('🗺️ New map! Armies re-land — type your country to join the war!');
     feed.push({ viewer: null, text: '🗺️ Map ' + state.mapNumber + ' — new layout, war begins!' });
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; renderDepth(); } // depth: REINFORCE re-arms per map
     renderAll(); save();
   }
 
@@ -628,22 +630,335 @@
     state.ruler = saved.ruler || null;
   }
 
+  /* ---- DEPTH PASS (bespoke world-conquest; map/session/dice loop
+     unchanged — session timer, final war, ruler ceremony, new-map
+     re-landing and the rebellion dice bonus work as before): WAR
+     DRUM charge — likes (+1 per 10-like batch, capped +10 per like
+     event), plain chat that lands/marches (+3, 5s per-viewer gate),
+     DRUM pumps (+6, 5s), gifts (+6/+10/+14 by tier), shares and
+     follows (+5) charge it; at 60-99 DRUM claims a DRUM SURGE
+     (claimer +25 soldiers and a tank; a new claimer lands as an
+     independent army first), at 100 unspent a MUTINY trims every
+     army by 8 soldiers, floored at 5 (territories, tanks and planes
+     are never touched, no army is deleted). BLITZ vs FORTIFY war
+     vote, first to 3 distinct, switchable, 45s (blitz: a landed
+     comment march also rallies +3 soldiers; fortify: every gift
+     brings +5 extra soldiers). DESERTION hazard: 3 distinct viewers
+     chanting DESERTION (or the periodic armed desertion, crew 3+)
+     vs RALLY x3 distinct in 8s (+10 charge) or it bites (every army
+     -6 soldiers floored at 5, charge -15). REINFORCE x3 comeback:
+     with 3+ human armies and the weakest human army (fewest
+     territories, then fewest soldiers) 60+ soldiers behind the
+     strongest, REINFORCE x3 distinct reinforces the locked weakest
+     army +30 soldiers and a tank — once per map, re-armed when a
+     fresh map loads. A GOLDEN BANNER to claim (BANNER: +20
+     soldiers, shield vs the next mutiny or desertion bite) every 5
+     gifts. General XP ranks persisted in localStorage. All depth
+     words exact-match (case-insensitive) and are intercepted BEFORE
+     the country-land/march comment path, so a depth word from a new
+     viewer never lands an army or marches itself (only a successful
+     DRUM/BANNER benefit lands one); inactive RALLY/REINFORCE/BANNER
+     are no-ops. Bot armies never charge the drum or earn XP. ---- */
+  var CREW_KEY = '089-world-conquest-crew';
+  var D = { charge: 0, drumClaims: 0, overflows: 0, overflowUntil: 0,
+    blitzVotes: 0, fortifyVotes: 0, warMode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, rally: null,
+    rallyWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, desertionBy: {}, desertionVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, bannerClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, drumAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Soldier', 'Sergeant', 'Captain', 'General'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in World Conquest.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🚩 The golden banner shields every army from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Soldier trim: floored at 5 so progress (territories/tanks/planes,
+  // and a fighting core of soldiers) is never destroyed.
+  function trimSoldiers(perArmy) {
+    var trimmed = 0;
+    armyList().forEach(function (a) {
+      var cut = Math.min(perArmy, Math.max(0, a.soldiers - 5));
+      a.soldiers -= cut; trimmed += cut;
+    });
+    return trimmed;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🥁 War drum hit 100 unspent — MUTINY!' });
+      if (!consumeShield('mutiny')) {
+        var trimmed = trimSoldiers(8);
+        setMoment('🥁 MUTINY! Armies desert (-' + trimmed + ' soldiers, land safe) — claim DRUM at 60-99!');
+        feed.push({ viewer: null, text: '🥁 Mutiny: every army trimmed up to 8 soldiers (floored at 5, territories safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'war' && state.phase !== 'final') return;
+    var humans = armyList().filter(function (a) { return !a.bot; });
+    if (humans.length < 3) return;
+    var weakest = null, strongest = null;
+    humans.forEach(function (a) {
+      var terr = ownedBy(a.name).length;
+      if (!weakest || terr < weakest.terr ||
+          (terr === weakest.terr && a.soldiers < weakest.army.soldiers))
+        weakest = { army: a, terr: terr };
+      if (!strongest || a.soldiers > strongest.soldiers) strongest = a;
+    });
+    if (!weakest || !strongest || weakest.army === strongest) return;
+    if (strongest.soldiers - weakest.army.soldiers < 60) return;
+    D.comeback = { target: weakest.army.name, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🆘 ' + weakest.army.name + ' is ' +
+      (strongest.soldiers - weakest.army.soldiers) + ' soldiers behind ' +
+      strongest.name + ' — chat comeback: REINFORCE x3 to reinforce it +30!' });
+    renderDepth();
+  }
+  function startDesertion(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.rally = { by: {}, count: 0 };
+    D.desertionBy = {}; D.desertionVotes = 0;
+    setMoment('🏳️ DESERTION! Soldiers are slipping away — chat RALLY x3 in 8s!');
+    feed.push({ viewer: null, text: '🏳️ DESERTION' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: RALLY x3 in 8s or armies lose soldiers!' });
+    renderDepth();
+  }
+  function desertionBite() {
+    D.rally = null; D.hazardWins++;
+    if (consumeShield('desertion')) return;
+    var trimmed = trimSoldiers(6);
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('🏳️ Desertion bites: -' + trimmed + ' soldiers across the map! Drum -15!');
+    feed.push({ viewer: null, text: '🏳️ Desertion bite: every army trimmed up to 6 soldiers (floored at 5), war drum -15 (territories safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.drumClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.blitzVotes = 0; D.fortifyVotes = 0; D.warMode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.rally = null;
+    D.rallyWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.desertionBy = {}; D.desertionVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.bannerClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.drumAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { drum: document.getElementById('d-drum'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.drum, '🥁 MUTINY!', 'd-bad');
+    else set(dEls.drum, D.charge >= 60 ? '🥁 DRUM ' + D.charge + '!' : '🥁 drum ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡BLITZ ' + D.blitzVotes + '·🧱FORTIFY ' + D.fortifyVotes +
+      (D.warMode === 'blitz' ? ' ⚡' : D.warMode === 'fortify' ? ' 🧱' : ''), D.warMode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🏳️ RALLY ' + (D.rally ? D.rally.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🆘 REINFORCE ' + D.comeback.count + '/3 →' + D.comeback.target.slice(0, 8), 'd-ready');
+    else if (D.desertionVotes > 0) set(dEls.context, '🏳️ DESERTION ' + D.desertionVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🚩 BANNER ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🚩 golden shield up', 'd-ready');
+    else set(dEls.context, '🚩 banner ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 General XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'DRUM') {
+      if (D.charge >= 60) {
+        var dArmy = ensureArmy(ev);
+        if (dArmy) {
+          D.charge = 0; D.drumClaims++; awardXP(ev.viewer, 10);
+          dArmy.soldiers += 25; dArmy.tanks++;
+          burst('🥁');
+          feed.push({ viewer: null, text: '🥁 DRUM SURGE — ' + name +
+            ' rallies +25 soldiers and a tank! (🪖 ' + dArmy.soldiers + ')' });
+          setMoment('🥁 DRUM SURGE! ' + name + ' rallies +25 soldiers + tank!');
+          TikLive.audio.fanfare();
+          checkComeback();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🥁 the map is full — no room to land!' });
+      } else if (Date.now() - (D.drumAt[name] || 0) >= 5000) {
+        D.drumAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🥁 beats the war drum — ' +
+          (D.charge + 6) + '/60 (DRUM surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'BLITZ' || word === 'FORTIFY') {
+      var vside = word === 'BLITZ' ? 'blitz' : 'fortify';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'blitz') D.blitzVotes--; else if (prev === 'fortify') D.fortifyVotes--;
+        D.voters[name] = vside;
+        if (vside === 'blitz') D.blitzVotes++; else D.fortifyVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'blitz' ? '⚡ BLITZ' : '🧱 FORTIFY') +
+          ' — BLITZ ' + D.blitzVotes + ' · FORTIFY ' + D.fortifyVotes +
+          ' (first to 3 sets the war).' });
+        if (D.blitzVotes >= 3 || D.fortifyVotes >= 3) {
+          D.warMode = D.blitzVotes >= 3 ? 'blitz' : 'fortify';
+          D.modeUntil = Date.now() + 45000;
+          D.blitzVotes = 0; D.fortifyVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.warMode === 'blitz'
+            ? '⚡ BLITZ war for 45s — comment marches rally +3 soldiers!'
+            : '🧱 FORTIFY war for 45s — every gift brings +5 extra soldiers!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'DESERTION') {
+      if (state.phase !== 'war' && state.phase !== 'final')
+        feed.push({ viewer: ev.viewer, text: '🏳️ the war is over — no desertion right now.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🏳️ the ranks hold — no desertion right now.' });
+      else if (!D.desertionBy[name]) {
+        D.desertionBy[name] = 1; D.desertionVotes++;
+        if (D.desertionVotes >= 3) startDesertion(name);
+        else feed.push({ viewer: ev.viewer, text: '🏳️ DESERTION ' + D.desertionVotes +
+          '/3 — the crowd is calling the desertion in!' });
+      }
+    } else if (word === 'RALLY') {
+      if (Date.now() < D.hazardUntil && D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 5);
+        if (D.rally.count >= 3) {
+          D.hazardUntil = 0; D.rally = null; D.rallyWins++;
+          setMoment('🏳️ Rallied! The soldiers hold their ranks!');
+          feed.push({ viewer: null, text: '🏳️ RALLY — chat rallies the armies, +10 war drum.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🏳️ RALLY ' + D.rally.count + '/3 — rally the armies!' });
+      }
+    } else if (word === 'REINFORCE') {
+      if (D.comeback && !D.comeback.by[name] &&
+          (state.phase === 'war' || state.phase === 'final')) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var target = D.comeback.target, voters = D.comeback.voters;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          var tArmy = state.armies[target];
+          if (tArmy) { tArmy.soldiers += 30; tArmy.tanks++; }
+          burst('🆘');
+          feed.push({ viewer: null, text: '🆘 REINFORCE — chat comeback! ' +
+            voters.join(', ') + ' reinforce ' + target + ' +30 soldiers and a tank!' });
+          setMoment('🆘 REINFORCE! ' + target + ' rises +30 soldiers!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🆘 REINFORCE ' + D.comeback.count + '/3 — reinforce ' + D.comeback.target + '!' });
+      }
+    } else if (word === 'BANNER') {
+      if (D.goldenPending > 0) {
+        var bArmy = ensureArmy(ev);
+        if (bArmy) {
+          D.goldenPending--; D.bannerClaims++; D.shield = true;
+          awardXP(ev.viewer, 15);
+          bArmy.soldiers += 20;
+          burst('🚩');
+          feed.push({ viewer: null, text: '🚩 ' + name +
+            ' claims the GOLDEN BANNER — +20 soldiers, and its shine shields every army from the next mutiny or desertion.' });
+          setMoment('🚩 GOLDEN BANNER! ' + name + ' takes the golden banner!');
+          TikLive.audio.fanfare();
+          checkComeback();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🚩 the map is full — no room to land!' });
+      }
+    }
+    renderDepth();
+  }
+  // depth gift tail: XP, drum charge, golden banner every 5 gifts
+  function depthGift(ev, tier) {
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🚩 Every 5th gift drops a GOLDEN BANNER — first BANNER takes it (+20 soldiers, shield).' });
+    }
+    checkComeback();
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic desertion, hazard expiry, war-mode expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        (state.phase === 'war' || state.phase === 'final') &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startDesertion(null);
+    if (D.rally && t >= D.hazardUntil) desertionBite();
+    if (D.warMode && t >= D.modeUntil) { D.warMode = null; D.modeUntil = 0; }
+    if (D.comeback && !state.armies[D.comeback.target]) D.comeback = null; // target gone; re-evaluate
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var name = ev.viewer.name;
+    // depth words are intercepted BEFORE country-land/march (exact-match;
+    // a depth word never lands an army or marches itself)
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['DRUM', 'BLITZ', 'FORTIFY', 'DESERTION', 'RALLY', 'REINFORCE', 'BANNER'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var army = state.armies[name];
     if (!army) {
       var parsed = parseCountry(ev.text);
       var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
+      var landed = null;
       if (parsed) {
-        landArmy(name, ev.viewer.photoUrl, parsed.country, parsed.flag);
+        landed = landArmy(name, ev.viewer.photoUrl, parsed.country, parsed.flag);
       } else if (words.indexOf(SETTINGS.independentKeyword) !== -1) {
-        landArmy(name, ev.viewer.photoUrl, 'Independent', '🏴');
+        landed = landArmy(name, ev.viewer.photoUrl, 'Independent', '🏴');
       } else {
         feed.push({ viewer: ev.viewer, text: '🌍 type your COUNTRY (or ME) to land your army!' });
         setMoment('🌍 ' + name + ' — type your country to conquer!');
       }
+      if (landed && Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+        D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: landing chat charges drum
+      }
+      if (landed) checkComeback();
       renderAll();
       return;
     }
@@ -652,8 +967,15 @@
       return;
     }
     if (!state.cooldowns.check('march:' + name, SETTINGS.marchCooldownMs)) return;
+    if (D.warMode === 'blitz') { // depth BLITZ vote: marches rally
+      army.soldiers += 3;
+      feed.push({ viewer: ev.viewer, text: '⚡ BLITZ march rallies +3 soldiers! (🪖 ' + army.soldiers + ')' });
+    }
     setMoment('🥾 ' + army.flag + ' ' + name + ' marches toward the nearest enemy…');
     march(army);
+    if (Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: marching chat charges drum
+    }
     renderAll();
   });
   TikLive.on('like', function (ev) {
@@ -673,6 +995,7 @@
     } else {
       feed.push({ viewer: ev.viewer, text: '❤️ likes! Type your country to land! 🌍' });
     }
+    addCharge(Math.min(10, batches)); // depth: likes charge the war drum
     renderAll();
   });
   TikLive.on('gift', function (ev) {
@@ -680,15 +1003,19 @@
     var army = ensureArmy(ev);
     if (!army) { renderAll(); return; }
     var tier = TikLive.tier(ev.coins);
+    var fortifyBonus = D.warMode === 'fortify' ? 5 : 0; // depth FORTIFY vote
     if (state.phase === 'ruler') {
-      army.soldiers += SETTINGS.giftSoldiers[tier];
-      feed.push({ viewer: ev.viewer, text: '🎁 gift rains on the ruler\'s court! 👑' });
+      army.soldiers += SETTINGS.giftSoldiers[tier] + fortifyBonus;
+      feed.push({ viewer: ev.viewer, text: '🎁 gift rains on the ruler\'s court! 👑' +
+        (fortifyBonus ? ' 🧱 FORTIFY +5!' : '') });
       burst('🎁');
       TikLive.audio.chaChing();
+      depthGift(ev, tier);
       renderAll();
       return;
     }
-    army.soldiers += SETTINGS.giftSoldiers[tier];
+    army.soldiers += SETTINGS.giftSoldiers[tier] + fortifyBonus;
+    if (fortifyBonus) feed.push({ viewer: null, text: '🧱 FORTIFY war — gift brings +5 extra soldiers!' });
     if (tier === 'small') {
       feed.push({ viewer: ev.viewer, text: '🎁 small gift — +' +
         SETTINGS.giftSoldiers.small + ' soldiers! (🪖 ' + army.soldiers + ')' });
@@ -712,6 +1039,7 @@
       burst('✈️');
       if (SETTINGS.giftPlaneBattle) march(army, { immediate: true });
     }
+    depthGift(ev, tier);
     renderAll(); save();
   });
   TikLive.on('share', function (ev) {
@@ -726,6 +1054,8 @@
         SETTINGS.shareSoldiers + ' soldiers!');
     }
     TikLive.audio.pop();
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge drum
+    checkComeback();
     renderAll();
   });
   TikLive.on('follow', function (ev) {
@@ -744,6 +1074,8 @@
         SETTINGS.followSoldiers + ' soldiers! ⚔️' });
     }
     TikLive.audio.chaChing();
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge drum
+    checkComeback();
     renderAll();
   });
   TikLive.on('join', function (ev) {
@@ -1409,7 +1741,27 @@
         battlesFought: state.battlesFought, wins: state.wins,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        armyCount: state.armyOrder.length,
+        charge: D.charge, drumClaims: D.drumClaims, overflows: D.overflows,
+        blitzVotes: D.blitzVotes, fortifyVotes: D.fortifyVotes, warMode: D.warMode,
+        modeRemainingMs: D.warMode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        rally: D.rally ? D.rally.count : null,
+        rallyWins: D.rallyWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        desertionVotes: D.desertionVotes,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, bannerClaims: D.bannerClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1420,6 +1772,7 @@
       hideDice();
       $('wc-last').textContent = '🎲 No battles yet — land your army, then comment to march on a neighbour!';
       store.clear();
+      resetDepthAll();
       setMoment('🌍 Type your country (e.g. CANADA) or ME and your army lands on the map!');
       renderAll();
     }
@@ -1432,7 +1785,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "wc-scene", "cta": "wc-cta", "board": "wc-leaderboard", "colors": ["#fbbf24", "#ef4444", "#38bdf8", "#4ade80", "#ffffff"], "shape": "flag", "scale": 415, "combo": "⚔️ WAR STREAK", "prompt": "💬 Type your <b>COUNTRY</b> to land an army — comments march and battle!<small>🎁 small +10 soldiers · medium +25 + tank · large +60 + plane + instant battle</small>", "teach": ["💬 Type your <b>COUNTRY</b> — your army lands on the map", "⚔️ Every comment marches on a neighbour, dice decide", "👑 Hold the most territory to be crowned WORLD RULER!"], "giftText": {"small": "🪖 {name}: +10 SOLDIERS!", "medium": "🛡️ {name}: +25 + A TANK!", "large": "✈️ {name}: +60 + PLANE + BATTLE!!"}, "socialText": {"share": "🪖 {name} rallies +5 soldiers!", "follow": "🏴 {name} lands with 20 soldiers!"},hero:function(s){var a=s.armies.slice().sort(function(x,y){return y.territories-x.territories});var lead=a[0];return ['👑 TERRITORIES TO RULE',lead?Math.max(0,s.territories.length-lead.territories):s.territories.length,'',lead?('leader '+lead.flag+' '+lead.name+' holds '+lead.territories+'/'+s.territories.length):'no armies yet — type your country!']},tension:function(s){var a=s.armies.slice().sort(function(x,y){return y.territories-x.territories});if(a.length>1&&a[0].territories>2&&a[0].territories-a[1].territories<=1)return '⚔️ WORLD LEAD BY ONE TERRITORY: '+a[0].name+' vs '+a[1].name+'!';var weak=s.armies.filter(function(x){return x.territories===1&&x.soldiers<=5});if(weak.length&&s.armies.length>2)return '💀 '+weak[0].name+' IS ABOUT TO BE WIPED OUT!';return null},recap:function(p,s){if(p.phase!=='ruler'&&s.phase==='ruler'&&s.ruler)return '👑 RECAP: '+s.ruler.name+' RULES THE WORLD! Battles fought: '+s.battlesFought+' · armies: '+s.armies.length;return null}};
+  var C = {"scene": "wc-scene", "cta": "wc-cta", "board": "wc-leaderboard", "colors": ["#fbbf24", "#ef4444", "#38bdf8", "#4ade80", "#ffffff"], "shape": "flag", "scale": 415, "combo": "⚔️ WAR STREAK", "prompt": "💬 Type your <b>COUNTRY</b> to land an army — comments march and battle!<small>🎁 small +10 · medium +25 + tank · large +60 + plane · 🥁 DRUM at 60-99 · ⚡BLITZ/🧱FORTIFY vote · 🏳️DESERTION—RALLY x3 · 🚩BANNER every 5 gifts</small>", "teach": ["💬 Type your <b>COUNTRY</b> — your army lands on the map", "⚔️ Every comment marches on a neighbour, dice decide", "👑 Hold the most territory to be crowned WORLD RULER!"], "giftText": {"small": "🪖 {name}: +10 SOLDIERS!", "medium": "🛡️ {name}: +25 + A TANK!", "large": "✈️ {name}: +60 + PLANE + BATTLE!!"}, "socialText": {"share": "🪖 {name} rallies +5 soldiers!", "follow": "🏴 {name} lands with 20 soldiers!"},hero:function(s){var a=s.armies.slice().sort(function(x,y){return y.territories-x.territories});var lead=a[0];return ['👑 TERRITORIES TO RULE',lead?Math.max(0,s.territories.length-lead.territories):s.territories.length,'',lead?('leader '+lead.flag+' '+lead.name+' holds '+lead.territories+'/'+s.territories.length):'no armies yet — type your country!']},tension:function(s){var a=s.armies.slice().sort(function(x,y){return y.territories-x.territories});if(a.length>1&&a[0].territories>2&&a[0].territories-a[1].territories<=1)return '⚔️ WORLD LEAD BY ONE TERRITORY: '+a[0].name+' vs '+a[1].name+'!';var weak=s.armies.filter(function(x){return x.territories===1&&x.soldiers<=5});if(weak.length&&s.armies.length>2)return '💀 '+weak[0].name+' IS ABOUT TO BE WIPED OUT!';return null},recap:function(p,s){if(p.phase!=='ruler'&&s.phase==='ruler'&&s.ruler)return '👑 RECAP: '+s.ruler.name+' RULES THE WORLD! Battles fought: '+s.battlesFought+' · armies: '+s.armies.length;return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

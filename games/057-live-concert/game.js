@@ -259,6 +259,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       // Encore finished: crown fan of the set, start a fresh set.
       crownFanOfSet();
       state.encore = false;
+      rearmLift();
       state.setNumber++;
       state.songInSet = 1;
       state.setPoints = {};
@@ -273,6 +274,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         TikLive.audio.fanfare();
       } else {
         crownFanOfSet();
+        rearmLift();
         feed.push({ viewer: null, text: '🎵 Set over — hype ' + Math.round(state.hype) + '% was under the ' + SETTINGS.encoreThreshold + '% encore line. Next set!' });
         state.setNumber++;
         state.songInSet = 1;
@@ -398,9 +400,214 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function renderAll() { renderHud(); renderCrowd(); renderLeaderboard(); renderRoster(); }
 
+
+  /* ---- DEPTH PASS (bespoke live concert): AMP charge — SOLO calls for a
+     guitar solo (+6 amp, 5s per-viewer, joins the crowd) and normal
+     comments/likes/gifts/shares/follows also charge it; at 60-99 SOLO
+     unleashes the solo (+8% hype, +15 contribution pts, caller spotlit),
+     at 100 unspent the amps FEEDBACK (-6% hype). BALLAD vs ANTHEM vote,
+     first to 3, switchable, 45s (ballad: share/follow +5 bonus pts;
+     anthem: gifts +10 bonus pts). Periodic rain shower (also chat-spotted
+     RAIN once 3+ real fans are in) vs UMBRELLA x3 distinct in 8s
+     (+10 amp) or the rain costs -6% hype and douses every phone light.
+     LIFT x3 comeback: once 6+ real fans stand, the back 3 real fans are
+     lifted to the front row with wristbands (+4% hype), once per set.
+     A GOLDEN PICK to claim (PICK: front row + wristband + spotlight +
+     shield vs the next feedback/rain penalty) every 5 gifts. Pit Crew XP
+     ranks persisted in localStorage. Depth words exact-match only, so
+     "solo please" stays a normal comment; SURF is untouched. ---- */
+  var CREW_KEY = '057-live-concert-pit-crew';
+  var D = { amp: 0, solos: 0, feedbacks: 0, feedbackUntil: 0,
+    balladVotes: 0, anthemVotes: 0, mode: null, modeUntil: 0, voters: {},
+    rains: 0, lastRainAt: 0, hazardUntil: 0, umbrella: null, umbrellaWins: 0, rainWins: 0,
+    nextRainAt: Date.now() + 50000, rainCallers: {},
+    lift: null, liftWins: 0, liftUsed: false,
+    goldenPending: 0, pickClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, soloAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['New Fan', 'Lightstick Regular', 'Front-Row Faithful', 'Crowd-Surf Captain', 'Legend of the Pit'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Pit Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden pick shields the show from the ' + reason + ' — the band plays on!' });
+    renderDepth();
+    return true;
+  }
+  function addAmp(n) {
+    if (n <= 0) return;
+    if (D.amp + n >= 100) {
+      D.amp = 0; D.feedbacks++; D.feedbackUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔊 The amp charge hit 100 unspent — FEEDBACK squeal over the venue!' });
+      if (!consumeShield('feedback squeal')) {
+        addHype(-6, 'feedback');
+        feed.push({ viewer: null, text: '🙉 Hands over ears — hype -6% while the sound crew kills the squeal.' });
+      }
+    } else D.amp += n;
+    renderDepth();
+  }
+  function checkLift() {
+    if (D.lift || D.liftUsed || realFans().length < 6) return;
+    D.lift = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🙌 The back rows can barely see — chat: LIFT x3 to lift the last 3 fans to the front row!' });
+    renderDepth();
+  }
+  function rearmLift() { // depth: LIFT comeback re-arms each new set
+    if (typeof D === 'undefined' || !D) return;
+    D.lift = null; D.liftUsed = false;
+  }
+  function startRain(caller) {
+    var now = Date.now();
+    D.lastRainAt = now; D.hazardUntil = now + 8000; D.rains++;
+    D.nextRainAt = now + 60000;
+    D.umbrella = { by: {}, count: 0 };
+    if (caller) D.rainCallers[caller] = (D.rainCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌧️ A rain shower sweeps the venue' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: UMBRELLA x3 in 8s or the phone lights go out!' });
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.amp = 0; D.solos = 0; D.feedbacks = 0; D.feedbackUntil = 0;
+    D.balladVotes = 0; D.anthemVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.rains = 0; D.lastRainAt = 0; D.hazardUntil = 0; D.umbrella = null;
+    D.umbrellaWins = 0; D.rainWins = 0; D.nextRainAt = Date.now() + 50000; D.rainCallers = {};
+    D.lift = null; D.liftWins = 0; D.liftUsed = false;
+    D.goldenPending = 0; D.pickClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.soloAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { amp: document.getElementById('d-amp'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.feedbackUntil) set(dEls.amp, '🔊 FEEDBACK!', 'd-bad');
+    else set(dEls.amp, D.amp >= 60 ? '🎸 SOLO ' + D.amp + '!' : '🎸 amp ' + D.amp + '/60',
+      D.amp >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🕯️BALLAD ' + D.balladVotes + '·📣ANTHEM ' + D.anthemVotes +
+      (D.mode === 'ballad' ? ' 🕯️' : D.mode === 'anthem' ? ' 📣' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '☔ UMBRELLA ' + (D.umbrella ? D.umbrella.count : 0) + '/3', 'd-bad');
+    else if (D.lift) set(dEls.context, '🙌 LIFT ' + D.lift.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ PICK ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden pick shield up', 'd-ready');
+    else set(dEls.context, '✨ pick ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Pit Crew XP', '');
+  }
+  // Depth words are exact-match only ("solo please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SOLO') {
+      if (D.amp >= 60) {
+        D.amp = 0; D.solos++; awardXP(ev.viewer, 10);
+        var sf = addFan(ev); sf.spotlitUntil = Date.now() + 6000;
+        addPoints(name, 15);
+        addHype(8, 'solo');
+        feed.push({ viewer: ev.viewer, text: '🎸 SOLO! The guitarist shreds for ' + name + ' — +8% hype, +15 pts, spotlight on!' });
+        burst(['🎸', '🎆', '✨'], 10);
+        TikLive.audio.fanfare();
+        renderCrowd(); checkLift();
+      } else if (Date.now() - (D.soloAt[name] || 0) >= 5000) {
+        D.soloAt[name] = Date.now();
+        addFan(ev);
+        feed.push({ viewer: ev.viewer, text: '🎸 calls for a solo — amp charge ' + (D.amp + 6) + '/60 (SOLO shreds at 60-99).' });
+        addAmp(6);
+        checkLift();
+      }
+    } else if (word === 'BALLAD' || word === 'ANTHEM') {
+      var side = word === 'BALLAD' ? 'ballad' : 'anthem';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'ballad') D.balladVotes--; else if (prev === 'anthem') D.anthemVotes--;
+        D.voters[name] = side;
+        if (side === 'ballad') D.balladVotes++; else D.anthemVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'ballad' ? '🕯️ BALLAD' : '📣 ANTHEM') +
+          ' — BALLAD ' + D.balladVotes + ' · ANTHEM ' + D.anthemVotes + ' (first to 3 sets the next vibe).' });
+        if (D.balladVotes >= 3 || D.anthemVotes >= 3) {
+          D.mode = D.balladVotes >= 3 ? 'ballad' : 'anthem';
+          D.modeUntil = Date.now() + 45000;
+          D.balladVotes = 0; D.anthemVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'ballad'
+            ? '🕯️ BALLAD for 45s — phone lights up: share/follow earn +5 bonus pts.'
+            : '📣 ANTHEM for 45s — sing it loud: gifts earn +10 bonus pts.' });
+          burst(D.mode === 'ballad' ? ['🕯️', '📱', '✨'] : ['📣', '🎊', '🔥'], 8);
+        }
+      }
+    } else if (word === 'RAIN') {
+      if (realFans().length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌤️ the sky is clear — gather 3 real fans first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastRainAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌤️ the shower has passed — the sky settles.' });
+      else startRain(name);
+    } else if (word === 'UMBRELLA') {
+      if (Date.now() < D.hazardUntil && D.umbrella && !D.umbrella.by[name]) {
+        D.umbrella.by[name] = 1; D.umbrella.count++;
+        awardXP(ev.viewer, 5);
+        if (D.umbrella.count >= 3) {
+          D.hazardUntil = 0; D.umbrella = null; D.umbrellaWins++;
+          feed.push({ viewer: null, text: '☔ UMBRELLA — a canopy over the crowd, the shower passes, +10 amp charge.' });
+          addAmp(10);
+        } else feed.push({ viewer: ev.viewer, text: '☔ UMBRELLA ' + D.umbrella.count + '/3 — cover the crowd!' });
+      }
+    } else if (word === 'LIFT') {
+      if (D.lift && !D.lift.by[name]) {
+        D.lift.by[name] = 1; D.lift.count++;
+        awardXP(ev.viewer, 10);
+        if (D.lift.count >= 3) {
+          D.lift = null; D.liftUsed = true; D.liftWins++;
+          var back = realFans().slice(-3);
+          back.forEach(function (n) { state.fans[n].frontRow = true; state.fans[n].wristband = true; });
+          addHype(4, 'lift');
+          feed.push({ viewer: null, text: '🙌 LIFT — ' + back.join(', ') +
+            ' are lifted from the back rows to the front row, wristbands glowing, +4% hype!' });
+          burst(['🙌', '🌈', '✨'], 8);
+          renderCrowd(); renderRoster();
+        } else feed.push({ viewer: ev.viewer, text: '🙌 LIFT ' + D.lift.count + '/3 — lift them up!' });
+      }
+    } else if (word === 'PICK') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.pickClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var pf = addFan(ev, { frontRow: true }); pf.spotlitUntil = Date.now() + 6000;
+        feed.push({ viewer: null, text: '✨ ' + name + ' catches the GOLDEN PICK — front row, spotlight, and it shields the show from the next feedback or rain.' });
+        burst(['✨', '🎸', '🌈'], 8);
+        renderCrowd(); renderRoster(); renderHud();
+        checkLift();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SOLO', 'BALLAD', 'ANTHEM', 'RAIN', 'UMBRELLA', 'LIFT', 'PICK'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     var name = ev.viewer.name;
     var isNew = !state.fans[name];
     var f = addFan(ev);
@@ -414,12 +621,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (cooldowns.check('comment:' + name, SETTINGS.commentCooldownMs)) {
       addPoints(name, SETTINGS.commentPoints);
     }
+    if (Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addAmp(3); // depth: comments charge the amp
+    }
+    checkLift(); renderDepth();
     renderCrowd(); renderHud(); save();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
     likeMeter.add(n);
+    addAmp(Math.min(10, Math.floor(n / 20))); // depth: likes charge the amp
     var name = ev.viewer.name;
     if (state.fans[name] && !state.fans[name].ai) {
       state.likePointRemainder[name] = (state.likePointRemainder[name] || 0) + n;
@@ -438,6 +650,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
       run: function () {
         var name = ev.viewer.name;
         var f = state.fans[name];
+        { // depth: gifts charge the amp, earn XP, drop golden picks
+          var dtier = TikLive.tier(ev.coins);
+          if (dtier === 'large') { awardXP(ev.viewer, 20); addAmp(14); }
+          else if (dtier === 'medium') { awardXP(ev.viewer, 8); addAmp(10); }
+          else { awardXP(ev.viewer, 5); addAmp(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '✨ Every 5th gift, the guitarist flicks a GOLDEN PICK into the crowd — first PICK catches it (front row + shield).' });
+          }
+          if (D.mode === 'anthem') addPoints(name, 10); // depth: anthem gift bonus
+          renderDepth();
+        }
         var veryLarge = ev.coins >= SETTINGS.veryLargeCoins;
         var tier = veryLarge ? 'veryLarge' : TikLive.tier(ev.coins);
         addPoints(name, Math.max(1, Math.round(ev.coins * SETTINGS.giftCoinsPerPoint)));
@@ -463,6 +688,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
           TikLive.audio.fanfare();
           requestSurf(name, 'gift');
         }
+        checkLift(); renderDepth();
         renderCrowd(); renderHud(); save();
       }
     });
@@ -472,9 +698,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
     addFan(ev);
     addHype(SETTINGS.shareHype, 'share');
     addPoints(ev.viewer.name, SETTINGS.sharePoints);
+    awardXP(ev.viewer, 3); addAmp(5); // depth: shares charge the amp
+    if (D.mode === 'ballad') addPoints(ev.viewer.name, 5); // depth: ballad bonus
     feed.push({ viewer: ev.viewer, text: '🔁 shared the concert! +' + SETTINGS.shareHype + '% hype!' });
     burst(['🔁', '✨'], 5);
     TikLive.audio.pop();
+    checkLift(); renderDepth();
     renderHud(); save();
   });
   TikLive.on('follow', function (ev) {
@@ -483,15 +712,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
     addFan(ev, { frontRow: true });
     addHype(SETTINGS.followHype, 'follow');
     addPoints(ev.viewer.name, SETTINGS.followPoints);
+    awardXP(ev.viewer, 5); addAmp(5); // depth: follows charge the amp
+    if (D.mode === 'ballad') addPoints(ev.viewer.name, 5); // depth: ballad bonus
     feed.push({ viewer: ev.viewer, text: isNew
       ? '➕ followed — front row with a glowing wristband! 🌈'
       : '➕ followed — moved to the front row! 🌈' });
     TikLive.audio.pop();
+    checkLift(); renderDepth();
     renderCrowd(); renderHud(); save();
   });
   TikLive.on('join', function (ev) {
     addFan(ev); // walks into the crowd at the back (cosmetic)
     feed.push({ viewer: ev.viewer, text: 'walked in at the back of the crowd 🎧' });
+    checkLift(); renderDepth();
     renderHud();
   });
 
@@ -516,6 +749,22 @@ release:function(id){if(id&&api())api().release(id);}};})();
       renderHud();
     }
     startNextSurf();
+    // depth: periodic rain, hazard expiry, vibe expiry, lift watch
+    if (realFans().length >= 3 && now >= D.nextRainAt &&
+        now >= D.hazardUntil && now - D.lastRainAt >= 20000) startRain(null);
+    if (D.umbrella && now >= D.hazardUntil) {
+      D.umbrella = null; D.rainWins++;
+      feed.push({ viewer: null, text: '🌧️ The rain soaks the crowd — hype -6%, phone lights doused.' });
+      if (!consumeShield('rain shower')) {
+        addHype(-6, 'rain');
+        state.fanOrder.forEach(function (n) { state.fans[n].phoneLight = false; });
+        renderCrowd();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkLift();
+    renderDepth();
     if (now >= state.songEndsAt) endSong();
     renderHud();
   }, 250);
@@ -1087,6 +1336,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
       lcPill(sx2, sy2 - 118, '🏄 ' + state.surfing.replace(' 🤖', '') + ' IS CROWD SURFING! 🙌', true, false, 540);
     }
     lcPills.forEach(function (pl) { lcPill(pl.x, pl.y, pl.text, pl.gold, pl.cyan); });
+    // depth visuals: rain shower streaks, golden-pick shield halo
+    if (Date.now() < D.hazardUntil) {
+      lctx.strokeStyle = 'rgba(125,211,252,.75)'; lctx.lineWidth = 3.4; lctx.lineCap = 'round';
+      for (var rn = 0; rn < 70; rn++) {
+        var rx = (rn * 149 + t * 620) % LCW, ry = (rn * 211 + t * 980) % LCH;
+        lctx.beginPath(); lctx.moveTo(rx, ry); lctx.lineTo(rx - 13, ry + 42); lctx.stroke();
+      }
+      lcPill(LCW / 2, 292, '🌧️ RAIN — UMBRELLA x3!', false, true, 460);
+    }
+    if (D.shield) {
+      lctx.beginPath(); lctx.arc(LCW / 2, 330, 300 + Math.sin(t * 3) * 10, Math.PI * 1.08, Math.PI * 1.92);
+      lctx.lineWidth = 6; lctx.strokeStyle = 'rgba(251,191,36,.8)'; lctx.stroke();
+    }
     // ambient show FX by hype level
     if (state.hype >= 80 && t - lcLastFw > 1.5) { lcLastFw = t; lcFirework(); }
     if (state.hype >= 60 && t - lcLastConf > 1.5) { lcLastConf = t; lcConfetti(5, 60); }
@@ -1127,7 +1389,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   SETTINGS.aiFans.forEach(function (name) {
     addFan({ viewer: { name: name, photoUrl: '' } }, { ai: true });
   });
-  renderAll();
+  renderAll(); renderDepth();
   feed.push({ viewer: null, text: '🎸 Doors open! Comment to join the crowd, "surf" to crowd surf — high hype earns an encore!' });
 
   window.__tikliveDemoSequence = [
@@ -1169,11 +1431,29 @@ release:function(id){if(id&&api())api().release(id);}};})();
           .map(function (n) { return { name: n, points: state.setPoints[n] }; }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalCoins: state.totalCoins, totalComments: state.totalComments,
-        totalShares: state.totalShares, totalFollows: state.totalFollows
+        totalShares: state.totalShares, totalFollows: state.totalFollows,
+        frontRowNames: state.fanOrder.filter(function (n) { return state.fans[n].frontRow; }),
+        spotlitNames: state.fanOrder.filter(function (n) { return state.fans[n].spotlitUntil > Date.now(); }),
+        phoneLightNames: state.fanOrder.filter(function (n) { return state.fans[n].phoneLight; }),
+        amp: D.amp, solos: D.solos, feedbacks: D.feedbacks,
+        balladVotes: D.balladVotes, anthemVotes: D.anthemVotes,
+        mode: D.mode, modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        rains: D.rains, rainActive: Date.now() < D.hazardUntil,
+        umbrella: D.umbrella ? D.umbrella.count : null,
+        umbrellaWins: D.umbrellaWins, rainWins: D.rainWins,
+        rainInMs: Math.max(0, D.nextRainAt - Date.now()),
+        topRainCaller: topOf(D.rainCallers, false),
+        lift: D.lift ? D.lift.count : null, liftWins: D.liftWins, liftUsed: D.liftUsed,
+        goldenPending: D.goldenPending, pickClaims: D.pickClaims, giftsSeen: D.giftsSeen,
+        shield: D.shield, shieldedPenalties: D.shieldedPenalties,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t2 = topOf(D.crew, true);
+          return t2 ? { name: t2.name, xp: t2.v, rank: t2.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       cooldowns.reset();
       bannerEl.classList.add('hidden');
       surferEl.classList.add('hidden');
@@ -1181,7 +1461,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       SETTINGS.aiFans.forEach(function (name) {
         addFan({ viewer: { name: name, photoUrl: '' } }, { ai: true });
       });
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

@@ -207,3 +207,22 @@
 
 /* PASS13: supporter rail lifted clear of chat zone + action rail */
 #stage #dr-rail-title,#stage #dr-rail{translate:0 -340px;width:72%;margin-right:auto;position:relative;z-index:30}
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 1429px; header tightened to reclaim the footprint) */
+#depth-strip{position:relative;z-index:10000;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#1c1917,#450a0a);
+  border:3px solid rgba(163,230,53,.95);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(0,0,0,.35);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#1a2e05;background:#a3e635;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#dr-header{padding-top:5px}
+#dr-title{font-size:48px;line-height:1.05}
+#dr-subtitle{font-size:24px}
+#dr-hud{margin-top:6px}
+.dr-hud-box{padding:4px 12px}
+.dr-hud-v{font-size:31px}

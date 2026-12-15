@@ -20,6 +20,33 @@ until its walls fall, then marches on to the next city.
   soldier, gold frame). An existing soldier is promoted instead.
 - **Join (room entry)** — a tent appears in the camp (cosmetic).
 
+## Depth systems (exact whole-comment words, no-op when inactive)
+
+- **🥁 WAR DRUMS / `CHARGE`** — comments (+3, per-viewer 5s gate),
+  likes, gifts, shares and follows beat the drums. `CHARGE` at
+  60–99: the whole army surges, −8% wall. Hitting 100 unspent is a
+  **MUTINY**: soldiers scatter and defenders repair +8% wall.
+- **🐏 `RAM` vs 🏹 `ARROWS` war-plan vote** — first to 3,
+  switchable, plan lasts 45s. RAM: comment + like damage ×2.
+  ARROWS: gift damage ×1.5.
+- **🛢️ Defenders' SORTIE vs `SHIELD` x3** — a sortie (boiling oil
+  + gate sally) strikes periodically once the wall is cracked, and
+  chat can summon one with `SORTIE` (wall ≤90%, timer running, 20s
+  cooldown). Three distinct `SHIELD` comments hold the line and the
+  ram surges −3% wall; letting it expire repairs the wall +6%.
+- **📯 `RALLY` x3 comeback** — opens once per siege after a
+  repair/rout slump (wall mended 7.5%+ back above its low) or when
+  time is nearly out against a high wall. Three distinct `RALLY`
+  comments: −10% wall, +5s on the timer.
+- **🚩 GOLDEN BANNER / `BANNER`** — every 5th gift raises a banner;
+  first `BANNER` claims −6% wall and +3 reinforcements.
+- **🏆 Siege Crew XP** — Recruit → Spearman → Sergeant → Captain →
+  Warlord (0/10/25/50/100 XP), persisted in localStorage
+  (`047-great-sieges-siege-crew`); reset clears it.
+- Depth words do nothing during the results screen; gift damage
+  sent then is banked (cap 30%) into the next city's wall, and
+  drums/banners carry over. Breach-before-timer tie still wins.
+
 ## The loop
 
 City intro (name + wall strength) → siege phase with continuous
@@ -59,6 +86,7 @@ reinforcements, ambient damage, soldier cap, auto-advance.
 
 ```bash
 bash tests/run-all.sh 047-great-sieges
+node tests/depth-047.mjs   # depth systems proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/047-great-sieges/?sim=1` and use

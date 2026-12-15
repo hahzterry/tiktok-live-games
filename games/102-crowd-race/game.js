@@ -190,6 +190,7 @@
     };
   }
   function setupJoinWindow() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth: DRAFT re-arms per race
     state.phase = 'join';
     state.winner = null;
     state.finishers = [];
@@ -435,6 +436,313 @@
     TikLive.audio.chaChing();
     renderAll();
   }
+
+  /* ---- DEPTH PASS (bespoke crowd-race; race loop unchanged):
+     Crowd Roar charge — likes (+1 per 10), plain chat (+3, 5s
+     per-viewer gate) and SURGE pumps (+6, 5s) raise it, gifts
+     (+6/+10/+14 by tier), shares and follows (+5) too; at 60-99
+     SURGE claims it: the claimer takes a lane (or queues), lunges
+     +6 m (capped at 95 m, never stealing the finish) and banks a
+     boost. At 100 unspent a STAMPEDE: the leading unfinished
+     runner is knocked back 8 m (floored at 0 m) — finishers,
+     places and wins are never taken. SPIKES vs SLIPSTREAM tactic
+     vote, first to 3 distinct, switchable, 45s (spikes: every
+     runner x1.15; slipstream: leader x0.95 into the headwind,
+     chasers x1.25 at 5 m+ back, x1.10 close in). BANANA PEEL
+     hazard: 3 distinct viewers chanting PEEL (or the periodic
+     armed peel drop, racing with a human on track) vs SWEEP x3
+     distinct in 8s (+10 roar) or the leader slips -6 m (floored
+     at 0 m) and roar -15. DRAFT x3 comeback: once per race, when
+     the leader is 35 m+ out and the worst-placed human trails by
+     10 m+, DRAFT x3 distinct drafts them +12 m (capped 95 m)
+     plus a boost — re-armed every join window. A GOLDEN BATON to
+     claim (BATON: shield vs the next stampede/peel slip, claimer
+     takes a lane, +4 m capped 95 m, banks a boost) every 5 gifts.
+     Track Crew XP ranks persisted in localStorage. All depth
+     words exact-match (case-insensitive) and are intercepted
+     BEFORE the any-comment join path, so a depth word never joins
+     or queues by itself (only a successful SURGE/BATON benefit
+     takes a lane); inactive SWEEP/DRAFT/BATON are no-ops with
+     no XP. ---- */
+  var CREW_KEY = '102-crowd-race-crew';
+  var D = { charge: 0, surgeClaims: 0, overflows: 0, overflowUntil: 0,
+    spikesVotes: 0, slipVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, sweep: null,
+    sweepWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, batonClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, surgeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Track Fan', 'Lane Caller', 'Pace Setter', 'Stadium Star', 'Crowd Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the track crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  // Depth tactic deltas applied to the real runner speeds.
+  function depthDelta() {
+    var d = { spikesMult: 1, leaderMult: 1, chaserMult: 1, closeMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'spikes') d.spikesMult = 1.15;
+    else if (D.mode === 'slipstream') {
+      d.leaderMult = 0.95; d.chaserMult = 1.25; d.closeMult = 1.10;
+    }
+    return d;
+  }
+  function depthMult(runner) {
+    var d = depthDelta();
+    if (d.spikesMult !== 1) return d.spikesMult;
+    if (!D.mode || Date.now() >= D.modeUntil) return 1;
+    var ord = order();
+    if (!ord.length || ord[0] === runner) return d.leaderMult;
+    return (ord[0].dist - runner.dist >= 5) ? d.chaserMult : d.closeMult;
+  }
+  function leadingUnfinished() {
+    var ord = order();
+    for (var i = 0; i < ord.length; i++) if (!ord[i].finishPlace) return ord[i];
+    return null;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏅 The golden baton shields the pack from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '📣💨 Crowd roar hit 100 unspent — STAMPEDE!' });
+      if (!consumeShield('stampede')) {
+        var lead = leadingUnfinished();
+        if (lead) lead.dist = Math.max(0, lead.dist - 8);
+        setMoment('🐂 STAMPEDE! Leader knocked back 8 m — claim SURGE at 60-99!');
+        feed.push({ viewer: null, text: '🐂 Stampede: leading runner -8 m (floored at 0 m); finishers and wins safe.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'race') return;
+    var ord = order();
+    if (!ord.length || ord[0].dist < 35) return;
+    var worst = null;
+    ord.forEach(function (r) {
+      if (!r.isBot && !r.finishPlace && (!worst || r.dist < worst.dist)) worst = r;
+    });
+    if (!worst || ord[0].dist - worst.dist < 10) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: worst.name };
+    feed.push({ viewer: null, text: '💨 ' + worst.name +
+      ' is trailing the pack — chat comeback: DRAFT x3 to draft them back in!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.sweep = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🍌 BANANA PEELS on the track! Chat SWEEP x3 in 8s!');
+    feed.push({ viewer: null, text: '🍌 BANANA PEELS' +
+      (caller ? ' (thrown in by ' + caller + ')' : '') +
+      ' — chat: SWEEP x3 in 8s or the leader slips!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.sweep = null; D.hazardWins++;
+    if (consumeShield('banana peel slip')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var lead = leadingUnfinished();
+    if (lead) lead.dist = Math.max(0, lead.dist - 6);
+    setMoment('🍌 The leader slips on a peel — back 6 m, roar -15!');
+    feed.push({ viewer: null, text: '🍌 Peel slip: leader -6 m (floored at 0 m), crowd roar -15 (finishers and wins safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.surgeClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.spikesVotes = 0; D.slipVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.sweep = null;
+    D.sweepWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.batonClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.surgeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { roar: document.getElementById('d-roar'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.roar, '🐂 STAMPEDE!', 'd-bad');
+    else set(dEls.roar, D.charge >= 60 ? '📣 SURGE ' + D.charge + '!' : '📣 roar ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '👟SPIKES ' + D.spikesVotes + '·💨SLIP ' + D.slipVotes +
+      (D.mode === 'spikes' ? ' 👟' : D.mode === 'slipstream' ? ' 💨' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🧹 SWEEP ' + (D.sweep ? D.sweep.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context,
+      '💨 DRAFT ' + D.comeback.target.slice(0, 8) + ' ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🍌 PEEL ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🏅 BATON ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏅 golden shield up', 'd-ready');
+    else set(dEls.context, '🏅 baton ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Track XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'SURGE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.surgeClaims++; awardXP(ev.viewer, 10);
+        var runner = claimRunner(ev.viewer);
+        if (runner && !runner.finishPlace) {
+          runner.dist = Math.min(95, runner.dist + 6);
+          runner.pendingBoosts.push('boost');
+        } else if (!runner) queueBoost(name, 'boost');
+        burst('📣');
+        feed.push({ viewer: null, text: '📣 SURGE! ' + name +
+          ' claims the crowd roar — lunges +6 m with a boost banked!' });
+        setMoment('📣 SURGE! ' + name + ' rides the crowd roar!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.surgeAt[name] || 0) >= 5000) {
+        D.surgeAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '📣 roars the crowd up — ' +
+          (D.charge + 6) + '/60 (SURGE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SPIKES' || word === 'SLIPSTREAM') {
+      var vside = word === 'SPIKES' ? 'spikes' : 'slipstream';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'spikes') D.spikesVotes--; else if (prev === 'slipstream') D.slipVotes--;
+        D.voters[name] = vside;
+        if (vside === 'spikes') D.spikesVotes++; else D.slipVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'spikes' ? '👟 SPIKES' : '💨 SLIPSTREAM') +
+          ' — SPIKES ' + D.spikesVotes + ' · SLIPSTREAM ' + D.slipVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.spikesVotes >= 3 || D.slipVotes >= 3) {
+          D.mode = D.spikesVotes >= 3 ? 'spikes' : 'slipstream';
+          D.modeUntil = Date.now() + 45000;
+          D.spikesVotes = 0; D.slipVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'spikes'
+            ? '👟 SPIKES for 45s — every runner digs in x1.15!'
+            : '💨 SLIPSTREAM for 45s — leader into the headwind x0.95, chasers draft x1.25!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'PEEL') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🍌 the marshals hold — no peels right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🍌 PEEL ' + D.chantVotes +
+          '/3 — peels arc toward the track…' });
+      }
+    } else if (word === 'SWEEP') {
+      if (Date.now() < D.hazardUntil && D.sweep && !D.sweep.by[name]) {
+        D.sweep.by[name] = 1; D.sweep.count++;
+        awardXP(ev.viewer, 5);
+        if (D.sweep.count >= 3) {
+          D.hazardUntil = 0; D.sweep = null; D.sweepWins++;
+          setMoment('🧹 SWEEP — marshals clear every peel!');
+          feed.push({ viewer: null, text: '🧹 SWEEP — chat clears the track, +10 crowd roar.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🧹 SWEEP ' + D.sweep.count + '/3 — clear those peels!' });
+      }
+    } else if (word === 'DRAFT') {
+      if (D.comeback && state.phase === 'race' && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters, targetName = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          var target = runnerOf(targetName);
+          if (target && !target.finishPlace) {
+            target.dist = Math.min(95, target.dist + 12);
+            target.pendingBoosts.push('boost');
+          }
+          burst('💨');
+          feed.push({ viewer: null, text: '💨 DRAFT — chat comeback! ' +
+            voters.join(', ') + ' draft ' + targetName + ' +12 m with a boost!' });
+          setMoment('💨 DRAFT! ' + targetName + ' is pulled back into the race!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '💨 DRAFT ' + D.comeback.count + '/3 — pull them back…' });
+      }
+    } else if (word === 'BATON') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.batonClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var brunner = claimRunner(ev.viewer);
+        if (brunner && !brunner.finishPlace) {
+          brunner.dist = Math.min(95, brunner.dist + 4);
+          brunner.pendingBoosts.push('boost');
+        } else if (!brunner) queueBoost(name, 'boost');
+        burst('🏅');
+        feed.push({ viewer: null, text: '🏅 ' + name +
+          ' claims the GOLDEN BATON — +4 m, a boost banked, and its shine shields the pack from the next stampede or peel slip.' });
+        setMoment('🏅 GOLDEN BATON! ' + name + ' takes the golden baton!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🏅 A GOLDEN BATON glints trackside — chat: BATON to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic peel drop, hazard expiry, tactic expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'race' &&
+        state.runners.some(function (r) { return !r.isBot; }) &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.sweep && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 200);
 
   // ------------------------------------------------------------ rendering
   function renderHud() {
@@ -1143,6 +1451,11 @@
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE the any-comment join path
+    if (['SURGE', 'SPIKES', 'SLIPSTREAM', 'PEEL', 'SWEEP', 'DRAFT', 'BATON'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     if (SETTINGS.joinWord && words.indexOf(SETTINGS.joinWord) === -1) {
       if (state.cooldowns.check('hint:' + ev.viewer.name, 4000)) {
@@ -1160,12 +1473,17 @@
         state.cooldowns.check('cheer:' + ev.viewer.name, 3000)) {
       feed.push({ viewer: ev.viewer, text: '📣 "' + ev.text.slice(0, 40) + '"' });
     }
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat raises the roar
+      D.chatAt[ev.viewer.name] = Date.now();
+      awardXP(ev.viewer, 1); addCharge(3);
+    }
     renderAll();
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
     var name = ev.viewer.name;
     state.likeBank[name] = (state.likeBank[name] || 0) + (ev.count || 1);
+    addCharge(Math.floor((ev.count || 1) / 10)); // depth: likes raise the roar
   });
   function releaseLikes(dt) {
     // Count at most likeRatePerSec per viewer; the rest trickles in.
@@ -1193,6 +1511,7 @@
     state.giftQueue.push({ viewer: { name: ev.viewer.name,
       photoUrl: ev.viewer.photoUrl || '' }, coins: ev.coins || 0,
       tier: TikLive.tier(ev.coins) });
+    depthGift(ev, TikLive.tier(ev.coins)); // depth: gifts raise the roar, earn XP, drop golden batons
     renderBoards();
   });
   TikLive.on('share', function (ev) {
@@ -1201,6 +1520,7 @@
     if (runner) runner.pendingBoosts.push('boost');
     else queueBoost(ev.viewer.name, 'boost');
     feed.push({ viewer: ev.viewer, text: '🔁 shared — free boost!' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise the roar
     TikLive.audio.pop();
     renderAll();
   });
@@ -1224,6 +1544,7 @@
       feed.push({ viewer: ev.viewer,
         text: '➕ followed — head start ready for next race!' });
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise the roar
     TikLive.audio.chaChing();
     renderAll();
   });
@@ -1291,7 +1612,7 @@
       promoteBoosts(t);
       state.runners.forEach(function (r) {
         if (r.finishPlace) return;
-        r.dist += SETTINGS.baseSpeed * r.skill * boostMult(r, t) * dt / 1000;
+        r.dist += SETTINGS.baseSpeed * r.skill * boostMult(r, t) * depthMult(r) * dt / 1000; // depth tactic
         if (r.dist >= SETTINGS.raceDistanceM) {
           r.dist = SETTINGS.raceDistanceM;
           recordFinish(r, t);
@@ -1370,7 +1691,26 @@
         wins: state.wins, lastEvent: state.lastEvent, paused: state.paused,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, surgeClaims: D.surgeClaims, overflows: D.overflows,
+        spikesVotes: D.spikesVotes, slipVotes: D.slipVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        sweep: D.sweep ? D.sweep.count : null,
+        sweepWins: D.sweepWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, batonClaims: D.batonClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: (function () { var tp = topFan();
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     },
     reset: function () {
@@ -1381,6 +1721,7 @@
       $('cr-last').textContent =
         '🏁 First three across the line take the podium — everyone else stays on the results board!';
       store.clear();
+      if (typeof D !== 'undefined' && D) resetDepthAll();
       setupJoinWindow();
     }
   });

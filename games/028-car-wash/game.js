@@ -97,8 +97,75 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var cooldowns = TikLive.createCooldowns();
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
+  /* ---- DEPTH PASS: BLAST pressure tank (60+ sweet spot, 100 = hose
+     burst), SOAP/RINSE vote, MUDSTORM chaos vs SCRUB x3, RALLY x3
+     comeback when filthy/time low, WAX every 5 gifts, Wash Crew XP ---- */
+  var D = { tank: 0, blasts: 0, bursts: 0,
+    soapVotes: 0, rinseVotes: 0, mode: null, voters: {},
+    scrub: null, scrubWins: 0, mudstorms: 0, lastStormAt: 0, stormUntil: 0, stormAcc: 0,
+    rally: null, rallySaves: 0, rallyUsed: false,
+    waxPending: 0, waxClaimed: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Sponge', 'Scrubber', 'Foam Ace', 'Wax Wizard', 'Splash Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addDirtDirect(amount, golden, countMud) {
+    var add = Math.min(amount, Math.max(0, 100 - state.dirtTotal));
+    if (add <= 0) return 0;
+    var pt = pointOnCar();
+    state.splats.push({ id: ++state.splatSeq, x: pt.x, y: pt.y, r: golden ? rand(58, 74) : rand(36, 58),
+      amt: add, max: add, viewerName: '', until: 0, golden: !!golden, born: Date.now() });
+    state.dirtTotal = Math.min(100, state.dirtTotal + add);
+    if (countMud) state.totalMud++;
+    return add;
+  }
+  function addTank(n) {
+    if (D.tank + n >= 100) { // gamble: BLAST at 60-99 or the hose bursts
+      D.tank = 0; D.bursts++;
+      state.pressure = 1; state.pressureBoostUntil = 0;
+      addDirtDirect(8, false, true);
+      feed.push({ viewer: null, text: '💥 HOSE BURST! Tank hit 100 unspent — muddy water splashes back (+8 dirt)!' });
+      fxSay('Hose burst! 💥', 'worried', 3000);
+      TikLive.audio.thud();
+    } else D.tank += n;
+  }
+  function resetVotes() { D.soapVotes = 0; D.rinseVotes = 0; D.mode = null; D.voters = {}; }
+  var dEls = { tank: document.getElementById('d-tank'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.tank, D.tank >= 60 ? '💦 BLAST ' + D.tank + '!' : '💦 tank ' + D.tank + '/60',
+      D.tank >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️SOAP ' + D.soapVotes + '·RINSE ' + D.rinseVotes +
+      (D.mode === 'soap' ? ' 🫧' : D.mode === 'rinse' ? ' 🚿' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.rally) set(dEls.context, '🆘 RALLY ' + D.rally.count + '/3!', 'd-bad');
+    else if (Date.now() < D.stormUntil) set(dEls.context,
+      '🌧️ SCRUB ' + (D.scrub ? D.scrub.count : 0) + '/3', 'd-bad');
+    else if (D.waxPending > 0) set(dEls.context, '✨ WAX ×' + D.waxPending + '!', 'd-ready');
+    else set(dEls.context, '✨ wax ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Foam ', '').replace('Wax ', '').replace('Splash ', '') + '·' + top.v + 'XP'
+      : '🏆 Crew XP', '');
+  }
+
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
+    addTank(Math.min(25, Math.floor(batch / 10))); // likes pump the tank
     var boost = 1 + Math.min(SETTINGS.maxPressure - 1, batch * SETTINGS.likePressurePerBatch);
     state.pressure = Math.max(state.pressure, boost);
     state.pressureBoostUntil = Date.now() + SETTINGS.likePressureWindowMs;
@@ -230,6 +297,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.splats.push({ id: ++state.splatSeq, x: p.x, y: p.y, r: rand(36, 60), amt: amt, max: amt, viewerName: '', until: 0 });
     }
     state.bestClean = cleanPct();
+    resetVotes(); D.rally = null; D.rallyUsed = false;
+    D.stormUntil = 0; D.scrub = null; D.stormAcc = 0;
     fx.carInAt = Date.now();
     statusEl.textContent = 'A fresh ' + car().name + ' rolls in — ' + reason;
     renderHud();
@@ -285,6 +354,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     roundLineEl.textContent = 'Round ' + state.round + ' — ' + car().name + ' — best clean this round: ' + Math.round(state.bestClean) + '%';
     pressureLabelEl.textContent = 'PRESSURE ×' + state.pressure.toFixed(1) +
       (Date.now() < state.secondWasherUntil ? ' • 2ND WASHER ON' : '');
+    renderDepth();
   }
   // ------------------------------------------------------------ canvas scene (presentation only)
   var fx = {
@@ -1034,10 +1104,98 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     state.participants[ev.viewer.name] = true;
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    if (cmd === 'BLAST') {
+      if (D.tank < 60) { feed.push({ viewer: ev.viewer, text: '💦 tank at ' + D.tank + '/60 — comments, likes and gifts pump it up!' }); }
+      else {
+        D.tank = 0; D.blasts++;
+        var blasted = removeDirt(20);
+        foamFlashUntil = Date.now() + 1200; fx.foamUntil = Date.now() + 2800;
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: ev.viewer, text: '💦 ' + name + ' BLASTED the car — ' + Math.round(blasted) + '% dirt gone!' });
+        fxSay('BLAST! 💦', 'joy', 3000); fxFloat(540, 330, '💦 BLAST!', '#a5f3fc');
+        TikLive.audio.pop();
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'SOAP' || cmd === 'RINSE') {
+      var side = cmd === 'SOAP' ? 'soap' : 'rinse';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'soap') D.soapVotes--; else if (prev === 'rinse') D.rinseVotes--;
+        D.voters[name] = side;
+        if (side === 'soap') D.soapVotes++; else D.rinseVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.soapVotes > D.rinseVotes ? 'soap' : D.rinseVotes > D.soapVotes ? 'rinse' : null;
+        feed.push({ viewer: ev.viewer, text: (side === 'soap' ? '🫧 SOAP' : '🚿 RINSE') +
+          ' vote — SOAP ' + D.soapVotes + ' · RINSE ' + D.rinseVotes +
+          (D.mode === 'soap' ? ' (suds slowly melt dirt!)' : D.mode === 'rinse' ? ' (pressure floor ×1.6!)' : ' (tied — neutral)') });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'MUDSTORM') {
+      if (Date.now() < D.stormUntil || Date.now() - D.lastStormAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🌧️ mud clouds recharging — chaos needs a breather!' });
+      } else {
+        D.lastStormAt = Date.now(); D.stormUntil = Date.now() + 15000; D.stormAcc = 0;
+        D.mudstorms++; D.chaos[name] = (D.chaos[name] || 0) + 1;
+        D.scrub = { by: {}, count: 0 };
+        addDirtDirect(6, false, true);
+        feed.push({ viewer: null, text: '🌧️ ' + name + ' called a MUDSTORM! Mud rains down — chat: SCRUB ×3 to clear it!' });
+        fxSay('Mudstorm! 🌧️', 'worried', 3200);
+        TikLive.audio.thud();
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'SCRUB') {
+      if (Date.now() < D.stormUntil && D.scrub && !D.scrub.by[name]) {
+        D.scrub.by[name] = 1; D.scrub.count++;
+        awardXP(ev.viewer, 5);
+        if (D.scrub.count >= 3) {
+          D.stormUntil = 0; D.scrub = null; D.scrubWins++;
+          var scrubbed = removeDirt(6);
+          feed.push({ viewer: null, text: '🧽 SCRUB CREW clears the mudstorm — ' + Math.round(scrubbed) + '% dirt scrubbed off!' });
+          fxSay('Storm cleared! 🧽', 'joy', 3000);
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🧽 SCRUB ' + D.scrub.count + '/3 — keep scrubbing!' });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          D.rally = null; D.rallySaves++;
+          var rallied = removeDirt(15);
+          state.timeLeftMs = Math.min(SETTINGS.roundLengthMs, state.timeLeftMs + 20000);
+          state.pressure = Math.max(state.pressure, 2);
+          state.pressureBoostUntil = Date.now() + 8000;
+          feed.push({ viewer: null, text: '🆘 RALLY CREW saves the wash — ' + Math.round(rallied) + '% dirt off, +20s, pressure ×2!' });
+          fxSay('Rally save! 🆘', 'joy', 3400); fxHearts(8);
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🆘 RALLY ' + D.rally.count + '/3 — two more hands!' });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'WAX') {
+      if (D.waxPending > 0) {
+        D.waxPending--; D.waxClaimed++;
+        var waxed = removeDirt(10);
+        awardXP(ev.viewer, 15);
+        feed.push({ viewer: ev.viewer, text: '✨ ' + name + ' claimed the WAX — ' + Math.round(waxed) + '% dirt polished off, tank pumped!' });
+        fxSay('Wax shine! ✨', 'joy', 3000);
+        TikLive.audio.chaChing();
+        addTank(30);
+      }
+      renderHud(); save(); return;
+    }
     if (!cooldowns.check('mud:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
       feed.push({ viewer: ev.viewer, text: '💬 mud ball on cooldown — try again in a few seconds' });
       return;
     }
+    awardXP(ev.viewer, 1); addTank(3); // a landed mud ball pumps the tank
     queueFx.push({
       run: function () {
         var s = addDirt(SETTINGS.mudPerComment, ev.viewer, false);
@@ -1052,11 +1210,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'small') { awardXP(ev.viewer, 5); addTank(8); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 3); addTank(4);
+      if (giftRole(ev.tier) === 'mud') D.chaos[ev.viewer.name] = (D.chaos[ev.viewer.name] || 0) + 1; }
+    else { awardXP(ev.viewer, 20); addTank(18); }
+    if (state.totalGifts % 5 === 0 && D.waxPending < 3) {
+      D.waxPending++;
+      feed.push({ viewer: null, text: '✨ Every 5th gift drops a WAX — first WAX claims it!' });
+    }
     queueFx.push({ run: function () { applyGiftRole(giftRole(ev.tier), ev); } });
+    renderHud();
   });
   TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
   TikLive.on('follow', function (ev) {
     state.participants[ev.viewer.name] = true;
+    awardXP(ev.viewer, 5); addTank(8);
     queueFx.push({
       run: function () {
         var s = addDirt(SETTINGS.goldenMudDirt, ev.viewer, true);
@@ -1071,7 +1239,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
   });
   TikLive.on('share', function (ev) {
+    awardXP(ev.viewer, 3); addTank(5);
     queueFx.push({ run: function () { foamBurst(ev.viewer, 'share'); } });
+    renderHud();
   });
   TikLive.on('join', function (ev) {
     state.participants[ev.viewer.name] = true;
@@ -1133,8 +1303,22 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (keys.ArrowDown || keys.s) state.aim.y += step;
     state.aim.x = Math.max(40, Math.min(1040, state.aim.x));
     state.aim.y = Math.max(40, Math.min(840, state.aim.y));
-    // Pressure decays back to 1 when the like boost expires.
+    // Pressure decays back to 1 when the like boost expires (RINSE floor ×1.6).
     if (now >= state.pressureBoostUntil) state.pressure = 1;
+    if (D.mode === 'rinse') state.pressure = Math.max(state.pressure, 1.6);
+    if (D.mode === 'soap') { removeDirt(1.2 * dt); fx.foamUntil = now + 400; }
+    // Mudstorm rains dirt until SCRUB x3 or it blows over.
+    if (now < D.stormUntil) {
+      D.stormAcc += 1.5 * dt;
+      if (D.stormAcc >= 1) { D.stormAcc -= 1; addDirtDirect(1, false, false); }
+    } else if (D.scrub) { D.scrub = null; D.stormUntil = 0; }
+    // Comeback rally opens once per car when filthy or time is nearly out.
+    if (!D.rally && !D.rallyUsed &&
+        (cleanPct() <= 30 || (state.timeLeftMs > 0 && state.timeLeftMs <= 30000 && cleanPct() < 70))) {
+      D.rally = { by: {}, count: 0 }; D.rallyUsed = true;
+      feed.push({ viewer: null, text: '🆘 The car is filthy — RALLY ×3 for a comeback save (+20s, dirt off)!' });
+      fxSay('RALLY ×3! 🆘', 'worried', 3400);
+    }
     // Washing.
     if (state.spraying) washAt(state.aim.x, state.aim.y, dt);
     // Second washer auto-cleans the dirtiest splat.
@@ -1198,7 +1382,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         totalFoam: state.totalFoam, totalBuckets: state.totalBuckets,
         pressure: Math.round(state.pressure * 10) / 10,
         spraying: state.spraying,
-        car: car().name
+        car: car().name,
+        tank: D.tank, blasts: D.blasts, bursts: D.bursts,
+        soapVotes: D.soapVotes, rinseVotes: D.rinseVotes, mode: D.mode,
+        scrub: D.scrub ? D.scrub.count : 0, scrubWins: D.scrubWins,
+        mudstorms: D.mudstorms, stormActive: Date.now() < D.stormUntil,
+        rally: D.rally ? D.rally.count : null, rallySaves: D.rallySaves,
+        waxPending: D.waxPending, waxClaimed: D.waxClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1222,6 +1418,15 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.secondWasherUntil = 0;
       state.spraying = false;
       state.carIndex = 0;
+      state.lastDripAt = Date.now();
+      state.dirtAddedWindowAt = 0; state.dirtAddedThisSecond = 0;
+      D.tank = 0; D.blasts = 0; D.bursts = 0;
+      resetVotes();
+      D.scrub = null; D.scrubWins = 0; D.mudstorms = 0; D.lastStormAt = 0;
+      D.stormUntil = 0; D.stormAcc = 0;
+      D.rally = null; D.rallySaves = 0; D.rallyUsed = false;
+      D.waxPending = 0; D.waxClaimed = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
+      cooldowns.reset();
       doneOverlayEl.classList.add('hidden');
       roundOverlayEl.classList.add('hidden');
       fx.say = ''; fx.mudBalls = []; fx.parts = []; fx.floats = []; fx.confetti = []; fx.hearts = []; fx.foamUntil = 0; fx.carInAt = 0;

@@ -88,3 +88,33 @@ distinct viewers + repeats, no duplication), likes (applause), a small
 - Gift = front of line + gold frame for any gift size.
 - Sample portrait is painted once per empty room and does not count
   toward the session goal.
+
+## Depth pass (chat systems)
+
+Exact-word commands (case-insensitive; anything else is a normal join):
+
+- **SUNSET / NEON / PASTEL** — vote the palette of the *next* portrait.
+  The leading style tints the canvas (sunset wash / neon glow / pastel
+  veil), shows on the easel badge and the gallery card; votes reset when
+  that portrait starts. Voters +2 XP.
+- **SPLASH** — the palette charges from joins (+4), gifts (+18) and
+  applause likes (+1 per 10). At 70+ SPLASH throws paint at the easel:
+  instant +15% progress and +20 applause. Let it hit 100 unspent and it
+  **SPILLs**: charge lost, applause halved.
+- **MIX** — every 10 new sitters unlock a pot of rare pigment. MIX arms
+  it: the next portrait gets a rainbow pigment frame (+15 applause).
+- **UMBRELLA** — at 6+ in line a rain cloud gathers over the easel for
+  45s. Three distinct UMBRELLA comments save the portrait (+15
+  applause); if it rains, the portrait smudges (-15%) and applause
+  washes to 0.
+- **HERE** — patience comeback: a viewer buried at spot #4 or deeper in
+  line waves and moves 2 spots up, once per sitting.
+- **Muse XP ranks** — helping earns XP (join 1, vote/follow/share 2,
+  HERE 3, umbrella 5, painted 5, SPLASH 10, MIX 15, gifts 5/10/20):
+  Doodler → Colour Mixer (10) → Palette Pal (25) → Gallery Regular (50)
+  → Master Muse (100). Top muse shows in the depth strip.
+
+The depth strip is one 42px row inside the fixed 240px header; the
+bottom CTA rotates to the most urgent command. Proof:
+`node tests/depth-023.mjs` (22 checks, screenshots in
+`tests/screenshots/depth/023-*.png`).

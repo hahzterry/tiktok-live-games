@@ -28,6 +28,34 @@ input; gifts are the upsell, never the gate.
   without a rule creates one for you.
 - Join/follow/share spawn ambient townsfolk + hearts.
 
+## Depth systems (exact-match single words, never queued as rules)
+Any other comment is a rule; these seven words are intercepted before
+rule enqueue, so they never get a form, verdict, or read-aloud:
+- **SEAL / stamp ink**: SEAL pumps ink (+6, 5 s/viewer); rules +3,
+  likes +1/10, gifts +6/+10/+14 by tier, follow/share +5. At 60–99
+  SEAL claims the **Town Seal**: front of queue + guaranteed approval
+  + gold ID (banked if you have no rule yet). At 100 unspent the ink
+  **spills**: coffee mood halves (floored at 0) and coffee time ends;
+  citizens/counts/queue/paid skips are safe.
+- **OPEN / CLOSED gate vote**: first to 3 distinct (switchable) sets
+  the gate for 45 s — OPEN approval +12 pts but judging ×1.15 slower,
+  CLOSED −12 pts but ×0.75 faster. Guaranteed approvals unaffected.
+- **FORMSTORM → FILE**: 3 distinct chanting FORMSTORM (or periodic
+  while anyone waits) buries the desk and pauses the gate; FILE ×3
+  distinct in 8 s clears it (+10 ink, coffee +15), else it bites
+  (ink −15, coffee −20, both floored at 0, coffee time ends).
+- **APPEAL ×3 comeback**: opens for the latest denied/jailed viewer
+  (re-queued at the front, guaranteed, normal ID) or the back of a
+  4+ queue (lifted to front, guaranteed), once per council session —
+  re-armed after 3 further verdicts.
+- **GOLDKEY**: a Golden Key drops every 5 gifts; claiming it gives
+  front/banked + guaranteed + gold ID + a shield vs the next ink
+  spill or formstorm bite.
+- **Town Hall XP**: rules/votes/filing/appeals/claims/gifts/follows/
+  shares earn XP; ranks Visitor → Newcomer (10) → Resident (25) →
+  Town Regular (50) → Honorary Mayor (100), persisted in
+  localStorage. One 48 px depth strip sits below the header.
+
 ## Scene
 Canvas town: Bakery/Toys foreground shops (striped awnings, flower
 boxes), Café/Books back row, PEBBLETON arch, bunting, lamps,

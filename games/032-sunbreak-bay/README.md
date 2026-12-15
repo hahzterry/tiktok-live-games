@@ -34,6 +34,32 @@ Kingpin of the Bay (or Top Cop, if they played lawfully).
 - **➕ Follow** — local badge + $25 starting cash.
 - **Join** — your citizen walks in from the edge of the map.
 
+## Depth pass (chat systems, exact words)
+
+One compact strip under the header tracks all of these:
+
+- **☀️ GOLDEN sun meter** — comments (+3, 5 s per viewer), likes,
+  gifts, shares and follows charge the sun. Type `GOLDEN` at 60–99:
+  Golden Hour — every free citizen +$15, heat −20. Let it hit 100
+  unspent and a **heatwave** hits instead: free citizens +40 heat,
+  −$10 sunburn.
+- **🗳️ LAW / LOOT vote** — switchable, tie is neutral. LAW: honest
+  pay (work/taxi/cop/tip) +$10 and heat cools ×3. LOOT: robberies
+  +$30 and escapes succeed 75% of the time.
+- **🚨 SIREN vs HIDEOUT ×3** — anyone can call a siren sweep
+  (20 s cooldown): heat +15 and climbing, robbery odds halved, and
+  citizens at heat 50+ are jailed on the spot. Three distinct
+  `HIDEOUT` callers shake it off (heat −25 for everyone).
+- **⛓️ BREAKOUT ×3 comeback** — whenever someone is jailed, three
+  distinct `BREAKOUT` callers spring every prisoner with $20
+  restart cash (once per day).
+- **🗝️ VAULT KEY** — every 5th gift drops a key; first free
+  citizen to type `KEY` claims +$60 and a heat wipe.
+- **🏆 Bay Crew ranks** — XP for comments, votes, gifts and depth
+  plays: Beach Bum → Boardwalk Regular → Bay Hustler →
+  Kingpin's Shadow → Sunbreak Legend. Siren callers build a chaos
+  tally. Ranks persist across days; votes/sun/sweep reset each day.
+
 ## The loop
 
 Continuous sandbox in "days" (10 minutes, test default 60 s):

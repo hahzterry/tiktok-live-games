@@ -78,6 +78,54 @@ tie mode, category filter, question shuffle, host voice on/off
 bank itself (`QUESTIONS`, 32 original questions with categories) is
 editable in the same file.
 
+## Depth pass (audience meter, studio vote, static, rally, golden trophy, XP)
+
+One 48px strip between header and scene (scene height unchanged at
+1608px idle; header tightened to reclaim the footprint) shows the
+audience meter, the studio vote, the current context (static/rally/
+trophy/shield) and the top contestant rank. All depth words are
+exact-match (case-insensitive) and are intercepted **before** `JOKER`/
+answer parsing: a depth word is never treated as an answer, never
+read aloud by the host, and never enters a new viewer as a contestant
+by itself (only a successful `SPOTLIGHT`/`TROPHY` benefit does).
+Inactive `QUIET`/`RALLY`/`TROPHY` are no-ops. Studio bots never
+charge the meter or earn XP.
+
+- **🔦 Audience meter / `SPOTLIGHT`** — chat including answers (+3,
+  5s per-viewer gate) and `SPOTLIGHT` pumps (+6, 5s), likes (+1 per
+  10 in a bucket, cap 10), gifts (+6/+10/+14 by tier), shares and
+  follows (+5) charge it. At **60–99** `SPOTLIGHT` claims the
+  spotlight: claimer **+75 pts and a 50/50 joker**. At **100**
+  unspent a **static surge** trims every scorer by 25, floored at
+  their last 100-pt milestone — never negative, nobody removed,
+  banked progress milestones safe.
+- **⚡ `SPEED` vs 🛟 `SAFETY` studio vote** — first to 3 distinct
+  viewers, switchable, sets the studio for 45s. SPEED doubles the
+  speed bonus (up to +100); SAFETY earns wrong answers a +25
+  consolation (an armed double-next is kept).
+- **📺 `STATIC` hazard / `QUIET` counter** — 3 distinct viewers
+  chanting `STATIC` (or the periodic armed static once 3+ viewers
+  have XP) starts an 8s hazard; `QUIET` ×3 distinct settles it
+  (+10 meter). On expiry every held 50/50 shorts out by one and the
+  meter drops 15; scores are safe.
+- **🎺 `RALLY` comeback** — with 3+ human scorers and the weakest
+  100+ pts behind the leader, `RALLY` ×3 distinct gives the locked
+  weakest **+100 pts and a 50/50**. Once per game; re-arms when a
+  new game starts.
+- **🏆 Golden trophy** — every 5th gift drops one (max 3 pending);
+  first `TROPHY` claims it: **+50 pts, double-next armed, and a
+  shield** that absorbs the next surge or static bite.
+- **🌟 Contestant XP ranks** — Audience → Regular → Contestant →
+  Finalist → Champion (0/10/25/50/100 XP), persisted per viewer in
+  localStorage (`091-ai-quiz-show-crew`). XP from chat, correct
+  answers, votes, gifts, shares, follows and depth claims/counters.
+  Reset clears crew and storage; a new game does not.
+
+Depth proof: `node tests/depth-091.mjs` (boundaries 59/60/99/100,
+vote effects, hazard counter/expiry/shield, rally + re-arm, golden
+trophy, XP persistence, strip geometry/scene height,
+depth-words-not-answers; screenshots in `tests/screenshots/depth/091-*.png`).
+
 ## How to test
 
 ```bash

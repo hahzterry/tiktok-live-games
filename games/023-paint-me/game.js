@@ -49,6 +49,7 @@
     var gain = Math.floor(batch / SETTINGS.likeApplauseEvery);
     if (gain > 0) {
       state.applause = Math.min(SETTINGS.applauseMax, state.applause + gain);
+      addCharge(gain); // depth: applause also fills the SPLASH palette
       feed.push({ viewer: null, text: '👏 applause +' + gain + ' — the brush speeds up!' });
       spawnHearts(210, 760, 6);
       renderHud();
@@ -92,6 +93,90 @@
     }
   }
   document.getElementById('pm-feed').appendChild(feed.root);
+
+  /* ---- DEPTH PASS: style vote, SPLASH palette, rare pigment, rain, HERE, Muse XP ---- */
+  var D = { votes: { sunset: 0, neon: 0, pastel: 0 }, charge: 0, splashes: 0, spills: 0,
+    joins: 0, pigmentPending: 0, pigmentArmed: false, pigmentsClaimed: 0, nextPigmentAt: 10,
+    rain: null, rains: 0, rainWins: 0, rainLosses: 0, rainArmed: true,
+    hereBoosts: 0, muses: {}, rankUps: 0 };
+  var STYLE_ORDER = ['sunset', 'neon', 'pastel'];
+  var STYLE_LABEL = { sunset: '🌅 SUNSET', neon: '💜 NEON', pastel: '🌸 PASTEL' };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Doodler', 'Colour Mixer', 'Palette Pal', 'Gallery Regular', 'Master Muse'];
+  function leadingStyle() {
+    var best = null;
+    STYLE_ORDER.forEach(function (k) { if (D.votes[k] > 0 && (!best || D.votes[k] > D.votes[best])) best = k; });
+    return best;
+  }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name || !amt) return;
+    var m = D.muses[viewer.name] || (D.muses[viewer.name] = { xp: 0, rank: 0 });
+    var before = m.rank; m.xp += amt;
+    while (m.rank < RANK_XP.length - 1 && m.xp >= RANK_XP[m.rank + 1]) m.rank++;
+    if (m.rank > before) { D.rankUps += m.rank - before;
+      feed.push({ viewer: viewer, text: '🎨 ranked up — now a ' + RANK_NAMES[m.rank] + ' (' + m.xp + ' XP)!' }); }
+  }
+  function topMuse() {
+    var best = null;
+    for (var n in D.muses) { var m = D.muses[n];
+      if (!best || m.xp > best.xp) best = { name: n, xp: m.xp, rank: RANK_NAMES[m.rank] }; }
+    return best;
+  }
+  function addCharge(amt) {
+    if (!amt) return;
+    D.charge += amt;
+    if (D.charge >= 100) { // palette overfilled unspent: paint spills everywhere
+      D.charge = 0; D.spills++; state.applause = Math.floor(state.applause / 2);
+      feed.push({ viewer: null, text: '🫗 SPILL! The palette overflowed — applause halved. SPLASH at 70+ next time!' });
+      burst(552, 640, ['#3b82f6', '#ec4899', '#f59e0b'], 30, 5);
+    }
+    renderDepth();
+  }
+  function noteJoin() { // every 10th new sitter unlocks a pot of rare pigment
+    D.joins++;
+    while (D.joins >= D.nextPigmentAt) {
+      D.pigmentPending++; D.nextPigmentAt += 10;
+      feed.push({ viewer: null, text: '🌈 RARE PIGMENT unlocked — comment MIX to arm it for the next portrait!' });
+    }
+    renderDepth();
+  }
+  function checkRain() {
+    if (state.queue.length < 6) D.rainArmed = true;
+    if (!D.rain && D.rainArmed && state.queue.length >= 6) {
+      D.rain = { umbrellas: 0, by: {}, endsAt: Date.now() + 45000 };
+      D.rains++; D.rainArmed = false;
+      feed.push({ viewer: null, text: '🌧️ Rain cloud over the easel (6+ in line) — comment UMBRELLA x3 to save the portrait!' });
+    }
+    if (D.rain && Date.now() >= D.rain.endsAt) {
+      D.rain = null; D.rainLosses++; state.applause = 0;
+      if (state.current) state.current.progress = Math.max(0, state.current.progress - 0.15);
+      feed.push({ viewer: null, text: '🌧️ The rain smudged the portrait (-15%) and washed the applause away!' });
+    }
+  }
+  var ctaEl = document.getElementById('pm-cta');
+  var ctaCache = '';
+  function renderDepth() {
+    var set = function (id, txt, cls) { var e = document.getElementById(id); if (!e) return;
+      if (e.textContent !== txt) e.textContent = txt; e.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    var lead = leadingStyle();
+    set('d-style', 'SUNSET ' + D.votes.sunset + '·NEON ' + D.votes.neon + '·PASTEL ' + D.votes.pastel,
+      lead ? 'd-ready' : '');
+    set('d-splash', D.charge >= 70 ? '💦 SPLASH ' + D.charge + ' — go!' : '💦 splash ' + D.charge + '/70',
+      D.charge >= 70 ? 'd-ready' : '');
+    set('d-pigment', D.pigmentPending > 0 ? '🌈 MIX pigment' + (D.pigmentPending > 1 ? ' x' + D.pigmentPending : '') + '!'
+      : D.pigmentArmed ? '🌈 pigment next!' : '🌈 pigment ' + D.joins + '/' + D.nextPigmentAt,
+      (D.pigmentPending > 0 || D.pigmentArmed) ? 'd-ready' : '');
+    set('d-rain', D.rain ? '☂️ UMBRELLA ' + D.rain.umbrellas + '/3!' : '☂️ rain at 6 queued',
+      D.rain ? 'd-bad' : '');
+    var top = topMuse();
+    set('d-rank', top ? top.name + '·' + top.rank + '·' + top.xp + 'XP' : '🎨 Muse XP — rank up!', '');
+    var cta;
+    if (D.rain) cta = '🌧️ RAIN over the easel — comment UMBRELLA (' + D.rain.umbrellas + '/3) to save the portrait!';
+    else if (D.pigmentPending > 0) cta = '🌈 Rare pigment ready — comment MIX to arm a rainbow frame for the next portrait!';
+    else if (D.charge >= 70 && state.current) cta = '💦 Palette charge ' + D.charge + ' — comment SPLASH for an instant +15% on this portrait!';
+    else cta = 'Vote SUNSET / NEON / PASTEL 🎨 • SPLASH at 70 💦 • buried in line? comment HERE';
+    if (cta !== ctaCache) { ctaCache = cta; ctaEl.textContent = cta; }
+  }
 
   var TOTAL_STROKES = 240;
   var maskCanvas = document.createElement('canvas');
@@ -285,6 +370,25 @@
         ctx.quadraticCurveTo(ls.x, ls.y, ls.x, ls.y - tw); ctx.fill();
       }
     }
+    if (c.style === 'sunset') {
+      var sg = ctx.createLinearGradient(0, 0, 0, 640);
+      sg.addColorStop(0, 'rgba(249,115,22,0.30)'); sg.addColorStop(1, 'rgba(219,39,119,0.24)');
+      ctx.fillStyle = sg; ctx.fillRect(0, 0, 520, 640);
+    } else if (c.style === 'neon') {
+      ctx.fillStyle = 'rgba(34,211,238,0.16)'; ctx.fillRect(0, 0, 520, 640);
+      ctx.fillStyle = 'rgba(217,70,239,0.14)'; ctx.fillRect(0, 320, 520, 320);
+      ctx.strokeStyle = 'rgba(34,211,238,0.95)'; ctx.lineWidth = 7; ctx.strokeRect(4, 4, 512, 632);
+    } else if (c.style === 'pastel') {
+      ctx.fillStyle = 'rgba(255,241,246,0.38)'; ctx.fillRect(0, 0, 520, 640);
+      ctx.fillStyle = 'rgba(186,230,253,0.18)'; ctx.fillRect(0, 0, 520, 300);
+    }
+    if (c.pigment) {
+      var rainbow = ['#ef4444', '#f59e0b', '#fde047', '#22c55e', '#3b82f6', '#a855f7'];
+      rainbow.forEach(function (col, i) {
+        ctx.strokeStyle = col; ctx.lineWidth = 4;
+        ctx.strokeRect(4 + i * 4, 4 + i * 4, 512 - i * 8, 632 - i * 8);
+      });
+    }
     if (c.gold) {
       ctx.strokeStyle = 'rgba(245,158,11,0.9)'; ctx.lineWidth = 12;
       ctx.strokeRect(6, 6, 508, 628);
@@ -333,7 +437,9 @@
         TikLive.avatarHTML(g.viewer, 72) +
         '<div class="pm-g-dots">🔴🟠🟡🟢🔵</div></div>' +
         '<div class="pm-g-name">' + TikLive.escapeHtml(g.viewer.name) + '</div>' +
-        (g.isSample ? '<div class="pm-g-sample">SAMPLE</div>' : '');
+        (g.isSample ? '<div class="pm-g-sample">SAMPLE</div>' : '') +
+        (g.pigment ? '<div class="pm-g-style">🌈 PIGMENT</div>'
+          : g.style ? '<div class="pm-g-style">' + STYLE_LABEL[g.style] + '</div>' : '');
       galleryEl.appendChild(el);
     });
   }
@@ -372,7 +478,9 @@
       progressFillEl.style.width = Math.round(c.progress * 100) + '%';
       progressLabelEl.textContent = Math.round(c.progress * 100) + '% — ' +
         (state.queue.length > SETTINGS.timelapseQueueThreshold ? '⏩ timelapse mode, long line!' : 'stroke by stroke…');
-      badgeEl.textContent = c.gold ? '⭐ GOLD FRAME' : (c.badge || '');
+      badgeEl.textContent = [c.gold ? '⭐ GOLD' : '', c.pigment ? '🌈 PIGMENT' : '',
+        c.style ? STYLE_LABEL[c.style] : '', (!c.gold && !c.pigment && !c.style) ? (c.badge || '') : '']
+        .filter(Boolean).join(' · ');
       painterEl.classList.add('painting');
     }
   }
@@ -415,6 +523,7 @@
     }
     var slot = { viewer: viewer, gold: false, badge: badge || '', count: 1, isSample: false };
     state.queue.push(slot);
+    noteJoin();
     if (kind === 'follow') feed.push({ viewer: viewer, text: '🎀 new follower — joins the line with a follower badge!' });
     else if (kind === 'share') feed.push({ viewer: viewer, text: '🔁 shared the LIVE — joins the line with a shared badge!' });
     else feed.push({ viewer: viewer, text: '🪑 joins the portrait line (spot #' + state.queue.length + ')' });
@@ -437,6 +546,7 @@
       feed.push({ viewer: viewer, text: '🎁 gifted ' + TikLive.fmtNum(coins) + ' coins — jumps to the FRONT of the line' + (SETTINGS.goldFrameEnabled ? ' with a gold frame!' : '!') });
     } else {
       state.queue.unshift({ viewer: viewer, gold: SETTINGS.goldFrameEnabled, badge: '⭐ PRIORITY', count: 1, isSample: false });
+      noteJoin();
       feed.push({ viewer: viewer, text: '🎁 gifted ' + TikLive.fmtNum(coins) + ' coins — straight to the front of the line' + (SETTINGS.goldFrameEnabled ? ' with a gold frame!' : '!') });
     }
     TikLive.audio.chaChing();
@@ -453,6 +563,9 @@
     if (state.current || state.preparing || !state.queue.length) return;
     if (Date.now() < state.nextAt) return;
     var slot = state.queue.shift();
+    var slotStyle = slot.isSample ? null : leadingStyle();
+    var slotPigment = !slot.isSample && D.pigmentArmed;
+    if (!slot.isSample) { D.votes = { sunset: 0, neon: 0, pastel: 0 }; D.pigmentArmed = false; }
     state.preparing = true;
     renderQueue();
     renderSitter();
@@ -462,12 +575,13 @@
       maskCtx.clearRect(0, 0, 520, 640);
       state.current = {
         viewer: slot.viewer, gold: slot.gold, badge: slot.badge,
-        isSample: !!slot.isSample, source: source,
+        isSample: !!slot.isSample, style: slotStyle, pigment: slotPigment, source: source,
         strokes: 0, totalStrokes: TOTAL_STROKES, progress: 0
       };
       statusEl.textContent = 'Painting ' + slot.viewer.name + '’s portrait…';
       renderSitter();
       drawPortrait();
+      renderDepth();
       save();
     });
   }
@@ -475,10 +589,12 @@
     var c = state.current;
     if (!c) return;
     state.current = null;
-    state.gallery.unshift({ viewer: c.viewer, gold: c.gold, isSample: c.isSample, at: Date.now() });
+    state.gallery.unshift({ viewer: c.viewer, gold: c.gold, isSample: c.isSample,
+      style: c.style || null, pigment: !!c.pigment, at: Date.now() });
     if (state.gallery.length > SETTINGS.galleryCapacity) state.gallery.pop();
     if (!c.isSample) {
       state.paintedCount++;
+      awardXP(c.viewer, c.gold ? 10 : 5);
       statusEl.textContent = 'Finished! ' + c.viewer.name + '’s portrait is pinned on the line 🖼️';
       if (c.gold) { TikLive.audio.fanfare(); feed.push({ viewer: c.viewer, text: '👏👏👏 GOLD FRAME portrait! The crowd goes wild!' }); }
       else { TikLive.audio.chaChing(); feed.push({ viewer: c.viewer, text: '🖼️ portrait finished and pinned on the gallery line!' }); }
@@ -529,6 +645,8 @@
   // 100ms tick: advance the painting, start the next sitter when idle.
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect freezes the painter; queue persists
+    checkRain();
+    renderDepth();
     var c = state.current;
     if (c) {
       var speed = 1 + state.applause / 50;
@@ -989,21 +1107,91 @@
 
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    if (cmd === 'SUNSET' || cmd === 'NEON' || cmd === 'PASTEL' ||
+        cmd === 'SPLASH' || cmd === 'MIX' || cmd === 'UMBRELLA' || cmd === 'HERE') {
+      if (cmd === 'SUNSET' || cmd === 'NEON' || cmd === 'PASTEL') {
+        D.votes[cmd.toLowerCase()]++; awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: STYLE_LABEL[cmd.toLowerCase()] + ' vote — next portrait style ' +
+          D.votes.sunset + '-' + D.votes.neon + '-' + D.votes.pastel });
+      } else if (cmd === 'SPLASH') {
+        if (D.charge >= 70 && state.current) {
+          D.charge = 0; D.splashes++;
+          state.current.progress = Math.min(1, state.current.progress + 0.15);
+          state.applause = Math.min(SETTINGS.applauseMax, state.applause + 20);
+          awardXP(ev.viewer, 10);
+          burst(552, 640, ['#3b82f6', '#ec4899', '#f59e0b', '#22c55e'], 40, 5.6);
+          feed.push({ viewer: ev.viewer, text: '💦 SPLASH! Instant +15% on ' + state.current.viewer.name + '’s portrait!' });
+          renderSitter();
+        } else {
+          feed.push({ viewer: ev.viewer, text: D.charge < 70
+            ? '💦 SPLASH needs 70+ palette charge (' + D.charge + ')'
+            : '💦 SPLASH needs a portrait on the easel' });
+        }
+      } else if (cmd === 'MIX') {
+        if (D.pigmentPending > 0) {
+          D.pigmentPending--; D.pigmentsClaimed++; D.pigmentArmed = true;
+          state.applause = Math.min(SETTINGS.applauseMax, state.applause + 15);
+          awardXP(ev.viewer, 15);
+          burst(552, 560, ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7'], 40, 5.6);
+          feed.push({ viewer: ev.viewer, text: '🌈 mixed the rare pigment — rainbow frame on the next portrait!' });
+        } else {
+          feed.push({ viewer: ev.viewer, text: '🌈 no rare pigment yet — it unlocks every 10 joins (' + D.joins + '/' + D.nextPigmentAt + ')' });
+        }
+      } else if (cmd === 'UMBRELLA') {
+        if (D.rain && !D.rain.by[ev.viewer.name]) {
+          D.rain.by[ev.viewer.name] = 1; D.rain.umbrellas++; awardXP(ev.viewer, 5);
+          feed.push({ viewer: ev.viewer, text: '☂️ umbrella up! ' + D.rain.umbrellas + '/3 over the easel' });
+          if (D.rain.umbrellas >= 3) {
+            D.rain = null; D.rainWins++;
+            state.applause = Math.min(SETTINGS.applauseMax, state.applause + 15);
+            burst(552, 500, ['#fbbf24', '#fff7e6', '#93c5fd'], 36, 5);
+            feed.push({ viewer: null, text: '☀️ The street held umbrellas together — portrait saved (+15 applause)!' });
+          }
+        } else {
+          feed.push({ viewer: ev.viewer, text: D.rain ? '☂️ your umbrella is already up' : '☀️ no rain right now' });
+        }
+      } else if (cmd === 'HERE') { // patience comeback for viewers buried in line
+        var idx = findSlot(ev.viewer.name);
+        if (idx >= 3 && !state.queue[idx].hereUsed) {
+          var slot = state.queue.splice(idx, 1)[0];
+          slot.hereUsed = true;
+          state.queue.splice(idx - 2, 0, slot);
+          D.hereBoosts++; awardXP(ev.viewer, 3);
+          feed.push({ viewer: ev.viewer, text: '🙋 still here! Maya waves them 2 spots up the line (now #' + (idx - 1) + ')' });
+          renderQueue();
+        } else {
+          feed.push({ viewer: ev.viewer, text: idx === -1 ? '🙋 HERE works once you are in line — comment anything to join'
+            : idx < 3 ? '🙋 nearly your turn already — no boost needed' : '🙋 patience boost already used this sitting' });
+        }
+      }
+      renderDepth();
+      save();
+      return;
+    }
     state.totalComments++;
+    awardXP(ev.viewer, 1);
+    addCharge(4);
     queueFx.push({ run: function () { joinLine(ev.viewer, '', 'comment'); } });
   });
   TikLive.on('gift', function (ev) {
-    if ((ev.coins || 0) < SETTINGS.giftPriorityThreshold) {
+    var coins = ev.coins || 0;
+    if (coins < SETTINGS.giftPriorityThreshold) {
+      awardXP(ev.viewer, 2); addCharge(6);
       feed.push({ viewer: ev.viewer, text: 'sent a gift — thank you! 💛' });
       return;
     }
-    queueFx.push({ run: function () { giftPriority(ev.viewer, ev.coins || 0); } });
+    awardXP(ev.viewer, coins >= 500 ? 20 : coins >= 100 ? 10 : 5);
+    addCharge(18);
+    queueFx.push({ run: function () { giftPriority(ev.viewer, coins); } });
   });
   TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
   TikLive.on('follow', function (ev) {
+    awardXP(ev.viewer, 2);
     queueFx.push({ run: function () { joinLine(ev.viewer, '🎀 NEW FOLLOWER', 'follow'); } });
   });
   TikLive.on('share', function (ev) {
+    awardXP(ev.viewer, 2);
     queueFx.push({ run: function () { joinLine(ev.viewer, '🔁 SHARED', 'share'); } });
   });
   TikLive.on('join', function (ev) {
@@ -1018,6 +1206,7 @@
   renderGallery();
   renderSitter();
   renderHud();
+  renderDepth();
   scheduleSample();
 
   window.__tikliveDemoSequence = [
@@ -1052,7 +1241,20 @@
         currentGold: state.current ? !!state.current.gold : false,
         paintingProgress: state.current ? Math.round(state.current.progress * 100) / 100 : 0,
         goal: SETTINGS.sessionGoal,
-        goalReached: state.goalReached
+        goalReached: state.goalReached,
+        styleVotes: { sunset: D.votes.sunset, neon: D.votes.neon, pastel: D.votes.pastel },
+        nextStyle: leadingStyle(),
+        currentStyle: state.current ? (state.current.style || null) : null,
+        currentPigment: state.current ? !!state.current.pigment : false,
+        splashCharge: D.charge, splashes: D.splashes, spills: D.spills,
+        joins: D.joins, pigmentPending: D.pigmentPending, pigmentArmed: D.pigmentArmed,
+        pigmentsClaimed: D.pigmentsClaimed, nextPigmentAt: D.nextPigmentAt,
+        rain: D.rain ? { umbrellas: D.rain.umbrellas,
+          secsLeft: Math.max(0, Math.ceil((D.rain.endsAt - Date.now()) / 1000)) } : null,
+        rains: D.rains, rainWins: D.rainWins, rainLosses: D.rainLosses,
+        hereBoosts: D.hereBoosts,
+        muses: JSON.parse(JSON.stringify(D.muses)),
+        rankUps: D.rankUps, topMuse: topMuse()
       };
     },
     reset: function () {
@@ -1069,6 +1271,12 @@
       state.applause = 0;
       state.goalReached = false;
       state.sampleDone = false;
+      D.votes = { sunset: 0, neon: 0, pastel: 0 };
+      D.charge = 0; D.splashes = 0; D.spills = 0;
+      D.joins = 0; D.pigmentPending = 0; D.pigmentArmed = false;
+      D.pigmentsClaimed = 0; D.nextPigmentAt = 10;
+      D.rain = null; D.rains = 0; D.rainWins = 0; D.rainLosses = 0; D.rainArmed = true;
+      D.hereBoosts = 0; D.muses = {}; D.rankUps = 0;
       maskCtx.clearRect(0, 0, 520, 640);
       goalOverlayEl.classList.add('hidden');
       statusEl.textContent = 'Waiting for the first comment…';
@@ -1078,6 +1286,7 @@
       renderGallery();
       renderSitter();
       renderHud();
+      renderDepth();
       scheduleSample();
     }
   });

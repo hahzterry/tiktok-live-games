@@ -411,6 +411,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function endRound(winnerCode, reason) {
     if (state.phase === 'ceremony') return;
     state.phase = 'ceremony';
+    if (typeof D !== 'undefined' && D) { D.hazardUntil = 0; D.brace = null; D.rally = null; } // depth: ceremony guard
     state.winner = winnerCode;
     state.winReason = reason;
     state.phaseEndsAt = Date.now() + SETTINGS.ceremonyMs;
@@ -463,6 +464,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       eliminations: state.eliminations, rocketsFired: state.rocketsFired
     };
     state = freshState(round, wins);
+    resetRoundDepth(); // depth: fresh charge/vote/quake/rally/flag/shield each round (XP persists)
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
     $('cr-ceremony').classList.add('hidden');
     clearFx();
@@ -494,6 +496,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     } else {
       $('cr-next').textContent = '🏆 Ceremony — next round in ' + left + 's. Comment your country to queue up!';
     }
+    renderDepth();
   }
   function renderArena() {
     if (!state.countryOrder.length) {
@@ -591,10 +594,269 @@ release:function(id){if(id&&api())api().release(id);}};})();
     feed.push({ viewer: null, text: '🌍 Round restored — ' + state.countryOrder.length + ' countries back in the arena!' });
   }
 
+  /* ---- DEPTH PASS (bespoke country rumble): ANTHEM charge — chat taps
+     (+6, 5s per-viewer, joins the smallest alive country if teamless) and
+     normal comments/likes/gifts/shares/follows also charge it; at 60-99
+     ANTHEM sings the claimer's nation to +2 attack, +10 shield, +15 pts,
+     at 100 unspent the OFF-KEY ANTHEM boos the leader for -8 HP (floor 1,
+     never an elimination). BLITZ vs BUNKER vote, first to 3, switchable,
+     45s (blitz: like-morale buckets grant +2 attack; bunker: gift shields
+     doubled — small +5 shield, medium +15 extra shield). Periodic arena
+     QUAKE (also chat-spotted QUAKE once 3+ real viewers stand) vs BRACE x3
+     distinct in 8s (+10 charge) or the quake cracks the leader for -12 HP.
+     RALLY x3 comeback: once the weakest living nation (with a real fan)
+     trails the leader by 25+ HP, chat rallies it +25 HP and +1 attack,
+     once per round. A GOLDEN FLAG to claim (FLAG: join smallest if
+     teamless, +15 shield, +20 pts, golden shield vs the next fizzle/quake
+     penalty) every 5 gifts. Rumble Ranks XP persisted in localStorage.
+     All depth words exact-match (checked against the 30-country roster:
+     no name/ISO/alias collision), no-op during ceremony, reset each round
+     (XP persists). ---- */
+  var CREW_KEY = '061-country-rumble-crew';
+  var D = { charge: 0, anthems: 0, fizzles: 0, fizzleUntil: 0,
+    blitzVotes: 0, bunkerVotes: 0, mode: null, modeUntil: 0, voters: {},
+    quakes: 0, lastQuakeAt: 0, hazardUntil: 0, brace: null, braceWins: 0, quakeWins: 0,
+    nextQuakeAt: Date.now() + 50000, quakeCallers: {},
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, flagClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, anthemAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Flagbearer', 'Captain', 'Champion', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Rumble Ranks.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'ceremony'; }
+  function realViewers() {
+    return state.viewerOrder.filter(function (n) { return !state.viewers[n].bot; }).length;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden flag shields the arena from the ' + reason + ' — every nation holds.' });
+    renderDepth();
+    return true;
+  }
+  function leaderPenalty(n, label) {
+    var lead = leaderCode(null);
+    if (!lead) return;
+    var c = state.countries[lead];
+    c.hp = Math.max(1, c.hp - n); // depth penalties never eliminate
+    floatText(lead, '-' + n + ' ' + label);
+    reactFx(lead, 'hurt');
+    renderAll();
+  }
+  function addCharge(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.fizzles++; D.fizzleUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🎵 The anthem hit 100 unspent — OFF-KEY! The crowd boos the leader!' });
+      setMoment('🎵 OFF-KEY ANTHEM — the crowd boos the leading nation!');
+      if (!consumeShield('off-key anthem')) leaderPenalty(8, '🎵');
+    } else D.charge += n;
+    renderDepth();
+  }
+  function weakestCode() {
+    var alive = aliveCountries();
+    if (alive.length < 2) return null;
+    return alive.slice().sort(function (a, b) {
+      return state.countries[a].hp - state.countries[b].hp;
+    })[0];
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.rally || D.rallyUsed) return;
+    var lead = leaderCode(null), weak = weakestCode();
+    if (!lead || !weak || lead === weak) return;
+    var gap = state.countries[lead].hp - state.countries[weak].hp;
+    if (gap < 25) return;
+    var hasFan = state.countries[weak].members.some(function (n) {
+      return state.viewers[n] && !state.viewers[n].bot;
+    });
+    if (!hasFan) return; // a bot-only nation gets no rally
+    D.rally = { by: {}, count: 0, code: weak };
+    feed.push({ viewer: null, text: '📣 ' + defOf(weak).flag + ' ' + defOf(weak).name +
+      ' trails by ' + Math.round(gap) + ' HP — chat: RALLY x3 to surge them +25 HP!' });
+    renderDepth();
+  }
+  function startQuake(caller) {
+    var now = Date.now();
+    D.lastQuakeAt = now; D.hazardUntil = now + 8000; D.quakes++;
+    D.nextQuakeAt = now + 60000;
+    D.brace = { by: {}, count: 0 };
+    if (caller) D.quakeCallers[caller] = (D.quakeCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌍 An arena QUAKE shakes the stadium' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: BRACE x3 in 8s or the leader takes -12 HP!' });
+    setMoment('🌍 QUAKE! Chat BRACE x3 to steady the arena!');
+    crowdFx();
+    renderDepth();
+  }
+  function resetRoundDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.charge = 0; D.fizzleUntil = 0;
+    D.blitzVotes = 0; D.bunkerVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.brace = null; D.nextQuakeAt = Date.now() + 50000;
+    D.rally = null; D.rallyUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.anthemAt = {};
+  }
+  function resetDepthAll() {
+    resetRoundDepth();
+    D.anthems = 0; D.fizzles = 0;
+    D.quakes = 0; D.lastQuakeAt = 0; D.braceWins = 0; D.quakeWins = 0; D.quakeCallers = {};
+    D.rallyWins = 0; D.flagClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.fizzleUntil) set(dEls.charge, '🎵 OFF-KEY ANTHEM!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '🎵 ANTHEM ' + D.charge + '!' : '🎵 anthem ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡BLITZ ' + D.blitzVotes + '·🛡️BUNKER ' + D.bunkerVotes +
+      (D.mode === 'blitz' ? ' ⚡' : D.mode === 'bunker' ? ' 🛡️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌍 BRACE ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + defOf(D.rally.code).flag + ' ' + D.rally.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ FLAG ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ flag ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Rumble Ranks XP', '');
+  }
+  // Depth words are exact-match only ("anthem please" stays a hype comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🏆 ceremony time — hold that word for the next round.' }); return; }
+    if (word === 'ANTHEM') {
+      if (D.charge >= 60) {
+        var v = state.viewers[name] || joinViewer(ev, null);
+        if (!v) { feed.push({ viewer: ev.viewer, text: '🎵 comment your country first, then sing the ANTHEM!' }); return; }
+        D.charge = 0; D.anthems++; awardXP(ev.viewer, 10);
+        var c = state.countries[v.country];
+        c.attack = Math.min(SETTINGS.maxAttackBonus, c.attack + 2);
+        c.shield += 10;
+        addPoints(name, 15);
+        feed.push({ viewer: null, text: '🎵 ANTHEM — ' + name + ' leads the ' + c.def.flag + ' ' + c.def.name +
+          ' anthem: attack +2 (now +' + c.attack + '), shield +10!' });
+        setMoment('🎵 ' + c.def.flag + ' ' + c.def.name + ' sings — attack and shield up!');
+        TikLive.audio.fanfare();
+        floatText(v.country, '🎵 ANTHEM!', 'cr-heal');
+        reactFx(v.country, 'buff'); crowdFx(); confettiFx(36);
+      } else if (Date.now() - (D.anthemAt[name] || 0) >= 5000) {
+        D.anthemAt[name] = Date.now();
+        if (!state.viewers[name]) joinViewer(ev, null);
+        feed.push({ viewer: ev.viewer, text: '🎵 hums the anthem — charge ' + (D.charge + 6) + '/60 (ANTHEM sings at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'BLITZ' || word === 'BUNKER') {
+      var side = word === 'BLITZ' ? 'blitz' : 'bunker';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'blitz') D.blitzVotes--; else if (prev === 'bunker') D.bunkerVotes--;
+        D.voters[name] = side;
+        if (side === 'blitz') D.blitzVotes++; else D.bunkerVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'blitz' ? '⚡ BLITZ' : '🛡️ BUNKER') +
+          ' — BLITZ ' + D.blitzVotes + ' · BUNKER ' + D.bunkerVotes + ' (first to 3 sets the war plan).' });
+        if (D.blitzVotes >= 3 || D.bunkerVotes >= 3) {
+          D.mode = D.blitzVotes >= 3 ? 'blitz' : 'bunker';
+          D.modeUntil = Date.now() + 45000;
+          D.blitzVotes = 0; D.bunkerVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'blitz'
+            ? '⚡ BLITZ for 45s — like-morale buckets grant +2 attack!'
+            : '🛡️ BUNKER for 45s — gift shields doubled, dig in!' });
+          setMoment(D.mode === 'blitz' ? '⚡ BLITZ war plan — likes hit harder!' : '🛡️ BUNKER war plan — gift shields doubled!');
+        }
+      }
+    } else if (word === 'QUAKE') {
+      if (realViewers() < 3)
+        feed.push({ viewer: ev.viewer, text: '🌍 the ground is still — gather 3 real fans first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastQuakeAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌍 the tremor has passed — the arena settles.' });
+      else startQuake(name);
+    } else if (word === 'BRACE') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++;
+          feed.push({ viewer: null, text: '🛡️ BRACE — the stands steady the arena, the quake passes, +10 anthem charge.' });
+          setMoment('🛡️ BRACED! The arena holds!');
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ BRACE ' + D.brace.count + '/3 — hold the stands!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var rallyCode = D.rally.code;
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          var rc = state.countries[rallyCode];
+          if (rc && rc.alive) {
+            rc.hp = Math.min(SETTINGS.maxHp, rc.hp + 25);
+            rc.attack = Math.min(SETTINGS.maxAttackBonus, rc.attack + 1);
+            floatText(rallyCode, '📣 +25 HP', 'cr-heal');
+            reactFx(rallyCode, 'heal'); crowdFx(); confettiFx(30);
+          }
+          feed.push({ viewer: null, text: '📣 RALLY — ' + defOf(rallyCode).flag + ' ' + defOf(rallyCode).name +
+            ' surges back +25 HP and +1 attack!' });
+          setMoment('📣 RALLY! ' + defOf(rallyCode).flag + ' ' + defOf(rallyCode).name + ' surges back!');
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count + '/3 — lift them up.' });
+      }
+    } else if (word === 'FLAG') {
+      if (D.goldenPending > 0) {
+        var fv = state.viewers[name] || joinViewer(ev, null);
+        if (!fv) { feed.push({ viewer: ev.viewer, text: '✨ comment your country first to raise the golden flag!' }); return; }
+        D.goldenPending--; D.flagClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var fc = state.countries[fv.country];
+        fc.shield += 15;
+        addPoints(name, 20);
+        feed.push({ viewer: null, text: '✨ ' + name + ' raises the GOLDEN FLAG for ' + fc.def.flag + ' ' + fc.def.name +
+          ' — shield +15, and its shine guards the arena from the next fizzle or quake.' });
+        setMoment('✨ GOLDEN FLAG raised for ' + fc.def.flag + ' ' + fc.def.name + '!');
+        floatText(fv.country, '✨ FLAG!', 'cr-heal');
+        reactFx(fv.country, 'reinforce'); confettiFx(28);
+      }
+    }
+    renderDepth(); renderAll(); save();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var name = ev.viewer.name;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['ANTHEM', 'BLITZ', 'BUNKER', 'QUAKE', 'BRACE', 'RALLY', 'FLAG'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges the anthem
+    }
     var code = parseCountry(ev.text);
     if (code) {
       if (!state.cooldowns.check('country:' + name, SETTINGS.countryCommentCooldownMs) &&
@@ -630,6 +892,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addCharge(Math.min(10, Math.floor(n / 20))); // depth: likes charge the anthem
     var name = ev.viewer.name;
     var v = state.viewers[name];
     if (!v) { renderHud(); return; } // likes help your country once you join
@@ -639,7 +902,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       state.likeRemainder[name] -= buckets * SETTINGS.likesPerAttack;
       var c = state.countries[v.country];
       if (c && c.alive) {
-        c.attack = Math.min(SETTINGS.maxAttackBonus, c.attack + buckets);
+        c.attack = Math.min(SETTINGS.maxAttackBonus, c.attack + buckets * (D.mode === 'blitz' ? 2 : 1)); // depth: BLITZ morale
         addPoints(name, buckets * SETTINGS.likePoints);
         feed.push({ viewer: ev.viewer, text: '❤️ morale! ' + c.def.flag + ' ' + c.def.name +
           ' attack +' + buckets + ' (now +' + c.attack + ')' });
@@ -655,11 +918,23 @@ release:function(id){if(id&&api())api().release(id);}};})();
     queueFx.push({
       run: function () {
         var tier = TikLive.tier(ev.coins);
+        if (depthActive()) { // depth: gifts charge the anthem, earn XP, raise golden flags
+          if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+          else { awardXP(ev.viewer, 5); addCharge(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '✨ Every 5th gift raises a GOLDEN FLAG — first FLAG claims it (shield + guard).' });
+          }
+          renderDepth();
+        }
         var c = state.countries[v.country];
         if (!c) return;
         c.giftValue += ev.coins || 0;
         addPoints(ev.viewer.name, SETTINGS.giftPoints[tier]);
         if (tier === 'small') {
+          if (D.mode === 'bunker') c.shield += 5; // depth: BUNKER gift shield
           setMoment('💚 ' + ev.viewer.name + ' heals ' + c.def.flag + ' ' + c.def.name +
             ' +' + SETTINGS.healSmall + ' HP!');
           feed.push({ viewer: ev.viewer, text: '🎁 heal +' + SETTINGS.healSmall + ' HP for ' +
@@ -669,7 +944,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         } else if (tier === 'medium') {
           var added = c.fighters < SETTINGS.maxFighters;
           if (added) c.fighters++;
-          c.shield += SETTINGS.shieldMedium;
+          c.shield += SETTINGS.shieldMedium + (D.mode === 'bunker' ? 15 : 0); // depth: BUNKER doubles gift shield
           setMoment('🛡️ ' + ev.viewer.name + ' reinforces ' + c.def.flag + ' ' + c.def.name +
             (added ? ' — extra fighter!' : ' — shield up!'));
           feed.push({ viewer: ev.viewer, text: '🎁 reinforce ' + c.def.flag + ' ' + c.def.name +
@@ -695,6 +970,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, SETTINGS.shareCooldownMs)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addCharge(5); } // depth: shares charge the anthem
     var v = state.viewers[ev.viewer.name] || joinViewer(ev, null);
     if (!v) return;
     var c = state.countries[v.country];
@@ -709,6 +985,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addCharge(5); } // depth: follows charge the anthem
     var v = state.viewers[ev.viewer.name] || joinViewer(ev, null);
     if (!v) return;
     addPoints(ev.viewer.name, SETTINGS.followPoints);
@@ -733,6 +1010,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
       else if (state.phase === 'battle') timerWinner();
       else if (state.phase === 'ceremony') nextRound();
     }
+    // depth: periodic quake, hazard expiry, war-plan expiry, rally watch
+    if (depthActive() && realViewers() >= 3 &&
+        now >= D.nextQuakeAt && now >= D.hazardUntil && now - D.lastQuakeAt >= 20000) startQuake(null);
+    if (D.brace && now >= D.hazardUntil) {
+      D.brace = null; D.quakeWins++;
+      feed.push({ viewer: null, text: '🌍 The quake cracks the arena — the leader takes -12 HP!' });
+      setMoment('🌍 QUAKE! The leading nation cracks!');
+      if (!consumeShield('arena quake')) leaderPenalty(12, '🌍');
+      checkRally(); save();
+    }
+    if (D.rally && (!state.countries[D.rally.code] || !state.countries[D.rally.code].alive)) D.rally = null;
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
     renderHud();
   }, 200);
   setInterval(function () {
@@ -1336,6 +1626,59 @@ release:function(id){if(id&&api())api().release(id);}};})();
       drawHpBar(slot2.x, slot2.y - 356 * slot2.s, c2);
       drawPlate(slot2.x, slot2.y + 22, slot2.s, c2);
     });
+    // depth visuals: arena quake, golden flags waiting, golden shield, rally beam
+    if (typeof D !== 'undefined' && D && Date.now() < D.hazardUntil) {
+      crX.fillStyle = 'rgba(69,26,3,.30)'; crX.fillRect(0, 0, 1032, 900);
+      crX.strokeStyle = 'rgba(28,25,23,.85)'; crX.lineWidth = 5; crX.lineCap = 'round';
+      for (var qk = 0; qk < 7; qk++) {
+        var qx = 90 + qk * 140 + Math.sin(now / 90 + qk) * 6;
+        crX.beginPath(); crX.moveTo(qx, 862);
+        crX.lineTo(qx + 34, 826); crX.lineTo(qx + 8, 800); crX.lineTo(qx + 48, 782);
+        crX.stroke();
+      }
+      crX.fillStyle = 'rgba(214,211,209,.75)';
+      for (var qd = 0; qd < 22; qd++) {
+        var dx2 = (qd * 173 + now / 4) % 1032, dy2 = 560 + ((qd * 211 + now / 3) % 300);
+        circ(dx2, dy2, 4 + (qd % 4) * 2);
+      }
+      crX.font = '900 40px system-ui, sans-serif'; crX.textAlign = 'center';
+      crX.lineWidth = 8; crX.strokeStyle = 'rgba(69,26,3,.9)';
+      crX.strokeText('🌍 QUAKE! BRACE x3', 516, 286);
+      crX.fillStyle = '#fde68a'; crX.fillText('🌍 QUAKE! BRACE x3', 516, 286);
+    }
+    if (typeof D !== 'undefined' && D && D.shield) {
+      crX.strokeStyle = 'rgba(253,224,71,.85)'; crX.lineWidth = 6;
+      crX.beginPath(); crX.ellipse(516, 560, 430, 330, 0, Math.PI * 1.05, Math.PI * 1.95); crX.stroke();
+    }
+    if (typeof D !== 'undefined' && D) {
+      for (var gf = 0; gf < D.goldenPending; gf++) {
+        var gx = 516 + (gf - (D.goldenPending - 1) / 2) * 96;
+        var gy2 = 648 + Math.sin(now / 300 + gf) * 7;
+        crX.fillStyle = 'rgba(253,224,71,.38)'; circ(gx, gy2 - 44, 52);
+        crX.strokeStyle = '#f59e0b'; crX.lineWidth = 6; crX.lineCap = 'round';
+        crX.beginPath(); crX.moveTo(gx, gy2 + 44); crX.lineTo(gx, gy2 - 88); crX.stroke();
+        crX.fillStyle = '#fbbf24';
+        crX.beginPath(); crX.moveTo(gx, gy2 - 88);
+        crX.quadraticCurveTo(gx + 40, gy2 - 96, gx + 76, gy2 - 84);
+        crX.quadraticCurveTo(gx + 40, gy2 - 70, gx, gy2 - 58);
+        crX.closePath(); crX.fill();
+        crX.font = '30px system-ui, sans-serif'; crX.textAlign = 'center';
+        crX.fillText('✨', gx + 36, gy2 - 66);
+      }
+      if (D.rally && state.countries[D.rally.code]) {
+        var rSlot = fighterSlot(D.rally.code);
+        var beam = crX.createLinearGradient(rSlot.x, 120, rSlot.x, rSlot.y);
+        beam.addColorStop(0, 'rgba(253,224,71,.55)'); beam.addColorStop(1, 'rgba(253,224,71,0)');
+        crX.fillStyle = beam;
+        crX.beginPath(); crX.moveTo(rSlot.x - 26, 120); crX.lineTo(rSlot.x + 26, 120);
+        crX.lineTo(rSlot.x + 120 * rSlot.s, rSlot.y); crX.lineTo(rSlot.x - 120 * rSlot.s, rSlot.y);
+        crX.closePath(); crX.fill();
+        crX.font = '900 36px system-ui, sans-serif'; crX.textAlign = 'center';
+        crX.lineWidth = 8; crX.strokeStyle = 'rgba(69,26,3,.9)';
+        crX.strokeText('📣 RALLY x3!', rSlot.x, rSlot.y - 430 * rSlot.s);
+        crX.fillStyle = '#fde68a'; crX.fillText('📣 RALLY x3!', rSlot.x, rSlot.y - 430 * rSlot.s);
+      }
+    }
     // tracers
     crShots = crShots.filter(function (sh) { return now - sh.at < 190; });
     crShots.forEach(function (sh) {
@@ -1650,11 +1993,34 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        viewerInfo: (function () { var o = {};
+          state.viewerOrder.forEach(function (n) { var v = state.viewers[n];
+            o[n] = { country: v.country, points: v.points, bot: v.bot }; }); return o; })(),
+        charge: D.charge, anthems: D.anthems, fizzles: D.fizzles,
+        blitzVotes: D.blitzVotes, bunkerVotes: D.bunkerVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        quakes: D.quakes, quakeActive: Date.now() < D.hazardUntil,
+        brace: D.brace ? D.brace.count : null,
+        braceWins: D.braceWins, quakeWins: D.quakeWins,
+        quakeInMs: Math.max(0, D.nextQuakeAt - Date.now()),
+        topQuakeCaller: (function () { var t = topOf(D.quakeCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rally: D.rally ? D.rally.count : null,
+        rallyCode: D.rally ? D.rally.code : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, flagClaims: D.flagClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState(1, {});
+      resetDepthAll();
       $('cr-ceremony').classList.add('hidden');
       clearFx();
       store.clear();

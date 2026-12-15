@@ -76,6 +76,198 @@
   document.getElementById('wg-feed').appendChild(feed.root);
   document.getElementById('wg-top').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke word-galaxy): NOVA CHARGE built by chat —
+     NOVA at 60-99 reveals 2 letters +5s (never the last hidden letter),
+     100 unspent is a BLACK HOLE (re-covers a revealed letter, -4s);
+     ORBIT vs WARP vote, first to 3 (orbit: likes reveal every 5; warp:
+     letter/word points double) for 45s; periodic ECLIPSE (also chat-
+     summoned) blocks like/follow/share reveals vs SHINE x3, expiry
+     re-covers a letter; BEACON x3 comeback when <=6s left and under
+     half revealed (+8s, reveal 1); a GOLDEN STAR to claim (STAR) every
+     5 gifts; Galaxy Crew XP ranks persisted in localStorage. Bonuses
+     earned between words are banked into the next word. ---- */
+  var CREW_KEY = '043-word-galaxy-crew';
+  var D = { charge: 0, novas: 0, overloads: 0, overloadUntil: 0, bankedTime: 0, bankedLetters: 0,
+    orbitVotes: 0, warpVotes: 0, mode: null, modeUntil: 0, voters: {},
+    eclipses: 0, lastEclipseAt: 0, eclipseUntil: 0, shine: null, shineWins: 0, eclipseWins: 0,
+    nextEclipseAt: Date.now() + 50000, eclipseCallers: {},
+    beacon: null, beaconSaves: 0, beaconUsed: false,
+    starsPending: 0, starsClaimed: 0, crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Cadet', 'Explorer', 'Navigator', 'Captain', 'Galaxy Legend'];
+  var RANK_SHORT = ['Cadet', 'Explorer', 'Nav', 'Captain', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Galaxy Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function hideLetter() {
+    var shown = Object.keys(state.revealed);
+    if (!shown.length || state.phase !== 'playing') return null;
+    var idx = shown[Math.floor(Math.random() * shown.length)];
+    delete state.revealed[idx];
+    renderTiles(); renderHud();
+    return state.word.charAt(idx);
+  }
+  // Depth reveals never take the last hidden letter — the winning guess stays live.
+  function revealCapped(n, prefix) {
+    var open = unrevealedIndices().length;
+    return revealLetters(Math.max(0, Math.min(n, open - 1)), prefix, true);
+  }
+  function addTime(sec) {
+    if (state.phase === 'playing')
+      state.roundEndsAt = Math.max(Date.now() + 1000, state.roundEndsAt + sec * 1000);
+    else D.bankedTime = Math.max(-4, Math.min(10, D.bankedTime + sec));
+    renderHud();
+  }
+  function checkComeback() {
+    if (D.beacon || D.beaconUsed || state.phase !== 'playing') return;
+    var left = state.roundEndsAt - Date.now();
+    if (left <= 0 || left > 6000 || revealedCount() * 2 >= state.word.length) return;
+    D.beacon = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🆘 The word is fading into deep space — chat: BEACON x3 to light the rescue beacon (+8s, reveal a letter)!' });
+    renderDepth();
+  }
+  function addCharge(n) {
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overloads++; D.overloadUntil = Date.now() + 8000;
+      var eaten = hideLetter();
+      addTime(-4);
+      feed.push({ viewer: null, text: '🕳️ BLACK HOLE! The nova charge hit 100 unspent' +
+        (eaten ? " — it swallowed the '" + eaten + "' tile" : '') + ' and warped 4s away!' });
+      setMood('oops', 2000);
+      TikLive.audio.thud();
+      checkComeback();
+    } else D.charge += n;
+  }
+  function startEclipse(caller) {
+    var now = Date.now();
+    D.lastEclipseAt = now; D.eclipseUntil = now + 15000; D.eclipses++;
+    D.nextEclipseAt = now + 60000;
+    D.shine = { by: {}, count: 0 };
+    if (caller) D.eclipseCallers[caller] = (D.eclipseCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌑 ECLIPSE' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — likes, follows and shares cannot reveal letters! Chat: SHINE x3 to burn it off!' });
+    setMood('sad', 2000);
+    TikLive.audio.thud();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.novas = 0; D.overloads = 0; D.overloadUntil = 0; D.bankedTime = 0; D.bankedLetters = 0;
+    D.orbitVotes = 0; D.warpVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.eclipses = 0; D.lastEclipseAt = 0; D.eclipseUntil = 0; D.shine = null; D.shineWins = 0; D.eclipseWins = 0;
+    D.nextEclipseAt = Date.now() + 50000; D.eclipseCallers = {};
+    D.beacon = null; D.beaconSaves = 0; D.beaconUsed = false;
+    D.starsPending = 0; D.starsClaimed = 0; D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overloadUntil) set(dEls.charge, '🕳️ BLACK HOLE!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '🌠 NOVA ' + D.charge + '!' : '🌠 charge ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🛰️ORBIT ' + D.orbitVotes + '·🚀WARP ' + D.warpVotes +
+      (D.mode === 'orbit' ? ' 🛰️' : D.mode === 'warp' ? ' 🚀' : ''), D.mode ? 'd-ready' : '');
+    if (D.beacon) set(dEls.context, '🆘 BEACON ' + D.beacon.count + '/3!', 'd-ready');
+    else if (Date.now() < D.eclipseUntil) set(dEls.context,
+      '☀️ SHINE ' + (D.shine ? D.shine.count : 0) + '/3', 'd-bad');
+    else if (D.starsPending > 0) set(dEls.context, '⭐ STAR ×' + D.starsPending + '!', 'd-ready');
+    else set(dEls.context, '⭐ star ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Galaxy Crew XP', '');
+  }
+  // Depth words are exact-match only ("nova please" stays a normal guess).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'NOVA') {
+      if (D.charge < 60) feed.push({ viewer: ev.viewer, text: '🌠 charge at ' + D.charge + '/60 — comments, likes and gifts charge the nova up!' });
+      else {
+        D.charge = 0; D.novas++; awardXP(ev.viewer, 10); addPoints(name, 0.5);
+        if (state.phase === 'playing') { revealCapped(2, '🌠 ' + name + "'s NOVA revealed"); addTime(5); }
+        else { D.bankedLetters += 2; addTime(5); }
+        burst('🌠', 12); setMood('celebrate', 2400);
+        feed.push({ viewer: null, text: '🌠 NOVA! ' + name + ' detonated the charge — letters revealed, +5s, +0.5 pts!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'ORBIT' || word === 'WARP') {
+      var side = word === 'ORBIT' ? 'orbit' : 'warp';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'orbit') D.orbitVotes--; else if (prev === 'warp') D.warpVotes--;
+        D.voters[name] = side;
+        if (side === 'orbit') D.orbitVotes++; else D.warpVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'orbit' ? '🛰️ ORBIT' : '🚀 WARP') +
+          ' — ORBIT ' + D.orbitVotes + ' · WARP ' + D.warpVotes + ' (first to 3 sets the course!)' });
+        if (D.orbitVotes >= 3 || D.warpVotes >= 3) {
+          D.mode = D.orbitVotes >= 3 ? 'orbit' : 'warp';
+          D.modeUntil = Date.now() + 45000;
+          D.orbitVotes = 0; D.warpVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'orbit'
+            ? '🛰️ ORBIT COURSE for 45s — likes reveal a letter every 5 instead of 10!'
+            : '🚀 WARP DRIVE for 45s — letter and word points are DOUBLED!' });
+          burst('✨', 8); TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'ECLIPSE') {
+      if (state.phase !== 'playing')
+        feed.push({ viewer: ev.viewer, text: '🌑 no word in play — the eclipse has nothing to shadow!' });
+      else if (Date.now() < D.eclipseUntil || Date.now() - D.lastEclipseAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌑 the eclipse needs a breather — shadow recharging!' });
+      else startEclipse(name);
+    } else if (word === 'SHINE') {
+      if (Date.now() < D.eclipseUntil && D.shine && !D.shine.by[name]) {
+        D.shine.by[name] = 1; D.shine.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shine.count >= 3) {
+          D.eclipseUntil = 0; D.shine = null; D.shineWins++; addTime(3);
+          feed.push({ viewer: null, text: '☀️ ECLIPSE BURNED OFF! Starlight floods back — +3s!' });
+          burst('☀️', 10); setMood('happy', 2000); TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '☀️ SHINE ' + D.shine.count + '/3 — burn the eclipse off!' });
+      }
+    } else if (word === 'BEACON') {
+      if (D.beacon && !D.beacon.by[name]) {
+        D.beacon.by[name] = 1; D.beacon.count++;
+        awardXP(ev.viewer, 10);
+        if (D.beacon.count >= 3) {
+          D.beacon = null; D.beaconSaves++; D.beaconUsed = true;
+          addTime(8); revealCapped(1, '🆘 Rescue beacon revealed');
+          feed.push({ viewer: null, text: '🆘 RESCUE BEACON LIT! +8s and a letter revealed — the word lives!' });
+          burst('🆘', 10); setMood('celebrate', 2400); TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🆘 BEACON ' + D.beacon.count + '/3 — light the rescue beacon!' });
+      }
+    } else if (word === 'STAR') {
+      if (D.starsPending > 0) {
+        D.starsPending--; D.starsClaimed++;
+        awardXP(ev.viewer, 15); addPoints(name, 0.5);
+        if (state.phase === 'playing') { revealCapped(1, '⭐ ' + name + "'s golden star revealed"); addTime(3); }
+        else { D.bankedLetters += 1; addTime(3); }
+        burst('⭐', 12); setMood('celebrate', 2400);
+        feed.push({ viewer: null, text: '⭐ ' + name + ' claimed the GOLDEN STAR — a letter revealed, +3s, +0.5 pts!' });
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); save();
+  }
+
   // Starfield (CSS-drawn dots, generated once).
   (function makeStars() {
     var stars = document.getElementById('wg-stars');
@@ -478,23 +670,33 @@
     state.revealed = {};
     state.roundWinner = null;
     state.phase = 'playing';
-    state.roundEndsAt = Date.now() + armRoundMs();
+    state.roundEndsAt = Date.now() + armRoundMs() + D.bankedTime * 1000; // depth: banked time lands
+    D.bankedTime = 0;
+    D.beacon = null; D.beaconUsed = false;
+    D.nextEclipseAt = Math.max(D.nextEclipseAt, Date.now() + 25000);
     setMood('wave', 2400);
     statusEl.textContent = '💬 Category: ' + state.category + ' — guess the ' + state.word.length + '-letter word!';
     calloutEl.textContent = 'Likes and follows reveal letters!';
     feed.push({ viewer: null, text: '🌌 Word ' + (i + 1) + '/' + SETTINGS.wordsPerGame + ' — Category: ' + state.category + ' (' + state.word.length + ' letters)' });
     TikLive.audio.beep(660, 120);
-    renderAll(); save();
+    renderAll(); renderDepth(); save();
+    if (D.bankedLetters > 0) { // depth: banked starlight reveals into the new word
+      var bl = D.bankedLetters; D.bankedLetters = 0;
+      revealCapped(bl, '⭐ Banked starlight revealed');
+      renderDepth();
+    }
   }
   function endRound(winnerName, reason) {
     if (state.phase !== 'playing') return;
     state.phase = 'intermission';
     state.phaseEndsAt = Date.now() + SETTINGS.intermissionMs;
     state.roundWinner = winnerName;
+    D.eclipseUntil = 0; D.shine = null; D.beacon = null; // depth: hazards end with the word
     // Reveal the whole word for the intermission display.
     for (var i = 0; i < state.word.length; i++) state.revealed[i] = true;
     if (winnerName) {
-      addPoints(winnerName, 1);
+      addPoints(winnerName, D.mode === 'warp' ? 2 : 1); // depth: WARP doubles word points
+      awardXP({ name: winnerName }, 10); // depth: Galaxy Crew
       statusEl.textContent = '🏆 ' + winnerName + ' guessed "' + state.word + '" (+1)! Next word soon…';
       feed.push({ viewer: null, text: '🏆 ' + winnerName + ' wins word ' + (state.wordIndex + 1) + ' — "' + state.word + '"!' });
       setMood('celebrate', 3000); art.launchUntil = Date.now() + 1600;
@@ -510,7 +712,7 @@
       feed.push({ viewer: null, text: '🔤 Fully revealed: "' + state.word + '" — no winner this word.' });
       TikLive.audio.pop();
     }
-    renderAll(); save();
+    renderAll(); renderDepth(); save();
   }
   function endGame() {
     state.phase = 'gameEnd';
@@ -529,7 +731,7 @@
     } else {
       statusEl.textContent = '🌌 Game over — no points scored. New game soon…';
     }
-    renderAll(); save();
+    renderAll(); renderDepth(); save();
   }
   function startNewGame() {
     state.gameWords = buildGameWords();
@@ -541,8 +743,14 @@
     startWord(0);
   }
   // Reveal up to n random unrevealed letters. Returns the revealed letters.
-  function revealLetters(n, calloutPrefix) {
+  // Depth: an ECLIPSE blocks non-piercing reveals (likes/follows/shares);
+  // gifts and depth effects pierce it.
+  function revealLetters(n, calloutPrefix, pierce) {
     if (state.phase !== 'playing') return [];
+    if (!pierce && Date.now() < D.eclipseUntil) {
+      calloutEl.textContent = '🌑 ECLIPSE! The shadow blocks that reveal — chat SHINE x3!';
+      return [];
+    }
     var open = unrevealedIndices();
     var letters = [];
     for (var i = 0; i < n && open.length; i++) {
@@ -557,7 +765,7 @@
       TikLive.audio.beep(880, 120);
       burst('✨', Math.min(8, 2 + letters.length * 2));
     }
-    renderTiles(); renderHud(); save();
+    renderTiles(); renderHud(); renderDepth(); save();
     if (unrevealedIndices().length === 0) endRound(null, 'revealed');
     return letters;
   }
@@ -621,16 +829,26 @@
   // ------------------------------------------------------------ events
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.likesSinceReveal += batch;
-    var reveals = Math.floor(state.likesSinceReveal / SETTINGS.likesPerReveal);
-    state.likesSinceReveal = state.likesSinceReveal % SETTINGS.likesPerReveal;
+    var perReveal = D.mode === 'orbit' ? Math.max(1, Math.floor(SETTINGS.likesPerReveal / 2)) : SETTINGS.likesPerReveal; // depth: ORBIT likes reveal twice as often
+    var reveals = Math.floor(state.likesSinceReveal / perReveal);
+    state.likesSinceReveal = state.likesSinceReveal % perReveal;
     if (reveals > 0) {
-      var letters = revealLetters(reveals, '❤️ ' + (reveals * SETTINGS.likesPerReveal) + ' likes revealed');
+      var letters = revealLetters(reveals, '❤️ ' + (reveals * perReveal) + ' likes revealed');
       if (letters.length) feed.push({ viewer: null, text: "❤️ Likes revealed '" + letters.join("', '") + "'!" });
     }
   });
 
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'NOVA' || depthWord === 'ORBIT' || depthWord === 'WARP' ||
+        depthWord === 'ECLIPSE' || depthWord === 'SHINE' || depthWord === 'BEACON' || depthWord === 'STAR') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    if (depthWord && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     if (state.phase !== 'playing') return; // guesses after the round ends are ignored
     var guess = normGuess(ev.text);
     if (!guess) return;
@@ -645,10 +863,11 @@
       }
       if (slots.length) {
         slots.forEach(function (idx) { state.revealed[idx] = true; });
-        var pts = SETTINGS.letterPointsMode === 'perOccurrence'
+        var pts = (SETTINGS.letterPointsMode === 'perOccurrence'
           ? SETTINGS.letterGuessPoints * slots.length
-          : SETTINGS.letterGuessPoints;
+          : SETTINGS.letterGuessPoints) * (D.mode === 'warp' ? 2 : 1); // depth: WARP doubles letter points
         addPoints(ev.viewer.name, pts);
+        awardXP(ev.viewer, 3); // depth: Galaxy Crew
         setMood('happy', 2000);
         calloutEl.textContent = '🔤 ' + ev.viewer.name + " guessed '" + letter + "' (+" + pts + ') ✨';
         feed.push({ viewer: ev.viewer, text: "🔤 guessed '" + letter + "' — +" + pts + ' points!' });
@@ -682,25 +901,34 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes charge the nova
     likeMeter.add(n);
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+    else { awardXP(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.starsPending < 3) {
+      D.starsPending++;
+      feed.push({ viewer: null, text: '⭐ Every 5th gift drops a GOLDEN STAR — first STAR claims a letter, +3s and +0.5 pts!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'small') {
-          var l1 = revealLetters(SETTINGS.smallGiftReveal, '🎁 ' + ev.viewer.name + "'s gift revealed");
+          var l1 = revealLetters(SETTINGS.smallGiftReveal, '🎁 ' + ev.viewer.name + "'s gift revealed", true);
           feed.push({ viewer: ev.viewer, text: l1.length ? "🎁 gift revealed '" + l1.join("', '") + "'!" : '🎁 gift! (between words — next word coming up)' });
         } else if (ev.tier === 'medium') {
-          var l2 = revealLetters(SETTINGS.mediumGiftReveal, '🎁 ' + ev.viewer.name + "'s gift revealed");
+          var l2 = revealLetters(SETTINGS.mediumGiftReveal, '🎁 ' + ev.viewer.name + "'s gift revealed", true);
           feed.push({ viewer: ev.viewer, text: l2.length ? "🎁 gift revealed '" + l2.join("', '") + "'!" : '🎁 gift! (between words — next word coming up)' });
         } else if (SETTINGS.largeGiftMode === 'hint') {
           calloutEl.textContent = '🎁 ' + ev.viewer.name + "'s hint: the word starts with '" + state.word.charAt(0) + "'!";
           feed.push({ viewer: ev.viewer, text: "🎁 HINT: the word starts with '" + state.word.charAt(0) + "'!" });
         } else {
           var half = Math.max(1, Math.ceil(state.word.length / 2));
-          var l3 = revealLetters(half, '🎁 ' + ev.viewer.name + "'s mega gift revealed");
+          var l3 = revealLetters(half, '🎁 ' + ev.viewer.name + "'s mega gift revealed", true);
           feed.push({ viewer: ev.viewer, text: l3.length ? "🎁 MEGA GIFT revealed half the word: '" + l3.join("', '") + "'!" : '🎁 MEGA GIFT! (between words — next word coming up)' });
         }
         TikLive.audio.chaChing();
@@ -710,6 +938,7 @@
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(5); renderDepth(); // depth
     var letters = revealLetters(SETTINGS.shareReveal, '🔁 ' + ev.viewer.name + "'s share revealed");
     if (letters.length) feed.push({ viewer: ev.viewer, text: "🔁 shared — revealed '" + letters.join("', '") + "'!" });
     else feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE!' });
@@ -717,6 +946,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(8); renderDepth(); // depth
     if (SETTINGS.followReveal) {
       var letters = revealLetters(1, '➕ ' + ev.viewer.name + "'s follow revealed");
       if (letters.length) {
@@ -736,6 +966,19 @@
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: pause the timer, keep letters/points
     var now = Date.now();
+    // depth: periodic eclipse, eclipse expiry, course expiry, comeback watch
+    if (state.phase === 'playing' && now >= D.nextEclipseAt && now >= D.eclipseUntil &&
+        now - D.lastEclipseAt >= 20000) startEclipse(null);
+    if (D.shine && now >= D.eclipseUntil) {
+      D.shine = null; D.eclipseWins++;
+      var shadowed = hideLetter();
+      feed.push({ viewer: null, text: '🌑 The eclipse wins — its shadow re-covered ' +
+        (shadowed ? "the '" + shadowed + "' tile!" : 'the word!') });
+      checkComeback();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
     if (state.phase === 'playing') {
       if (now >= state.roundEndsAt) { endRound(null, 'timeout'); return; }
       renderHud();
@@ -804,7 +1047,24 @@
         likesSinceReveal: state.likesSinceReveal,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        roundRemainingMs: state.phase === 'playing' ? Math.max(0, state.roundEndsAt - Date.now()) : 0,
+        charge: D.charge, novas: D.novas, overloads: D.overloads,
+        overloadActive: Date.now() < D.overloadUntil,
+        bankedTime: D.bankedTime, bankedLetters: D.bankedLetters,
+        orbitVotes: D.orbitVotes, warpVotes: D.warpVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        eclipses: D.eclipses, eclipseActive: Date.now() < D.eclipseUntil,
+        eclipseInMs: Math.max(0, D.nextEclipseAt - Date.now()),
+        shine: D.shine ? D.shine.count : 0, shineWins: D.shineWins, eclipseWins: D.eclipseWins,
+        beacon: D.beacon ? D.beacon.count : null, beaconSaves: D.beaconSaves,
+        starsPending: D.starsPending, starsClaimed: D.starsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topEclipseCaller: (function () { var t = topOf(D.eclipseCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -813,8 +1073,10 @@
       state.totalComments = 0;
       state.totalShares = 0;
       state.totalFollows = 0;
+      resetDepthAll();
       store.clear();
       startNewGame();
+      renderDepth();
     }
   });
 })();

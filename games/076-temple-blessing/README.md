@@ -105,3 +105,27 @@ with bow animations, falling petals, rising lanterns and golden
 bell washes — no external assets, fully offline. The figure cap is
 24 visible (prompt's 100-figure stress test is a performance target
 for the 3D build; the cap is a setting).
+
+## Depth pass (chat systems)
+
+One compact 48px strip between header and scene (scene height
+unchanged, 956px / canvas 950; header tightened to reclaim the
+footprint). All depth words are exact-match comments and none contain
+a prayer word, so `bless`/`pray`/`peace`/`merit` keep their petal.
+The hall is always open (endless, no fail state), so depth is always
+live; a new blessing round re-arms KINDLE only.
+
+| Word | Effect |
+|---|---|
+| `GLOW` | Lamp-glow charge meter: chat (+3, 5s/viewer), likes, gifts (6/10/14 by tier), shares/follows (+5) and `GLOW` lamp-tending (+6, 5s/viewer) charge it. Claim at 60–99 for the **Radiant Blessing**: +4 devotion to the meter and the claimer's figure, a step lamp lit, personal banner. At 100 unspent the glow **flares**: −3 devotion and a lamp snuffed. |
+| `DAWN` / `DUSK` | Rite vote, first to 3, switchable, 45s. DAWN: shares/follows charge glow double. DUSK: likes charge glow double. |
+| `GUST` → `SHELTER` x3 | A gust rattles the hall periodically (~50s, needs 3+ Temple Keepers) or when chat spots `GUST` (20s cooldown). Three distinct `SHELTER` in 8s cups the candle flames (+10 glow); expiry snuffs up to 2 step lamps and −2 devotion. |
+| `KINDLE` x3 | Comeback: when a patron contender trails the blessing-round leader by 500+ coins, three distinct `KINDLE` lift them to the front row with +3 devotion (meter and figure). Once per blessing round. |
+| `LOTUS` | Every 5th gift blooms a **Golden Lotus** (max 3 pending). First `LOTUS` claims it: front row, a lotus blooms in the pond, and a shield absorbs the next glow flare or gust penalty. |
+
+**Temple Keeper XP** ranks persist in `localStorage`
+(`076-temple-blessing-crew`): Novice → Lamp Keeper (10) → Bell
+Ringer (25) → Lotus Guardian (50) → Temple Elder (100). XP from
+chat, votes, gifts, shares/follows, sheltering, kindling, and
+claiming glow/lotus. Proof: `node tests/depth-076.mjs` (43 checks,
+screenshots `tests/screenshots/depth/076-*.png`).

@@ -96,3 +96,12 @@
 #bs-bottom{padding-bottom:120px}
 #bs-cta{font-size:32px!important;line-height:1.35} /* PASS-5: gift/direction legend was tiny */
 #bs-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+/* ==== DEPTH PASS: one compact strip (<=54px) — burner / sizzle / save / call / chef ==== */
+#depth-strip{position:relative;z-index:5;display:flex;gap:6px;align-items:center;height:48px;margin:30px 30px 0; /* clears engine MOOD overlay */padding:5px 10px;background:linear-gradient(170deg,rgba(74,42,14,.94),rgba(124,45,18,.94));border:2.5px solid rgba(255,209,102,.65);border-radius:16px;box-shadow:0 8px 22px rgba(0,0,0,.4);overflow:hidden}
+.d-chip{flex:1 1 auto;min-width:0;font-size:19px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);border:2px solid rgba(255,209,102,.45);border-radius:999px;padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.d-chip.d-ready{color:#451a03;background:#ffd166;border-color:#fff;animation:bs-blink .6s steps(2) infinite}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca}
+/* depth strip height compensated below so the scene does not shrink net */
+#bs-cta{font-size:27px!important}
+#bs-bottom{padding-bottom:78px}

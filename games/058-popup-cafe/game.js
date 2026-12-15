@@ -287,6 +287,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       item.icon + ' ' + item.name + '!' });
     TikLive.audio.beep(880, 110); // counter bell
     renderTables(); renderTickets(); renderHud(); save();
+    if (typeof D !== 'undefined' && D) checkRefill(); // depth: full rail opens REFILL
     return order;
   }
   function orderSort(a, b) {
@@ -299,6 +300,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function cookDurationMs() {
     var factor = Math.pow(1 - SETTINGS.helperSpeedup, helpers().length);
+    if (typeof D !== 'undefined' && D.mode === 'sunny') factor *= 0.75; // depth: SUNNY speeds the counter
     return Math.max(600, Math.round(SETTINGS.cookTimeMs * factor));
   }
   function startCooking() {
@@ -318,15 +320,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.orders = state.orders.filter(function (o) { return o.id !== order.id; });
     state.cookingId = null;
     state.served++;
-    state.earnings += item.price;
+    var tip = (typeof D !== 'undefined' && D.mode === 'sunny') ? 2 : 0; // depth: SUNNY window tips
+    state.earnings += item.price + tip;
     state.rating = Math.min(SETTINGS.ratingStart, state.rating + SETTINGS.ratingServeRecovery);
     if (c) {
-      c.spent += item.price;
+      c.spent += item.price + tip;
       c.servedCount++;
       c.status = '😋 enjoying ' + item.icon + ' ' + item.name;
     }
     feed.push({ viewer: c ? c.viewer : null, text: '🛎️ served ' + item.icon + ' ' +
-      item.name + '! (+$' + item.price + ')' });
+      item.name + '! (+$' + (item.price + tip) + (tip ? ' incl. ☀️ $2 sunny tip' : '') + ')' });
     burst(['💗', item.icon], 4);
     TikLive.audio.chaChing();
     addCozy(SETTINGS.cozyPerServe);
@@ -508,9 +511,220 @@ release:function(id){if(id&&api())api().release(id);}};})();
     renderHud(); renderTables(); renderMenu(); renderTickets(); renderLeaderboard();
   }
 
+
+  /* ---- DEPTH PASS (bespoke pop-up café): STEAM meter — STEAM works the
+     milk wand (+6 steam, 5s per-viewer, seats the viewer) and normal
+     comments/likes/gifts/shares/follows also charge it; at 60-99 STEAM
+     froths the milk (+10 cozy, rating +0.1, caller's priority latte),
+     at 100 unspent the kettle BOILS OVER (-12 cozy, rating -0.2).
+     SUNNY vs NAP vote, first to 3, switchable, 45s (sunny: cook 25%
+     faster + $2 tip per serve; nap: patience +30s, cozy decay paused).
+     Periodic stray DOG at the door (also chat-spotted DOG once 3+ real
+     customers are seated) vs SHOO x3 distinct in 8s (+10 steam) or the
+     cats scatter (-10 cozy, rating -0.2). REFILL x3 comeback: once 4+
+     orders crowd the ticket rail, every waiting order's patience is
+     refreshed (+8 cozy), re-arms when the rail drains under 2. A GOLDEN
+     saucer to claim (GOLDEN: front table, cat on lap, shield vs the
+     next boil-over/dog penalty) every 5 gifts. Café Regular XP ranks
+     persisted in localStorage. Depth words exact-match only; STEAM and
+     GOLDEN seat the viewer, vote/hazard/refill words are chat-crew. ---- */
+  var REGULAR_KEY = '058-popup-cafe-regulars';
+  var D = { steam: 0, froths: 0, boilovers: 0, boilUntil: 0,
+    sunnyVotes: 0, napVotes: 0, mode: null, modeUntil: 0, voters: {},
+    dogs: 0, lastDogAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, dogWins: 0,
+    nextDogAt: Date.now() + 50000, dogCallers: {},
+    refill: null, refillWins: 0, refillUsed: false,
+    goldenPending: 0, goldenClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    regulars: {}, rankUps: 0, chargeAt: {}, steamAt: {} };
+  try { var savedRegulars = JSON.parse(localStorage.getItem(REGULAR_KEY) || '{}');
+    if (savedRegulars && typeof savedRegulars === 'object') D.regulars = savedRegulars; } catch (e) { D.regulars = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Guest', 'Regular', 'Cat Friend', 'Barista', 'Café Legend'];
+  function saveRegulars() { try { localStorage.setItem(REGULAR_KEY, JSON.stringify(D.regulars)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.regulars[viewer.name] || (D.regulars[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' among the Café Regulars.' }); }
+    saveRegulars();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function realCustomers() {
+    return state.customerOrder.filter(function (n) { return state.customers[n] && !state.customers[n].ai; });
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏆 The golden saucer shields the café from the ' + reason + ' — the cats barely blink.' });
+    renderDepth();
+    return true;
+  }
+  function cafePenalty(cozyLoss, ratingLoss) {
+    addCozy(-cozyLoss);
+    state.rating = Math.max(1, Math.round((state.rating - ratingLoss) * 100) / 100);
+    renderHud(); save();
+  }
+  function addSteam(n) {
+    if (n <= 0) return;
+    if (D.steam + n >= 100) {
+      D.steam = 0; D.boilovers++; D.boilUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '♨️ The steam hit 100 unspent — the kettle BOILS OVER!' });
+      burst(['♨️', '💨', '🙀'], 7);
+      if (!consumeShield('boil-over')) {
+        cafePenalty(12, 0.2);
+        feed.push({ viewer: null, text: '💨 Steam everywhere, cats under the tables — cozy -12, rating -0.2.' });
+      }
+    } else D.steam += n;
+    renderDepth();
+  }
+  function checkRefill() {
+    if (!D || D.refill || D.refillUsed || state.orders.length < 4) return;
+    D.refill = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🧾 The ticket rail is crowded (' + state.orders.length +
+      ' waiting) — chat: REFILL x3 to top everyone up and refresh their patience.' });
+    renderDepth();
+  }
+  function startDog(caller) {
+    var now = Date.now();
+    D.lastDogAt = now; D.hazardUntil = now + 8000; D.dogs++;
+    D.nextDogAt = now + 60000;
+    D.shoo = { by: {}, count: 0 };
+    if (caller) D.dogCallers[caller] = (D.dogCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🐶 A stray DOG noses the café door' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: SHOO x3 in 8s or the cats scatter!' });
+    burst(['🐶', '🙀'], 5);
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.steam = 0; D.froths = 0; D.boilovers = 0; D.boilUntil = 0;
+    D.sunnyVotes = 0; D.napVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.dogs = 0; D.lastDogAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.dogWins = 0; D.nextDogAt = Date.now() + 50000; D.dogCallers = {};
+    D.refill = null; D.refillWins = 0; D.refillUsed = false;
+    D.goldenPending = 0; D.goldenClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.regulars = {}; D.rankUps = 0; D.chargeAt = {}; D.steamAt = {};
+    try { localStorage.removeItem(REGULAR_KEY); } catch (e) {}
+  }
+  var dEls = { steam: document.getElementById('d-steam'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.boilUntil) set(dEls.steam, '♨️ BOIL-OVER!', 'd-bad');
+    else set(dEls.steam, D.steam >= 60 ? '♨️ STEAM ' + D.steam + '!' : '♨️ steam ' + D.steam + '/60',
+      D.steam >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '☀️SUNNY ' + D.sunnyVotes + '·😴NAP ' + D.napVotes +
+      (D.mode === 'sunny' ? ' ☀️' : D.mode === 'nap' ? ' 😴' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐶 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.refill) set(dEls.context, '☕ REFILL ' + D.refill.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🏆 GOLDEN ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏆 saucer shield up', 'd-ready');
+    else set(dEls.context, '🏆 saucer ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.regulars, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Café Regulars XP', '');
+  }
+  // Depth words are exact-match only ("steam please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'STEAM') {
+      addCustomer(ev);
+      if (D.steam >= 60) {
+        D.steam = 0; D.froths++; awardXP(ev.viewer, 10);
+        addCozy(10);
+        state.rating = Math.min(SETTINGS.ratingStart, Math.round((state.rating + 0.1) * 100) / 100);
+        feed.push({ viewer: null, text: '♨️ STEAM — ' + name + ' froths the milk into a perfect cloud, cozy +10, and their latte jumps the rail!' });
+        burst(['♨️', '☕', '💗'], 7);
+        TikLive.audio.chaChing();
+        placeOrder(name, 'latte', { priority: true });
+      } else if (Date.now() - (D.steamAt[name] || 0) >= 5000) {
+        D.steamAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '♨️ works the milk wand — steam ' + (D.steam + 6) + '/60 (STEAM froths at 60-99).' });
+        addSteam(6);
+      }
+    } else if (word === 'SUNNY' || word === 'NAP') {
+      var side = word === 'SUNNY' ? 'sunny' : 'nap';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'sunny') D.sunnyVotes--; else if (prev === 'nap') D.napVotes--;
+        D.voters[name] = side;
+        if (side === 'sunny') D.sunnyVotes++; else D.napVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'sunny' ? '☀️ SUNNY' : '😴 NAP') +
+          ' — SUNNY ' + D.sunnyVotes + ' · NAP ' + D.napVotes + ' (first to 3 sets the café mood).' });
+        if (D.sunnyVotes >= 3 || D.napVotes >= 3) {
+          D.mode = D.sunnyVotes >= 3 ? 'sunny' : 'nap';
+          D.modeUntil = Date.now() + 45000;
+          D.sunnyVotes = 0; D.napVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'sunny'
+            ? '☀️ SUNNY window for 45s — counter 25% faster, +$2 tip on every serve.'
+            : '😴 Catnap hush for 45s — patience +30s, cozy stops decaying.' });
+        }
+      }
+    } else if (word === 'DOG') {
+      if (realCustomers().length < 3)
+        feed.push({ viewer: ev.viewer, text: '🐶 no dog at the door — gather 3 real customers first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastDogAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐶 the dog has wandered off — the cats settle.' });
+      else startDog(name);
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          feed.push({ viewer: null, text: '🙌 SHOO — the dog trots off, cats reclaim the sunny spots, +10 steam.' });
+          addSteam(10);
+        } else feed.push({ viewer: ev.viewer, text: '🙌 SHOO ' + D.shoo.count + '/3 — wave the dog away!' });
+      }
+    } else if (word === 'REFILL') {
+      if (D.refill && !D.refill.by[name]) {
+        D.refill.by[name] = 1; D.refill.count++;
+        awardXP(ev.viewer, 10);
+        if (D.refill.count >= 3) {
+          D.refill = null; D.refillUsed = true; D.refillWins++;
+          var now = Date.now();
+          state.orders.forEach(function (o) { o.placedAt = now; });
+          addCozy(8);
+          feed.push({ viewer: null, text: '☕ REFILL — free top-ups all round, every waiting order\'s patience refreshed, cozy +8.' });
+          burst(['☕', '💗'], 6);
+          renderTickets();
+        } else feed.push({ viewer: ev.viewer, text: '☕ REFILL ' + D.refill.count + '/3 — top everyone up!' });
+      }
+    } else if (word === 'GOLDEN') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.goldenClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var c = addCustomer(ev, { catLap: true });
+        if (c) { c.catLap = true; c.status = '🏆 golden saucer, cat on lap'; }
+        state.customerOrder = [name].concat(state.customerOrder.filter(function (n) { return n !== name; }));
+        addCozy(5);
+        feed.push({ viewer: null, text: '🏆 ' + name + ' claims the GOLDEN saucer — front table, a cat on their lap, and its shine shields the café from the next boil-over or dog.' });
+        burst(['🏆', '🐱', '✨'], 7);
+        renderTables();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['STEAM', 'SUNNY', 'NAP', 'DOG', 'SHOO', 'REFILL', 'GOLDEN'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     var name = ev.viewer.name;
     var isNew = !state.customers[name];
     var c = addCustomer(ev);
@@ -521,6 +735,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (isNew) {
       feed.push({ viewer: ev.viewer, text: '🚪 walked in and sat down!' });
       TikLive.audio.pop();
+    }
+    if (Date.now() - (D.chargeAt[name] || 0) >= 5000) { // depth: comments charge the steam
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addSteam(3);
     }
     var text = String(ev.text || '').toLowerCase().trim();
     var words = text.split(/[^a-z]+/).filter(Boolean);
@@ -578,6 +795,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var n = ev.count || 1;
     state.totalLikes += n;
     likeMeter.add(n);
+    addSteam(Math.min(10, Math.floor(n / 20))); // depth: likes charge the steam
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
@@ -586,6 +804,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
       run: function () {
         var name = ev.viewer.name;
         var tier = TikLive.tier(ev.coins);
+        // depth: gifts charge the steam, earn XP, raise golden saucers
+        if (tier === 'large') { awardXP(ev.viewer, 20); addSteam(14); }
+        else if (tier === 'medium') { awardXP(ev.viewer, 8); addSteam(10); }
+        else { awardXP(ev.viewer, 5); addSteam(6); }
+        D.giftsSeen++;
+        if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+          D.goldenPending++;
+          feed.push({ viewer: null, text: '🏆 Every 5th gift sets out a GOLDEN saucer — first GOLDEN claims it (front table + shield).' });
+        }
+        renderDepth();
         if (tier === 'small') {
           feed.push({ viewer: ev.viewer, text: '🎁 small gift — a priority order, served first! 🛎️' });
           placeOrder(name, 'latte', { priority: true });
@@ -625,6 +853,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     addCustomer({ viewer: { name: guestName, photoUrl: '' } }, { ai: true });
     feed.push({ viewer: ev.viewer, text: '🔁 shared the café — a new guest walked in! 🚪' });
     scheduleAiOrder(guestName, 1500);
+    awardXP(ev.viewer, 3); addSteam(5); // depth: shares charge the steam
     TikLive.audio.pop();
     renderTables(); renderHud(); save();
   });
@@ -637,6 +866,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ? '➕ followed — seated with a cat on their lap! 🐱'
       : '➕ followed — a cat claimed their lap! 🐱' });
     burst(['🐱', '💗'], 5);
+    awardXP(ev.viewer, 5); addSteam(5); // depth: follows charge the steam
     TikLive.audio.pop();
     renderTables(); renderHud(); save();
   });
@@ -669,16 +899,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var dtSec = (now - lastTick) / 1000;
     lastTick = now;
     tickCount++;
-    if (state.cozy > SETTINGS.cozyFloor) {
+    if (state.cozy > SETTINGS.cozyFloor && D.mode !== 'nap') { // depth: NAP pauses cozy decay
       state.cozy = Math.max(SETTINGS.cozyFloor, state.cozy - SETTINGS.cozyDecayPerSec * dtSec);
     }
+    // depth: periodic dog, hazard expiry, mood expiry, refill watch
+    if (realCustomers().length >= 3 && now >= D.nextDogAt &&
+        now >= D.hazardUntil && now - D.lastDogAt >= 20000) startDog(null);
+    if (D.shoo && now >= D.hazardUntil) {
+      D.shoo = null; D.dogWins++;
+      feed.push({ viewer: null, text: '🐶 The dog bursts in — cats scatter under every table!' });
+      if (!consumeShield('stray dog')) {
+        cafePenalty(10, 0.2);
+        feed.push({ viewer: null, text: '🙀 Cozy -10, rating -0.2 while the cats recover.' });
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    if (D.refillUsed && state.orders.length < 2) D.refillUsed = false;
+    if (D.refill && state.orders.length < 2) D.refill = null;
+    checkRefill();
+    renderDepth();
     if (state.bannerUntil && now >= state.bannerUntil) {
       bannerEl.classList.add('hidden');
       state.bannerUntil = 0;
     }
     // Patience: waiting (not cooking) orders that waited too long leave.
     state.orders.slice().forEach(function (o) {
-      if (o.id !== state.cookingId && now - o.placedAt > SETTINGS.patienceMs) missOrder(o);
+      if (o.id !== state.cookingId && now - o.placedAt > SETTINGS.patienceMs + (D.mode === 'nap' ? 30000 : 0)) missOrder(o); // depth: NAP patience
     });
     if (state.cookingId && now >= state.cookEndsAt) {
       var done = null;
@@ -1492,6 +1739,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   renderCats();
   renderAll();
+  renderDepth();
   // House regulars order shortly after doors-open so the café is alive.
   SETTINGS.aiCustomers.forEach(function (name, i) {
     scheduleAiOrder(name, 1500 + i * 1600);
@@ -1532,8 +1780,32 @@ release:function(id){if(id&&api())api().release(id);}};})();
         ordersInQueue: state.orders.length,
         cooking: state.cookingId !== null,
         queue: state.orders.slice().sort(orderSort).map(function (o) {
-          return { name: o.name, item: o.itemKey, priority: o.priority };
+          return { name: o.name, item: o.itemKey, priority: o.priority,
+            waitingMs: Math.max(0, Date.now() - o.placedAt) };
         }),
+        customerNames: state.customerOrder.slice(),
+        realCustomers: realCustomers().length,
+        cozyExact: Math.round(state.cozy * 100) / 100,
+        cookMs: cookDurationMs(),
+        patienceMs: SETTINGS.patienceMs + (D.mode === 'nap' ? 30000 : 0),
+        steam: D.steam, froths: D.froths, boilovers: D.boilovers,
+        sunnyVotes: D.sunnyVotes, napVotes: D.napVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        dogs: D.dogs, dogActive: Date.now() < D.hazardUntil,
+        shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, dogWins: D.dogWins,
+        dogInMs: Math.max(0, D.nextDogAt - Date.now()),
+        topDogCaller: (function () { var t = topOf(D.dogCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        refill: D.refill ? D.refill.count : null,
+        refillWins: D.refillWins, refillUsed: D.refillUsed,
+        goldenPending: D.goldenPending, goldenClaims: D.goldenClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        regulars: JSON.parse(JSON.stringify(D.regulars)),
+        topRegular: (function () { var t = topOf(D.regulars, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps,
         unlockedMenu: state.unlockedKeys.slice(),
         cats: SETTINGS.cats.map(function (c) { return c.name; }),
         purrs: state.purrs, pets: state.pets, catTricks: state.catTricks,
@@ -1544,6 +1816,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       cooldowns.reset();
       bannerEl.classList.add('hidden');
       store.clear();
@@ -1552,6 +1825,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       });
       renderCats();
       renderAll();
+      renderDepth();
     }
   });
 })();

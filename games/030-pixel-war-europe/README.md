@@ -102,3 +102,31 @@ Scandinavia, the Balkans, Greece, Ukraine, Turkey and neighbours —
 each in a distinct neon colour with a label and live light %. It
 stays legible at phone size; borders are implied by the gaps
 between blobs rather than drawn boundary lines.
+
+## Depth pass (2026-12-14)
+
+Exact-word chat commands (case-insensitive), shown on one 48px strip
+under the hero:
+
+- **AURORA** — comments/gifts/likes/follows/shares charge the grid;
+  at 60–99 `AURORA` discharges +12 light over every lit country.
+  Hitting 100 unspent = **grid surge**: the 5 brightest lose 10.
+- **LANTERN / BEACON** — switchable 2-way vote (tie = neutral):
+  LANTERN slows drain to ×0.6, BEACON makes feeds burn +50% brighter.
+- **ECLIPSE vs TORCH ×3** — anyone can call an eclipse (20s cooldown):
+  every country −12 light, drain ×2 for 15s. Three distinct `TORCH`
+  comments clear it and grant +6 everywhere.
+- **RELIGHT ×3** — comeback window opens once per night when a
+  country goes dark or the dimmest hits ≤30%: three distinct
+  `RELIGHT` comments revive the most recently dark country at 40%
+  (or +30 to the dimmest if none is dark).
+- **COMET** — every 5th gift drops a comet (max 3 pending); first
+  `COMET` claims +18 light for their country (dimmest if teamless)
+  and +20 aurora charge.
+- **Night Watch ranks** — XP for feeding/voting/torching/relighting/
+  claiming: Spark → Lantern Bearer → Lighthouse Keeper → Aurora
+  Warden → Dawn Legend (0/10/25/50/100 XP).
+
+Proof: `node tests/depth-030.mjs` (26 checks), screenshots
+`tests/screenshots/depth/030-*.png`. Scene 1100px → 1143px (strip
+height reclaimed from hero/header/bottom spare space).

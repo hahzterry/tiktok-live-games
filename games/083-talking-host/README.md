@@ -56,6 +56,30 @@ idle filler — is implemented for real.
 - **Banned words** — a comment containing one is never spoken; it is
   shown masked (`***`) in the feed/caption and Nova replies with a
   keep-it-friendly line instead.
+- **👏 Applause / ENCORE** — accepted comments, likes, gifts, shares
+  and follows charge applause; typing `ENCORE` pumps the crowd (+6),
+  and at 60–99 applause `ENCORE` claims the encore bit: your pending
+  comment jumps to the front (or Nova performs a personal line) and
+  hype +2. At 100 unspent the mic feeds back (hype −3, floor 0).
+- **🎤 SING / 💃 DANCE vote** — first to 3 (switchable) sets Nova's
+  next bit for 45s: SING doubles like-charge and ENCORE claims +3
+  hype; DANCE doubles share/follow charge.
+- **📣 Heckler / BOO** — 3 viewers chanting `HECKLE` (or a periodic
+  heckler) interrupts the show; `BOO` ×3 distinct in 8s boos them
+  off (+10 applause), otherwise they steal the spotlight (hype −2,
+  front comment sent to the back).
+- **🔦 SPOTLIGHT** — when the queue is 4+ deep, `SPOTLIGHT` ×3 lifts
+  the viewer at the back of the queue to the front (+1 hype);
+  re-arms when the queue drains below 2.
+- **🎙️ Golden MIC** — every 5 gifts a golden mic drops; `MIC`
+  claims it (pending comment to the front or a golden-mic line,
+  +1 hype, shield vs the next feedback/heckler penalty).
+- **🏆 Studio Crew XP** — comments, votes, boos, spotlights, claims
+  and gifts earn XP toward Regular / Front Row / Superfan / Co-Host,
+  persisted in localStorage.
+- Depth words are exact-match commands: Nova never queues or reads
+  them aloud, they bypass the one-pending rule, and a sentence
+  containing one (e.g. "encore please") is a normal comment.
 
 ## Input → action table
 
@@ -69,6 +93,11 @@ idle filler — is implemented for real.
 | Share | Name read-out next line | Priority queue slot |
 | Follow | Welcome by name | Priority queue slot |
 | Join (room entry) | Batched greeting | 3s batch window |
+| `ENCORE` | Pump applause +6; at 60–99 claim encore bit + hype | 100 unspent = mic feedback, hype −3 |
+| `SING` / `DANCE` | Vote for Nova's next bit | First to 3, 45s, switchable |
+| `HECKLE` ×3 / `BOO` ×3 | Heckler interrupts / booed off (+10 applause) | Expiry: hype −2, front comment to back |
+| `SPOTLIGHT` ×3 | Back-of-queue viewer jumps to front, +1 hype | Opens at queue 4+, re-arms below 2 |
+| `MIC` | Claim golden mic (every 5 gifts): front/line, +1 hype, shield | Shield absorbs next feedback/heckler |
 
 All values are suggested defaults (not stated on the source page)
 and editable in `SETTINGS` at the top of `game.js`. Queue order is a

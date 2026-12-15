@@ -286,6 +286,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.songStartedAt = Date.now(); armRoundMs();
     state.songsPlayed++;
     state.requestedBy = {}; // one request per viewer per song resets
+    if (typeof D !== 'undefined' && D) { D.lift = null; D.liftUsed = false; } // depth: LIFT re-arms each song
     var s = song();
     setMoment('🎵 Now playing: “' + s.title + '” — ' + s.artist + (why ? ' (' + why + ')' : ''));
     feed.push({ viewer: null, text: '🎵 “' + s.title + '” — ' + s.artist });
@@ -366,9 +367,272 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (state.queue.length) startNextPortrait();
   }
 
+  /* ---- DEPTH PASS (bespoke slow-radio): tube-amp WARMTH charge — GLOW
+     taps the warm tubes (+6 warmth, 5s per-viewer) and chat/likes/gifts/
+     shares/follows also charge it; at 60-99 GLOW is the GOLDEN GLOW for
+     the claimer (signal +20, song extended +3s, claimer's queued/current
+     portrait upgraded one frame tier), at 100 unspent the tubes OVERHEAT
+     (signal -25, current portrait smudges +2s redraw). SLOW vs SWING
+     vote, first to 3, switchable, 45s (slow: likes charge warmth double;
+     swing: shares/follows charge warmth double). STATIC STORM hazard
+     (periodic, also chat-spotted STATIC once 3+ night crew stand) vs
+     TUNE x3 distinct in 8s (+10 warmth, +10 signal) or the portrait at
+     the back of the easel queue fades out (signal -25 if queue empty).
+     LIFT x3 comeback: once the easel queue piles up 4+ deep (or signal
+     sinks to 15) chat lifts for signal +30 and the current portrait
+     hurrying 2s sooner, once per song. A GOLDEN VINYL to claim (VINYL:
+     claimer's portrait jumps to the front of the queue in a gold frame,
+     or a free medium portrait if they have none, + shield vs the next
+     overheat/static penalty) every 5 gifts. Night Crew XP ranks
+     persisted in localStorage. All depth words exact-match (no clash
+     with song titles / "for ..." dedications / "portrait"), a new song
+     re-arms LIFT, crew persists across songs and reloads. ---- */
+  var CREW_KEY = '074-slow-radio-crew';
+  var D = { warmth: 0, glowClaims: 0, overflows: 0, overflowUntil: 0,
+    slowVotes: 0, swingVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, tune: null, tuneWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, staticCallers: {}, leftCount: 0, lastLeft: null,
+    lift: null, liftWins: 0, liftUsed: false,
+    goldenPending: 0, vinylClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, glowAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Dial Surfer', 'Night Owl', 'Request Regular', 'Studio Favourite', 'Golden Voice'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Night Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden vinyl shields the studio from the ' + reason + ' — the show glows on.' });
+    renderDepth();
+    return true;
+  }
+  function addWarmth(n) {
+    if (n <= 0) return;
+    if (D.warmth + n >= 100) {
+      D.warmth = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔥 The tube warmth hit 100 unspent — the amp OVERHEATS with a feedback squeal!' });
+      if (!consumeShield('overheat')) {
+        addSignal(-25);
+        if (state.current) state.current.durationMs += 2000;
+        setMoment('🔥 Overheat! Signal -25' + (state.current ? ', portrait smudged +2s' : '') + ' — claim GLOW at 60-99 next time!');
+        feed.push({ viewer: null, text: '🔥 Feedback squeal! Signal -25' +
+          (state.current ? ' and ' + state.current.name + '\'s portrait smudges — 2s redraw.' : '.') });
+        TikLive.audio.sad();
+        renderAll(); save();
+      }
+    } else D.warmth += n;
+    renderDepth();
+  }
+  function checkLift() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.lift || D.liftUsed) return;
+    if (state.queue.length < 4 && state.signal > 15) return;
+    D.lift = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '📶 The easel queue is piling up / signal fading — chat: LIFT x3 to lift the show!' });
+    renderDepth();
+  }
+  function startStatic(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.tune = { by: {}, count: 0 };
+    if (caller) D.staticCallers[caller] = (D.staticCallers[caller] || 0) + 1;
+    setMoment('📻 STATIC STORM rolling in — chat TUNE x3 in 8s!');
+    feed.push({ viewer: null, text: '📻 A STATIC STORM crackles over the studio' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: TUNE x3 in 8s or the back of the easel queue fades out!' });
+    TikLive.audio.sad();
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.warmth = 0; D.glowClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.slowVotes = 0; D.swingVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.tune = null;
+    D.tuneWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.staticCallers = {}; D.leftCount = 0; D.lastLeft = null;
+    D.lift = null; D.liftWins = 0; D.liftUsed = false;
+    D.goldenPending = 0; D.vinylClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.glowAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { warmth: document.getElementById('d-warmth'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.warmth, '🔥 OVERHEAT!', 'd-bad');
+    else set(dEls.warmth, D.warmth >= 60 ? '🔥 GLOW ' + D.warmth + '!' : '🔥 warmth ' + D.warmth + '/60',
+      D.warmth >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌙SLOW ' + D.slowVotes + '·🎷SWING ' + D.swingVotes +
+      (D.mode === 'slow' ? ' 🌙' : D.mode === 'swing' ? ' 🎷' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '📻 TUNE ' + (D.tune ? D.tune.count : 0) + '/3', 'd-bad');
+    else if (D.lift) set(dEls.context, '📶 LIFT ' + D.lift.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ VINYL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ vinyl ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Night Crew XP', '');
+  }
+  function portraitOf(name) {
+    if (state.current && state.current.name === name) return state.current;
+    return state.queue.filter(function (q) { return q.name === name; })[0] || null;
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'GLOW') {
+      if (D.warmth >= 60) {
+        D.warmth = 0; D.glowClaims++; awardXP(ev.viewer, 10);
+        addSignal(20); state.songStartedAt += 3000;
+        var p = portraitOf(name), upgraded = '';
+        if (p && p.tier !== 'large') {
+          p.tier = p.tier === 'small' ? 'medium' : 'large';
+          if (p === state.current) p.durationMs = SETTINGS.portraitMs[p.tier];
+          upgraded = ', portrait upgraded to ' + p.tier + ' frame';
+        }
+        setMoment('🔥 GOLDEN GLOW! ' + name + ' claims the warmth: signal +20, song +3s' + upgraded + '!');
+        feed.push({ viewer: null, text: '🔥 GLOW — ' + name +
+          ' rides the golden glow: signal +20, this song plays 3s longer' + upgraded + '!' });
+        burst('🔥');
+        TikLive.audio.chaChing();
+        renderAll(); save();
+      } else if (Date.now() - (D.glowAt[name] || 0) >= 5000) {
+        D.glowAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🔥 warms the tubes — warmth ' + (D.warmth + 6) + '/60 (GLOW lands at 60-99).' });
+        addWarmth(6);
+      }
+    } else if (word === 'SLOW' || word === 'SWING') {
+      var side = word === 'SLOW' ? 'slow' : 'swing';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'slow') D.slowVotes--; else if (prev === 'swing') D.swingVotes--;
+        D.voters[name] = side;
+        if (side === 'slow') D.slowVotes++; else D.swingVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'slow' ? '🌙 SLOW' : '🎷 SWING') +
+          ' — SLOW ' + D.slowVotes + ' · SWING ' + D.swingVotes + ' (first to 3 sets the tempo).' });
+        if (D.slowVotes >= 3 || D.swingVotes >= 3) {
+          D.mode = D.slowVotes >= 3 ? 'slow' : 'swing';
+          D.modeUntil = Date.now() + 45000;
+          D.slowVotes = 0; D.swingVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'slow'
+            ? '🌙 SLOW for 45s — ballad mode, every like charges warmth double.'
+            : '🎷 SWING for 45s — dance-floor mode, every share/follow charges warmth double.' });
+        }
+      }
+    } else if (word === 'STATIC') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '📻 clear air — gather 3 night crew before a static storm can roll in.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '📻 the dial is clear — no static right now.' });
+      else startStatic(name);
+    } else if (word === 'TUNE') {
+      if (Date.now() < D.hazardUntil && D.tune && !D.tune.by[name]) {
+        D.tune.by[name] = 1; D.tune.count++;
+        awardXP(ev.viewer, 5);
+        if (D.tune.count >= 3) {
+          D.hazardUntil = 0; D.tune = null; D.tuneWins++;
+          addSignal(10);
+          setMoment('📻 Dial tuned — static cleared, signal +10!');
+          feed.push({ viewer: null, text: '📻 TUNE — crew retunes the dial, static clears, +10 warmth, signal +10.' });
+          addWarmth(10);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '📻 TUNE ' + D.tune.count + '/3 — tune out the static!' });
+      }
+    } else if (word === 'LIFT') {
+      if (D.lift && !D.lift.by[name]) {
+        D.lift.by[name] = 1; D.lift.count++;
+        awardXP(ev.viewer, 10);
+        if (D.lift.count >= 3) {
+          D.lift = null; D.liftUsed = true; D.liftWins++;
+          addSignal(30);
+          if (state.current)
+            state.current.durationMs = Math.max(600, state.current.durationMs - 2000);
+          setMoment('📶 LIFT! Signal +30 — the easel hurries, queue catching up!');
+          feed.push({ viewer: null, text: '📶 LIFT — chat lifts the signal +30 and the current portrait hurries 2s sooner for the queued sitters!' });
+          burst('📶');
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '📶 LIFT ' + D.lift.count + '/3 — lift the show!' });
+      }
+    } else if (word === 'VINYL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.vinylClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var mine = portraitOf(name);
+        if (!mine) queuePortrait(ev, 'medium', 0, true);
+        else if (mine !== state.current) {
+          state.queue.splice(state.queue.indexOf(mine), 1);
+          mine.tier = 'large';
+          state.queue.unshift(mine);
+        } else { mine.tier = 'large'; mine.durationMs = SETTINGS.portraitMs.large; }
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN VINYL — front of the easel queue in a gold frame, ' +
+          'and its shine shields the studio from the next overheat or static storm.' });
+        burst('✨');
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic static storm, hazard expiry, tempo expiry, lift watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startStatic(null);
+    if (D.tune && now >= D.hazardUntil) {
+      D.tune = null; D.hazardWins++;
+      if (!consumeShield('static storm')) {
+        if (state.queue.length) {
+          var left = state.queue.pop();
+          D.leftCount++; D.lastLeft = left.name;
+          setMoment('📻 Static drowns the dial — ' + left.name + '\'s portrait fades off the easel queue!');
+          feed.push({ viewer: null, text: '📻 The static storm wins — ' + left.name +
+            ' at the back of the easel queue fades out!' });
+        } else {
+          addSignal(-25);
+          feed.push({ viewer: null, text: '📻 The static storm drowns the signal — signal -25!' });
+        }
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkLift();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['GLOW', 'SLOW', 'SWING', 'STATIC', 'TUNE', 'LIFT', 'VINYL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addWarmth(3); // depth: chat charges the tubes
+    }
     var text = String(ev.text || '').trim();
     var lower = text.toLowerCase();
     // Dedication: "for [name] ..." or "dedication: ..."
@@ -426,6 +690,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addWarmth(Math.min(D.mode === 'slow' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'slow' ? 2 : 1))); // depth: likes charge warmth (SLOW doubles)
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerSignal);
     if (batches > 0) {
@@ -439,6 +705,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalGifts++;
     var tier = TikLive.tier(ev.coins);
     addSignal(tier === 'large' ? 15 : tier === 'medium' ? 9 : 5);
+    // depth: gifts charge warmth, earn XP, drop golden vinyls
+    if (tier === 'large') { awardXP(ev.viewer, 20); addWarmth(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addWarmth(10); }
+    else { awardXP(ev.viewer, 5); addWarmth(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN VINYL — first VINYL takes it (front of easel queue, gold frame + shield).' });
+    }
+    renderDepth();
     queuePortrait(ev, tier, ev.coins, false);
     setMoment('🎁 ' + ev.viewer.name + ' gifts — portrait ' +
       (state.current && state.current.name === ev.viewer.name ? 'drawing now!' : 'in the queue!'));
@@ -449,6 +725,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addWarmth(D.mode === 'swing' ? 10 : 5); // depth: shares charge warmth (SWING doubles)
     addSignal(SETTINGS.signalBoostFollowShare);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the show — signal boost! 📶' });
     setMoment('🔁 ' + ev.viewer.name + ' shares Slow Radio — signal up!');
@@ -457,6 +734,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addWarmth(D.mode === 'swing' ? 10 : 5); // depth: follows charge warmth (SWING doubles)
     addSignal(SETTINGS.signalBoostFollowShare);
     feed.push({ viewer: ev.viewer, text: '➕ followed — welcome to the night show! 🌙' });
     setMoment('🌙 Welcome, ' + ev.viewer.name + ' — thanks for following!');
@@ -1456,11 +1734,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
         portraitOfNight: state.portraitOfNight,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        songRemainingMs: Math.max(0, effRoundMs - (Date.now() - state.songStartedAt)),
+        drawingDurationMs: state.current ? state.current.durationMs : null,
+        warmth: D.warmth, glowClaims: D.glowClaims, overflows: D.overflows,
+        slowVotes: D.slowVotes, swingVotes: D.swingVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        tune: D.tune ? D.tune.count : null,
+        tuneWins: D.tuneWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topStaticCaller: (function () { var t = topOf(D.staticCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        leftCount: D.leftCount, lastLeft: D.lastLeft,
+        lift: D.lift ? D.lift.count : null,
+        liftWins: D.liftWins, liftUsed: D.liftUsed,
+        goldenPending: D.goldenPending, vinylClaims: D.vinylClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       store.clear();
       $('sr-dedication').textContent = '💌 Dedications appear here — comment “for [name]” with your gift!';
       setMoment('🌙 The studio is warm and the vinyl is spinning…');

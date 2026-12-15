@@ -14,6 +14,13 @@ A giant magnet drags gold coins out of a vault while the chat helps with lightni
 | Follow | +10 coins pulled instantly |
 | Share | Sparkle burst |
 | Join | Welcome only |
+| Comment `LEFT` / `RIGHT` / `MID` | Aim the magnet (2.5s global cooldown). The 💰 RICH pile rotates LEFT→MID→RIGHT every 18s; aiming at it pulls ×1.6 |
+| Comment `COOL` | −7 magnet heat (4s per-viewer cooldown). Likes/lightning build heat; at 100% the magnet OVERHEATS (pull 0 for 6s) — COOL spam also cuts the overheat timer |
+| Comment `FLIP` ×5 distinct viewers | Polarity flip: 8s REPEL — pull ×2, sabotage gold 75% pushed out (+100→+25, +500→+125), N/S poles swap. 45s cooldown after |
+| Comment `LIGHTNING` / `JAIL` (or `BET …`) | Bet on the next medium gift (alternation is deterministic and shown in the HUD strip). Correct bettors pull +3 coins each (cap 10 winners) before the gift lands |
+| (automatic) Named-coin rescue | A named coin that survives 10s in the vault gets pulled out: owner +5 pulled and a title (Coin Scout → Magnet Mate → Vault Runner → Gold Legend). Paused while jailed/overheated |
+
+Depth systems live in the HUD header strip (aim/rich, heat, flip votes, next-medium bet tally, rescues) — never the bottom chat zone. Helper/saboteur crew ranks (Helper→Gold Legend / Pest→Vault Villain) show on the win screen with rescues/flips/overheats and the last bet winners. Proof: `node tests/depth-007.mjs` (screenshots `tests/screenshots/depth/007-*.png`).
 
 ## How to test
 

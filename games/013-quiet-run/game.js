@@ -58,7 +58,24 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     obstacleTravelMs: 2600,      // time for an obstacle to travel the corridor to the player
     jumpMs: 600,                 // jump airtime
     slideMs: 700,                // slide duration
-    endlessAfterWin: true        // level 100 offers endless mode
+    endlessAfterWin: true,       // level 100 offers endless mode
+    // ---- depth pass systems ----
+    hushVotesNeeded: 5,          // unique HUSH/SHH comments = room holds its breath
+    hushDurationMs: 6000,        // meter suppressed this long
+    hushSuppressSteps: 3,        // steps shaved off the meter while hushed
+    hushVoteWindowMs: 20000,     // a HUSH vote expires after this
+    hushViewerCooldownMs: 8000,  // one counted HUSH per viewer per this
+    decoyMaxDistance: 45,        // DECOY only works when SHE is closer than this (comeback tool)
+    decoyGain: 25,               // metres SHE loses chasing the decoy
+    decoyNoiseSteps: 4,          // ...then the decoy phone rings: +steps
+    decoyNoiseDelayMs: 1500, decoyNoiseMs: 4000, decoyCooldownMs: 45000,
+    listenFirstMs: 12000,        // SHE first stops to LISTEN this long after boot/reset
+    listenEveryMs: 20000,        // then every this long
+    listenWindowMs: 6000,        // listening window length
+    listenFailStep: 7,           // meter at/above this while she listens = she pinpoints you
+    listenFailLunge: 12, listenWinGain: 15,
+    closeCallGain: 6,            // dodging at danger-step meter: SHE overshoots this far
+    adrenalineStreak: 3, adrenalineMs: 10000 // 3 needle-dodges = levels advance 2x for this long
   };
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.totalLevels = TikLive.goalTarget(100); // pass14: host goal target (config 0 = default totalLevels)
 
@@ -87,7 +104,15 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     obstacles: [],     // {id, kind:'box'|'shutter', y:0..100, passed}
     obstacleSeq: 0,
     wonAt: 0,
-    goalShown: false
+    goalShown: false,
+    // depth pass
+    hushVotes: {}, hushLastAt: {}, hushUntil: 0, hushTriggers: 0, guardians: {},
+    decoysUsed: 0, decoyFails: 0, decoyCooldownUntil: 0,
+    decoyNoiseFrom: 0, decoyNoiseUntil: 0,
+    mood: 'hunting', nextListenAt: Date.now() + 12000, listenUntil: 0,
+    listenWins: 0, listenFails: 0,
+    closeCalls: 0, closeStreak: 0, adrenalineUntil: 0, adrenalineTriggers: 0,
+    rankUps: 0
   };
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
@@ -264,6 +289,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var extra = 0;
     if (now < state.boostUntil) extra += state.boostSteps;
     if (now < state.likeBoostUntil) extra += state.likeBoostSteps;
+    if (now >= state.decoyNoiseFrom && now < state.decoyNoiseUntil) extra += SETTINGS.decoyNoiseSteps;
+    if (now < state.hushUntil) extra -= SETTINGS.hushSuppressSteps; // room holds its breath
     return Math.max(0, Math.min(SETTINGS.meterSteps, base + extra));
   }
   function buildMeter() {
@@ -279,6 +306,32 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       segs[i].classList.toggle('on', i < state.meterStep);
     }
     meterEl.classList.toggle('maxed', state.meterStep >= SETTINGS.meterSteps);
+  }
+  var dHushEl = document.getElementById('d-hush'), dDecoyEl = document.getElementById('d-decoy'),
+      dMoodEl = document.getElementById('d-mood'), dNeedleEl = document.getElementById('d-needle'),
+      dCrownEl = document.getElementById('d-crown');
+  function renderDepthStrip() {
+    if (!dHushEl) return;
+    var now = Date.now();
+    pruneHushVotes(now);
+    dHushEl.textContent = now < state.hushUntil
+      ? '🤫 BREATH HELD ' + Math.ceil((state.hushUntil - now) / 1000) + 's'
+      : '🤫 HUSH ' + Object.keys(state.hushVotes).length + '/' + SETTINGS.hushVotesNeeded;
+    dHushEl.classList.toggle('hot', now < state.hushUntil);
+    var decoyCd = Math.ceil((state.decoyCooldownUntil - now) / 1000);
+    dDecoyEl.textContent = decoyCd > 0 ? '🎭 DECOY ' + decoyCd + 's'
+      : state.sheDistance < SETTINGS.decoyMaxDistance ? '🎭 DECOY READY!'
+      : '🎭 DECOY <' + SETTINGS.decoyMaxDistance + 'm';
+    dDecoyEl.classList.toggle('hot', decoyCd <= 0 && state.sheDistance < SETTINGS.decoyMaxDistance);
+    dMoodEl.textContent = state.mood === 'listening'
+      ? '👂 LISTENING ' + Math.max(0, Math.ceil((state.listenUntil - now) / 1000)) + 's!'
+      : '👂 listens in ' + Math.max(0, Math.ceil((state.nextListenAt - now) / 1000)) + 's';
+    dMoodEl.classList.toggle('hot', state.mood === 'listening');
+    dNeedleEl.textContent = '🪡 needle x' + state.closeStreak +
+      (now < state.adrenalineUntil ? ' ⚡ADRENALINE' : '');
+    var tm = topMaker(), tg = topGuardian();
+    dCrownEl.textContent = (tm ? '👑 ' + tm.name + ' ' + tm.title : '👑 no loud legend yet') +
+      (tg ? ' • ' + tg.title + ' ' + tg.name : '');
   }
   function renderHud() {
     levelEl.textContent = 'LEVEL ' + state.level + ' / ' + SETTINGS.totalLevels + (state.endless ? ' ∞' : '');
@@ -304,9 +357,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     // persistent prompt = current danger + next action, teaches while idle
     var megaCd = Math.max(0, Math.ceil((state.megaloudCooldownUntil - Date.now()) / 1000));
     qrCtaEl.textContent = state.phase !== 'running' ? '🤫 Stay quiet… she is listening'
-      : Date.now() < state.megaloudUntil ? '📢 MEGALOUD! SHE SPRINTS — go quiet NOW!'
-      : state.sheDistance < 25 ? '⚠️ SHE IS CLOSE — whisper! 🎁 gifts make it worse…'
-      : '🎁 Sound gift = +noise • 📢 MEGALOUD' + (megaCd ? ' ready in ' + megaCd + 's' : ' READY') + ' • ❤️ 100 likes = +1 step • ↑ jump / ↓ slide';
+      : state.mood === 'listening' ? '👂 SHE IS LISTENING — type HUSH, no gifts, whisper!'
+      : Date.now() < state.megaloudUntil ? '📢 MEGALOUD! SHE SPRINTS — 5x HUSH breaks it!'
+      : state.sheDistance < SETTINGS.decoyMaxDistance && Date.now() >= state.decoyCooldownUntil
+        ? '⚠️ SHE IS CLOSE — type DECOY to fool her, or HUSH to hide!'
+      : '🎁 Sound gift = +noise • 📢 MEGALOUD' + (megaCd ? ' ready in ' + megaCd + 's' : ' READY') + ' • 🤫 HUSH x5 = hide • 🎭 DECOY when close • ↑ jump / ↓ slide';
+    renderDepthStrip();
     qrCtaEl.classList.toggle('qr-attract', Date.now() - qrLastEventAt > 18000 || qrEventCount === 0);
     var tKey = state.phase !== 'running' ? '' :
       state.sheDistance < 12 ? 'run' : state.sheDistance < 25 ? 'close' :
@@ -342,16 +398,100 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         var qrPrevIdx = qrPrevMakerOrder.indexOf(m.viewer.name);
         var qrRankCls = qrPrevIdx > rows.indexOf(m) ? ' qr-rankup' : '';
         return '<span class="qr-maker' + qrRankCls + '">' + TikLive.avatarHTML(m.viewer, 48)+ ' ' +
-          TikLive.escapeHtml(m.viewer.name) + ' +' + m.points + '</span>';
+          TikLive.escapeHtml(m.viewer.name) + ' +' + m.points + ' ' + loudTitle(m.points) + '</span>';
       }).join('')
       : '<span class="qr-makers-label">🔊 LOUDEST VIEWERS — none yet. Make noise, SHE hears you!</span>';
     qrPrevMakerOrder = qrOrder;
   }
+  var LOUD_TITLES = [[100, '👑 Her Voice'], [60, '📢 Siren'], [30, '💥 Bang Merchant'],
+    [15, '🪵 Floorboard Creak'], [5, '🐭 Squeaker'], [0, '🤏 Peep']];
+  function loudTitle(points) {
+    for (var i = 0; i < LOUD_TITLES.length; i++) if (points >= LOUD_TITLES[i][0]) return LOUD_TITLES[i][1];
+    return '🤏 Peep';
+  }
+  function guardianTitle(n) {
+    return n >= 6 ? '😇 Silence Saint' : n >= 3 ? '🫁 Breath-Holder' : n >= 1 ? '🤫 Guardian' : '—';
+  }
+  function topMaker() {
+    var best = null;
+    Object.keys(state.noiseMakers).forEach(function (n) {
+      var m = state.noiseMakers[n];
+      if (!best || m.points > best.points) best = m;
+    });
+    return best && best.points > 0
+      ? { name: best.viewer.name, points: best.points, title: loudTitle(best.points) } : null;
+  }
+  function topGuardian() {
+    var best = null;
+    Object.keys(state.guardians).forEach(function (n) {
+      if (!best || state.guardians[n] > state.guardians[best]) best = n;
+    });
+    return best ? { name: best, saves: state.guardians[best], title: guardianTitle(state.guardians[best]) } : null;
+  }
   function addNoiseMaker(viewer, points) {
     var m = state.noiseMakers[viewer.name] || { viewer: viewer, points: 0 };
+    var before = loudTitle(m.points);
     m.points += points;
     state.noiseMakers[viewer.name] = m;
+    var after = loudTitle(m.points);
+    if (points > 0 && after !== before) {
+      state.rankUps++;
+      qrCallout('🔊 ' + viewer.name + ' is now ' + after + '!');
+      qrFloater(540, 380, after, '#fbbf24', 46);
+    }
     renderMakers();
+  }
+  // ---- depth: HUSH vote (chat rescue) + DECOY (comeback gamble) ----
+  function pruneHushVotes(now) {
+    Object.keys(state.hushVotes).forEach(function (n) {
+      if (now - state.hushVotes[n] > SETTINGS.hushVoteWindowMs) delete state.hushVotes[n];
+    });
+  }
+  function castHush(viewer) {
+    var now = Date.now();
+    pruneHushVotes(now);
+    if (now - (state.hushLastAt[viewer.name] || 0) < SETTINGS.hushViewerCooldownMs) return;
+    state.hushLastAt[viewer.name] = now;
+    state.hushVotes[viewer.name] = now;
+    var n = Object.keys(state.hushVotes).length;
+    qrFloater(340 + Math.random() * 400, 340, '🤫 HUSH ' + n + '/' + SETTINGS.hushVotesNeeded, '#86efac', 40);
+    feed.push({ viewer: viewer, text: '🤫 hushes… (' + n + '/' + SETTINGS.hushVotesNeeded + ')' });
+    if (n >= SETTINGS.hushVotesNeeded) {
+      Object.keys(state.hushVotes).forEach(function (v) {
+        state.guardians[v] = (state.guardians[v] || 0) + 1;
+      });
+      state.hushVotes = {};
+      state.hushUntil = now + SETTINGS.hushDurationMs;
+      state.hushTriggers++;
+      var brokeMega = now < state.megaloudUntil;
+      if (brokeMega) state.megaloudUntil = 0; // the room out-silences the MEGALOUD
+      qrCallout('🤫 THE ROOM HOLDS ITS BREATH' + (brokeMega ? ' — MEGALOUD BROKEN!' : '!'), true, 3000);
+      qrFloater(540, 300, '🤫 -' + SETTINGS.hushSuppressSteps + ' NOISE', '#86efac', 52);
+      sfxWhisper();
+    }
+    renderDepthStrip();
+  }
+  function throwDecoy(viewer) {
+    var now = Date.now();
+    if (state.phase !== 'running' || state.sheDistance >= SETTINGS.decoyMaxDistance ||
+        now < state.decoyCooldownUntil) {
+      state.decoyFails++;
+      qrFloater(540, 430, state.sheDistance >= SETTINGS.decoyMaxDistance
+        ? '🎭 DECOY: she is too far to fool' : '🎭 DECOY recharging…', '#fca5a5', 38);
+      return;
+    }
+    state.decoysUsed++;
+    state.decoyCooldownUntil = now + SETTINGS.decoyCooldownMs;
+    state.sheDistance = Math.min(SETTINGS.sheStartDistance, state.sheDistance + SETTINGS.decoyGain);
+    state.decoyNoiseFrom = now + SETTINGS.decoyNoiseDelayMs;
+    state.decoyNoiseUntil = state.decoyNoiseFrom + SETTINGS.decoyNoiseMs;
+    addNoiseMaker(viewer, 3); // throwing it made noise — she knows your name now
+    qrCallout('🎭 DECOY! SHE CHASES THE PHONE +' + SETTINGS.decoyGain + 'm… it rings soon!', true, 3000);
+    qrFloater(540, 360, '🎭 +' + SETTINGS.decoyGain + 'm', '#86efac', 54);
+    qrShake(6, 300);
+    feed.push({ viewer: viewer, text: '🎭 threw a decoy phone — SHE chases it! (it will ring…)' });
+    sfxBang();
+    renderDepthStrip();
   }
 
   // ------------------------------------------------------------ obstacles
@@ -383,6 +523,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         var dodged = (ob.kind === 'box' && jumping) || (ob.kind === 'shutter' && sliding);
         if (dodged) {
           qrDodgeCombo++;
+          if (state.meterStep >= SETTINGS.obstacleDangerStep) {
+            state.closeCalls++; state.closeStreak++;
+            state.sheDistance = Math.min(SETTINGS.sheStartDistance, state.sheDistance + SETTINGS.closeCallGain);
+            qrFloater(540, 620, '🪡 THREAD THE NEEDLE +' + SETTINGS.closeCallGain + 'm x' + state.closeStreak, '#fde68a', 48);
+            if (state.closeStreak >= SETTINGS.adrenalineStreak && now >= state.adrenalineUntil) {
+              state.adrenalineUntil = now + SETTINGS.adrenalineMs;
+              state.adrenalineTriggers++; state.closeStreak = 0;
+              qrCallout('⚡ ADRENALINE — LEVELS FLY 2x!', true, 3000);
+            }
+          }
           qrFloater(700, 760, (ob.kind === 'box' ? '↑ CLEARED!' : '↓ CLEARED!') + (qrDodgeCombo >= 2 ? ' x' + qrDodgeCombo : ''), '#86efac', 46);
           if (state.meterStep >= SETTINGS.obstacleDangerStep) qrCallout('😱 NEAR MISS — SHE ALMOST HAD YOU!', true);
           tone(720 + qrDodgeCombo * 70, 110, 'triangle', 0.06);
@@ -394,7 +544,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           cueEl.textContent = 'COLLISION · SHE GAINED ' + SETTINGS.obstacleHitLunge + 'm';
           cueEl.dataset.state = 'hit';
           cueUntil = now + 1100;
-          qrDodgeCombo = 0;
+          qrDodgeCombo = 0; state.closeStreak = 0;
           qrShake(13, 500); qrFlashUntil = Date.now() + 260;
           qrFloater(560, 700, '💥 SHE LUNGES -' + SETTINGS.obstacleHitLunge + 'm!', '#fca5a5', 52);
           // pass6: collision callout removed — action cue below already says it
@@ -488,6 +638,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     qrNoteEvent();
+    var cmd = String(ev.text || '').trim().toUpperCase().replace(/[^A-Z🤫]/g, ' ').split(' ')[0];
+    if (cmd === 'HUSH' || cmd === 'SHH' || cmd === '🤫') { castHush(ev.viewer); return; }
+    if (cmd === 'DECOY') { throwDecoy(ev.viewer); return; }
     qrFloater(340 + Math.random() * 400, 340, '🔊 ' + ev.viewer.name, '#fde68a', 38);
     // Comments are cosmetic: the viewer's name + photo go on a noise-maker
     // tag (loudest-viewers strip). No meter effect by default.
@@ -604,9 +757,35 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     state.sheDistance = Math.max(0, state.sheDistance);
 
+    // SHE LISTENS: she stops and cocks her head. Stay under the fail step
+    // for the whole window and she loses your trail; get loud and she
+    // pinpoints you and lunges.
+    if (state.mood === 'hunting' && now >= state.nextListenAt) {
+      state.mood = 'listening';
+      state.listenUntil = now + SETTINGS.listenWindowMs;
+      qrCallout('👂 SHE IS LISTENING — HUSH!');
+      qrFloater(540, 300, '👂 …', '#c4b5fd', 56);
+      sfxWhisper();
+    } else if (state.mood === 'listening') {
+      if (state.meterStep >= SETTINGS.listenFailStep) {
+        state.mood = 'hunting'; state.listenFails++;
+        state.nextListenAt = now + SETTINGS.listenEveryMs;
+        state.sheDistance = Math.max(0, state.sheDistance - SETTINGS.listenFailLunge);
+        qrCallout('👂 SHE HEARD YOU! -' + SETTINGS.listenFailLunge + 'm');
+        qrShake(12, 500); sfxScream();
+      } else if (now >= state.listenUntil) {
+        state.mood = 'hunting'; state.listenWins++;
+        state.nextListenAt = now + SETTINGS.listenEveryMs;
+        state.sheDistance = Math.min(SETTINGS.sheStartDistance, state.sheDistance + SETTINGS.listenWinGain);
+        qrCallout('😮‍💨 SHE LOST YOUR TRAIL +' + SETTINGS.listenWinGain + 'm', true, 3000);
+        qrFloater(540, 300, '😮‍💨 +' + SETTINGS.listenWinGain + 'm', '#86efac', 52);
+      }
+    }
+
     updateObstacles(dt);
 
-    if (now - state.levelStartedAt >= SETTINGS.levelDurationMs) advanceLevel();
+    var levelMs = now < state.adrenalineUntil ? SETTINGS.levelDurationMs / 2 : SETTINGS.levelDurationMs;
+    if (now - state.levelStartedAt >= levelMs) advanceLevel();
 
     if (state.sheDistance <= 0) { getCaught(); renderHud(); return; }
     renderHud();
@@ -1145,6 +1324,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       qx.strokeStyle = 'rgba(239,68,68,' + (0.55 + pulse * 0.45) + ')'; qx.lineWidth = 16;
       qRR(10, 10, W - 20, H - 20, 30); qx.stroke();
       qText('📢 MEGALOUD — SHE SPRINTS!', 540, 62, 44, '#fecaca');
+    } else if (state.mood === 'listening' && state.phase === 'running') {
+      qx.strokeStyle = 'rgba(196,181,253,' + (0.55 + pulse * 0.45) + ')'; qx.lineWidth = 14;
+      qRR(10, 10, W - 20, H - 20, 30); qx.stroke();
+      qText('👂 SHE IS LISTENING… HUSH', 540, 62, 44, '#ddd6fe');
+    } else if (qrWallNow < state.hushUntil && state.phase === 'running') {
+      qText('🤫 THE ROOM HOLDS ITS BREATH', 540, 62, 42, 'rgba(134,239,172,.95)');
     } else if (closeness > 0.72 && state.phase === 'running') {
       qText('⚠ SHE IS RIGHT BEHIND YOU', 540, 62, 40, 'rgba(254,202,202,' + (0.65 + pulse * 0.35) + ')');
     }
@@ -1229,7 +1414,31 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         caughtCount: state.caughtCount, totalGifts: state.totalGifts,
         totalLikes: state.totalLikes,
         noiseMakers: Object.keys(state.noiseMakers).length,
-        megaloudActive: Date.now() < state.megaloudUntil
+        megaloudActive: Date.now() < state.megaloudUntil,
+        hushVotes: Object.keys(state.hushVotes).length,
+        hushActive: Date.now() < state.hushUntil,
+        hushTriggers: state.hushTriggers,
+        guardians: Object.assign({}, state.guardians),
+        topGuardian: topGuardian(),
+        decoysUsed: state.decoysUsed, decoyFails: state.decoyFails,
+        decoyReady: state.sheDistance < SETTINGS.decoyMaxDistance && Date.now() >= state.decoyCooldownUntil,
+        decoyNoiseActive: Date.now() >= state.decoyNoiseFrom && Date.now() < state.decoyNoiseUntil,
+        mood: state.mood,
+        listenSecsLeft: state.mood === 'listening' ? Math.max(0, Math.ceil((state.listenUntil - Date.now()) / 1000)) : 0,
+        listenWins: state.listenWins, listenFails: state.listenFails,
+        closeCalls: state.closeCalls, closeStreak: state.closeStreak,
+        nextObstacle: (function () {
+          var nx = null;
+          state.obstacles.forEach(function (ob) { if (!ob.passed && (!nx || ob.y > nx.y)) nx = ob; });
+          return nx ? { kind: nx.kind, y: Math.round(nx.y) } : null;
+        })(),
+        adrenalineActive: Date.now() < state.adrenalineUntil,
+        adrenalineTriggers: state.adrenalineTriggers,
+        rankUps: state.rankUps, topMaker: topMaker(),
+        makers: Object.keys(state.noiseMakers).reduce(function (acc, n) {
+          acc[n] = { points: state.noiseMakers[n].points, title: loudTitle(state.noiseMakers[n].points) };
+          return acc;
+        }, {})
       };
     },
     reset: function () {
@@ -1249,6 +1458,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.likeBoostUntil = 0; state.likeBoostSteps = 0;
       state.levelStartedAt = Date.now();
       state.obstacles = [];
+      state.hushVotes = {}; state.hushLastAt = {}; state.hushUntil = 0;
+      state.hushTriggers = 0; state.guardians = {};
+      state.decoysUsed = 0; state.decoyFails = 0; state.decoyCooldownUntil = 0;
+      state.decoyNoiseFrom = 0; state.decoyNoiseUntil = 0;
+      state.mood = 'hunting'; state.nextListenAt = Date.now() + SETTINGS.listenFirstMs;
+      state.listenUntil = 0; state.listenWins = 0; state.listenFails = 0;
+      state.closeCalls = 0; state.closeStreak = 0;
+      state.adrenalineUntil = 0; state.adrenalineTriggers = 0; state.rankUps = 0;
       state.playerJumpUntil = 0; state.playerSlideUntil = 0;
       cueEl.textContent = ''; cueUntil = 0;
       obstaclesEl.innerHTML = '';

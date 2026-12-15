@@ -132,3 +132,40 @@ CSS/canvas only, no external assets, fully offline. The camera
 stays fixed (no slow zoom-out) so the whole arena and target ring
 stay readable at phone size; circle cap is 28 instead of 40 for
 the same reason (setting).
+
+## Depth pass (2026-12-15)
+
+Bespoke depth systems on the unchanged arena loop, shown on one
+compact 48px strip between header and scene (scene height unchanged
+at 1531px; header tightened to reclaim the footprint). All depth
+words exact-match (case-insensitive) and are intercepted before the
+any-comment drop and country-flag paths, so a depth word never drops
+a circle or raises a flag by itself (only a successful PUMP/ORB
+benefit drops one); inactive PATCH/REBOUND/ORB are no-ops with no XP.
+
+- **Arena air / PUMP** — likes (+1 per 10), plain chat (+3, 5s
+  per-viewer gate) and PUMP pumps (+6, 5s) raise it; gifts
+  +6/+10/+14 by tier, shares/follows +5. At 60–99 PUMP claims it:
+  the claimer drops in (or is already bouncing) and swells +12%
+  growth. At 100 unspent the air pops: the biggest circle shrinks
+  10%, floored at the 46 spawn radius (wins/rounds never taken).
+- **BOUNCE vs GULP vote** — first to 3 distinct, switchable, 45s.
+  BOUNCE: circles settle faster (speed 190) and absorption slices
+  halve to 5%. GULP: absorption bites at 1.6× size for a 16% slice,
+  but circles settle slower (105).
+- **PIN hazard** — 3 distinct viewers chanting PIN (or the periodic
+  armed pin with 3+ human circles) drops a giant pin vs PATCH ×3
+  distinct in 8s (+10 air), or it pricks the leader: biggest circle
+  −8% floored at 46, air −15.
+- **REBOUND comeback** — once a human circle is at most half the
+  leader's radius, REBOUND ×3 distinct re-inflates the smallest
+  human +35%; once per round, re-armed each round.
+- **GOLDEN ORB** — every 5 gifts; ORB claims it: shield vs the next
+  pop/pinprick, claimer drops in and grows +10%.
+- **Arena Crew XP** — Rookie Orb → Bouncer → Absorber → Arena Giant
+  → Circle Royalty, persisted in localStorage
+  (`103-circle-clash-crew`).
+
+Proof: `node tests/depth-103.mjs` (41 checks), harness
+`node tests/harness.mjs 103-circle-clash`, screenshots
+`tests/screenshots/depth/103-*.png`.

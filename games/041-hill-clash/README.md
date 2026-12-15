@@ -24,6 +24,32 @@ to 2 round wins takes the match.
   +5 push.
 - **Join** — auto-assigns to the smaller team, spawns a vehicle.
 
+## Depth pass (chat systems)
+
+Exact-match keywords only (`rev please` is a normal comment); speakers
+still join/auto-balance onto a team first. One 48px strip under the
+push bars shows nitro / terrain vote / hazard-comeback-gear / top crew.
+
+- **Nitro** — `REV` builds it (+8, 1.5s per viewer; normal comments
+  +3, likes/gifts/share/follow add more). `LAUNCH` at 60–99 shoves
+  the flag 12 points for your team. Hitting 100 unspent is an
+  **engine blown**: flag knocked 8 back, your vehicles stall at half
+  push for 8s.
+- **Terrain vote** — `MUD` vs `GRIP`, switchable, first to 3 sets the
+  hill for 45s. Mud: instant push ×1.5, vehicle push ×0.7. Grip:
+  vehicle push ×1.4.
+- **Rockslide** — periodic (also `BOULDER`-summoned, 20s cooldown):
+  vehicle push choked to ×0.4 for 15s. `CLEAR` ×3 distinct viewers
+  shifts the rocks (majority clearers' team shoves the flag 6);
+  expiry slides the flag 8 toward centre.
+- **Rally comeback** — once the flag is 45+ against a team, that
+  team's `RALLY` ×3 distinct viewers shoves it 18 back. Once per round.
+- **Golden gear** — every 5th gift drops one (max 3 pending); first
+  `GEAR` claims it for a 10-point flag shove for their team.
+- **Hill Crew ranks** — XP per viewer (comments, REV, votes, gifts,
+  LAUNCH/CLEAR/RALLY/GEAR) through Rookie → Pusher → Climber →
+  Summit Ace → King of the Hill, persisted in localStorage.
+
 ## The loop
 
 Round starts with the clash point at centre → vehicles push

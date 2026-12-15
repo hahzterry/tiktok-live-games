@@ -34,6 +34,27 @@ wall starts (wall number +1, gifters reset). Paintings that arrive
 during the showcase are held and paint first on the new wall, in
 arrival order, ahead of queued commenters.
 
+## Depth pass (2026-12-15)
+
+One compact 48px strip under the header (scene unchanged at 1014px).
+All depth words are exact-match chat commands, no-op while showcasing;
+normal queue/gift/share/follow flow is unchanged.
+
+| Input | Effect |
+|---|---|
+| 🫨 `SHAKE` | Can **pressure** charges from comments/likes/gifts/shares/follows. Under 60: +6 pressure and joins the queue (5s per-viewer). At 60–99: burst — front queued name sprays up in **bubble letters** + 2 splatters (own bubble piece if queue empty). At 100 unspent the can **bursts** and the latest piece drips down a style tier |
+| ✨ `GLOW` / 👥 `CREW` | Vibe vote, first to 3, switchable, 45s. GLOW: gift styles upgrade one tier. CREW: share/follow also paints the front queued viewer in bubble |
+| 🌧️ `RAIN` / 🛡️ `TARP` | Rain shower (periodic, or summoned once 3+ pieces are up, 20s cooldown): `TARP` x3 distinct viewers in 8s saves the wall (+10 pressure), else the rain washes the latest piece off and clears splatters |
+| 🚀 `BOOST` | Comeback when the queue backs up to 4+: `BOOST` x3 distinct paints the front 3 queued names in bubble now, once per wall |
+| 👑 `CROWN` | Every 5 gifts drops a **golden can**: first `CROWN` claims a gold piece + shield vs the next burst/wash penalty |
+| 🏆 Street Crew | XP for comments/gifts/votes/tarps/boosts/shakes/crowns; ranks Rookie → Tagger → Writer → Piece Master → Wall King, persisted in localStorage across walls/reloads |
+
+Proof: `node tests/depth-054.mjs` 41/41, harness PASS, screenshots
+`tests/screenshots/depth/054-*.png` (1080x1920 + phone 390x844).
+Weak spots: engine legend/MVP/prompt/recap overlays sit over the scene
+(pre-existing), pressure has no decay, periodic rain is armed but not
+waited out in the proof, BOOST stays open if the queue drains on its own.
+
 ## Edge cases
 
 - **Spam** — gift FIFO with a visible queue; comments deduped and

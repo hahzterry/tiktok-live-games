@@ -117,6 +117,77 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
   var topBoard = TikLive.leaderboard(5);
+  /* ---- DEPTH PASS: GOLDEN sun meter (60-99 Golden Hour payout for every
+     free citizen, 100 = heatwave), LAW/LOOT city vote, SIREN sweep vs
+     HIDEOUT x3, BREAKOUT x3 comeback freeing the jailed, VAULT KEY every
+     5 gifts, Bay Crew XP ranks ---- */
+  var D = { sun: 0, goldenHours: 0, heatwaves: 0,
+    lawVotes: 0, lootVotes: 0, mode: null, voters: {},
+    sirens: 0, lastSirenAt: 0, sirenUntil: 0, hideout: null, hideoutWins: 0,
+    breakout: null, breakoutSaves: 0, breakoutUsed: false,
+    keysPending: 0, keysClaimed: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Beach Bum', 'Boardwalk Regular', 'Bay Hustler', "Kingpin's Shadow", 'Sunbreak Legend'];
+  var RANK_SHORT = ['Bum', 'Regular', 'Hustler', 'Shadow', 'Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function eachCitizen(fn) { Object.keys(state.citizens).forEach(function (n) { fn(state.citizens[n]); }); }
+  function addSun(n) {
+    if (D.sun + n >= 100) { // gamble: GOLDEN at 60-99 or the heatwave hits
+      D.sun = 0; D.heatwaves++;
+      eachCitizen(function (c) { if (!c.jailed) { c.heat = Math.min(100, (c.heat || 0) + 40); c.cash = Math.max(0, c.cash - 10); } });
+      feed.push({ viewer: null, text: '🥵 HEATWAVE! The sun meter hit 100 unspent — every free citizen +40 heat, -$10 sunburn!' });
+      TikLive.audio.thud();
+    } else D.sun += n;
+  }
+  function checkBreakout() {
+    if (!D.breakout && !D.breakoutUsed && jailedCitizens().length > 0) {
+      D.breakout = { by: {}, count: 0 };
+      feed.push({ viewer: null, text: '⛓️ Someone is behind bars — chat: BREAKOUT x3 to spring them (+$20 restart cash)!' });
+    }
+  }
+  function resetDepthDay() {
+    D.sun = 0; D.lawVotes = 0; D.lootVotes = 0; D.mode = null; D.voters = {};
+    D.sirenUntil = 0; D.hideout = null; D.breakout = null; D.breakoutUsed = false;
+  }
+  function resetDepthAll() {
+    resetDepthDay();
+    D.goldenHours = 0; D.heatwaves = 0; D.sirens = 0; D.lastSirenAt = 0;
+    D.hideoutWins = 0; D.breakoutSaves = 0;
+    D.keysPending = 0; D.keysClaimed = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
+  }
+  var dEls = { sun: document.getElementById('d-sun'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.sun, D.sun >= 60 ? '☀️ GOLDEN ' + D.sun + '!' : '☀️ sun ' + D.sun + '/60',
+      D.sun >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️LAW ' + D.lawVotes + '·LOOT ' + D.lootVotes +
+      (D.mode === 'law' ? ' 👮' : D.mode === 'loot' ? ' 🦹' : ''), D.mode ? 'd-ready' : '');
+    if (D.breakout) set(dEls.context, '⛓️ BREAKOUT ' + D.breakout.count + '/3!', 'd-bad');
+    else if (Date.now() < D.sirenUntil) set(dEls.context,
+      '🚨 HIDEOUT ' + (D.hideout ? D.hideout.count : 0) + '/3', 'd-bad');
+    else if (D.keysPending > 0) set(dEls.context, '🗝️ KEY ×' + D.keysPending + '!', 'd-ready');
+    else set(dEls.context, '🗝️ key ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Bay Crew XP', '');
+  }
 
   var canvas = document.getElementById('sb-canvas');
   var ctx = canvas.getContext('2d');
@@ -173,7 +244,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.order.push(viewer.name);
     return c;
   }
-  function earn(c, amount, reason) {
+  function earn(c, amount, reason, kind) {
+    var bonus = (D.mode === 'law' && kind === 'honest') ? 10
+      : (D.mode === 'loot' && kind === 'robbery') ? 30 : 0;
+    if (bonus) { amount += bonus; reason += ' (+$' + bonus + ' ' + (D.mode === 'law' ? 'LAW' : 'LOOT') + ' bonus)'; }
     c.cash += amount;
     c.actionsCompleted++;
     if (!c.firstEarnAt) c.firstEarnAt = Date.now();
@@ -190,6 +264,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     c.tx = null; c.ty = null;
     feed.push({ viewer: { name: c.name, photoUrl: c.photoUrl }, text: '🔒 BUSTED! ' + reason + ' — in jail for the rest of the day.' });
     TikLive.audio.sad();
+    checkBreakout();
     renderHud(); save();
   }
   function freeFromJail(c, reason) {
@@ -216,7 +291,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (action === 'rob bank') {
       state.totalRobberies++;
       var heist = Date.now() < state.heistUntil;
-      var success = heist || Math.random() < SETTINGS.robberySuccess;
+      var success = heist || Math.random() < SETTINGS.robberySuccess * (Date.now() < D.sirenUntil ? 0.5 : 1);
       if (c.getawayCar && !success) { // getaway car: one robbery auto-escape
         c.getawayCar = false;
         success = true;
@@ -227,23 +302,23 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           Math.round(dayProgress() * 100) + (heist ? SETTINGS.heistPayoutBonus : 0) +
           (c.crew ? SETTINGS.crewBonusCash : 0);
         c.crew = false;
-        earn(c, payout, (heist ? '🏦 HEIST bank robbery' : '🏦 Bank robbery') + ' succeeded!');
+        earn(c, payout, (heist ? '🏦 HEIST bank robbery' : '🏦 Bank robbery') + ' succeeded!', 'robbery');
       } else {
         c.heat = Math.min(100, (c.heat || 0) + SETTINGS.heatPerFailedRobbery);
         jail(c, 'The bank robbery failed — the alarm went off!');
       }
     } else if (action === 'rob store') {
       state.totalRobberies++;
-      if (Math.random() < SETTINGS.storeRobberySuccess) {
+      if (Math.random() < SETTINGS.storeRobberySuccess * (Date.now() < D.sirenUntil ? 0.5 : 1)) {
         var sp = randInt(SETTINGS.storePayoutMin, SETTINGS.storePayoutMax) + (c.crew ? SETTINGS.crewBonusCash : 0);
         c.crew = false;
-        earn(c, sp, '🏪 Store robbery succeeded!');
+        earn(c, sp, '🏪 Store robbery succeeded!', 'robbery');
       } else {
         c.heat = Math.min(100, (c.heat || 0) + SETTINGS.heatPerFailedRobbery);
         jail(c, 'The store robbery failed — the clerk hit the panic button!');
       }
     } else if (action === 'work') {
-      earn(c, SETTINGS.workPay, '🧑‍🍳 Work shift completed!');
+      earn(c, SETTINGS.workPay, '🧑‍🍳 Work shift completed!', 'honest');
     } else if (action === 'taxi pickup') {
       // Picked up a tourist: drive to a drop-off point.
       var dest = { x: rand(80, 1000), y: rand(180, 700) };
@@ -255,7 +330,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     } else if (action === 'taxi dropoff') {
       state.totalFares++;
       var fare = randInt(SETTINGS.taxiFareMin, SETTINGS.taxiFareMax);
-      earn(c, fare, '🚕 Taxi fare paid on drop-off!');
+      earn(c, fare, '🚕 Taxi fare paid on drop-off!', 'honest');
       // Head back to the rank for the next passenger.
       var rank = landmarkCenter('taxiRank');
       walkTo(c, rank.x + rand(-60, 60), rank.y + rand(-30, 30), 'taxi wait', 0);
@@ -288,7 +363,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     cop.state = 'idle'; cop.action = null;
     state.totalArrests++;
     jail(robber, cop.name + ' the cop caught them mid-robbery!');
-    earn(cop, SETTINGS.copReward, '👮 Arrest reward — caught ' + robber.name + ' mid-robbery!');
+    earn(cop, SETTINGS.copReward, '👮 Arrest reward — caught ' + robber.name + ' mid-robbery!', 'honest');
   }
   function spawnTourist() {
     state.tourists.push({
@@ -367,6 +442,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.dayActive = true;
     state.heistUntil = 0;
     state.tourists = [];
+    resetDepthDay();
     Object.keys(state.citizens).forEach(function (n) {
       var c = state.citizens[n];
       c.cash = 0; c.heat = 0; c.hype = 0;
@@ -395,6 +471,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       };
     });
     topBoard.render(rows);
+    renderDepth();
     var jailed = jailedCitizens();
     jailEl.innerHTML = '';
     if (!jailed.length) {
@@ -1081,7 +1158,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         feed.push({ viewer: { name: c.name, photoUrl: c.photoUrl }, text: '🏃 ' + c.name + ' tries to escape — but they are not in jail!' });
         return;
       }
-      if (Math.random() < SETTINGS.escapeChance) {
+      if (Math.random() < (D.mode === 'loot' ? 0.75 : SETTINGS.escapeChance)) {
         freeFromJail(c, c.name + ' escaped from jail!');
         TikLive.audio.pop();
       } else {
@@ -1096,6 +1173,89 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var c = moveIn(ev.viewer);
+    var name = ev.viewer.name;
+    var word = String(ev.text || '').trim().toUpperCase();
+    if (word === 'GOLDEN' || word === 'LAW' || word === 'LOOT' || word === 'SIREN' ||
+        word === 'HIDEOUT' || word === 'BREAKOUT' || word === 'KEY') {
+      if (word === 'GOLDEN') {
+        if (D.sun < 60) feed.push({ viewer: ev.viewer, text: '☀️ sun at ' + D.sun + '/60 — comments, likes and gifts charge it up!' });
+        else {
+          D.sun = 0; D.goldenHours++; awardXP(ev.viewer, 10);
+          eachCitizen(function (cc) { if (!cc.jailed) { cc.cash += 15; cc.heat = Math.max(0, (cc.heat || 0) - 20); } });
+          feed.push({ viewer: null, text: '🌇 GOLDEN HOUR! ' + name + ' called it — every free citizen +$15, heat -20!' });
+          TikLive.audio.fanfare();
+        }
+      } else if (word === 'LAW' || word === 'LOOT') {
+        var side = word === 'LAW' ? 'law' : 'loot';
+        var prev = D.voters[name];
+        if (prev !== side) {
+          if (prev === 'law') D.lawVotes--; else if (prev === 'loot') D.lootVotes--;
+          D.voters[name] = side;
+          if (side === 'law') D.lawVotes++; else D.lootVotes++;
+          if (!prev) awardXP(ev.viewer, 2);
+          D.mode = D.lawVotes > D.lootVotes ? 'law' : D.lootVotes > D.lawVotes ? 'loot' : null;
+          feed.push({ viewer: ev.viewer, text: (side === 'law' ? '👮 LAW' : '🦹 LOOT') +
+            ' vote — LAW ' + D.lawVotes + ' · LOOT ' + D.lootVotes +
+            (D.mode === 'law' ? ' (honest pay +$10, heat cools x3!)' : D.mode === 'loot' ? ' (robberies +$30, escapes easier!)' : ' (tied — neutral)') });
+        }
+      } else if (word === 'SIREN') {
+        if (Date.now() < D.sirenUntil || Date.now() - D.lastSirenAt < 20000) {
+          feed.push({ viewer: ev.viewer, text: '🚨 the sweep needs a breather — sirens recharging!' });
+        } else {
+          D.lastSirenAt = Date.now(); D.sirenUntil = Date.now() + 15000;
+          D.sirens++; D.chaos[name] = (D.chaos[name] || 0) + 1;
+          D.hideout = { by: {}, count: 0 };
+          var caught = [];
+          eachCitizen(function (cc) {
+            if (cc.jailed) return;
+            cc.heat = Math.min(100, (cc.heat || 0) + 15);
+            if (cc.heat >= 50) caught.push(cc);
+          });
+          feed.push({ viewer: null, text: '🚨 ' + name + ' called a SIREN SWEEP! Heat +15 and rising, robbery odds halved — chat: HIDEOUT x3!' });
+          caught.forEach(function (cc) { jail(cc, 'caught in the siren sweep with heat ' + Math.round(cc.heat) + '!'); });
+          TikLive.audio.thud();
+        }
+      } else if (word === 'HIDEOUT') {
+        if (Date.now() < D.sirenUntil && D.hideout && !D.hideout.by[name]) {
+          D.hideout.by[name] = 1; D.hideout.count++;
+          awardXP(ev.viewer, 5);
+          if (D.hideout.count >= 3) {
+            D.sirenUntil = 0; D.hideout = null; D.hideoutWins++;
+            eachCitizen(function (cc) { cc.heat = Math.max(0, (cc.heat || 0) - 25); });
+            feed.push({ viewer: null, text: '🕶️ HIDEOUT CREW shakes the sweep — heat -25 for everyone!' });
+            TikLive.audio.pop();
+          } else feed.push({ viewer: ev.viewer, text: '🕶️ HIDEOUT ' + D.hideout.count + '/3 — keep ducking!' });
+        }
+      } else if (word === 'BREAKOUT') {
+        if (D.breakout && !D.breakout.by[name]) {
+          D.breakout.by[name] = 1; D.breakout.count++;
+          awardXP(ev.viewer, 10);
+          if (D.breakout.count >= 3) {
+            D.breakout = null; D.breakoutSaves++; D.breakoutUsed = true;
+            jailedCitizens().forEach(function (n) {
+              var cc = state.citizens[n];
+              cc.cash += 20;
+              freeFromJail(cc, cc.name + ' sprung in the BREAKOUT (+$20 restart cash)!');
+            });
+            feed.push({ viewer: null, text: '⛓️ BREAKOUT! The jailed citizens are free with $20 restart cash!' });
+            TikLive.audio.fanfare();
+          } else feed.push({ viewer: ev.viewer, text: '⛓️ BREAKOUT ' + D.breakout.count + '/3 — two more hands on the bars!' });
+        }
+      } else if (word === 'KEY') {
+        if (D.keysPending > 0 && !c.jailed) {
+          D.keysPending--; D.keysClaimed++;
+          c.cash += 60; c.heat = 0;
+          awardXP(ev.viewer, 15);
+          feed.push({ viewer: ev.viewer, text: '🗝️ ' + name + ' claimed the VAULT KEY — +$60, heat wiped clean!' });
+          TikLive.audio.chaChing();
+        } else if (D.keysPending > 0) {
+          feed.push({ viewer: ev.viewer, text: '🔒 ' + name + ' is jailed — the VAULT KEY needs free hands!' });
+        }
+      }
+      renderHud(); save();
+      return;
+    }
+    if (cooldowns.check('sun:' + name, 5000)) { awardXP(ev.viewer, 1); addSun(3); }
     var cmd = parseCommand(ev.text);
     if (!cmd) {
       if (state.order.filter(function (n) { return n === ev.viewer.name; }).length === 1 && c.actionsCompleted === 0 && c.cash === 0) {
@@ -1129,6 +1289,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     // Bucket is global; credit it to the most recent likers is not possible,
     // so likes are applied per-viewer in the handler below via a pending map.
+    addSun(Math.min(25, Math.floor(batch / 10))); // likes charge the sun
     pendingLikeCash.flush(batch);
   });
   var pendingLikeCash = {
@@ -1165,6 +1326,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var c = moveIn(ev.viewer);
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addSun(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addSun(12); }
+    else { awardXP(ev.viewer, 5); addSun(8); }
+    if (state.totalGifts % 5 === 0 && D.keysPending < 3) {
+      D.keysPending++;
+      feed.push({ viewer: null, text: '🗝️ Every 5th gift drops a VAULT KEY — first KEY claims +$60!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'large') {
@@ -1187,12 +1356,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('share', function (ev) {
     state.totalShares++;
     moveIn(ev.viewer);
+    awardXP(ev.viewer, 3); addSun(5);
     spawnTourist();
     renderHud(); save();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     var c = moveIn(ev.viewer);
+    awardXP(ev.viewer, 5); addSun(8);
     queueFx.push({
       run: function () {
         if (!c.badge) {
@@ -1232,7 +1403,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     Object.keys(state.citizens).forEach(function (name) {
       var c = state.citizens[name];
       if (c.jailed) return;
-      c.heat = Math.max(0, (c.heat || 0) - SETTINGS.heatDecayPerSec * dt);
+      c.heat = Math.max(0, (c.heat || 0) - SETTINGS.heatDecayPerSec * (D.mode === 'law' ? 3 : 1) * dt);
       if (c.state === 'walking' || c.state === 'driving') {
         if (moveToward(c, dt)) {
           if (c.action === 'arrest') {
@@ -1261,6 +1432,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         if (now >= c.channelEndsAt) resolveAction(c);
       }
     });
+    // Siren sweep: heat climbs until HIDEOUT x3 or it blows over.
+    if (now < D.sirenUntil) {
+      eachCitizen(function (cc) { if (!cc.jailed) cc.heat = Math.min(100, (cc.heat || 0) + 2 * dt); });
+    } else if (D.hideout) { D.hideout = null; D.sirenUntil = 0; }
+    if (D.breakout && !jailedCitizens().length) D.breakout = null;
+    checkBreakout();
     // Cops auto-intercept new robberies.
     copIntercept();
     // Tourists: walk to the taxi rank, wait, then tip the nearest taxi driver.
@@ -1273,7 +1450,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           var driver = nearestTaxiDriver(t.x, t.y);
           if (driver) {
             // Tip the nearest taxi driver, then leave.
-            earn(driver, SETTINGS.touristTip, '🧳 Tourist tip!');
+            earn(driver, SETTINGS.touristTip, '🧳 Tourist tip!', 'honest');
             t.state = 'leaving';
             t.tx = rand(60, 1020); t.ty = 140;
           }
@@ -1355,7 +1532,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         totalGifts: state.totalGifts, totalShares: state.totalShares,
         totalFollows: state.totalFollows,
         totalRobberies: state.totalRobberies, totalArrests: state.totalArrests,
-        totalFares: state.totalFares
+        totalFares: state.totalFares,
+        sun: D.sun, goldenHours: D.goldenHours, heatwaves: D.heatwaves,
+        lawVotes: D.lawVotes, lootVotes: D.lootVotes, mode: D.mode,
+        sirens: D.sirens, sirenActive: Date.now() < D.sirenUntil,
+        hideout: D.hideout ? D.hideout.count : 0, hideoutWins: D.hideoutWins,
+        breakout: D.breakout ? D.breakout.count : null, breakoutSaves: D.breakoutSaves,
+        keysPending: D.keysPending, keysClaimed: D.keysClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps,
+        cashByName: (function () { var m = {}; eachCitizen(function (cc) { m[cc.name] = cc.cash; }); return m; })(),
+        heatByName: (function () { var m = {}; eachCitizen(function (cc) { m[cc.name] = Math.round(cc.heat || 0); }); return m; })()
       };
     },
     reset: function () {
@@ -1377,6 +1568,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalRobberies = 0;
       state.totalArrests = 0;
       state.totalFares = 0;
+      resetDepthAll();
+      cooldowns.reset();
       dayOverlayEl.classList.add('hidden');
       store.clear();
       renderHud();
@@ -1398,8 +1591,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🌴 BAY BUZZ', scale: [440,523,587,659,784,880,1047,1175], leaderVerb: 'is now richest in the Bay',
   labels: { like: 'HYPE', share: '🔁 TOURIST TIP', follow: '➕ LOCAL FAN',
     giftSmall: '🚗 GETAWAY CAR', giftMedium: '👥 CREW +$40', giftLarge: '🏦 HEIST — VAULT OPEN' },
-  prompts: ['💬 Type: rob bank · cop · taxi · work · hide', '❤️ Likes = hype → Bay Cash!',
-    '🎁 Big gift = HEIST — vault opens for everyone!', '👮 Cops: race to the bank to arrest robbers'],
+  prompts: ['☀️ GOLDEN 60+ · LAW/LOOT · HIDEOUT ×3',
+    '💬 Type: rob bank · cop · taxi · work · hide', '❤️ Likes = hype → Bay Cash!',
+    '🎁 Big gift = HEIST — vault opens for everyone!', '⛓️ BREAKOUT ×3 frees jailed · 🗝️ KEY = +$60'],
   attract: ['💬 Comment anything to move into Sunbreak Bay', '🏦 Type "rob bank" — big payout, jail if caught',
     '👮 Type "cop" and arrest robbers for $150', '👑 Richest citizen at day end is crowned Kingpin'],
   focal: function (ev) { var t = (ev.text || '').toLowerCase();

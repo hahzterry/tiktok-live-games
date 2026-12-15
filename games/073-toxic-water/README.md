@@ -44,6 +44,40 @@ sent during the overview/results phases queues and lands when the
 run starts — a paid gift always does something; a gift on cooldown
 or into a full queue still gets a callout and saboteur credit.
 
+## Depth systems (chat meta-game)
+
+One compact 48px strip under the HUD shows bubble fizz, the crossing-
+style vote, the live context call and the top Toxic Crew rank. All
+depth words are exact-match comments, only work during a run, and
+reset each run — Toxic Crew XP persists in localStorage.
+
+- **🫧 Bubble fizz** — plain chat (+3, 5s per viewer), likes, gifts,
+  shares and follows stir the fizz; comment `POP` under 60 taps the
+  bubbles (+6). At **60–99**, `POP` lands an **ANTIDOTE POP**: balance
+  offset cleared, steady buff, +3s on the run clock, queued hazards
+  burst away and the sinking block settles (the streamer still
+  jumps). At **100 unspent** the water **ERUPTS**: offset +34 (like a
+  push, can knock the runner in) and −2s.
+- **🗳️ Crossing style vote** — `BOOTS` vs `BALLOON`, first to 3
+  (switchable), 45s: BOOTS doubles like fizz, BALLOON doubles
+  share/follow fizz.
+- **🌫️ Acid fog** — periodic (and chat-spotted with `FOG` once 3+
+  toxic crew stand): `VENT` ×3 distinct viewers in 8s vents it
+  (+10 fizz); expiry splashes the runner (offset +30, −2s).
+- **🪢 ROPE comeback** — once balance is half gone (offset 50+) or
+  2+ hazards queue up, `ROPE` ×3 distinct viewers hauls the runner
+  steady: offset cleared, +4s, steady buff, once per run.
+- **✨ Golden raft** — every 5 gifts drops one; first `RAFT` claims
+  it: steady buff, offset −34, plus a shield that absorbs the next
+  acid eruption or fog splash.
+- **🏆 Toxic Crew XP** — earned from chat, votes, gifts and depth
+  plays; ranks Puddle Watcher → Bubble Spotter → Block Runner →
+  Monster Dodger → Exit Legend, persisted in localStorage
+  (`073-toxic-water-crew`).
+
+Proof: `node tests/depth-073.mjs` (41 assertions, screenshots in
+`tests/screenshots/depth/073-*.png`).
+
 ## The run loop
 
 Course overview (route shown briefly) → run: jump block to block

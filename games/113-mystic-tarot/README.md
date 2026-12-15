@@ -81,7 +81,36 @@ velvet table, flickering candle emoji, gold-foil flip cards, a
 stylised reader who nods on each reveal, engine synth audio only
 (flip chimes, warm fanfare / soft minor note), fully offline.
 
+## Depth systems (chat words, exact-match)
+Depth words are exact-match (case-insensitive) and intercepted before
+the 🔮/? join check — none contains 🔮 or ends in ?, so a depth word
+never joins the queue ("aura?" is an ordinary question and joins).
+- **✨ AURA** — aura charge from AURA pumps (+6), plain chat (+3),
+  gifts (+6/+10/+14), likes (+1 per 10), shares/follows (+5). At
+  60–99 AURA claims it: queued = up 2 queue spots (never past a
+  front VIP unless VIP), current reader = heart stamp, anyone else
+  = +40 candle energy. At 100 unspent an aura burst: candle energy
+  −40 floored (never wiped) + next card delayed; queue/cards/queued
+  paid gifts safe.
+- **🌅 DAWN / 🌆 DUSK** — mood vote, first to 3 distinct, 45 s:
+  dawn flips cards fast (×0.55 pace), dusk lingers (×1.7) and each
+  reveal feeds +8 candle energy.
+- **🌑 ECLIPSE vs 🕯️ CANDLE** — 3 distinct chanting ECLIPSE (or
+  periodic ~50 s during a reading) darkens the parlour; CANDLE ×3
+  distinct in 8 s relights it (+10 aura, +15 energy), expiry bites
+  (aura −15, energy −30 floored, next card delayed).
+- **🌠 STARLIGHT** — comeback for the queue tail when 4+ wait:
+  STARLIGHT ×3 distinct lifts the tail up 2 spots, once per
+  reading, re-armed when a reading finishes.
+- **🪬 AMULET** — golden claim every 5 gifts: +25 candle energy +
+  shield vs the next aura burst / eclipse bite.
+- **Candle Circle XP** ranks (New Soul → Grand Oracle) persisted in
+  localStorage; reset clears depth + crew (fresh table).
+One 48 px depth strip sits between header and scene (scene height
+1404 px, was 1400 — not shrunk).
+
 ## Test
+`node tests/depth-113.mjs` (depth proof) ·
 `bash tests/run-all.sh 113-mystic-tarot` — sequence asks a question,
 queues 🔮 + question + welcome pull, fills candle energy to a heart
 stamp, fires small/medium/large gifts (jump + VIP upgrade), sends a

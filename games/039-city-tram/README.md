@@ -24,6 +24,36 @@ station, and the No. 1 passenger drives.
   `driverRule` — most likes / top gifter / first boarder; ties go to
   the earlier boarder).
 
+## Depth systems (exact-match chat words, never collide with `RIDE`)
+
+- **🔔 Bell meter + `DING`** — comments/RIDE (+3, 5s per-viewer cooldown),
+  likes (+1 per 10, cap 25), gifts (+8/+12/+18 by tier), share (+5) and
+  follow (+8) charge the bell. At **60–99** anyone can type `DING`:
+  +30 gas, an express pass, and every rider +1 stamp. Let it hit **100**
+  unspent and a **power surge** blows: −20 gas and the tram crawls
+  (×0.6) for 12s.
+- **🌳 `SCENIC` vs ⚡ `RAPID` route vote** — switchable votes; **3 votes**
+  (and the lead) sets the mode until the vote changes. SCENIC = double
+  stamps at every station; RAPID = legs 25% faster.
+- **🚧 Traffic jam vs `CLEAR` ×3** — a jam blocks the road every ~60s
+  (first at ~50s; chat can also summon one with `JAM`, 20s cooldown).
+  The tram crawls (×0.45) for a 15s window; 3 distinct `CLEAR` marshals
+  wave it through, otherwise the jam idles away 15 gas.
+- **🙌 `PUSH` ×3 comeback** — when 2+ viewers are left waiting on the
+  platform, PUSH opens once per route: 3 distinct pushers board every
+  left-behind rider and add +20 gas.
+- **🎟️ Golden ticket** — every 5th gift drops one (max 3 pending);
+  first exact `TICKET` claims it: boards you, +50 gas, +2 stamps.
+- **🏆 Tram Crew ranks/XP** — XP for comments, boarding, votes, gifts,
+  shares, follows and depth plays; ranks Passenger → Regular (10) →
+  Conductor (25) → Stationmaster (50) → Tram Legend (100), persisted in
+  `localStorage` (`039-city-tram-crew`). Bell/vote/jam/push reset each
+  new route; crew XP and unclaimed tickets persist.
+- One compact 48px depth strip under the header shows bell / vote /
+  context (PUSH, CLEAR or ticket progress) / top crew member. Header and
+  bottom padding were compacted to pay for it — the scene grew
+  (1417px → 1495px at 1080×1920), it did not shrink.
+
 ## The loop
 
 Depart when gas is above 10 → travel one leg → arrive, doors open,
@@ -55,6 +85,7 @@ rates, leg travel time.
 
 ```bash
 bash tests/run-all.sh 039-city-tram
+node tests/depth-039.mjs   # depth proof: 31 checks + screenshots/depth/039-*.png
 ```
 
 Or open `http://127.0.0.1:8901/games/039-city-tram/?sim=1` and use

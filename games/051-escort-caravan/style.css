@@ -134,3 +134,33 @@
    shrink lost to load order) burying cart HP plates; ID scope wins. */
 #ec-scene .p2-prompt{font-size:31px!important;max-width:60%!important;
   padding:12px 24px!important;line-height:1.18!important}
+
+/* DEPTH PASS: one compact 48px strip between header and scene.
+   Scene is fixed-height canvas (1006px incl. border) with spare stage
+   below the CTA, so the strip costs no scene height. */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(30,58,138,.94),rgba(69,10,10,.92));
+  border:3px solid rgba(253,230,138,.9);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef3c7;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+/* depth compaction: CTA now teaches depth words too — smaller type keeps
+   it clear of the scene (engine lifts an over-tall CTA over the canvas) */
+#ec-cta{font-size:22px!important;line-height:1.28;padding:10px 14px!important}
+/* depth compaction 2: reclaim strip+CTA height from the header so the
+   scene (1006px) and CTA both stay clear of each other / the comment zone */
+#ec-header{padding:8px 30px 4px}
+#ec-title{font-size:42px}
+#ec-hud{margin-top:6px}
+.ec-hud-box{padding:3px 14px}
+.ec-hud-k{font-size:17px}
+.ec-hud-v{font-size:27px}
+#ec-cart-bars{margin-top:7px}
+.ec-cart-bar{padding:5px 12px}
+.ec-cart-bar-k{font-size:19px}
+.ec-cart-track{height:13px}
+#ec-cta{font-size:20px!important;line-height:1.25;padding:9px 12px!important}

@@ -74,6 +74,47 @@ altitude milestone ticks on the tower, weather label, top-5 lifters
 and top-5 draggers with photos, and the tower feed. The climber
 wears the photo of whoever moved it last.
 
+## Depth pass (chat systems; climb/hold/best-of-3 loop unchanged)
+
+One 48px strip under the header (scene unchanged at 966px).
+Depth words are exact-match and intercepted before the UP/DOWN
+comment path, so a depth word never picks a side or steps the
+climber itself (only a successful SOAR/FEATHER benefit joins the
+claimer, default UP like gifts); inactive ANCHOR/RALLY/FEATHER
+are no-ops. The AI breeze never charges the wind or earns XP.
+
+- **🌬️ Wind charge / 🪁 SOAR surge** — likes +1 per 10 (capped
+  +10 per event), plain chat +3 (5s per-viewer gate), SOAR pumps
+  +6 (5s), gifts +6/+10/+14 by tier, share/follow +5. At 60–99
+  SOAR claims a tailwind surge: +40 steps toward the claimer's
+  side through the normal movement path (milestones, summit hold
+  and grounding resolve as usual). At 100 unspent a wind shear
+  slips the climber 30 steps toward the ground, floored at the
+  highest milestone already earned — milestone progress is never
+  destroyed, and the shear alone can never ground the climber or
+  cancel a summit hold.
+- **🪽 WINGS vs 🌬️ GALE sky vote** — first to 3 distinct
+  voters, switchable, 45s. Wings: UP/DOWN comment steps double.
+  Gale: every 20-like batch moves 3 steps for the majority side
+  instead of 1.
+- **🌪️ Crosswind vs ⚓ ANCHOR x3** — 3 distinct GUST chants (or
+  periodic, crew 3+) vs ANCHOR x3 distinct in 8s (+10 wind
+  charge); expiry bites: the climber slips 25 steps (same
+  milestone floor), wind charge −15.
+- **📣 RALLY x3 comeback** — with both sides declared and one
+  side 150+ power behind, RALLY x3 distinct pushes the locked
+  trailing side +60 steps (the target stays locked even if the
+  gap closes). Once per round; it re-arms when the next round
+  starts.
+- **🪶 Golden feather** — every 5 gifts; FEATHER claims +25
+  steps for the claimer's side and a shield vs the next wind
+  shear or crosswind bite.
+- **🏆 Climber XP** — ranks Hiker → Climber → Sherpa →
+  Mountaineer → Summit Legend, persisted in localStorage.
+
+Proof: `node tests/depth-090.mjs` (45 checks), screenshots
+`tests/screenshots/depth/090-*.png`.
+
 ## Edge cases
 
 - **Spam** — per-viewer step rate limit, like-batching, gift

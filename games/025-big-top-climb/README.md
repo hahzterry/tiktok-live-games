@@ -22,6 +22,37 @@ whole world drains to grey and the Hush Clown comes for you.
 - **Follow** — +5 beats to the music meter.
 - **Share / Join** — shout-outs only.
 
+## Depth systems (exact-word chat commands, case-insensitive)
+
+- **BOUNCE** — trampoline charge builds from comments (+3), likes
+  (batch/10, cap 25), small/restart gifts (+8), follows (+8), shares
+  (+5) and music-stop gifts (+4). At 60+ BOUNCE springs the player
+  +2 drums (capped before the exit), delays an active clown by 3s and
+  earns +10 applause. Letting charge hit 100 pops the drumskin:
+  charge lost, knocked back a drum, -10 applause.
+- **LEAP / CREEP** — switchable pace vote (tie = normal). LEAP leading:
+  applause trickles in and jumps pay +10, but silent-drum slip chance
+  rises x1.6 and the clown ticks x1.3. CREEP leading: clown ticks
+  x0.6, slip chance x0.4, jumps pay +2.
+- **HUSH vs ENCORE x3** — HUSH (20s cooldown, chaos tally) shushes the
+  band: -20 bounce, music meter wiped, active clown hurries 2s.
+  3 distinct ENCOREs break the hush: +30 bounce, +20 meter (can
+  restart the band), +15 applause.
+- **NET x3** — after a fall that doesn't end the run, a 10s safety-net
+  window opens (each NET extends it 3s). 3 distinct viewers restore
+  the lost life and drum, +20 applause.
+- **PRIZE** — every 5th gift drops a prize drum. PRIZE claims it:
+  +1 life (or +50 applause if lives are full) and +30 bounce.
+- **Circus Crew XP** — Roustabout -> Juggler (10) -> Acrobat (25) ->
+  Ringmaster (50) -> Big Top Legend (100). Normal comments +1, first
+  vote +2, shares +3, music-stop gifts +3, follows/small gifts/ENCORE
+  +5, BOUNCE/NET +10, PRIZE +15, band-restart gifts 5/10/20 by tier.
+  Top crew and top chaos (music stoppers + HUSHers) show in state.
+
+Commands are exact-word only ("bounce please" is a normal comment),
+no-op when nothing is active (no XP), duplicates never double-count,
+and reset() clears all depth state. Proof: `node tests/depth-025.mjs`.
+
 ## The loop
 
 Band plays → streamer jumps drum to drum (JUMP button or Spacebar) →

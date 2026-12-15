@@ -26,6 +26,37 @@ themselves at the leader, and the first balloon to the top wins.
   current leader, knocking 3 altitude off (never below 0). The
   leader's own cannon fires at the second-place balloon.
 
+## Depth pass (2026-12-15)
+
+One compact 48px strip under the header (scene grew 1535→1536px, not shrunk):
+
+- **Burner Heat + `BURN`** — comments (+3, per-viewer 5s), likes, gifts,
+  shares and follows stoke the heat. `BURN` at 60–99 turbo-burns the
+  caller's balloon (+12 altitude + super burner; banked as lift if they
+  have no country yet, spent on joining); hitting 100 unspent is an
+  **Overheat** scorching the leader (−10 altitude).
+- **`THERMAL` / `BARRAGE` sky vote** — first side to 3 votes sets the sky
+  for 45s: thermal doubles like lift (and its per-second cap), barrage
+  doubles cannon damage.
+- **Storm Gust** — periodic hazard during a race (also chat-summoned with
+  `STORM`, 20s cooldown) drags every balloon down 1 altitude/s;
+  `ANCHOR` ×3 distinct viewers holds the fleet (holders' countries +3).
+  Uncountered in 15s: leader torn down −8.
+- **`TAILWIND` ×3 comeback** — when a balloon trails the leader by 30+,
+  three distinct `TAILWIND` comments blow the trailer +15 altitude back
+  into the race (once per race).
+- **Golden Balloon** — every 5th gift launches one; first `GOLD` claims
+  +10 altitude (banked if country-less).
+- **Balloon Crew ranks** — XP for comments/votes/gifts/saves and for the
+  BURN/GOLD callers, Ground Crew → Rigger → Pilot → Captain → Sky Legend,
+  persisted in localStorage.
+
+Depth words are exact-match only (`burn please` stays a normal comment) and
+show in the strip (heat / vote / storm-tailwind-gold / top crew).
+
+Proof: `node tests/depth-042.mjs` — 34/34, screenshots
+`tests/screenshots/depth/042-{idle,feature,tailwind,storm,flood,phone}.png`.
+
 ## The loop
 
 Lobby (countries form; countdown starts early once 2+ countries are

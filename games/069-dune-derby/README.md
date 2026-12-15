@@ -73,6 +73,40 @@ tracked in the progress strip.
   (at the back, mid-race) so a paid gift is never wasted; same for
   follow/share free boosts. Set `giftAutoJoin: false` to disable.
 
+## Depth pass (chat systems)
+
+One compact 48px strip under the HUD tracks dust, the desert-mood
+vote, the live context call, and the top Derby Crew rank. All depth
+words are exact-match comments (no clash with `ME`/`HORSE`/`CAMEL`),
+live in the lobby and during the race, and no-op on the podium. A new
+race resets depth; crew XP persists.
+
+- **💨 DUST + `GALLOP`** — normal chat (+3, 5s per viewer), likes,
+  gifts, shares and follows charge the dust meter; `GALLOP` under 60
+  kicks up +6 dust. At 60–99 `GALLOP` spends it on a dust surge for
+  the claimer's racer (medium surge +10m, capped short of the line).
+  At 100 unspent a **dust devil** blows the leader back 8m.
+- **🌴 `OASIS` vs 🏜️ `MIRAGE` vote** — first to 3 (switchable) sets
+  the desert mood for 45s: oasis doubles dust from likes, mirage
+  doubles dust from shares/follows.
+- **🌪️ SANDSTORM vs `SHADE` x3** — a sandstorm rolls in periodically
+  (also chat-spotted with `STORM` once 3+ derby crew stand, racing
+  only). Three distinct `SHADE` comments in 8s weather it (+10 dust);
+  expiry buries the leader back 10m.
+- **🐪 `CARAVAN` x3 comeback** — once the last racer trails 18m+
+  (or 2+ viewers queue for the next race), three distinct `CARAVAN`
+  comments haul the trailer +14m, once per race.
+- **✨ GOLDEN SADDLE** — every 5 gifts drops one; first `SADDLE`
+  claims a free boost plus a shield against the next dust-devil or
+  sandstorm penalty.
+- **🏆 Derby Crew XP** — chat, votes, claims, gifts, shares and
+  follows earn XP through Saddle Rookie → Dune Rider → Derby Pro →
+  Caravan Captain → Desert Legend, persisted in localStorage
+  (`069-dune-derby-crew`).
+
+Proof: `node tests/depth-069.mjs` (44 assertions, screenshots in
+`tests/screenshots/depth/069-*.png`).
+
 ## Streamer controls
 
 Edit `SETTINGS` at the top of `game.js`: join keyword and

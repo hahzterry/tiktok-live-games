@@ -134,3 +134,18 @@
 
 /* PASS-14: footer/stat clearance */
 #ds-banner{translate:0 -382px;position:relative;z-index:6} /* PASS-14: banner above chat zone, overlays stage foot */
+
+/* ==== DEPTH PASS: request / encore / beat-drop / golden-mic / fan strip ==== */
+#depth-strip{margin:208px 2px 0; /* clears engine legend+MVP+MOOD overlay stack */background:linear-gradient(170deg,rgba(80,7,50,.94),rgba(38,8,80,.94));
+  border:2.5px solid rgba(255,45,120,.6);border-radius:18px;padding:9px 12px 8px;
+  box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.d-chip{font-size:21px;font-weight:900;color:#fce7f3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(249,168,212,.45);border-radius:999px;padding:2px 12px;white-space:nowrap}
+.d-chip.d-ready{color:#451a03;background:#facc15;border-color:#fff;animation:dg-cta-pulse 1s ease-in-out infinite alternate}
+.d-cmds{text-align:center;font-size:20px;font-weight:700;color:#fbcfe8;margin-top:7px}
+.d-cmds b{color:#fff}
+
+/* depth pass: neon screen duplicated legend/banner prompt; hiding it
+   returns its height to the stage so dancers stay unsquashed */
+#ds-screen{display:none!important}

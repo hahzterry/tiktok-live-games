@@ -443,6 +443,8 @@
   }
   function startLobby() {
     resetMap();
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; D.shoo = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth SECONDCOAT re-arms per round
+    if (typeof applyDepthBanked === 'function') applyDepthBanked(); // depth ceremony-claimed benefits land in the lobby
     state.phase = 'lobby';
     state.phaseEndsAt = now() + SETTINGS.lobbyMs;
     $('tp-ceremony').classList.add('hidden');
@@ -484,6 +486,7 @@
     render();
   }
   function endRound() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.shoo = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth: no gull peck in ceremony
     state.phase = 'ceremony';
     state.phaseEndsAt = now() + SETTINGS.ceremonyMs;
     var ranked = SETTINGS.countries.map(function (c, i) {
@@ -572,17 +575,391 @@
     save();
   }
 
+  /* ---- DEPTH PASS (bespoke territory-plus paint-shop; number-join,
+     rolling paint balls and gift castle-storms unchanged — and distinct
+     from sibling 116's military attacks): GLOSS charge — GLOSS pumps
+     (+6, 5s per-viewer gate), plain chat (+3, 5s gate), gifts
+     (+6/+10/+14 by tier), likes (+1 per 25), shares/follows (+5) raise
+     it; at 60-99 GLOSS claims it for the CLAIMER'S country (an
+     unjoined claimer auto-joins the weakest country exactly like an
+     unjoined gifter, and only on the claim): 2 paint patches + every
+     castle that country holds polished +15 HP (capped) + 2 glossy
+     storm balls at the nearest enemy castle (banked whole if claimed
+     during the ceremony, lands in the next lobby). At 100 unspent the
+     gloss vat OVERFLOWS: the leading country is rain-washed — up to
+     40 of its farthest-from-its-castles cells wash back to neutral,
+     floored at the runner-up's cell count so the wash alone never
+     flips the lead, and its castles chip -10 HP floored at 30.
+     Painted progress is never wiped; queued paid gifts/balls and
+     banked benefits are safe, and overflow can never end the round.
+     WIDE vs SWIFT brush vote, first to 3 distinct, switchable, 45s
+     (wide: paint radius x1.6, ball speed x0.85; swift: speed x1.25,
+     paint radius x0.75). SEAGULLS hazard: 3 distinct chanting
+     SEAGULLS (or the periodic flock during a war) vs SHOO x3 distinct
+     in 8s (+10 charge) or the gulls peck (charge -15, leading
+     castles -12 HP floored at 30). SECONDCOAT x3 comeback: opens
+     when the weakest country trails the leader by 5+ map points —
+     SECONDCOAT x3 distinct pays that country 3 paint patches +
+     castle polish +20 + 2 storm balls, once per round, re-armed
+     each lobby. A GOLDROLLER to claim every 5 gifts (GOLDROLLER:
+     gloss shield vs the next overflow/gull peck + the claimer's
+     country benefit, small: 2 patches + polish +10 + 1 storm ball;
+     unjoined claimer auto-joins weakest like a gift). Paint Crew XP
+     ranks persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE the number/team
+     parsing — none is a number, "team"/"country" or a country name —
+     so a depth word never joins/switches a country or spawns a ball
+     by itself; only a successful GLOSS/GOLDROLLER claim auto-joins
+     an unjoined claimer, like a gift. Inactive SHOO/SECONDCOAT/
+     GOLDROLLER are no-ops with no XP. ---- */
+  var CREW_KEY = '115-territory-plus-crew';
+  var D = { charge: 0, glossClaims: 0, overflows: 0, overflowUntil: 0, lastWash: 0,
+    wideVotes: 0, swiftVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,
+    shooWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, goldrollerClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, banked: [],
+    fans: {}, rankUps: 0, chatAt: {}, glossAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Dabbler', 'Roller', 'Splasher', 'Castle Painter', 'Gloss Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the paint crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { paintMult: 1, speedMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'wide') { d.paintMult = 1.6; d.speedMult = 0.85; }
+    else if (D.mode === 'swift') { d.paintMult = 0.75; d.speedMult = 1.25; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🛼 The goldroller gloss shield absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function chipLeaderCastles(amt) {
+    var lead = leaderIdx();
+    state.castles.forEach(function (c) {
+      if (c.owner === lead) c.hp = Math.max(30, c.hp - amt); // floored: never a capture
+    });
+    return lead;
+  }
+  function washLeader() {
+    var lead = leaderIdx(), runner = 0;
+    SETTINGS.countries.forEach(function (c, i) {
+      if (i !== lead) runner = Math.max(runner, state.cells[i]);
+    });
+    // floored at the runner-up: the wash alone never flips the lead
+    var wash = Math.min(40, Math.max(0, state.cells[lead] - runner));
+    if (wash > 0) {
+      var anchors = state.castles.filter(function (c) { return c.owner === lead; });
+      if (!anchors.length) { var h = homeXY(lead); anchors = [{ x: h[0], y: h[1] }]; }
+      var mine = [];
+      for (var i = 0; i < state.grid.length; i++) if (state.grid[i] === lead) mine.push(i);
+      mine.sort(function (a, b) {
+        var da = 1e18, db = 1e18, xy;
+        xy = cellXY(a % COLS, Math.floor(a / COLS));
+        anchors.forEach(function (c) { da = Math.min(da, Math.hypot(c.x - xy[0], c.y - xy[1])); });
+        xy = cellXY(b % COLS, Math.floor(b / COLS));
+        anchors.forEach(function (c) { db = Math.min(db, Math.hypot(c.x - xy[0], c.y - xy[1])); });
+        return db - da; // farthest from its castles washes first
+      });
+      for (var k = 0; k < wash && k < mine.length; k++) state.grid[mine[k]] = -1;
+      state.cells[lead] -= Math.min(wash, mine.length);
+      wash = Math.min(wash, mine.length);
+    }
+    D.lastWash = wash;
+    return { lead: lead, wash: wash };
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '✨💦 The gloss vat hit 100 unspent — OVERFLOW!' });
+      if (!consumeShield('gloss overflow')) {
+        var w = washLeader();
+        chipLeaderCastles(10);
+        setBanner('💦 GLOSS OVERFLOW! ' + country(w.lead).flag + ' ' + country(w.lead).name +
+          ' rain-washed — claim GLOSS at 60-99!');
+        feed.push({ viewer: null, text: '💦 Overflow: leading ' + country(w.lead).name +
+          ' washed ' + w.wash + ' cells (floored at the runner-up, lead kept) and its castles ' +
+          'chip -10 HP floored at 30. Queued paid gifts/balls and banked benefits safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function countryBenefit(viewer, idx, kind) {
+    var storm = kind === 'goldroller' ? 1 : 2;
+    var patches = kind === 'comeback' ? 3 : 2;
+    var heal = kind === 'gloss' ? 15 : kind === 'comeback' ? 20 : 10;
+    var apply = function () {
+      for (var p = 0; p < patches; p++) paintPatch(idx, viewer.name);
+      state.castles.forEach(function (c) {
+        if (c.owner === idx) c.hp = Math.min(SETTINGS.castleHp, c.hp + heal);
+      });
+      var h = homeXY(idx);
+      var target = pickStormTarget(idx, h[0], h[1]);
+      for (var i = 0; i < storm; i++) {
+        spawnBall({ country: idx, owner: viewer.name,
+          x: h[0] + (rng() - 0.5) * 70, y: h[1] + (rng() - 0.5) * 70,
+          target: target >= 0 ? target : null, damage: 14,
+          ttlMs: SETTINGS.tempBallMs });
+      }
+    };
+    // ceremony claims bank whole and land in the next lobby, never wasted
+    if (state.phase === 'ceremony') D.banked.push(apply); else apply();
+  }
+  function applyDepthBanked() {
+    if (typeof D === 'undefined' || !D) return;
+    var banked = D.banked.splice(0, D.banked.length);
+    banked.forEach(function (fn) { fn(); });
+  }
+  function comebackTargetIdx() {
+    if (state.phase === 'ceremony') return -1;
+    var lead = leaderIdx(), weak = 0;
+    for (var i = 1; i < SETTINGS.countries.length; i++) {
+      if (pct(i) < pct(weak) ||
+          (pct(i) === pct(weak) && state.joiners[i] < state.joiners[weak])) weak = i;
+    }
+    if (weak !== lead && pct(lead) - pct(weak) >= 5) return weak;
+    return -1;
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    var target = comebackTargetIdx();
+    if (target < 0) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: target };
+    feed.push({ viewer: null, text: '🎨 ' + country(target).flag + ' ' + country(target).name +
+      ' trails by 5+ points — chat comeback: SECONDCOAT x3 to repaint them!' });
+    setStatus('🎨 SECONDCOAT x3 to lift trailing ' + country(target).flag + ' ' +
+      country(target).name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shoo = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🪶 SEAGULLS! A flock dives at the gloss — chat SHOO x3 in 8s!');
+    feed.push({ viewer: null, text: '🪶 SEAGULLS' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SHOO x3 in 8s or the gulls peck the leader!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.shoo = null; D.hazardWins++;
+    if (consumeShield('seagull peck')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var lead = chipLeaderCastles(12);
+    setStatus('🪶 The gulls peck — charge -15, ' + country(lead).name +
+      ' castles -12 HP (floored at 30)!');
+    feed.push({ viewer: null, text: '🪶 Gull peck: gloss charge -15, leading ' +
+      country(lead).name + ' castles -12 HP floored at 30. Queued paid gifts/balls safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.glossClaims = 0; D.overflows = 0; D.overflowUntil = 0; D.lastWash = 0;
+    D.wideVotes = 0; D.swiftVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.goldrollerClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.banked = [];
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.glossAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { gloss: document.getElementById('d-gloss'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.gloss, '💦 GLOSS OVERFLOW!', 'd-bad');
+    else set(dEls.gloss, D.charge >= 60 ? '✨ GLOSS ' + D.charge + '!' : '✨ gloss ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🖌️WIDE ' + D.wideVotes + '·💨SWIFT ' + D.swiftVotes +
+      (D.mode === 'wide' ? ' 🖌️' : D.mode === 'swift' ? ' 💨' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🪶 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🎨 SECONDCOAT ' + D.comeback.count + '/3 ' +
+      country(D.comeback.target).flag, 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🪶 SEAGULLS ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🛼 GOLDROLLER ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🛼 gloss shield up', 'd-ready');
+    else set(dEls.context, '🛼 goldroller ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Paint Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = rememberViewer(ev.viewer);
+    if (word === 'GLOSS') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.glossClaims++; awardXP(ev.viewer, 10);
+        var idx = ensureTeam(viewer, '(gloss auto-join)');
+        countryBenefit(viewer, idx, 'gloss');
+        confetti(14, ['✨', '🎨', country(idx).flag]);
+        feed.push({ viewer: null, text: '✨ GLOSS! ' + name + ' claims the gloss for ' +
+          country(idx).flag + ' ' + country(idx).name +
+          ' — 2 paint patches, castles polished +15, 2 storm balls!' });
+        setStatus('✨ GLOSS! ' + name + ' gloss-coats ' + country(idx).flag + ' ' +
+          country(idx).name + '!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.glossAt[name] || 0) >= 5000) {
+        D.glossAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '✨ pumps the gloss vat — ' +
+          (D.charge + 6) + '/60 (GLOSS claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'WIDE' || word === 'SWIFT') {
+      var vside = word === 'WIDE' ? 'wide' : 'swift';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'wide') D.wideVotes--; else if (prev === 'swift') D.swiftVotes--;
+        D.voters[name] = vside;
+        if (vside === 'wide') D.wideVotes++; else D.swiftVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'wide' ? '🖌️ WIDE' : '💨 SWIFT') +
+          ' — WIDE ' + D.wideVotes + ' · SWIFT ' + D.swiftVotes +
+          ' (first to 3 sets the brush).' });
+        if (D.wideVotes >= 3 || D.swiftVotes >= 3) {
+          D.mode = D.wideVotes >= 3 ? 'wide' : 'swift';
+          D.modeUntil = Date.now() + 45000;
+          D.wideVotes = 0; D.swiftVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'wide'
+            ? '🖌️ WIDE brush for 45s — paint radius x1.6, balls roll x0.85!'
+            : '💨 SWIFT brush for 45s — balls roll x1.25, paint radius x0.75!' });
+          render();
+        }
+      }
+    } else if (word === 'SEAGULLS') {
+      if (state.phase === 'ceremony' || Date.now() < D.hazardUntil ||
+          Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🪶 the gulls circle — no flock right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🪶 SEAGULLS ' + D.chantVotes +
+          '/3 — wings gather over the map…' });
+      }
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          setStatus('🪶 SHOO — chat scares the flock off, +10 gloss charge!');
+          feed.push({ viewer: null, text: '🪶 SHOO — the flock scatters, +10 gloss charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🪶 SHOO ' + D.shoo.count + '/3 — scare them off!' });
+      }
+    } else if (word === 'SECONDCOAT') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          countryBenefit(viewer, target, 'comeback');
+          confetti(14, ['🎨', '✨', country(target).flag]);
+          feed.push({ viewer: null, text: '🎨 SECONDCOAT — chat comeback! ' +
+            voters.join(', ') + ' repaint trailing ' + country(target).flag + ' ' +
+            country(target).name + ': 3 patches, castles polished +20, 2 storm balls!' });
+          setStatus('🎨 SECONDCOAT! Trailing ' + country(target).flag + ' ' +
+            country(target).name + ' gets a fresh coat!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🎨 SECONDCOAT ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'GOLDROLLER') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.goldrollerClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var gidx = ensureTeam(viewer, '(goldroller auto-join)');
+        countryBenefit(viewer, gidx, 'goldroller');
+        confetti(14, ['🛼', '✨', country(gidx).flag]);
+        feed.push({ viewer: null, text: '🛼 ' + name +
+          ' claims the GOLDROLLER for ' + country(gidx).flag + ' ' + country(gidx).name +
+          ' — 2 patches, castles polished +10, 1 storm ball, and its gloss ' +
+          'shields the map from the next overflow or gull peck.' });
+        setStatus('🛼 GOLDROLLER! ' + name + ' takes the golden roller!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🛼 A GOLDROLLER glints by the paint shop — chat: GOLDROLLER to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+  }
+  renderDepth();
+  // depth: periodic seagulls, hazard expiry, brush expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'war' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.shoo && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   function human(ev) { state.lastHumanAt = now(); return rememberViewer(ev.viewer); }
   TikLive.on('comment', function (ev) {
     var viewer = human(ev);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE number/team parsing
+    // (none is a number or country name), so a depth word never
+    // joins/switches a country or spawns a ball by itself
+    if (['GLOSS', 'WIDE', 'SWIFT', 'SEAGULLS', 'SHOO', 'SECONDCOAT', 'GOLDROLLER'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim();
     var m = text.match(/^#?(\d{1,2})[.!]?$/) || text.match(/^(?:team|country)\s+#?(\d{1,2})$/i);
     if (m) {
       var n = parseInt(m[1], 10);
       if (n >= 1 && n <= SETTINGS.countries.length) {
-        joinCountry(viewer, n - 1, '');
+        if (joinCountry(viewer, n - 1, '')) awardXP(ev.viewer, 2); // depth paint-crew XP
       } else {
         flashList();
         state.lastEvent = 'invalid-number:' + viewer.name;
@@ -593,7 +970,10 @@
         feed.push({ viewer: viewer, text: '❓ invalid number ' + n });
       }
     } else {
-      // non-number comments: chat only, no gameplay effect
+      // non-number comments: chat, plus depth gloss charge
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) {
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       state.lastEvent = 'chat:' + viewer.name;
       feed.push({ viewer: viewer, text: '💬 ' + text.slice(0, 42) });
     }
@@ -601,6 +981,7 @@
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 25)); // depth: likes raise gloss charge
     render();
   });
   TikLive.on('like', function (ev) {
@@ -628,6 +1009,7 @@
   TikLive.on('gift', function (ev) {
     human(ev);
     state.totalGifts++;
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop goldrollers
     // paid gifts never drop: FIFO queue, cap overflow queues behind it
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
     render();
@@ -644,6 +1026,7 @@
       feed.push({ viewer: viewer, text: '➕ followed — 🚩 flag ball' });
       pop(50, 30, '🚩 ' + viewer.name);
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise gloss charge
     TikLive.audio.chaChing();
     render();
   });
@@ -658,6 +1041,7 @@
         country(idx).flag + ' ' + country(idx).name + '!');
       feed.push({ viewer: viewer, text: '🔁 shared — ⚪ bonus ball' });
     }
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise gloss charge
     TikLive.audio.pop();
     render();
   });
@@ -679,6 +1063,7 @@
     state = freshState();
     state.wins = wins; state.round = round;
     store.clear();
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh map)
     startLobby();
   }
   $('tp-btn-start').addEventListener('click', streamerStart);
@@ -1427,6 +1812,8 @@
       return '<div class="tp-castle-row">🏰 ' + country(c.owner).flag + ' ' +
         TikLive.escapeHtml(country(c.owner).name) + ' — ' + Math.max(0, Math.round(c.hp)) + ' HP</div>';
     }).join('');
+    if (typeof checkComeback === 'function') checkComeback(); // depth SECONDCOAT watch
+    if (typeof renderDepth === 'function') renderDepth();
   }
   function updateTensionAttractPrompt() {
     var msg = '';
@@ -1449,9 +1836,9 @@
     tEl.textContent = msg;
     tEl.style.display = msg ? 'block' : 'none';
     var cta = $('tp-cta');
-    if (state.phase === 'lobby') cta.innerHTML = '💬 Comment your country <b>NUMBER (1–6)</b> to join before the war!';
-    else if (state.phase === 'war') cta.innerHTML = '🎁 Gifts storm castles for YOUR country · ❤️ 50 likes = paint patch · 🔁 share = bonus ball';
-    else cta.innerHTML = '🏆 Next round soon — comment 1–6 to switch country!';
+    if (state.phase === 'lobby') cta.innerHTML = '💬 Comment <b>1–6</b> to join · ✨ GLOSS claims gloss 60-99 · 🖌️ WIDE/SWIFT vote · 🛼 GOLDROLLER golden claim';
+    else if (state.phase === 'war') cta.innerHTML = '🎁 gifts storm castles · ✨ GLOSS 60-99 · 🪶 SEAGULLS vs SHOO · 🎨 SECONDCOAT comeback · 🛼 GOLDROLLER';
+    else cta.innerHTML = '🏆 Next round soon — comment 1–6 to switch · ✨ GLOSS · 🎨 SECONDCOAT · 🛼 GOLDROLLER';
     var attract = $('tp-attract');
     if (state.phase === 'lobby' && !Object.keys(state.teams).length) {
       attract.style.display = 'flex';
@@ -1527,7 +1914,8 @@
             }
           }
         }
-        b.x += b.vx * dt; b.y += b.vy * dt;
+        var dMult = (typeof depthDelta === 'function') ? depthDelta() : { paintMult: 1, speedMult: 1 }; // depth WIDE/SWIFT brush
+        b.x += b.vx * dt * dMult.speedMult; b.y += b.vy * dt * dMult.speedMult;
         // bounce inside the map, steer back over land
         if (b.x < MAP.x + 24 || b.x > MAP.x + MAP.w - 24) b.vx *= -1;
         if (b.y < MAP.y + 24 || b.y > MAP.y + MAP.h - 24) b.vy *= -1;
@@ -1538,7 +1926,7 @@
           b.vx = Math.cos(a) * SETTINGS.ballSpeed;
           b.vy = Math.sin(a) * SETTINGS.ballSpeed;
         }
-        paintAt(b.x, b.y, b.country, SETTINGS.paintRadiusCells, b.bot ? null : b.owner);
+        paintAt(b.x, b.y, b.country, SETTINGS.paintRadiusCells * dMult.paintMult, b.bot ? null : b.owner); // depth brush radius
       });
     }
     draw();
@@ -1582,7 +1970,31 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        cells: state.cells.slice(),
+        castleHp: state.castles.map(function (c) { return Math.round(c.hp); }),
+        castleOwners: state.castles.map(function (c) { return c.owner; }),
+        teamOf: Object.assign({}, state.teams),
+        charge: D.charge, glossClaims: D.glossClaims, overflows: D.overflows,
+        lastWash: D.lastWash,
+        wideVotes: D.wideVotes, swiftVotes: D.swiftVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? country(D.comeback.target).name : null,
+        comebackTargetIdx: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, goldrollerClaims: D.goldrollerClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties, bankedDepth: D.banked.length,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

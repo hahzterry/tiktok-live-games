@@ -129,3 +129,22 @@
 
 /* PASS-13 footer: CTA capped clear of TikTok action rail (right edge <=898 stage px) so rail-shift never clips it left. */
 #tb-cta{max-width:874px!important}
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 956px/canvas 950; header tightened to reclaim footprint) */
+#depth-strip{position:relative;z-index:10000; /* above engine legend root (9990): legend rises over strip when MVP appears */flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#451a03,#92400e); /* opaque: legend behind must not bleed through */
+  border:3px solid rgba(253,230,138,.9);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fff7ed;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fde68a;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#tb-header{padding-top:2px}
+#tb-title{font-size:42px;line-height:1.05}
+#tb-devotion{margin-top:4px}
+#tb-hud{margin-top:1px}
+.tb-hud-box{padding:3px 14px}
+.tb-hud-v{font-size:28px}

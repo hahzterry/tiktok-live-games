@@ -91,3 +91,12 @@
 
 /* PASS-7: one source per fact */
 #qr-status{display:none!important} /* CTA + header carry it */
+
+/* depth pass strip */
+#depth-strip{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:220px} /* clear engine gift/MVP/mood overlay pills */
+#depth-strip>span{font-size:24px;font-weight:900;color:#e9d5ff;background:rgba(40,16,44,.88);border:2px solid rgba(196,181,253,.45);border-radius:999px;padding:3px 16px;white-space:nowrap}
+#depth-strip>span.hot{color:#052e1b;background:linear-gradient(180deg,#bbf7d0,#4ade80);border-color:#fff}
+#d-mood.hot{color:#2e1065;background:linear-gradient(180deg,#ddd6fe,#a78bfa)}
+#depth-strip .d-cmds{flex-basis:100%;text-align:center;font-size:23px;white-space:normal;color:#fde68a;background:rgba(0,0,0,.45);border-color:rgba(253,230,138,.4)}
+
+.qr-maker{font-size:22px}

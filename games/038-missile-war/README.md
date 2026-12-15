@@ -23,6 +23,42 @@ strikes until one castle falls.
 - **➕ Follow** — +25 reinforcement missile.
 - **Join event** — auto-assigns to the smaller team, no damage.
 
+## Depth systems (chat-driven, exact-match keywords)
+
+One compact strip under the HP header tracks all of these; none of the
+keywords collide with RED/BLUE, and "salvo please" stays a normal comment.
+
+- **🚀 Arsenal meter + SALVO** — every comment (+3, 5s per-viewer
+  cooldown, join words included), like (+1 per 10, cap 25), gift
+  (+8/+12/+18 by tier), share (+5) and follow (+8) charges a shared
+  arsenal. At **60–99, SALVO** fires a mega-missile from the caller's
+  castle worth the meter in damage. At **100 unspent the magazine
+  BACKFIRES**: the pusher's own castle takes 40 damage. Fallout blocks
+  a SALVO without spending the charge.
+- **🏰 SIEGE / ⚡ BLITZ doctrine vote** — votes are switchable; the
+  **3rd vote for a side switches the doctrine** and resets the ballot.
+  SIEGE: gift bombs/supers/nukes +25% damage. BLITZ: tap missiles
+  +60% (5 → 8).
+- **🌪️ Ember storm vs SHIELD ×3** — a storm sweeps the valley every
+  ~45–60s (or chat summons one with **STORM**, 20s cooldown): tap
+  missiles are blown off course for half damage for 15s unless three
+  distinct viewers raise **SHIELD**.
+- **🧱 REBUILD ×3 comeback** — a castle trailing by 250+ HP opens a
+  rebuild; three distinct viewers restore **+150 HP**, once per match.
+- **🏆 Golden warhead** — every 5th gift vaults one (max 3 pending);
+  first **WARHEAD** launches it from the claimer's castle for 120
+  damage.
+- **War Crew ranks/XP** — Recruit → Gunner → Bombardier → Siege
+  Captain → Warlord (10/25/50/100 XP), persisted in localStorage
+  across reloads and rematches; RESET MATCH clears it. XP: comment
+  +1, first vote +2, share +3, shield +5, follow/small gift +5,
+  medium gift +8, SALVO/REBUILD +10, WARHEAD +15, large gift +20.
+
+Depth state (charge, votes, mode, storm, rebuild, warheads, crew)
+resets per rematch except crew XP and pending warheads. Proof:
+`node tests/depth-038.mjs` (36 checks) + screenshots
+`tests/screenshots/depth/038-{idle,feature,flood,phone}.png`.
+
 ## The loop
 
 Viewers join → taps and gifts fire arcing projectiles across the

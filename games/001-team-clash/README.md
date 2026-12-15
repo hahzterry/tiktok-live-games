@@ -8,6 +8,7 @@ Gifts fire special attacks for the sender's side.
 | Input | Effect |
 |---|---|
 | Comment `A` / `B` | Join that side (1 fighter per viewer). Commenting the other letter switches sides — once per round, 10s cooldown. |
+| Comment `ATK` / `DEF` / `HEAL` (aliases ATTACK/GUARD/MEDIC, `BAL` resets) | Stance for your fighter (8s change cooldown; `A ATK` joins + sets stance in one comment). ATK = 1.6x fighter DPS; DEF = 0.6x DPS but each defender blocks 4% of all incoming team damage (cap 24%) and raises a shield wall; HEAL = 0.4x DPS but mends +2 team HP per combat tick (prevents KO, never erases round damage). Stances reset each round; ring + label badge show stance. |
 | Like | Damage to the enemy team: each like = 1 damage point, applied in 1-second buckets. Likes from a team member hit the opposing team; likes from spectators hit the team currently ahead. |
 | Gift small (1–99 coins) | Strike — 25 damage for the sender's team. |
 | Gift medium (100–499 coins) | Area Blast — 80 damage + screen shake. |
@@ -20,7 +21,11 @@ Gifts fire special attacks for the sender's side.
 
 - 3-minute rounds (default `SETTINGS.roundLengthMs`). Fighters clash automatically; each fighter deals damage every 500ms.
 - Win metric (default `SETTINGS.winMetric = 'damage'`): the team that dealt the most damage when the timer ends wins. If a team's HP hits 0 first, that round ends immediately.
-- Tie at timer end → overtime sudden-death: next damage wins.
+- Tie at timer end → overtime sudden-death: fighters hold for 20s and only viewer damage (likes/gifts) decides; after that auto-combat resumes, next hit wins.
+- **Underdog Surge (comeback):** a team trailing by ≥150 round damage gains +25% damage (fighters, likes, gifts) until the gap closes below 100. Gold header glow + ⚡SURGE tag + aura.
+- **Gift Chain:** same-team gifts within 6s of each other stack +15% damage per link (cap +60%); chain ×3 banners. Counterplay: DEF stance.
+- **Levels + Captain:** round damage levels a viewer Lv1–4 at 100/250/500 (+25% own fighter DPS per level, badge on label). Each team's top round-damage viewer (≥100) is crowned 👑 Captain (identity only, no extra power); captains named on the victory screen.
+- **Final 30:** last 30s of rounds ≥60s, all damage ×1.5, red pulsing timer.
 - 10-second victory screen names the winning side and the top 3 damage dealers, then the next round auto-starts with teams kept.
 - Empty room / one-sided room: AI fighters ("AI Bolt", etc.) fill each side up to 3 fighters, so the screen never stalls. When real viewers fill a side, surplus AI retire.
 

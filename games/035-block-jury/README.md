@@ -25,11 +25,47 @@ champion takes the crown — then defends it in the next game.
   **➕ Follow** — +2 votes to the current underdog.
 - **Join** — no game effect.
 
+## Depth systems (chat-driven, one compact strip under the header)
+
+- **⚖️ Court favor / `VERDICT`** — comments (+3, 5s/viewer), likes
+  (+1 per 10, cap +25), gifts (+8/+12/+18), shares (+5) and follows
+  (+8) charge the favor meter. At **60–99**, typing `VERDICT` spends
+  it: +8 votes to the duel underdog, +15 cheers to the contestant on
+  the stand, or +5 cheers to every contestant in the lobby. Letting
+  it hit **100 unspent = CONTEMPT OF COURT**: meter resets, the duel
+  leader is docked 8 votes (stand contestant loses 10 cheers in
+  rating), and all cheers are halved. Cheers break rating-average
+  ties when seeding the bracket.
+- **🕊️ `MERCY` vs 🔨 `STRICT`** — a switchable one-vote-per-viewer
+  tug for the court's mood (tie = neutral). MERCY leading: like
+  comeback votes and follow underdog votes double, gift cheers ×2.
+  STRICT leading: gifts backing the duel leader hit +50%, gift
+  cheers +2.
+- **⚖️ `OBJECTION` hazard** — fires automatically every ~45s during
+  rating/duels (or when a viewer types `OBJECTION`, 20s cooldown).
+  Chat has 12s to counter with **`OBJECT` ×3** (distinct viewers):
+  sustained = +10 favor, no penalty, objectors +5 XP. Unanswered =
+  duel leader docked 6 votes (stand −10 cheers).
+- **📜 `APPEAL` comeback** — when a duel gap reaches 10 votes, the
+  appeal opens (once per duel): **`APPEAL` ×3** distinct viewers
+  grants the trailer +12 votes, pleaders +10 XP.
+- **🏅 Gold Seal milestone** — every 5 gifts a seal drops (max 3
+  pending); typing `SEAL` claims it: +6 votes to your duelist (or
+  the underdog), +10 cheers on the stand, or +3 cheers to everyone,
+  plus +15 XP.
+- **🏆 Jury XP ranks** — viewers earn XP for commenting, entering,
+  rating, duel votes, tug votes, gifts, shares, follows and depth
+  plays; ranks Gallery → Juror → Foreperson → Judge's Favorite →
+  Chief Justice (10/25/50/100 XP), persisted in `localStorage`
+  (`035-block-jury:jury-xp`) across games and reloads. The strip
+  shows the top juror. Favor/tug/hazard/appeal re-arm each game;
+  seals and XP carry over.
+
 ## The loop
 
 Lobby (contestants join) → rating phase (each contestant gets time on
 the stand; chat rates 1–10; top 4 by average advance, ties broken by
-number of ratings) → bracket (QF 1: seed 1 vs 4, QF 2: seed 2 vs 3,
+cheers then number of ratings) → bracket (QF 1: seed 1 vs 4, QF 2: seed 2 vs 3,
 60s duels; winners to the final, 90s) → crowning ceremony (crown
 animation, champion name) → intermission → next game, with the
 reigning champion auto-entered to defend.
@@ -61,6 +97,7 @@ overlay code).
 
 ```bash
 bash tests/run-all.sh 035-block-jury
+node tests/depth-035.mjs   # depth systems proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/035-block-jury/?sim=1`

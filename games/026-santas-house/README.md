@@ -26,6 +26,32 @@ it manually.
 - **➕ Follow** — joins the line with a 🆕 NEW FOLLOWER badge.
 - **Share / Join** — shout-outs only.
 
+### Depth commands (exact-word chat, case-insensitive)
+
+Anything else is a normal wish comment ("hoho please" joins the line).
+
+- **HOHO** (or HO HO HO) — the jingle meter charges from comments (+3),
+  follows/small gifts (+8), line-skip gifts (+4), sleigh gifts (+18) and
+  like batches (up to +25). At 60+ HOHO spends it: Santa's big laugh
+  grants the wish on his lap and seats the next child. Let it hit 100
+  unspent and it backfires — the reindeer startle and the line shuffles.
+- **COZY / QUICK** — pace vote for the current child (switchable, tie =
+  auto quick-wishes rule). QUICK forces 20s visits, COZY forces the full
+  visit even with a long line. Votes reset when the visit ends.
+- **NAUGHTY** — chaos: coal in the stocking freezes new Nice List
+  entries (20s cooldown; line-skip gifters and NAUGHTY callers tally as
+  chaos). **WARM ×3** distinct viewers (hot cocoa) melts it.
+- **PATIENT ×3** — when a line-skip bumps the longest-waiting child
+  behind someone, three distinct PATIENT hearts restore them to the
+  front with a 💛 PATIENT PICK badge. No bumped child = no-op.
+- **STOCKING** — every 5 wishes granted drops a golden stocking; claim
+  it for a 🌟 GOLDEN present for the child on Santa's lap, +30 jingle
+  (careful claiming at 70+ — backfire!) and elf XP.
+- **Elf XP ranks** — Wish Maker → Elf Helper (10) → Reindeer Friend
+  (25) → Head Elf (50) → Santa Legend (100), earned from wishes, votes,
+  WARM/PATIENT hearts, HOHO, STOCKING, follows and gifts. Top elf shows
+  in the depth strip under the hero.
+
 ## The loop
 
 Viewer joins the line → waits in the visible queue → sits on Santa's

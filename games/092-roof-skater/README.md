@@ -22,6 +22,44 @@ them. Reach each level's glowing finish pad; beat level 50 to win.
 Falling costs 1 of 3 lives and respawns at the last checkpoint;
 losing all 3 ends the run and the level restarts with fresh lives.
 
+## Depth systems
+
+One compact strip under the HUD tracks all of these; the 50-level
+run loop is unchanged.
+
+- **🕯️ Wax charge / `TRICK`** — likes (+1 per 10), plain chat (+3,
+  5s per-viewer gate) and `TRICK` pumps (+6, 5s) wax the board;
+  gifts (+6/+10/+14 by tier), shares and follows (+5) too. At
+  60–99 `TRICK` claims a **TRICK SURGE**: the skater ollies +6
+  units gap-safe with a boost and the claimer joins the crew. At
+  100 unspent the wax **melts**: the skater slips back 4 units
+  floored at the checkpoint (never below it, lives untouched) and
+  loses the boost.
+- **⚡ `SPEED` vs 🧲 `GRIP` vote** — first to 3 distinct viewers,
+  switchable, sets the board for 45s. SPEED: like boosts are +25%
+  instead of +10%. GRIP: push-backs and knockdown stumbles halved.
+- **🐦 Pigeon swarm / `BRACE`** — 3 distinct viewers chanting
+  `PIGEONS` (or the periodic armed swarm with 3+ crew) sends a
+  swarm at the skater; `BRACE` x3 distinct within 8s braces them
+  (+10 wax) or it bites: stumble, slip back 3 floored at the
+  checkpoint, wax −15.
+- **🪢 `TOW` comeback** — with 3+ crew and the weakest crew score
+  (saves + sabotages) 4+ behind the top, `TOW` x3 distinct tows
+  the locked weakest crew member +3 saver points. Once per level,
+  re-armed when a level starts.
+- **🛞 Golden wheel / `WHEEL`** — every 5 gifts a golden wheel
+  rolls in; `WHEEL` claims it: safety net rigged, boost, claimer
+  joins the crew, and its shine shields the skater from the next
+  melt or swarm bite.
+- **🏆 Skater XP ranks** — viewers earn XP for chat, votes, braces,
+  tows, claims and gifts; ranks (Rookie → Roller → Park Rat → Pro
+  Skater → Roof Legend) persist in `localStorage`.
+
+Depth words are exact-match (case-insensitive) and intercepted
+before the `SKATE`/`SAVE` path, so they never join the crew or
+rescue by themselves; only a successful `TRICK`/`WHEEL` benefit
+joins the crew. Inactive `BRACE`/`TOW`/`WHEEL` are no-ops.
+
 ## Input → action table
 
 | Input | Effect | Notes |
@@ -77,6 +115,7 @@ penalty, auto-pilot on/off. SPACE/click = jump, **R** = reset.
 
 ```bash
 bash tests/run-all.sh 092-roof-skater
+node tests/depth-092.mjs   # depth systems proof (46 checks)
 ```
 
 Or open `http://127.0.0.1:8901/games/092-roof-skater/?sim=1` and use

@@ -207,6 +207,7 @@
     state.danceIndex = (state.danceIndex + 1) % DANCES.length;
     state.danceStartedAt = Date.now(); armRoundMs();
     state.spotlightName = null;
+    resetSessionDepth(); // depth: fresh rhythm/vote/rain/encore/tray/shield each dance (crew XP persists)
     Object.keys(state.dancers).forEach(function (n) { state.dancers[n].role = null; });
     setNext('🎶 Now dancing: ' + dance().name + ' — ' + dance().sub +
       '! Comment "me" to join the circle 💃');
@@ -974,6 +975,252 @@
     feed.push({ viewer: null, text: '💃 Celebration restored — the ' + dance().name + ' circle is back!' });
   }
 
+
+  /* ---- DEPTH PASS (bespoke horon): RHYTHM charge — SPIN taps the beat
+     (+6 rhythm, 5s per-viewer) and normal chat/likes/gifts/shares/follows
+     also charge it; at 60-99 SPIN is a circle flourish for the claimer
+     (joins the circle, spotlight + flower crown, +15 contributor pts,
+     +10 party energy, tempo +8 BPM), at 100 unspent a STRING SNAPS
+     (energy -12, tempo back to base, top contributor -10 pts). KICK vs
+     SWAY vote, first to 3, switchable, 45s (kick: gifts +5 rhythm and
+     +5 contributor pts; sway: likes charge rhythm double). Village RAIN
+     hazard (periodic, also chat-spotted RAIN once 3+ dance crew stand)
+     vs COVER x3 distinct in 8s (+10 rhythm) or the shower scatters the
+     circle (energy -10, tempo -10, top contributor -10 pts). ENCORE x3
+     comeback: once the leading contributor leads the trailing dancer by
+     30+ pts, chat encores that dancer (+20 pts, spotlight, +8 energy),
+     once per dance. A GOLDEN TRAY to claim (TRAY: front of the circle,
+     gold crown + spotlight, +20 pts, shield vs the next snap/rain
+     penalty) every 5 gifts. Dance Crew XP ranks persisted in
+     localStorage. All depth words exact-match, no-op while the ceremony
+     celebration is up; the next dance resets depth, crew XP persists. ---- */
+  var CREW_KEY = '066-horon-crew';
+  var D = { rhythm: 0, spinClaims: 0, snaps: 0, snapUntil: 0,
+    kickVotes: 0, swayVotes: 0, mode: null, modeUntil: 0, voters: {},
+    rains: 0, lastRainAt: 0, hazardUntil: 0, cover: null, coverWins: 0, rainWins: 0,
+    nextRainAt: Date.now() + 50000, rainCallers: {},
+    encore: null, encoreWins: 0, encoreUsed: false,
+    goldenPending: 0, trayClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, spinAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Guest', 'Circle Dancer', 'Step Keeper', 'Dance Captain', 'Horon Master'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Dance Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'ceremony'; }
+  function topContributorName() {
+    var best = null;
+    for (var n in state.contributors)
+      if (!best || state.contributors[n].points > state.contributors[best].points) best = n;
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🧺 The golden tray shields the circle from the ' + reason + ' — the dance holds.' });
+    renderDepth();
+    return true;
+  }
+  function penalizeParty(energyLoss, tempoLoss) {
+    state.energy = Math.max(SETTINGS.energyBaseline * 0.5, state.energy - energyLoss);
+    state.tempo = Math.max(SETTINGS.tempoBase, state.tempo - tempoLoss);
+    var top = topContributorName();
+    if (top) state.contributors[top].points = Math.max(0, state.contributors[top].points - 10);
+    renderAll();
+    return top;
+  }
+  function addRhythm(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.rhythm + n >= 100) {
+      D.rhythm = 0; D.snaps++; D.snapUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🎻 The rhythm hit 100 unspent — a STRING SNAPS on the kemençe!' });
+      if (!consumeShield('string snap')) {
+        penalizeParty(12, 999);
+        feed.push({ viewer: null, text: '💃 The circle stumbles — energy -12, tempo back to base, top contributor -10.' });
+      }
+    } else D.rhythm += n;
+    renderDepth();
+  }
+  function checkEncore() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.encore || D.encoreUsed) return;
+    if (state.dancerOrder.length < 2) return;
+    var lead = null, trail = null;
+    state.dancerOrder.forEach(function (n) {
+      var pts = state.contributors[n] ? state.contributors[n].points : 0;
+      if (!lead || pts > lead.pts) lead = { name: n, pts: pts };
+      if (!trail || pts < trail.pts) trail = { name: n, pts: pts };
+    });
+    if (!lead || !trail || lead.name === trail.name || lead.pts - trail.pts < 30) return;
+    D.encore = { by: {}, count: 0, target: trail.name };
+    feed.push({ viewer: null, text: '📣 ' + trail.name + ' trails the circle by ' +
+      (lead.pts - trail.pts) + ' pts — chat: ENCORE x3 to encore them back in!' });
+    renderDepth();
+  }
+  function startRain(caller) {
+    var now = Date.now();
+    D.lastRainAt = now; D.hazardUntil = now + 8000; D.rains++;
+    D.nextRainAt = now + 60000;
+    D.cover = { by: {}, count: 0 };
+    if (caller) D.rainCallers[caller] = (D.rainCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌧️ A rain shower rolls over the village square' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: COVER x3 in 8s or the circle scatters!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.rhythm = 0; D.snapUntil = 0;
+    D.kickVotes = 0; D.swayVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.cover = null; D.nextRainAt = Date.now() + 50000;
+    D.encore = null; D.encoreUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.spinAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.spinClaims = 0; D.snaps = 0;
+    D.rains = 0; D.lastRainAt = 0; D.coverWins = 0; D.rainWins = 0; D.rainCallers = {};
+    D.encoreWins = 0; D.trayClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { rhythm: document.getElementById('d-rhythm'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.snapUntil) set(dEls.rhythm, '🎻 STRING SNAP!', 'd-bad');
+    else set(dEls.rhythm, D.rhythm >= 60 ? '🎶 SPIN ' + D.rhythm + '!' : '🎶 rhythm ' + D.rhythm + '/60',
+      D.rhythm >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🦵KICK ' + D.kickVotes + '·🌊SWAY ' + D.swayVotes +
+      (D.mode === 'kick' ? ' 🦵' : D.mode === 'sway' ? ' 🌊' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌧️ COVER ' + (D.cover ? D.cover.count : 0) + '/3', 'd-bad');
+    else if (D.encore) set(dEls.context, '📣 ENCORE ' + D.encore.target.slice(0, 8) + ' ' + D.encore.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🧺 TRAY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🧺 golden shield up', 'd-ready');
+    else set(dEls.context, '🧺 tray ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Dance Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🎉 the circle is celebrating — hold that word for the next dance.' }); return; }
+    if (word === 'SPIN') {
+      if (D.rhythm >= 60) {
+        D.rhythm = 0; D.spinClaims++; awardXP(ev.viewer, 10);
+        if (!state.dancers[name]) joinDance(ev, 'spin');
+        var dn = state.dancers[name];
+        if (dn && !dn.crown) dn.crown = '🌸';
+        state.spotlightName = name;
+        state.tempo = Math.min(SETTINGS.tempoMax, state.tempo + 8);
+        addContribution(name, viewerObj(ev), 15);
+        feed.push({ viewer: null, text: '🎶 SPIN — ' + name +
+          ' flourishes in the spotlight: +15 pts, +10 energy, tempo +8 BPM!' });
+        burst(['🎶', '🌸', '✨'], 7);
+        TikLive.audio.beep(880, 300);
+        renderCircle();
+        addEnergy(10, 'spin');
+      } else if (Date.now() - (D.spinAt[name] || 0) >= 5000) {
+        D.spinAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🎶 taps the beat — rhythm ' + (D.rhythm + 6) + '/60 (SPIN lands at 60-99).' });
+        addRhythm(6);
+      }
+    } else if (word === 'KICK' || word === 'SWAY') {
+      var side = word === 'KICK' ? 'kick' : 'sway';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'kick') D.kickVotes--; else if (prev === 'sway') D.swayVotes--;
+        D.voters[name] = side;
+        if (side === 'kick') D.kickVotes++; else D.swayVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'kick' ? '🦵 KICK' : '🌊 SWAY') +
+          ' — KICK ' + D.kickVotes + ' · SWAY ' + D.swayVotes + ' (first to 3 sets the step style).' });
+        if (D.kickVotes >= 3 || D.swayVotes >= 3) {
+          D.mode = D.kickVotes >= 3 ? 'kick' : 'sway';
+          D.modeUntil = Date.now() + 45000;
+          D.kickVotes = 0; D.swayVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'kick'
+            ? '🦵 KICK steps for 45s — every gift charges +5 bonus rhythm and +5 contributor pts.'
+            : '🌊 SWAY steps for 45s — every like charges rhythm double, smooth and steady.' });
+        }
+      }
+    } else if (word === 'RAIN') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the sky is clear — gather 3 dance crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastRainAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the shower drifts past the square.' });
+      else startRain(name);
+    } else if (word === 'COVER') {
+      if (Date.now() < D.hazardUntil && D.cover && !D.cover.by[name]) {
+        D.cover.by[name] = 1; D.cover.count++;
+        awardXP(ev.viewer, 5);
+        if (D.cover.count >= 3) {
+          D.hazardUntil = 0; D.cover = null; D.coverWins++;
+          feed.push({ viewer: null, text: '☂️ COVER — umbrellas up, the circle dances on dry, +10 rhythm.' });
+          addRhythm(10);
+        } else feed.push({ viewer: ev.viewer, text: '🌧️ COVER ' + D.cover.count + '/3 — cover the circle!' });
+      }
+    } else if (word === 'ENCORE') {
+      if (D.encore && !D.encore.by[name]) {
+        D.encore.by[name] = 1; D.encore.count++;
+        awardXP(ev.viewer, 10);
+        if (D.encore.count >= 3) {
+          var target = D.encore.target;
+          D.encore = null; D.encoreUsed = true; D.encoreWins++;
+          if (state.dancers[target] && !state.dancers[target].crown)
+            state.dancers[target].crown = '🌸';
+          state.spotlightName = target;
+          addContribution(target, TikLive.viewerFrom(target), 20);
+          feed.push({ viewer: null, text: '📣 ENCORE — ' + target +
+            ' is encored back into the spotlight: +20 pts, +8 energy!' });
+          burst(['📣', '🌸', '✨'], 7);
+          renderCircle();
+          addEnergy(8, 'encore');
+        } else feed.push({ viewer: ev.viewer, text: '📣 ENCORE ' + D.encore.count + '/3 — encore ' +
+          D.encore.target + ' forward.' });
+      }
+    } else if (word === 'TRAY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.trayClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        if (!state.dancers[name]) joinDance(ev, 'tray');
+        var idx = state.dancerOrder.indexOf(name);
+        if (idx > 0) { state.dancerOrder.splice(idx, 1); state.dancerOrder.unshift(name); }
+        if (state.dancers[name]) state.dancers[name].crown = '🧺';
+        state.spotlightName = name;
+        addContribution(name, viewerObj(ev), 20);
+        feed.push({ viewer: null, text: '🧺 ' + name + ' takes the GOLDEN TRAY — front of the circle, ' +
+          'gold crown on, +20 pts, and its shine shields the dance from the next snap or shower.' });
+        burst(['🧺', '✨', '👑'], 8);
+        renderCircle(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+
   // ------------------------------------------------------------ events
   var likeMeter = TikLive.createLikeMeter(600, function (batch) {
     var energyGain = Math.min(SETTINGS.likeEnergyCap, batch * SETTINGS.likeEnergyPerLike);
@@ -986,6 +1233,13 @@
   });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SPIN', 'KICK', 'SWAY', 'RAIN', 'COVER', 'ENCORE', 'TRAY'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addRhythm(3); // depth: chat charges the rhythm
+    }
     var text = String(ev.text || '').trim().toLowerCase();
     if (SETTINGS.joinOnAnyComment || text === SETTINGS.joinKeyword ||
         text.indexOf(SETTINGS.joinKeyword + ' ') === 0) {
@@ -997,6 +1251,8 @@
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
+    if (depthActive()) addRhythm(Math.min(D.mode === 'sway' ? 20 : 10,
+      Math.floor((ev.count || 1) / 20) * (D.mode === 'sway' ? 2 : 1))); // depth: likes charge rhythm (SWAY doubles)
     addContribution(ev.viewer.name, viewerObj(ev), Math.ceil((ev.count || 1) / 20));
     likeMeter.add(ev.count || 1);
   });
@@ -1005,6 +1261,18 @@
     queueFx.push({
       run: function () {
         var tier = TikLive.tier(ev.coins);
+        if (depthActive()) { // depth: gifts charge rhythm, earn XP, raise golden trays
+          if (tier === 'large') { awardXP(ev.viewer, 20); addRhythm(14 + (D.mode === 'kick' ? 5 : 0)); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addRhythm(10 + (D.mode === 'kick' ? 5 : 0)); }
+          else { awardXP(ev.viewer, 5); addRhythm(6 + (D.mode === 'kick' ? 5 : 0)); }
+          if (D.mode === 'kick') addContribution(ev.viewer.name, viewerObj(ev), 5); // depth: KICK gift bonus
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '🧺 Every 5th gift raises a GOLDEN TRAY — first TRAY takes it (front of circle + shield).' });
+          }
+          renderDepth();
+        }
         var name = ev.viewer.name;
         var dancer = ensureDancer(ev);
         addContribution(name, viewerObj(ev), SETTINGS.contributorPoints[tier]);
@@ -1049,6 +1317,7 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addRhythm(5); } // depth: shares charge the rhythm
     if (!joinDance(ev, 'share')) {
       addContribution(ev.viewer.name, viewerObj(ev), SETTINGS.contributorPoints.share);
       feed.push({ viewer: ev.viewer, text: '🔁 shared the celebration — energy rises!' });
@@ -1057,6 +1326,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addRhythm(5); } // depth: follows charge the rhythm
     if (!joinDance(ev, 'follow')) {
       feed.push({ viewer: ev.viewer, text: '➕ followed — welcome to the celebration!' });
     }
@@ -1080,6 +1350,7 @@
         now - state.danceStartedAt >= effRoundMs) {
       state.danceIndex = (state.danceIndex + 1) % DANCES.length;
       state.danceStartedAt = now; armRoundMs();
+      resetSessionDepth(); // depth: new segment, fresh depth (crew XP persists)
       feed.push({ viewer: null, text: '🎶 Next dance: ' + dance().name + '!' });
       renderAll();
     }
@@ -1104,6 +1375,22 @@
     }
   }, 250);
   setInterval(function () { save(); }, SETTINGS.saveIntervalMs);
+  // depth: periodic rain, hazard expiry, step-mode expiry, encore watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextRainAt && now >= D.hazardUntil && now - D.lastRainAt >= 20000) startRain(null);
+    if (depthActive() && D.cover && now >= D.hazardUntil) {
+      D.cover = null; D.rainWins++;
+      feed.push({ viewer: null, text: '🌧️ The shower scatters the circle — energy -10, tempo -10, top contributor -10.' });
+      if (!consumeShield('rain shower')) penalizeParty(10, 10);
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkEncore();
+    renderDepth();
+  }, 250);
 
   // ------------------------------------------------------------ boot
   (function animate() {
@@ -1312,11 +1599,33 @@
         topContributor: top ? { name: top, points: state.contributors[top].points } : null,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        contributorPoints: (function () { var o = {}; for (var n in state.contributors)
+          o[n] = state.contributors[n].points; return o; })(),
+        rhythm: D.rhythm, spinClaims: D.spinClaims, snaps: D.snaps,
+        kickVotes: D.kickVotes, swayVotes: D.swayVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        rains: D.rains, rainActive: Date.now() < D.hazardUntil,
+        cover: D.cover ? D.cover.count : null,
+        coverWins: D.coverWins, rainWins: D.rainWins,
+        rainInMs: Math.max(0, D.nextRainAt - Date.now()),
+        topRainCaller: (function () { var t = topOf(D.rainCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        encore: D.encore ? D.encore.count : null,
+        encoreTarget: D.encore ? D.encore.target : null,
+        encoreWins: D.encoreWins, encoreUsed: D.encoreUsed,
+        goldenPending: D.goldenPending, trayClaims: D.trayClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       $('ho-ceremony').classList.add('hidden');
       store.clear();
       renderAll();

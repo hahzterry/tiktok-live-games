@@ -24,6 +24,30 @@ it harder.
 - **➕ Follow** — one-off +25 cocoa bonus.
 - **Share / Join** — shout-outs only.
 
+## Depth systems (chat commands, exact word, case-insensitive)
+
+- **☕ Kettle / BREW** — comments (+3), gifts (+8/+4/+18 by tier),
+  follows (+8), shares (+5) and like batches (up to +25) stoke the
+  kettle. `BREW` at 60–99 clears a 15-snow patch + 10 cocoa. Let it
+  hit 100 unspent and it **boils over**: charge lost, −10 cocoa,
+  −5 snow cleared. `BREW` under 60 is a no-op.
+- **🗳️ TURBO / COZY vote** — switchable audience vote, tie = normal
+  pace. TURBO = vacuum ×1.4; COZY = ×0.85 but +2 cocoa/sec drip.
+  Votes reset when a town part clears.
+- **🌨️ BLIZZARD vs 🪏 SHOVEL ×3** — `BLIZZARD` (20s cooldown) dumps
+  15 snow back and halves clearing for 15s; three distinct `SHOVEL`
+  comments dig out early and clear +10 snow. Duplicates don't count;
+  `SHOVEL` with no blizzard is a no-op.
+- **🧊 THAW ×3 comeback** — a hazard that leaves the town behind
+  (<50% cleared, or frozen) opens a 45s window; three distinct
+  `THAW` comments unfreeze, clear +20 snow and +10 cocoa.
+- **🎁 Milestone present** — every 4 gifts drops a present (max 3
+  pending); `PRESENT` claims +30 cocoa and +20 kettle.
+- **🏆 Snow Crew XP** — Flake → Shoveler (10) → Elf Friend (25) →
+  Cocoa Brewer (50) → Santa Legend (100). Chaos tally tracks
+  hazard/blizzard senders. All depth state is in `getState()` and
+  cleared by `reset()`.
+
 ## The loop
 
 Vacuum/shovel snow → snow brews into hot cocoa (currency) → cocoa buys

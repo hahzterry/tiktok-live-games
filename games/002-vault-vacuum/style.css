@@ -188,3 +188,21 @@
 
 /* PASS-7: one source per fact */
 #suctionNum{display:none!important} /* bar value is the suction source */
+
+/* ==== DEPTH PASS 002: focus / pressure / crew strip (in header HUD; a bottom strip gets safe-lifted over the scene) ==== */
+.vv-depth{display:flex;gap:12px;padding:8px 0 2px;flex:0 0 auto}
+.vv-chip{flex:1;min-width:0;background:linear-gradient(180deg,rgba(10,16,30,.88),rgba(10,16,30,.68));
+  border:2px solid rgba(255,215,0,.4);border-radius:16px;padding:8px 14px 9px}
+.vv-chip-h{font-size:20px;font-weight:900;letter-spacing:1.5px;color:#ffd700;white-space:nowrap;overflow:hidden}
+.vv-chip-v{font-size:23px;font-weight:900;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.vv-chip-track{height:11px;border-radius:999px;background:rgba(255,255,255,.16);overflow:hidden;margin-top:5px}
+#depthPressureFill{display:block;height:100%;width:0%;border-radius:999px;
+  background:linear-gradient(90deg,#38bdf8,#a5f3fc);transition:width .25s ease}
+.vv-chip.vv-ready{border-color:#7CFC00;box-shadow:0 0 18px rgba(124,252,0,.45)}
+.vv-chip.vv-ready .vv-chip-v{color:#bbf7d0}
+.vv-chip.vv-overdrive{border-color:#fb923c;background:linear-gradient(180deg,rgba(80,32,4,.92),rgba(50,18,2,.85));
+  box-shadow:0 0 24px rgba(251,146,60,.6);animation:vvturbo .5s ease-in-out infinite alternate}
+.vv-chip.vv-overdrive .vv-chip-v{color:#fed7aa}
+.vv-chip.vv-overdrive #depthPressureFill{background:linear-gradient(90deg,#fb923c,#fde047)}
+@keyframes vvturbo{from{transform:scale(1)}to{transform:scale(1.025)}}
+@media (prefers-reduced-motion: reduce){.vv-chip.vv-overdrive{animation:none}#depthPressureFill{transition:none}}

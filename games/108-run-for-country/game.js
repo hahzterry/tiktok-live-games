@@ -670,7 +670,7 @@
     L.lane.appendChild(el);
     var boost = team.boostUntil > Date.now() ? team.boostPct : 0;
     runners.push({ el: el, code: team.country.code, viewer: item.viewer,
-      startAt: Date.now(), durMs: SETTINGS.runnerMs / (1 + boost / 100), seq: ++spawnSeq });
+      startAt: Date.now(), durMs: SETTINGS.runnerMs / ((1 + boost / 100) * depthDelta().speedMult), seq: ++spawnSeq }); // depth SPRINT/ENDURANCE
     team.inFlight++;
     team.spawned++;
     if (!team.firstSpawnAt) team.firstSpawnAt = Date.now();
@@ -698,6 +698,7 @@
       $('rc-last').textContent = team.country.flag + ' ' + team.country.name + ' — ' +
         team.arrived + '/' + SETTINGS.runnersToWin + ' in the cube!';
       render();
+      if (typeof checkComeback === 'function') checkComeback(); // depth RALLY watch
       if (team.arrived >= SETTINGS.runnersToWin) finish(team, 'filled its flag cube');
       else pumpSpawns();
     });
@@ -706,6 +707,7 @@
   // ------------------------------------------------------------ phases
   function startRace() {
     state.phase = 'race';
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth RALLY re-arms per race
     state.raceStartedAt = Date.now();
     state.raceEndsAt = Date.now() + TikLive.roundSeconds(SETTINGS.roundTimerMs / 1000) * 1000 /*pass13 host round*/;
     setBanner('🏁 GO! First flag cube filled wins!');
@@ -719,6 +721,7 @@
   function finish(team, reason) {
     if (state.phase === 'ceremony') return;
     state.phase = 'ceremony';
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.umbrella = null; D.hazardUntil = 0; } // depth: no rain bite in ceremony
     state.winner = team.country.code;
     state.winReason = reason;
     runners.forEach(function (r) { if (r.el.parentNode) r.el.parentNode.removeChild(r.el); });
@@ -752,6 +755,7 @@
     $('rc-ceremony').className = 'hidden';
     state.round++;
     state.phase = 'lobby';
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; D.umbrella = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth RALLY re-arms per race
     state.winner = null; state.winReason = null;
     state.lobbyEndsAt = Date.now() + SETTINGS.lobbyMs;
     // Cubes empty; rosters/country picks carry over so nobody re-joins.
@@ -797,12 +801,341 @@
   }
   setInterval(save, SETTINGS.saveIntervalMs);
 
+  /* ---- DEPTH PASS (bespoke run-for-country; country race unchanged):
+     Crowd charge — likes (+1 per 10), plain chat (+3, 5s per-viewer
+     gate) and ANTHEM pumps (+6, 5s) raise it, gifts (+6/+10/+14 by
+     tier), shares and follows (+5) too; at 60-99 ANTHEM claims it:
+     the claimer's country gets +1 runner and a +15% speed boost
+     (an unjoined claimer auto-backs the weakest country, exactly
+     like an unjoined gifter; with no countries yet the runner is
+     held, never dropped). At 100 unspent a FALSE START: the leading
+     country loses 2 arrived runners, floored at 1, and its boost is
+     wiped — queued/in-flight paid runners are never taken.
+     SPRINT vs ENDURANCE tactic vote, first to 3 distinct, switchable,
+     45s (sprint: runners x1.25 speed; endurance: runners x0.85 but
+     every gift queues +1 bonus runner into the cube chase).
+     RAIN hazard: 3 distinct viewers chanting RAIN (or the periodic
+     armed downpour during a race) vs UMBRELLA x3 distinct in 8s
+     (+10 charge) or it bites (charge -15, leader -1 arrived floored
+     at 1). RALLY x3 comeback: opens in a race when the weakest
+     country trails the leader by 3+ arrived — RALLY x3 distinct
+     sends it +2 runners and a +10% boost, once per race, re-armed
+     each race. A GOLDEN BATON to claim (BATON: shield vs the next
+     false start/rain bite, +1 runner and +15% boost for the
+     claimer's country) every 5 gifts. Track Crew XP ranks persisted
+     in localStorage. All depth words exact-match (case-insensitive)
+     and are intercepted BEFORE country matching — critical here
+     because comments join countries by name/flag/code: no depth word
+     (ANTHEM/SPRINT/ENDURANCE/RAIN/UMBRELLA/RALLY/BATON) is a country
+     name, alias or code in the 33-country table, so a depth word
+     never parses as a country join by itself (only a successful
+     ANTHEM/BATON benefit auto-backs the weakest, like a gift);
+     inactive UMBRELLA/RALLY/BATON are no-ops with no XP. ---- */
+  var CREW_KEY = '108-run-for-country-crew';
+  var D = { charge: 0, anthemClaims: 0, overflows: 0, overflowUntil: 0,
+    sprintVotes: 0, enduranceVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, umbrella: null,
+    umbrellaWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, batonClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, anthemAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Fan', 'Supporter', 'Ultra', 'Captain', 'Stadium Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the track crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { speedMult: 1, giftBonus: 0 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'sprint') { d.speedMult = 1.25; }
+    else if (D.mode === 'endurance') { d.speedMult = 0.85; d.giftBonus = 1; }
+    return d;
+  }
+  function applyBoost(team, pct, ms) {
+    if (!team) return;
+    team.boostPct = Math.min(SETTINGS.boostCapPct,
+      (team.boostUntil > Date.now() ? team.boostPct : 0) + pct);
+    team.boostUntil = Date.now() + ms;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏅 The golden baton shields the race from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function leaderPenalty(n) {
+    var leader = teamList()[0];
+    if (!leader || leader.arrived <= 0) return null;
+    leader.arrived = Math.min(leader.arrived, Math.max(1, leader.arrived - n));
+    leader.boostPct = 0; leader.boostUntil = 0;
+    return leader;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🎵💨 Crowd charge hit 100 unspent — FALSE START!' });
+      if (!consumeShield('false start')) {
+        var leader = leaderPenalty(2);
+        setBanner('🚨 FALSE START!' + (leader ? ' ' + leader.country.flag + ' ' +
+          leader.country.name + ' loses 2 runners (floored at 1)!' : ''));
+        feed.push({ viewer: null, text: '🚨 False start: leader -2 arrived (floored at 1), boost wiped — claim ANTHEM at 60-99! Queued paid runners safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function weakestByArrived() {
+    var teams = teamList();
+    if (!teams.length) return null;
+    return teams.slice().sort(function (a, b) {
+      return a.arrived - b.arrived || a.inFlight - b.inFlight;
+    })[0];
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'race') return;
+    var teams = teamList();
+    if (teams.length < 2) return;
+    var leader = teams[0], weakest = weakestByArrived();
+    if (!weakest || leader.arrived - weakest.arrived < 3) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: weakest.country.code };
+    feed.push({ viewer: null, text: '📣 ' + weakest.country.flag + ' ' + weakest.country.name +
+      ' trails by ' + (leader.arrived - weakest.arrived) +
+      ' — chat comeback: RALLY x3 for +2 runners and a boost!' });
+    setStatus('📣 RALLY x3 to lift ' + weakest.country.flag + ' ' + weakest.country.name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.umbrella = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🌧️ DOWNPOUR over the track! Chat UMBRELLA x3 in 8s!');
+    feed.push({ viewer: null, text: '🌧️ RAIN' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: UMBRELLA x3 in 8s or the leader slips!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.umbrella = null; D.hazardWins++;
+    if (consumeShield('rain')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var leader = leaderPenalty(1);
+    setStatus('🌧️ The rain bites — charge -15' + (leader ? ', ' + leader.country.flag +
+      ' leader -1 runner (floored at 1)' : '') + '!');
+    feed.push({ viewer: null, text: '🌧️ Rain bite: crowd charge -15, leader -1 arrived (floored at 1). Queued paid runners safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.anthemClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.sprintVotes = 0; D.enduranceVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.umbrella = null;
+    D.umbrellaWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.batonClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.anthemAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { anthem: document.getElementById('d-anthem'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.anthem, '🚨 FALSE START!', 'd-bad');
+    else set(dEls.anthem, D.charge >= 60 ? '🎵 ANTHEM ' + D.charge + '!' : '🎵 anthem ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '💨SPRINT ' + D.sprintVotes + '·🐢ENDURANCE ' + D.enduranceVotes +
+      (D.mode === 'sprint' ? ' 💨' : D.mode === 'endurance' ? ' 🐢' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '☂️ UMBRELLA ' + (D.umbrella ? D.umbrella.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '📣 RALLY ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌧️ RAIN ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🏅 BATON ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏅 golden shield up', 'd-ready');
+    else set(dEls.context, '🏅 baton ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Track Crew XP', '');
+  }
+  function claimRunner(ev, why) {
+    var rec = ensureViewer(ev);
+    queueRunners(rec, 1, why);
+    if (rec.country) applyBoost(state.teams[rec.country], 15, 10000);
+    return rec;
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    ensureViewer(ev);
+    if (word === 'ANTHEM') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.anthemClaims++; awardXP(ev.viewer, 10);
+        var rec = claimRunner(ev, 'anthem');
+        burst('🎵', 8);
+        feed.push({ viewer: null, text: '🎵 ANTHEM! ' + name + ' claims the crowd charge — ' +
+          (rec.country ? countryByCode(rec.country).flag + ' +1 runner, +15% speed!' :
+            'runner held until they name a country!') });
+        setStatus('🎵 ANTHEM! ' + name + ' fires up the stadium!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.anthemAt[name] || 0) >= 5000) {
+        D.anthemAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🎵 pumps the crowd charge — ' +
+          (D.charge + 6) + '/60 (ANTHEM claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SPRINT' || word === 'ENDURANCE') {
+      var vside = word === 'SPRINT' ? 'sprint' : 'endurance';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'sprint') D.sprintVotes--; else if (prev === 'endurance') D.enduranceVotes--;
+        D.voters[name] = vside;
+        if (vside === 'sprint') D.sprintVotes++; else D.enduranceVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'sprint' ? '💨 SPRINT' : '🐢 ENDURANCE') +
+          ' — SPRINT ' + D.sprintVotes + ' · ENDURANCE ' + D.enduranceVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.sprintVotes >= 3 || D.enduranceVotes >= 3) {
+          D.mode = D.sprintVotes >= 3 ? 'sprint' : 'endurance';
+          D.modeUntil = Date.now() + 45000;
+          D.sprintVotes = 0; D.enduranceVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'sprint'
+            ? '💨 SPRINT tactic for 45s — every runner x1.25 speed!'
+            : '🐢 ENDURANCE tactic for 45s — runners x0.85, but every gift queues +1 bonus runner!' });
+          render();
+        }
+      }
+    } else if (word === 'RAIN') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the track stays dry — no rain right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌧️ RAIN ' + D.chantVotes +
+          '/3 — clouds gather over the stadium…' });
+      }
+    } else if (word === 'UMBRELLA') {
+      if (Date.now() < D.hazardUntil && D.umbrella && !D.umbrella.by[name]) {
+        D.umbrella.by[name] = 1; D.umbrella.count++;
+        awardXP(ev.viewer, 5);
+        if (D.umbrella.count >= 3) {
+          D.hazardUntil = 0; D.umbrella = null; D.umbrellaWins++;
+          setStatus('☂️ UMBRELLA — the track is covered, race on!');
+          feed.push({ viewer: null, text: '☂️ UMBRELLA — chat covers the track, +10 crowd charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '☂️ UMBRELLA ' + D.umbrella.count + '/3 — cover the track!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = state.teams[D.comeback.target];
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          if (target) {
+            voters.slice(0, 2).forEach(function (vn) {
+              var vrec = state.viewers[vn];
+              target.spawnQueue.push({ viewer: vrec ? vrec.viewer : ev.viewer, why: 'rally' });
+              if (vrec) vrec.runners++;
+            });
+            state.totalRunners += 2;
+            applyBoost(target, 10, 10000);
+            pumpSpawns();
+          }
+          burst('📣', 8);
+          feed.push({ viewer: null, text: '📣 RALLY — chat comeback! ' +
+            voters.join(', ') + ' lift ' + (target ? target.country.flag + ' ' +
+            target.country.name : 'the weakest country') + ': +2 runners, +10% speed!' });
+          setStatus('📣 RALLY! The weakest country finds a second wind!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'BATON') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.batonClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var brec = claimRunner(ev, 'golden baton');
+        burst('🏅', 8);
+        feed.push({ viewer: null, text: '🏅 ' + name +
+          ' claims the GOLDEN BATON — ' + (brec.country ? countryByCode(brec.country).flag +
+          ' +1 runner, +15% speed, and' : 'runner held, and') +
+          ' its shine shields the race from the next false start or rain.' });
+        setStatus('🏅 GOLDEN BATON! ' + name + ' takes the golden baton!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🏅 A GOLDEN BATON glints at the finish — chat: BATON to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic rain, hazard expiry, tactic expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'race' && Object.keys(state.teams).length >= 2 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.umbrella && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var rec = ensureViewer(ev);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE country matching, so a
+    // depth word never parses as a country join (none is a name/alias/code)
+    if (['ANTHEM', 'SPRINT', 'ENDURANCE', 'RAIN', 'UMBRELLA', 'RALLY', 'BATON'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var country = matchCountry(ev.text);
-    if (country) { joinCountry(rec, country); return; }
+    if (country) { if (joinCountry(rec, country)) awardXP(ev.viewer, 2); return; }
+    // Plain chat raises crowd charge (5s per-viewer gate) + crew XP.
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) {
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     // Non-country comment = cheer for your country.
     if (rec.country && cooldowns.check('cheer:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
       var c = countryByCode(rec.country);
@@ -815,11 +1148,12 @@
     var rec = ensureViewer(ev);
     rec.gifts++; rec.coins += ev.coins;
     state.totalGifts++;
-    var n = SETTINGS.giftRunners[ev.tier] || 1;
+    var n = (SETTINGS.giftRunners[ev.tier] || 1) + depthDelta().giftBonus; // depth ENDURANCE +1
     if (ev.coins >= SETTINGS.vipThresholdCoins) {
       setBanner('👑 ' + ev.viewer.name + ' sends ' + n + ' runners!');
       TikLive.audio.chaChing();
     }
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop golden batons
     queueRunners(rec, n, ev.tier + ' gift');
   });
   // Likes are per-country, so batch per viewer country via engine meters keyed by code.
@@ -828,6 +1162,7 @@
     if (!likeMeters[code]) {
       likeMeters[code] = TikLive.createLikeMeter(600, function (batch) {
         state.totalLikes += batch;
+        addCharge(Math.floor(batch / 10)); // depth: likes raise crowd charge
         if (!SETTINGS.likeBoostEnabled || !code) { render(); return; }
         state.likeRemainder[code] = (state.likeRemainder[code] || 0) + batch;
         var team = state.teams[code];
@@ -855,6 +1190,7 @@
     var rec = ensureViewer(ev);
     state.totalShares++;
     feed.push({ viewer: ev.viewer, text: '🔁 ' + ev.viewer.name + ' shared the LIVE' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise crowd charge
     if (SETTINGS.shareBonusRunners > 0) queueRunners(rec, SETTINGS.shareBonusRunners, 'share bonus');
     render();
   });
@@ -870,6 +1206,7 @@
       feed.push({ viewer: ev.viewer, text: '➕ ' + ev.viewer.name + ' followed — type your country!' });
       setStatus('➕ Welcome ' + ev.viewer.name + '! Type your country to join the race!');
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise crowd charge
     TikLive.audio.pop();
     render();
   });
@@ -885,6 +1222,7 @@
     runners.forEach(function (r) { if (r.el.parentNode) r.el.parentNode.removeChild(r.el); });
     runners = [];
     state = freshState();
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP
     $('rc-ceremony').className = 'hidden';
     setBanner('🌍 Type your country to join! 🇧🇷 Brazil · 🇮🇳 India · 🇺🇸 USA');
     setStatus('🏟️ Lobby open — waiting for countries…');
@@ -912,7 +1250,29 @@
         totalRunners: state.totalRunners, totalArrived: state.totalArrived,
         totalGifts: state.totalGifts, totalComments: state.totalComments,
         totalLikes: state.totalLikes, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, anthemClaims: D.anthemClaims, overflows: D.overflows,
+        sprintVotes: D.sprintVotes, enduranceVotes: D.enduranceVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, umbrella: D.umbrella ? D.umbrella.count : null,
+        umbrellaWins: D.umbrellaWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, batonClaims: D.batonClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        viewerCountries: (function () { var o = {}; for (var n in state.viewers)
+          o[n] = state.viewers[n].country; return o; })(),
+        heldRunners: (function () { var o = {}; for (var n in state.viewers)
+          o[n] = state.viewers[n].heldRunners; return o; })(),
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

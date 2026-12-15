@@ -101,3 +101,38 @@ live band, and detailed ramwong dancers (sabai sash, patterned sinh,
 curved arms, blinking faces, garlands, spotlight cone, confetti /
 firework / music-note particles) — no external assets, works fully
 offline. Viewer photos, when present, draw as the dancer's face.
+
+## Depth systems
+
+Exact chat words (case-insensitive; anything else is a normal comment
+that still joins the floor and builds the drum +3, once per viewer per
+5s; likes +1 drum per 10 capped 25, gifts +8/+12/+18 by tier):
+
+- **🥁 DRUM** — klong-drum charge meter: at 60–99, DRUM fires +15%
+  energy + a random spotlight; charge hitting 100 unspent is a tempo
+  blowout (−20%). Charge resets either way.
+- **🏮 LANTERN vs 🌸 GARLAND** — binary vote, switchable, first to 3
+  sets a 45s fair mode: LANTERN makes every energy gain ×1.5;
+  GARLAND halves energy decay and every energy loss.
+- **🌧️ RAIN → ☂️ UMBRELLA ×3** — monsoon rain arrives periodically
+  (first ~50s, then ~60s, needs real dancers and ≥30% energy) or by
+  chat RAIN (20s cooldown, ≥30% energy). Three distinct UMBRELLA
+  comments within 10s ride it out (+8%); expiry soaks the floor (−20%).
+- **🎤 ENCORE ×3** — comeback: when energy crashes 20+ below a 60+
+  peak (and ≤55%), three distinct ENCORE comments bring the band back
+  (+25%). Once per crash — it stays open across songs and re-arms
+  only when energy recovers to 70+ through other gains; peak
+  re-bases after a celebration settles.
+- **🌼 GOLD** — every 5th gift drops a Golden Garland (max 3 pending);
+  first GOLD claims +15% energy, a garland + spotlight for the claimer,
+  and a shield that absorbs the next energy loss.
+- **🏆 Fair Crew ranks** — XP for participation (comment 1, vote 2,
+  share 3, umbrella/follow/small gift 5, medium gift 8, drum/encore 10,
+  gold 15, large gift 20); titles Fair Guest → Floor Dancer (10) →
+  Lantern Bearer (25) → Stage Star (50) → Ramwong Legend (100),
+  persisted in localStorage, cleared by reset.
+
+Trigger words are no-ops during a celebration (charge still builds,
+capped at 99). One 48px depth strip under the header shows drum /
+vote / rain-encore-gold context / top Fair Crew rank. Proof:
+`node tests/depth-049.mjs`.

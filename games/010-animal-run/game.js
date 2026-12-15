@@ -46,6 +46,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     idleJogSeconds: 120,          // idle jog crosses the track in ~120s
     resultsSeconds: 10,           // results screen length before the next race
     singleRaceTargetSeconds: 150, // one-country race: par time to beat the clock
+    staminaMax: 100, staminaRegen: 4, draftRegen: 12, draftGap: 90, draftPull: 7,
+    pickLockPct: 50, pickPoints: 50, winnerSupporterPoints: 20,
+    secondWindGap: 250, secondWindBonus: 1.5, restStamina: 35, restCooldownMs: 20000,
     countries: [ // country -> animal (expose the list as a setting)
       { code: 'BRA', name: 'Brazil', flag: '🇧🇷', animal: 'Jaguar', emoji: '🐆', color: '#009739', aliases: ['brazil', 'brasil', 'bra'] },
       { code: 'USA', name: 'United States', flag: '🇺🇸', animal: 'Mustang', emoji: '🐎', color: '#B22234', aliases: ['usa', 'us', 'america', 'united states', 'u.s.', 'u.s.a'] },
@@ -70,7 +73,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   SETTINGS.countries.forEach(function (c) { countryByCode[c.code] = c; });
 
   SETTINGS.singleRaceTargetSeconds = TikLive.roundSeconds(150); // pass13: host round length (0=config default 150s) SETTINGS.idleJogSeconds = Math.round(SETTINGS.singleRaceTargetSeconds * 120 / 150); // pass13
+  var WEATHERS = [
+    { id:'sunny', label:'☀️ SUNNY', note:'fast track' },
+    { id:'rain', label:'🌧️ RAIN', note:'mud bites, stamina refills faster' },
+    { id:'tailwind', label:'🌬️ TAILWIND', note:'+speed, drafting pulls harder' },
+    { id:'heat', label:'🥵 HEATWAVE', note:'stamina drains fast — REST!' }
+  ];
+  var weatherParam = (params.get('weather')||'').toLowerCase();
+  var weatherIdx0 = Math.max(0, WEATHERS.findIndex(function(w){return w.id===weatherParam;}));
   var state = {
+    weatherIdx: weatherIdx0, picks: {}, jockeys: {},
+    stats: { rests:0, secondWinds:0, picksMade:0, picksCorrect:0, draftTicks:0 },
     race: 1,
     phase: 'racing', // racing | results
     raceStartedAt: Date.now(),
@@ -123,7 +136,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function ensureLane(code) {
     if (laneFor(code)) return laneFor(code);
     if (state.laneOrder.length < SETTINGS.maxLanes) {
-      state.lanes[code] = { pos: 0, vel: 0, boostUntil: 0, likes: 0, hops: 0, supporters: {}, gifters: {} };
+      state.lanes[code] = { pos: 0, vel: 0, boostUntil: 0, likes: 0, hops: 0, supporters: {}, gifters: {}, stamina: SETTINGS.staminaMax, drafting:false, secondWind:false, secondWindUsed:false, terrain:null, restReadyAt:0 };
       state.laneOrder.push(code);
       buildTrack();
       return code;
@@ -142,10 +155,56 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.lanes[lane].supporters[viewer.name] = viewer;
     return lane;
   }
+  function weather(){ return WEATHERS[state.weatherIdx % WEATHERS.length]; }
+  function terrainAt(pos){
+    var pct = pos / SETTINGS.trackLength;
+    if (pct >= 0.30 && pct < 0.45) return 'mud';
+    if (pct >= 0.60 && pct < 0.75) return 'hill';
+    return null;
+  }
+  function terrainFactor(kind){
+    if (kind === 'mud') return weather().id === 'rain' ? 0.5 : 0.65;
+    if (kind === 'hill') return weather().id === 'tailwind' ? 0.9 : 0.8;
+    return 1;
+  }
+  function leaderPos(){
+    var m = 0; state.laneOrder.forEach(function(c){ m = Math.max(m, state.lanes[c].pos); }); return m;
+  }
+  function pickCounts(){
+    var out = {}; Object.keys(state.picks).forEach(function(n){ var c = state.picks[n].code; out[c] = (out[c]||0)+1; }); return out;
+  }
+  function jockeyRank(points){
+    return points >= 300 ? '👑 LEGEND' : points >= 150 ? '⭐ STAR' : points >= 60 ? '🏇 PRO' : '🐣 ROOKIE';
+  }
+  function addJockey(viewer, points){
+    if (!viewer || !points) return;
+    var j = state.jockeys[viewer.name] || { viewer: viewer, points: 0, picksWon: 0 };
+    j.points += points; state.jockeys[viewer.name] = j;
+  }
+  function topJockey(){
+    var rows = Object.keys(state.jockeys).map(function(n){ return state.jockeys[n]; })
+      .sort(function(a,b){ return b.points - a.points; });
+    return rows[0] || null;
+  }
+  function renderDepth(){
+    var el = document.getElementById('ar-depth'); if (!el) return;
+    var w = weather(), locked = leaderPos() / SETTINGS.trackLength * 100 >= SETTINGS.pickLockPct;
+    var np = Object.keys(state.picks).length, tj = topJockey();
+    el.innerHTML = '<span class="ar-d-chip">' + w.label + ' · ' + w.note + '</span>' +
+      '<span class="ar-d-chip">' + (locked ? '🔒 PICKS LOCKED' : '🎯 PICK a country before 50%') + ' · ' + np + ' pick' + (np===1?'':'s') + '</span>' +
+      '<span class="ar-d-chip">' + (tj ? '🏇 ' + TikLive.escapeHtml(tj.viewer.name) + ' ' + tj.points + 'pts ' + jockeyRank(tj.points) : '🏇 gift + pick right = jockey pts') + '</span>' +
+      '<div class="ar-d-cmds">💨 draft = stamina back · 🟤 mud 30–45% · ⛰️ hill 60–75% · 😮‍💨 REST · 🌪️ 2ND WIND</div>';
+  }
   function sprint(code, impulse, viewer, points) {
     var lane = state.lanes[code];
     if (!lane || state.phase !== 'racing') return;
-    lane.vel += impulse;
+    if (lane.stamina == null) lane.stamina = SETTINGS.staminaMax;
+    var cost = impulse >= 100 ? 35 : impulse >= 50 ? 22 : impulse >= 20 ? 12 : 0;
+    var factor = cost ? (0.55 + 0.45 * lane.stamina / SETTINGS.staminaMax) : 1;
+    var windBonus = (lane.secondWind && points) ? SETTINGS.secondWindBonus : 1;
+    lane.vel += impulse * factor * windBonus;
+    if (cost) lane.stamina = Math.max(0, lane.stamina - cost * (weather().id==='heat' ? 1.5 : 1));
+    if (viewer && points) addJockey(viewer, points);
     if (viewer) { var ap = animalPos(code); spawnFx('star', ap.x, ap.y - 130, points >= 25 ? 12 : 6, '#ffd93d'); }
     if (viewer) {
       lane.call = viewer.name + (points >= 25 ? ' · MEGA SPRINT' : ' · SPRINT');
@@ -797,6 +856,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ctx.globalAlpha = 0.30; ctx.fillStyle = c.color;
       ctx.fillRect(22, y0 + 7, (ax - 22), g.laneH - 14);
       ctx.globalAlpha = 1;
+      // terrain zones: mud 30-45%, hill 60-75% (same % scale as animal x)
+      [[0.30,0.45,'rgba(84,52,24,.55)','🟤 MUD'],[0.60,0.75,'rgba(120,90,40,.45)','⛰️ HILL']].forEach(function(z){
+        var zx = 196 + z[0]*692, zw = (z[1]-z[0])*692;
+        ctx.fillStyle = z[2]; ctx.fillRect(zx, y0+7, zw, g.laneH-14);
+      });
       // dirt speckles
       ctx.fillStyle = 'rgba(120,72,35,.35)';
       for (var sp2 = 0; sp2 < 14; sp2++) {
@@ -831,6 +895,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(rankText, 896 - rw / 2, y0 + 40);
       ctx.textBaseline = 'alphabetic';
+      // stamina bar + state tags (top-centre of lane)
+      var stam = lane.stamina == null ? 100 : lane.stamina;
+      var bw = 190, bx2 = 540 - bw/2, by2 = y0 + 18;
+      rr(bx2, by2, bw, 20, 10, 'rgba(20,20,28,.75)');
+      rr(bx2+3, by2+3, Math.max(0,(bw-6)*stam/100), 14, 7, stam<25 ? '#ef4444' : stam<55 ? '#f59e0b' : '#4ade80');
+      ctx.font='900 19px system-ui, sans-serif'; ctx.textAlign='center'; ctx.fillStyle='#fff';
+      ctx.fillText('⚡'+Math.round(stam), 540, by2+16);
+      var tag = lane.secondWind ? '🌪️ SECOND WIND x1.5' : lane.drafting ? '💨 DRAFTING' : stam<25 ? '😮‍💨 WINDED — REST!' : lane.terrain==='mud' ? '🟤 IN THE MUD' : lane.terrain==='hill' ? '⛰️ CLIMBING' : '';
+      if (tag){ ctx.font='900 23px system-ui, sans-serif';
+        var tw2 = ctx.measureText(tag).width + 34;
+        rr(540-tw2/2, by2+26, tw2, 36, 18, 'rgba(48,33,55,.88)');
+        ctx.fillStyle='#ffefd0'; ctx.textBaseline='middle'; ctx.fillText(tag,540,by2+45); ctx.textBaseline='alphabetic'; }
+      var pc = pickCounts()[code] || 0;
+      if (pc){ ctx.font='900 23px system-ui, sans-serif'; ctx.textAlign='right'; ctx.fillStyle='#fff';
+        ctx.fillText('🎯×'+pc, 888, y0+g.laneH-18); }
       // supporters chips (bottom-left, clear of the start)
       var names = Object.keys(lane.supporters).slice(0, 4);
       var chipX = 330;
@@ -964,6 +1043,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     winners.forEach(function (code) {
       state.wins[code] = (state.wins[code] || 0) + 1;
     });
+    var correctPickers = Object.keys(state.picks).filter(function(n){ return winners.indexOf(state.picks[n].code) !== -1; });
+    correctPickers.forEach(function(n){
+      addJockey(state.picks[n].viewer, SETTINGS.pickPoints);
+      state.jockeys[n].picksWon++;
+    });
+    state.stats.picksCorrect += correctPickers.length;
+    winners.forEach(function(code){
+      Object.keys(state.lanes[code].supporters).forEach(function(n){
+        addJockey(state.lanes[code].supporters[n], SETTINGS.winnerSupporterPoints);
+      });
+    });
     var topGifters = [];
     winners.forEach(function (code) {
       Object.keys(state.lanes[code].gifters).forEach(function (n) { topGifters.push(state.lanes[code].gifters[n]); });
@@ -986,6 +1076,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     document.getElementById('ar-overlay-title').textContent = title;
     document.getElementById('ar-overlay-sub').textContent = sub;
     document.getElementById('ar-overlay-top').innerHTML = '<div class="ar-ov-head">TOP GIFTERS</div>' +
+      '<div class="ar-ov-row">🎯 ' + correctPickers.length + '/' + Object.keys(state.picks).length +
+        ' picks correct (+' + SETTINGS.pickPoints + ' jockey pts each)' +
+        (correctPickers.length ? ': ' + correctPickers.slice(0,4).map(function(n){return TikLive.escapeHtml(n);}).join(', ') : '') + '</div>' +
       (topGifters.length ? topGifters.map(function (g, i) {
         return '<div class="ar-ov-row">' + (i + 1) + '. ' + TikLive.avatarHTML(g.viewer, 40) + ' ' +
           TikLive.escapeHtml(g.viewer.name) + ' — ' + TikLive.fmtNum(g.points) + ' pts</div>';
@@ -1001,9 +1094,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function resetRace() {
     state.laneOrder.forEach(function (code) {
       var lane = state.lanes[code];
-      lane.pos = 0; lane.vel = 0; lane.moving = 0; lane.callUntil = 0; lane.hopUntil = 0; lane.boostUntil = 0; lane.likes = 0; lane.hops = 0; lane.gifters = {};
+      lane.pos = 0; lane.vel = 0; lane.moving = 0; lane.callUntil = 0; lane.hopUntil = 0; lane.boostUntil = 0; lane.likes = 0; lane.hops = 0; lane.gifters = {}; lane.stamina = SETTINGS.staminaMax; lane.drafting=false; lane.secondWind=false; lane.secondWindUsed=false; lane.terrain=null; lane.restReadyAt=0;
     });
     state.race++;
+    state.picks = {};
+    state.weatherIdx = (state.weatherIdx + 1) % WEATHERS.length;
     state.phase = 'racing';
     state.raceStartedAt = Date.now();
     state.raceElapsed = 0;
@@ -1012,18 +1107,47 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     statusEl.textContent = 'Race ' + state.race + ' — comment your country or flag to join a team!';
     renderTrack();
     renderClock();
+    renderDepth();
     save();
   }
   function save() {
     store.save({
       race: state.race, phase: state.phase, wins: state.wins,
       positions: state.laneOrder.map(function (code) { return { code: code, pos: state.lanes[code].pos }; }),
-      totalGifts: state.totalGifts, totalLikes: state.totalLikes
+      totalGifts: state.totalGifts, totalLikes: state.totalLikes, weather: weather().id,
+      jockeys: Object.keys(state.jockeys).map(function(n){return {name:n,points:state.jockeys[n].points};})
     });
   }
 
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
+    var txt = (ev.text || '').trim();
+    var pickM = txt.match(/^(pick|bet)\b[\s:,-]*(.*)$/i);
+    if (pickM) {
+      var pcode = parseCountry(pickM[2]);
+      if (!pcode) { feed.push({ viewer: ev.viewer, text: '🎯 PICK a country — e.g. PICK Brazil' }); return; }
+      if (state.phase !== 'racing' || leaderPos() / SETTINGS.trackLength * 100 >= SETTINGS.pickLockPct) {
+        feed.push({ viewer: ev.viewer, text: '🔒 picks locked at 50% — next race!' }); return;
+      }
+      if (!state.picks[ev.viewer.name]) state.stats.picksMade++;
+      state.picks[ev.viewer.name] = { code: pcode, viewer: ev.viewer };
+      ensureLane(pcode);
+      feed.push({ viewer: ev.viewer, text: '🎯 picked ' + countryByCode[pcode].flag + ' ' + countryByCode[pcode].animal + ' to win!' });
+      renderDepth(); renderTrack(); return;
+    }
+    if (/^(rest|pace)\b/i.test(txt)) {
+      var rcode = state.viewers[ev.viewer.name] ? state.viewers[ev.viewer.name].country : null;
+      var rlaneCode = rcode ? laneFor(rcode) : null;
+      if (!rlaneCode || state.phase !== 'racing') { feed.push({ viewer: ev.viewer, text: '😮‍💨 join a country first, then REST' }); return; }
+      var rl = state.lanes[rlaneCode];
+      if (Date.now() < (rl.restReadyAt || 0)) { feed.push({ viewer: ev.viewer, text: '😮‍💨 ' + countryByCode[rlaneCode].animal + ' already pacing — REST cooling down' }); return; }
+      rl.restReadyAt = Date.now() + SETTINGS.restCooldownMs;
+      rl.stamina = Math.min(SETTINGS.staminaMax, (rl.stamina == null ? 100 : rl.stamina) + SETTINGS.restStamina);
+      rl.vel *= 0.5; state.stats.rests++;
+      rl.call = ev.viewer.name + ' · REST +' + SETTINGS.restStamina + '⚡'; rl.callUntil = Date.now() + 1800;
+      feed.push({ viewer: ev.viewer, text: '😮‍💨 ' + countryByCode[rlaneCode].animal + ' paces itself — stamina back!' });
+      renderTrack(); return;
+    }
     var code = parseCountry(ev.text);
     if (!code) {
       var v = state.viewers[ev.viewer.name];
@@ -1064,7 +1188,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var hops = Math.floor(lane.likes / SETTINGS.likeHopEvery) - lane.hops;
     if (hops > 0) {
       lane.hops += hops;
-      lane.pos += hops * SETTINGS.likeHopDistance;
+      lane.pos += hops * SETTINGS.likeHopDistance * (lane.secondWind ? 2 : 1);
       lane.hopUntil = Date.now() + 420;
       lane.call = ev.viewer.name + ' · LIKE HOP';
       lane.callUntil = Date.now() + 1500;
@@ -1146,14 +1270,40 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     var jogRate = idle ? SETTINGS.trackLength / SETTINGS.idleJogSeconds : 0;
     var dt = 0.1;
+    var lead = leaderPos(), wNow = weather();
     state.laneOrder.forEach(function (code) {
       var lane = state.lanes[code];
+      if (lane.stamina == null) lane.stamina = SETTINGS.staminaMax;
+      // drafting: tucked 8-90 units behind any rival
+      lane.drafting = state.laneOrder.some(function (o) {
+        if (o === code) return false;
+        var gap = state.lanes[o].pos - lane.pos;
+        return gap >= 8 && gap <= SETTINGS.draftGap;
+      });
+      if (lane.drafting) state.stats.draftTicks++;
+      // second wind: trailing the leader by a quarter track
+      var wasWind = lane.secondWind;
+      lane.secondWind = state.laneOrder.length > 1 && lead > 300 && (lead - lane.pos) >= SETTINGS.secondWindGap;
+      if (lane.secondWind && !lane.secondWindUsed) {
+        lane.secondWindUsed = true; state.stats.secondWinds++;
+        lane.vel += 40; lane.call = '🌪️ SECOND WIND!'; lane.callUntil = now + 2200;
+        var wp = animalPos(code); spawnFx('star', wp.x, wp.y - 150, 10, '#7dd3fc');
+      }
+      // stamina regen / heat drain
+      var regen = (lane.drafting ? SETTINGS.draftRegen : SETTINGS.staminaRegen) *
+        (wNow.id === 'rain' ? 1.5 : wNow.id === 'heat' ? 0.6 : 1);
+      lane.stamina = Math.min(SETTINGS.staminaMax, lane.stamina + regen * dt);
+      if (lane.vel > 60) lane.stamina = Math.max(0, lane.stamina - (wNow.id === 'heat' ? 4 : 2) * dt);
+      lane.terrain = terrainAt(lane.pos);
       var boost = now < lane.boostUntil ? SETTINGS.largeBoostRate : 0;
-      lane.moving = jogRate + boost + lane.vel;
+      var draftPull = lane.drafting ? (wNow.id === 'tailwind' ? 12 : SETTINGS.draftPull) : 0;
+      var tail = wNow.id === 'tailwind' ? 8 : 0;
+      lane.moving = (jogRate + boost + lane.vel + draftPull + tail) * terrainFactor(lane.terrain);
       lane.pos += lane.moving * dt;
       lane.vel *= 0.92; // sprint impulse decays
       if (lane.vel < 0.5) lane.vel = 0;
     });
+    if ((state._depthTick = (state._depthTick || 0) + 1) % 10 === 0) renderDepth();
     renderTrack();
     renderClock();
     // finish line: nose crosses first wins; same-tick crossers = dead heat
@@ -1172,6 +1322,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   buildTrack();
   renderTrack();
   renderClock();
+  renderDepth();
 
   window.__tikliveDemoSequence = [
     { event: { type: 'join', viewer: { name: 'Ava', photoUrl: '' } }, delayMs: 200 },
@@ -1188,6 +1339,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     { event: { type: 'follow', viewer: { name: 'Omar', photoUrl: '' } }, delayMs: 300 },
     { event: { type: 'comment', viewer: { name: 'Omar', photoUrl: '' }, text: 'India' }, delayMs: 300 },
     { event: { type: 'follow', viewer: { name: 'Omar', photoUrl: '' } }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Ivy', photoUrl: '' }, text: 'PICK Japan' }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Ava', photoUrl: '' }, text: 'REST' }, delayMs: 300 },
     { event: { type: 'comment', viewer: { name: 'Ivy', photoUrl: '' }, text: 'Atlantis' }, delayMs: 300 }
   ];
 
@@ -1200,14 +1353,23 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           pos: Math.round(state.lanes[code].pos * 10) / 10,
           pct: Math.round((state.lanes[code].pos / SETTINGS.trackLength) * 100),
           supporters: Object.keys(state.lanes[code].supporters).length,
-          likes: state.lanes[code].likes
+          likes: state.lanes[code].likes,
+          stamina: Math.round(state.lanes[code].stamina == null ? 100 : state.lanes[code].stamina),
+          drafting: !!state.lanes[code].drafting, secondWind: !!state.lanes[code].secondWind,
+          terrain: state.lanes[code].terrain || null
         };
       });
       return {
         game: SETTINGS.gameId, race: state.race, phase: state.phase,
         positions: pos, wins: state.wins, lastWinners: state.lastWinners,
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
-        lanes: state.laneOrder.length, viewersJoined: Object.keys(state.viewers).length
+        lanes: state.laneOrder.length, viewersJoined: Object.keys(state.viewers).length,
+        weather: weather().id, picks: pickCounts(), picksTotal: Object.keys(state.picks).length,
+        pickLocked: leaderPos() / SETTINGS.trackLength * 100 >= SETTINGS.pickLockPct,
+        stats: state.stats,
+        jockeys: Object.keys(state.jockeys).map(function(n){
+          return { name: n, points: state.jockeys[n].points, rank: jockeyRank(state.jockeys[n].points), picksWon: state.jockeys[n].picksWon };
+        }).sort(function(a,b){ return b.points - a.points; })
       };
     },
     reset: function () {
@@ -1222,12 +1384,15 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.raceElapsed = 0;
       state.totalGifts = 0;
       state.totalLikes = 0;
+      state.picks = {}; state.jockeys = {}; state.weatherIdx = weatherIdx0;
+      state.stats = { rests:0, secondWinds:0, picksMade:0, picksCorrect:0, draftTicks:0 };
       state.lastGiftAt = Date.now();
       overlayEl.classList.add('hidden');
       store.clear();
       buildTrack();
       renderTrack();
       renderClock();
+      renderDepth();
     }
   });
 })();
@@ -1240,7 +1405,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   colors: ['#fb923c','#fde047','#4ade80','#38bdf8','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#ar-track', muteBtn: true,
-  teach: ['Comment your COUNTRY to join a team!','Gift = your animal SPRINTS!','50 likes = hop forward!','Follow = sprint for your country!'],
+  teach: ['Comment your COUNTRY to join a team!','Gift = SPRINT (watch stamina ⚡)!','PICK Brazil = bet the winner before 50%!','REST = stamina back · draft a rival!'],
   target: function(){ return {x:540,y:850}; },
   label: function(ev){
     if (ev.type==='gift') return ev.tier==='large'?'🚀 MEGA SPRINT + BOOST!':ev.tier==='medium'?'💨 LONG SPRINT!':'💨 SPRINT!';

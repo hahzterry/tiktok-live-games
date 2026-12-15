@@ -213,6 +213,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     t.steps = Math.min(SETTINGS.stepsToThrone, t.steps + steps);
     t.lastStepAt = now();
     if (t.steps >= SETTINGS.stepsToThrone) { stealCrown(t); return true; }
+    checkLadder(); // depth: a widening gap may open the LADDER comeback
     renderAll();
     return true;
   }
@@ -275,6 +276,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function nextRound() {
     refreshGoal14(); /*pass14 goal*/
+    if (typeof D !== 'undefined' && D) { // depth: LADDER re-arms each round
+      D.ladder = null; D.ladderTarget = null; D.ladderUsed = false; renderDepth();
+    }
     var matchWin = state.ceremony && state.ceremony.matchWin;
     var keep = {
       round: state.round + 1, roundsCompleted: state.roundsCompleted,
@@ -412,9 +416,287 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.lastCrown = saved.lastCrown || null;
   }
 
+  /* ---- DEPTH PASS (bespoke throne-thief): LOOT charge — SNATCH taps
+     the loot sack (+6 loot, 5s per-viewer) and plain chat, likes,
+     gifts, shares and follows also charge it; at 60-99 SNATCH claims
+     the loot for the claimer (shadow-dash +2 steps past the king's
+     gaze, +3 under VEIL, +2 plus 4s smoke under DASH), at 100 unspent
+     the glinting loot trips the ALARM (every thief -1 step). VEIL vs
+     DASH heist-plan vote, first to 3, switchable, 45s (veil: shares/
+     follows charge loot double and the SNATCH claim dashes +3; dash:
+     likes charge loot double and the claim also pops smoke). GUARD
+     PATROL hazard (3 distinct chat spotters call PATROL, or periodic
+     once 3+ heist crew stand) vs HIDE x3 distinct in 8s (+10 loot)
+     or the patrol grabs the leader (-3 steps). LADDER x3 comeback:
+     once a human thief trails the leader by 5+ steps, chat ladders
+     them +4 steps, once per round (re-armed by nextRound). A GOLDEN
+     SCEPTER to claim (SCEPTER: claimer +1 step, gold hood, shield vs
+     the next alarm/patrol) every 5 gifts. Heist Crew XP ranks
+     persisted in localStorage. All depth words exact-match (none is
+     a country name or ME, so joins/steps keep their meaning); depth
+     step rewards are shadow-dashes — they never trigger a catch and
+     grant no steps during the crown celebration. ---- */
+  var CREW_KEY = '079-throne-thief-crew';
+  var D = { loot: 0, lootClaims: 0, overflows: 0, overflowUntil: 0,
+    veilVotes: 0, dashVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, hide: null, hideWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, patrolCallers: {}, patrolSeen: {}, stepsLost: 0,
+    ladder: null, ladderTarget: null, ladderWins: 0, ladderUsed: false,
+    goldenPending: 0, scepterClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, snatchAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Lookout', 'Pickpocket', 'Shadow Walker', 'Master Thief', 'Crown Snatcher'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Heist Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '👑 The golden scepter dazzles the ' + reason + ' — the thieves slip away untouched.' });
+    renderDepth();
+    return true;
+  }
+  function depthSteps(t, steps) { // shadow-dash: no catch, no celebration steps
+    if (!t || t.eliminated || state.phase === 'celebration') return 0;
+    var before = t.steps;
+    t.steps = Math.min(SETTINGS.stepsToThrone, t.steps + steps);
+    t.lastStepAt = now();
+    if (t.steps >= SETTINGS.stepsToThrone) { stealCrown(t); return t.steps - before; }
+    checkLadder();
+    return t.steps - before;
+  }
+  function addLoot(n) {
+    if (n <= 0) return;
+    if (D.loot + n >= 100) {
+      D.loot = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🚨 The loot sack hit 100 unspent — it glints and trips the ALARM!' });
+      if (!consumeShield('alarm')) {
+        var lost = 0;
+        state.thiefOrder.forEach(function (nm) {
+          var t = state.thieves[nm];
+          if (t && !t.eliminated && t.steps > 0) { t.steps--; lost++; }
+        });
+        D.stepsLost += lost;
+        setMoment('🚨 ALARM! Glinting loot — every thief drops back 1 step. SNATCH at 60-99!');
+        feed.push({ viewer: null, text: '🚨 Alarm! ' + lost + ' thief step' + (lost === 1 ? '' : 's') + ' lost in the scramble.' });
+        TikLive.audio.sad();
+        renderAll(); save();
+      }
+    } else D.loot += n;
+    renderDepth();
+  }
+  function checkLadder() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.ladder || D.ladderUsed || state.phase === 'celebration') return;
+    var humans = state.thiefOrder.map(function (n) { return state.thieves[n]; })
+      .filter(function (t) { return t && !t.bot && !t.eliminated; });
+    if (humans.length < 2) return;
+    var lead = null, trailer = null;
+    humans.forEach(function (t) {
+      if (!lead || t.steps > lead.steps) lead = t;
+      if (!trailer || t.steps < trailer.steps) trailer = t;
+    });
+    if (!lead || !trailer || lead === trailer || lead.steps - trailer.steps < 5) return;
+    D.ladder = { by: {}, count: 0 };
+    D.ladderTarget = trailer.name;
+    feed.push({ viewer: null, text: '🪜 ' + trailer.name + ' trails ' + lead.name +
+      ' by ' + (lead.steps - trailer.steps) + ' steps — chat: LADDER x3 to boost them +4!' });
+    renderDepth();
+  }
+  function startPatrol() {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.patrolCallers = {};
+    D.hide = { by: {}, count: 0 };
+    setMoment('🚨 GUARD PATROL! Chat HIDE x3 in 8s or they grab the leader!');
+    feed.push({ viewer: null, text: '🚨 A GUARD PATROL stomps onto the carpet — chat: HIDE x3 in 8s or the leader loses 3 steps!' });
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.loot = 0; D.lootClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.veilVotes = 0; D.dashVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.hide = null;
+    D.hideWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.patrolCallers = {}; D.patrolSeen = {}; D.stepsLost = 0;
+    D.ladder = null; D.ladderTarget = null; D.ladderWins = 0; D.ladderUsed = false;
+    D.goldenPending = 0; D.scepterClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.snatchAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { loot: document.getElementById('d-loot'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      var cn = 'd-chip' + (cls ? ' ' + cls : '');
+      if (el.className !== cn) el.className = cn; };
+    if (Date.now() < D.overflowUntil) set(dEls.loot, '🚨 LOOT ALARM!', 'd-bad');
+    else set(dEls.loot, D.loot >= 60 ? '💰 SNATCH ' + D.loot + '!' : '💰 loot ' + D.loot + '/60',
+      D.loot >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌫️VEIL ' + D.veilVotes + '·💨DASH ' + D.dashVotes +
+      (D.mode === 'veil' ? ' 🌫️' : D.mode === 'dash' ? ' 💨' : ''), D.mode ? 'd-ready' : '');
+    var patrolN = Object.keys(D.patrolCallers).length;
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🚨 HIDE ' + (D.hide ? D.hide.count : 0) + '/3', 'd-bad');
+    else if (D.ladder) set(dEls.context, '🪜 LADDER ' + D.ladder.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '👑 SCEPTER ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '👑 scepter shield up', 'd-ready');
+    else if (patrolN > 0) set(dEls.context, '🚨 PATROL ' + patrolN + '/3', '');
+    else set(dEls.context, '👑 scepter ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Heist Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SNATCH') {
+      if (D.loot >= 60) {
+        var dash = D.mode === 'veil' ? 3 : 2;
+        D.loot = 0; D.lootClaims++; awardXP(ev.viewer, 10);
+        var t = state.thieves[name] || joinThief(ev, null);
+        if (D.mode === 'dash') state.smokeUntil = Math.max(state.smokeUntil, now() + 4000);
+        var gained = depthSteps(t, dash);
+        setMoment('💰 SNATCH! ' + name + ' grabs the loot and shadow-dashes +' + gained + ' steps!');
+        feed.push({ viewer: null, text: '💰 SNATCH — ' + name + ' claims the loot sack: +' + gained +
+          ' shadow steps' + (D.mode === 'dash' ? ' behind a smoke puff' : '') + '!' });
+        TikLive.audio.chaChing();
+        burst('💰');
+        renderAll(); save();
+      } else if (Date.now() - (D.snatchAt[name] || 0) >= 5000) {
+        D.snatchAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '💰 rattles the loot sack — loot ' + (D.loot + 6) + '/60 (SNATCH claims at 60-99).' });
+        addLoot(6);
+      }
+    } else if (word === 'VEIL' || word === 'DASH') {
+      var side = word === 'VEIL' ? 'veil' : 'dash';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'veil') D.veilVotes--; else if (prev === 'dash') D.dashVotes--;
+        D.voters[name] = side;
+        if (side === 'veil') D.veilVotes++; else D.dashVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'veil' ? '🌫️ VEIL' : '💨 DASH') +
+          ' — VEIL ' + D.veilVotes + ' · DASH ' + D.dashVotes + ' (first to 3 sets the heist plan).' });
+        if (D.veilVotes >= 3 || D.dashVotes >= 3) {
+          D.mode = D.veilVotes >= 3 ? 'veil' : 'dash';
+          D.modeUntil = Date.now() + 45000;
+          D.veilVotes = 0; D.dashVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'veil'
+            ? '🌫️ VEIL plan for 45s — shares/follows charge loot double, SNATCH claims dash +3.'
+            : '💨 DASH plan for 45s — likes charge loot double, SNATCH claims pop smoke.' });
+        }
+      }
+    } else if (word === 'PATROL') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🚨 the corridor is quiet — no patrol right now.' });
+      else if (!D.patrolCallers[name]) {
+        D.patrolCallers[name] = 1;
+        D.patrolSeen[name] = (D.patrolSeen[name] || 0) + 1;
+        var n = Object.keys(D.patrolCallers).length;
+        if (n >= 3) startPatrol();
+        else feed.push({ viewer: ev.viewer, text: '🚨 PATROL spotted ' + n + '/3 — two more spotters and the guards march!' });
+      }
+    } else if (word === 'HIDE') {
+      if (Date.now() < D.hazardUntil && D.hide && !D.hide.by[name]) {
+        D.hide.by[name] = 1; D.hide.count++;
+        awardXP(ev.viewer, 5);
+        if (D.hide.count >= 3) {
+          D.hazardUntil = 0; D.hide = null; D.hideWins++;
+          setMoment('🫣 Hidden! The patrol stomps past — keep sneaking!');
+          feed.push({ viewer: null, text: '🫣 HIDE — thieves flatten behind the columns, the patrol passes, +10 loot.' });
+          addLoot(10);
+        } else feed.push({ viewer: ev.viewer, text: '🫣 HIDE ' + D.hide.count + '/3 — hide from the patrol!' });
+      }
+    } else if (word === 'LADDER') {
+      if (D.ladder && !D.ladder.by[name]) {
+        D.ladder.by[name] = 1; D.ladder.count++;
+        awardXP(ev.viewer, 10);
+        if (D.ladder.count >= 3) {
+          var target = D.ladderTarget;
+          D.ladder = null; D.ladderTarget = null; D.ladderUsed = true; D.ladderWins++;
+          var tt = state.thieves[target];
+          var gained2 = tt ? depthSteps(tt, 4) : 0;
+          setMoment('🪜 LADDER! Chat boosts ' + target + ' +' + gained2 + ' steps up the carpet!');
+          feed.push({ viewer: null, text: '🪜 LADDER — chat boosts trailing ' + target + ' +' + gained2 + ' steps!' });
+          TikLive.audio.fanfare();
+          burst('🪜');
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '🪜 LADDER ' + D.ladder.count + '/3 — ladder for ' + D.ladderTarget + '!' });
+      }
+    } else if (word === 'SCEPTER') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.scepterClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var st = state.thieves[name] || joinThief(ev, null);
+        st.gold = true;
+        var gained3 = depthSteps(st, 1);
+        feed.push({ viewer: null, text: '👑 ' + name + ' claims the GOLDEN SCEPTER — gold hood, +' + gained3 +
+          ' step, and its dazzle shields the crew from the next alarm or patrol.' });
+        setMoment('👑 GOLDEN SCEPTER! ' + name + ' snatches it!');
+        TikLive.audio.fanfare();
+        burst('👑');
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic patrol, hazard expiry, plan expiry, ladder watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startPatrol();
+    if (D.hide && t >= D.hazardUntil) {
+      D.hide = null; D.hazardWins++;
+      if (!consumeShield('guard patrol')) {
+        var lead = leader();
+        var lost = lead ? Math.min(3, lead.steps) : 0;
+        if (lead) lead.steps -= lost;
+        D.stepsLost += lost;
+        setMoment('🚨 The patrol grabs ' + (lead ? lead.name : 'the leader') + ' — back ' + lost + ' steps!');
+        feed.push({ viewer: null, text: '🚨 The patrol grabs ' + (lead ? lead.name : 'the leader') +
+          ' by the hood — back ' + lost + ' steps!' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkLadder();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SNATCH', 'VEIL', 'DASH', 'PATROL', 'HIDE', 'LADDER', 'SCEPTER'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addLoot(3); // depth: chat charges loot
+    }
     var name = ev.viewer.name;
     var country = parseCountry(ev.text);
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
@@ -445,6 +727,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addLoot(Math.min(D.mode === 'dash' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'dash' ? 2 : 1))); // depth: likes charge loot (DASH doubles)
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerStep);
@@ -472,6 +756,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    // depth: gifts charge loot, earn XP, drop golden scepters
+    var depthTier = TikLive.tier(ev.coins);
+    if (depthTier === 'large') { awardXP(ev.viewer, 20); addLoot(14); }
+    else if (depthTier === 'medium') { awardXP(ev.viewer, 8); addLoot(10); }
+    else { awardXP(ev.viewer, 5); addLoot(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '👑 Every 5th gift drops a GOLDEN SCEPTER — first SCEPTER takes it (step + gold hood + shield).' });
+    }
+    renderDepth();
     var thief = ensureThief(ev);
     if (!thief) { renderAll(); return; }
     var tier = TikLive.tier(ev.coins);
@@ -513,6 +808,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addLoot(D.mode === 'veil' ? 10 : 5); // depth: shares charge loot (VEIL doubles)
     var thief = ensureThief(ev);
     feed.push({ viewer: ev.viewer, text: '🔁 shared — free step! 🥷' });
     setMoment('🔁 ' + ev.viewer.name + ' shares — free sneak-step!');
@@ -522,6 +818,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addLoot(D.mode === 'veil' ? 10 : 5); // depth: follows charge loot (VEIL doubles)
     var name = ev.viewer.name;
     if (state.thieves[name]) {
       state.thieves[name].gold = true;
@@ -1367,7 +1664,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
           var t = state.thieves[n];
           return { name: n, country: t.country, steps: t.steps,
             caughtCount: t.caughtCount, crownsWon: t.crownsWon,
-            eliminated: t.eliminated, bot: t.bot };
+            eliminated: t.eliminated, bot: t.bot, gold: !!t.gold };
         }),
         leader: lead ? lead.name : null,
         leaderSteps: lead ? lead.steps : 0,
@@ -1379,11 +1676,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
         smokeActive: now() < state.smokeUntil,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        phaseRemainingMs: state.phaseEndsAt ? Math.max(0, state.phaseEndsAt - now()) : 0,
+        loot: D.loot, lootClaims: D.lootClaims, overflows: D.overflows,
+        veilVotes: D.veilVotes, dashVotes: D.dashVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hide: D.hide ? D.hide.count : null,
+        hideWins: D.hideWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        patrolCallers: Object.keys(D.patrolCallers).length,
+        topPatrolCaller: (function () { var t = topOf(D.patrolSeen, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        stepsLost: D.stepsLost,
+        ladder: D.ladder ? D.ladder.count : null, ladderTarget: D.ladderTarget,
+        ladderWins: D.ladderWins, ladderUsed: D.ladderUsed,
+        goldenPending: D.goldenPending, scepterClaims: D.scepterClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       bootAt = now();
       $('tt-ceremony').classList.add('hidden');
       $('tt-last').textContent = '👑 No crown stolen yet — creep to the throne and grab it!';

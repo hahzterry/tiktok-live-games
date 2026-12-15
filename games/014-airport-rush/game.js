@@ -47,6 +47,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     privateJetMinCoins: 2000,    // gift of >= this many coins = private jet
     defaultDestination: 'Tokyo', // destination when nobody voted
     persistMs: 5 * 60 * 1000,    // keep ranks / flight number 5 min across reloads
+    // ---- depth pass: security flag / turbulence / miles / bumped / stamps
+    securityAtFuelFrac: 0.5,     // security flags the queue front once per flight at this fuel fraction
+    securityClearsNeeded: 3,     // distinct CLEAR comments (not the flagged viewer) to clear
+    securitySeconds: 25,         // unclear in time -> flagged traveller goes to the back of the queue
+    turbulenceAtMs: 2500,        // turbulence hits this long after take-off (capped at 30% of flight)
+    braceFuelBonusFrac: 0.15,    // smooth landing: +this fraction of a tank to the NEXT flight
+    roughFuelPenaltyFrac: 0.10,  // rough landing: -this fraction from the next flight's tank
+    upgradeCostMiles: 150,       // comment UPGRADE: spend miles on a first-class seat
+    milesFly: 100, milesWinningVote: 50, milesClear: 40, milesBrace: 25, milesBumped: 75,
+    bumpedBoardingMs: 1200,      // bumped travellers board this fast next flight (priority)
+    milesTitles: [               // lifetime-miles titles
+      { miles: 0, name: 'Rookie' }, { miles: 100, name: 'Tourist' },
+      { miles: 300, name: 'Jetsetter' }, { miles: 600, name: 'Globetrotter' },
+      { miles: 1000, name: 'Sky Legend' }
+    ],
     rankThresholds: [            // frequent-flyer ranks (flights completed)
       { flights: 1, name: 'Bronze Flyer' },
       { flights: 3, name: 'Silver Flyer' },
@@ -125,7 +140,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     phaseEndsAt: 0,
     postcardLeft: 0,
     lastPostcard: null, // {destination, passengers:[names], jets:[names]}
-    lastBoardedAt: Date.now()
+    lastBoardedAt: Date.now(),
+    // ---- depth pass state
+    miles: saved.miles || {},          // name -> spendable miles balance
+    milesEarned: saved.milesEarned || {}, // name -> lifetime miles (titles)
+    upgrades: 0,
+    security: null,        // {name, clears:{}, until} flagged queue-front traveller
+    securityDone: false,   // one security flag per flight
+    securityCleared: 0, securityFailed: 0,
+    turbulence: null,      // {braces:{}, need, until} active in-flight event
+    turbulenceAt: 0, turbulenceDone: false,
+    braceWins: 0, roughLandings: 0,
+    bumpedTotal: 0, lastBumped: [], // left behind at take-off: +miles, priority next flight
+    stamps: saved.stamps || {},     // name -> {city:true} passport stamps
+    stampCities: saved.stampCities || {} // city -> flights landed there (session book)
   };
 
   var flightEl = document.getElementById('ap-flight');
@@ -227,7 +255,67 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     else state.nextFuel = Math.min(SETTINGS.fuelNeeded, state.nextFuel + amount);
   }
   function save() {
-    store.save({ flight: state.flight, ranks: state.ranks, totalLikes: state.totalLikes });
+    store.save({ flight: state.flight, ranks: state.ranks, totalLikes: state.totalLikes, miles: state.miles, milesEarned: state.milesEarned, stamps: state.stamps, stampCities: state.stampCities });
+  }
+
+  // ------------------------------------------------------------ depth pass helpers
+  function addMiles(name, amount) {
+    state.miles[name] = (state.miles[name] || 0) + amount;
+    state.milesEarned[name] = (state.milesEarned[name] || 0) + amount;
+  }
+  function milesTitle(name) {
+    var earned = state.milesEarned[name] || 0, title = SETTINGS.milesTitles[0].name;
+    SETTINGS.milesTitles.forEach(function (t) { if (earned >= t.miles) title = t.name; });
+    return title;
+  }
+  function topMiles() {
+    var best = null;
+    Object.keys(state.milesEarned).forEach(function (n) {
+      if (!best || state.milesEarned[n] > best.earned) best = { name: n, miles: state.miles[n] || 0, earned: state.milesEarned[n], title: milesTitle(n) };
+    });
+    return best;
+  }
+  function stampCount(name) { return state.stamps[name] ? Object.keys(state.stamps[name]).length : 0; }
+  function topStamps() {
+    var best = null;
+    Object.keys(state.stamps).forEach(function (n) {
+      var c = stampCount(n);
+      if (!best || c > best.count) best = { name: n, count: c };
+    });
+    return best;
+  }
+  function isFlagged(name) { return !!(state.security && state.security.name === name); }
+  var dMilesEl = document.getElementById('d-miles'), dSecEl = document.getElementById('d-security'),
+      dTurbEl = document.getElementById('d-turb'), dBumpEl = document.getElementById('d-bumped'),
+      dStampEl = document.getElementById('d-stamps');
+  function renderDepth() {
+    if (!dMilesEl) return;
+    var top = topMiles();
+    dMilesEl.textContent = top ? '🎖️ ' + top.name + ' ' + top.miles + 'mi · ' + top.title : '🎖️ Miles: fly/vote/brace to earn';
+    if (state.security) {
+      var clears = Object.keys(state.security.clears).length;
+      dSecEl.textContent = '🛂 ' + state.security.name + ' FLAGGED — CLEAR ' + clears + '/' + SETTINGS.securityClearsNeeded +
+        ' · ' + Math.max(0, Math.ceil((state.security.until - Date.now()) / 1000)) + 's';
+      dSecEl.className = 'd-chip d-bad';
+    } else {
+      dSecEl.textContent = state.securityDone ? '🛂 Security clear ✓' : '🛂 Security: all clear';
+      dSecEl.className = 'd-chip';
+    }
+    if (state.turbulence) {
+      dTurbEl.textContent = '🌪️ TURBULENCE — BRACE ' + Object.keys(state.turbulence.braces).length + '/' + state.turbulence.need + '!';
+      dTurbEl.className = 'd-chip d-ready';
+    } else {
+      dTurbEl.textContent = state.phase === 'flying' ? '🌪️ Turbulence ahead…' :
+        '🌪️ Smooth ' + state.braceWins + ' · rough ' + state.roughLandings;
+      dTurbEl.className = 'd-chip';
+    }
+    var waiting = state.queue.filter(function (t) { return t.bumped; }).length;
+    dBumpEl.textContent = waiting ? '⭐ ' + waiting + ' bumped — priority boarding!' :
+      '⭐ Bumped comeback: +' + SETTINGS.milesBumped + 'mi';
+    dBumpEl.className = 'd-chip' + (waiting ? ' d-ready' : '');
+    var ts = topStamps(), cities = Object.keys(state.stampCities).length;
+    dStampEl.textContent = '🛂 Stamps: ' + cities + ' cit' + (cities === 1 ? 'y' : 'ies') +
+      (ts ? ' · ' + ts.name + ' ×' + ts.count : '');
   }
 
   // ------------------------------------------------------------ rendering
@@ -264,7 +352,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       : !state.boarded.length && !state.queue.length ? '💬 Comment to board! Then vote a city — Tokyo? Paris? Bali?'
       : state.fuel >= SETTINGS.fuelNeeded ? '⛽ TANK FULL — last call! 🎁 Fast track to jump the queue!'
       : state.fuel > SETTINGS.fuelNeeded * 0.8 ? '❤️ Almost there — likes finish the tank! 🗳️ Vote your city NOW'
-      : '💬 Comment = board + vote city  ❤️ Likes = fuel  🎁 Gifts = fast track / first class / captain';
+      : '💬 Comment = board + vote city  ❤️ Likes = fuel  🎖️ UPGRADE = ' + SETTINGS.upgradeCostMiles + 'mi first class';
+    if (state.security) apCtaEl.textContent = '🛂 ' + state.security.name + ' flagged at security! 💬 Comment CLEAR (' +
+      Object.keys(state.security.clears).length + '/' + SETTINGS.securityClearsNeeded + ') to clear them!';
+    else if (state.turbulence) apCtaEl.textContent = '🌪️ TURBULENCE! 💬 Comment BRACE (' +
+      Object.keys(state.turbulence.braces).length + '/' + state.turbulence.need + ') for a smooth landing + bonus fuel!';
+    renderDepth();
     apCtaEl.classList.toggle('ap-attract', Date.now() - apLastEventAt > 18000 || apEventCount === 0);
     var apTKey = state.phase !== 'boarding' ? '' :
       state.fuel >= SETTINGS.fuelNeeded && !state.boarded.length ? 'nopax' :
@@ -301,6 +394,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       return '<span class="ap-trav' + (t.firstClass ? ' ap-first' : '') + '">' +
         '<span class="ap-trav-pos">' + (i + 1) + '</span>' + TikLive.avatarHTML(t, 44) +
         '<span class="ap-trav-name">' + TikLive.escapeHtml(t.name) + '</span><span class="ap-trav-bag">🧳</span>' +
+        (isFlagged(t.name) ? '<span class="ap-badge">🛂 FLAGGED</span>' : '') +
+        (t.bumped ? '<span class="ap-badge">⭐ BUMPED PRIORITY</span>' : '') +
         (t.newFlyer ? '<span class="ap-badge">NEW FLYER</span>' : '') +
         (t.firstClass ? '<span class="ap-badge ap-badge-gold">FIRST CLASS</span>' : '') +
         (rank ? '<span class="ap-badge ap-badge-rank">' + rank + '</span>' : '') +
@@ -345,6 +440,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.phaseEndsAt = Date.now() + SETTINGS.flightSeconds * 1000;
     // frequent-flyer ranks: every boarded passenger banks one flight
     state.boarded.forEach(function (t) { state.ranks[t.name] = (state.ranks[t.name] || 0) + 1; });
+    // depth: miles for flying + for backing the winning city
+    state.boarded.forEach(function (t) { addMiles(t.name, SETTINGS.milesFly); });
+    Object.keys(state.votesByViewer).forEach(function (n) {
+      if (state.votesByViewer[n] === destName) addMiles(n, SETTINGS.milesWinningVote);
+    });
+    // depth: BUMPED comeback — left in queue = miles + priority boarding next flight
+    state.lastBumped = state.queue.map(function (t) { return t.name; });
+    state.queue.forEach(function (t) { if (!t.bumped) { t.bumped = true; addMiles(t.name, SETTINGS.milesBumped); } });
+    state.bumpedTotal += state.lastBumped.length;
+    if (state.lastBumped.length) feed.push({ viewer: { name: 'Tower' }, text: '⭐ Bumped: ' + state.lastBumped.join(', ') +
+      ' +' + SETTINGS.milesBumped + 'mi + priority boarding next flight!' });
+    state.security = null; // flag expires at take-off; flagged traveller is bumped like the rest
+    // depth: turbulence is coming mid-flight
+    state.turbulence = null; state.turbulenceDone = false;
+    state.turbulenceAt = Date.now() + Math.min(SETTINGS.turbulenceAtMs, SETTINGS.flightSeconds * 300);
     state.lastPostcard = {
       destination: destName,
       passengers: state.boarded.map(function (t) { return { name: t.name, photoUrl: t.photoUrl, color: t.color, firstClass: t.firstClass }; }),
@@ -360,12 +470,27 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     render();
   }
   function land() {
+    // depth: unresolved turbulence = rough landing, next tank takes the hit
+    if (state.turbulence) {
+      state.turbulence = null; state.roughLandings++;
+      var penalty = Math.round(SETTINGS.fuelNeeded * SETTINGS.roughFuelPenaltyFrac);
+      state.nextFuel = Math.max(0, state.nextFuel - penalty);
+      apCallout('🌪️ ROUGH LANDING! -' + penalty + ' next-flight fuel', false, 3200);
+      feed.push({ viewer: { name: 'Tower' }, text: '🌪️ Rough landing — not enough BRACE! Next flight loses ' + penalty + ' fuel.' });
+    }
     state.phase = 'landed';
     state.postcardLeft = SETTINGS.postcardSeconds;
     var pc = state.lastPostcard;
     var flag = cityByName[pc.destination] ? cityByName[pc.destination].flag : '✈️';
     document.getElementById('ap-overlay-dest').textContent = flag + ' ' + pc.destination;
-    document.getElementById('ap-overlay-sub').textContent = 'Flight ' + state.flight + ' landed — ' + pc.passengers.length + ' passenger' + (pc.passengers.length === 1 ? '' : 's') + ' on board';
+    // depth: passport stamps for everyone who flew (incl. private jets)
+    state.stampCities[pc.destination] = (state.stampCities[pc.destination] || 0) + 1;
+    pc.passengers.map(function (x) { return x.name; }).concat(pc.jets).forEach(function (n) {
+      if (!state.stamps[n]) state.stamps[n] = {};
+      state.stamps[n][pc.destination] = true;
+    });
+    document.getElementById('ap-overlay-sub').textContent = 'Flight ' + state.flight + ' landed — ' + pc.passengers.length + ' passenger' + (pc.passengers.length === 1 ? '' : 's') + ' on board · 🛂 ' +
+      Object.keys(state.stampCities).length + (Object.keys(state.stampCities).length === 1 ? ' city' : ' cities') + ' in the stamp book';
     document.getElementById('ap-overlay-pax').innerHTML = pc.passengers.map(function (p) {
       return '<span class="ap-pc-pax">' + TikLive.avatarHTML(p, 56) + '<span>' + TikLive.escapeHtml(p.name) + '</span></span>';
     }).join('') || '<div class="ap-pc-none">No passengers this flight</div>';
@@ -390,6 +515,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.votesByViewer = state.nextVotesByViewer;
     state.nextCaptain = null; state.nextJets = [];
     state.nextVotes = {}; state.nextVotesByViewer = {};
+    state.security = null; state.securityDone = false;
+    state.turbulence = null; state.turbulenceDone = false;
     state.lastBoardedAt = Date.now();
     overlayEl.classList.add('hidden');
     planeEl.classList.remove('ap-takeoff');
@@ -403,6 +530,60 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     apNoteEvent();
     state.events++;
     var text = (ev.text || '').trim();
+    // depth commands: exact leading word; command comments don't create a
+    // traveller or a vote (comment again normally to board/vote).
+    var cmd = /^(clear|brace|upgrade)\b/i.exec(text);
+    if (cmd) {
+      var word = cmd[1].toLowerCase(), who = ev.viewer.name;
+      if (word === 'clear') {
+        if (state.security && who !== state.security.name && !state.security.clears[who]) {
+          state.security.clears[who] = true;
+          var nClears = Object.keys(state.security.clears).length;
+          apFloater(540, 640, '🛂 CLEAR ' + nClears + '/' + SETTINGS.securityClearsNeeded, '#bbf7d0', 46);
+          if (nClears >= SETTINGS.securityClearsNeeded) {
+            var freed = state.security.name, clearers = Object.keys(state.security.clears);
+            clearers.forEach(function (n) { addMiles(n, SETTINGS.milesClear); });
+            state.security = null; state.securityCleared++;
+            apCallout('✅ ' + freed + ' CLEARED SECURITY! +' + SETTINGS.milesClear + 'mi to clearers', true, 3200);
+            feed.push({ viewer: ev.viewer, text: '✅ ' + freed + ' cleared security! Clearers +' + SETTINGS.milesClear + 'mi 🎖️' });
+            TikLive.audio.chaChing();
+          } else feed.push({ viewer: ev.viewer, text: '🛂 CLEAR ' + nClears + '/' + SETTINGS.securityClearsNeeded + ' for ' + state.security.name });
+        }
+      } else if (word === 'brace') {
+        if (state.turbulence && !state.turbulence.braces[who]) {
+          state.turbulence.braces[who] = true;
+          var nBrace = Object.keys(state.turbulence.braces).length;
+          apFloater(540, 420, '🌪️ BRACE ' + nBrace + '/' + state.turbulence.need, '#fde68a', 48);
+          TikLive.audio.beep(520 + nBrace * 90, 110);
+          if (nBrace >= state.turbulence.need) {
+            var bracers = Object.keys(state.turbulence.braces);
+            bracers.forEach(function (n) { addMiles(n, SETTINGS.milesBrace); });
+            var bonus = Math.round(SETTINGS.fuelNeeded * SETTINGS.braceFuelBonusFrac);
+            state.nextFuel = Math.min(SETTINGS.fuelNeeded, state.nextFuel + bonus);
+            state.turbulence = null; state.braceWins++;
+            apCallout('😌 SMOOTH! +' + bonus + ' fuel banked for next flight', true, 3400);
+            feed.push({ viewer: ev.viewer, text: '😌 Turbulence beaten! +' + bonus + ' next-flight fuel, bracers +' + SETTINGS.milesBrace + 'mi 🎖️' });
+            TikLive.audio.fanfare();
+          }
+        }
+      } else { // upgrade: spend miles on first class, no gift needed
+        var uf = findTraveller(who);
+        if (uf && !uf.t.firstClass && (state.miles[who] || 0) >= SETTINGS.upgradeCostMiles) {
+          state.miles[who] -= SETTINGS.upgradeCostMiles;
+          uf.t.firstClass = true; state.upgrades++;
+          apCallout('🥇 ' + who + ' UPGRADES TO FIRST CLASS! (-' + SETTINGS.upgradeCostMiles + 'mi)', true, 3200);
+          apFloater(540, 640, '🥇 FIRST CLASS ' + who + '!', '#fef08a', 46);
+          feed.push({ viewer: ev.viewer, text: '🥇 UPGRADE! ' + who + ' spent ' + SETTINGS.upgradeCostMiles + 'mi on first class (' + state.miles[who] + 'mi left)' });
+          TikLive.audio.chaChing();
+        } else if (uf && uf.t.firstClass) {
+          feed.push({ viewer: ev.viewer, text: 'already first class — miles kept 🎖️' });
+        } else if (uf) {
+          feed.push({ viewer: ev.viewer, text: 'UPGRADE needs ' + SETTINGS.upgradeCostMiles + 'mi — you have ' + (state.miles[who] || 0) + 'mi 🎖️' });
+        }
+      }
+      render();
+      return;
+    }
     var city = matchCity(text);
     var found = findTraveller(ev.viewer.name);
     if (!found) {
@@ -486,6 +667,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           if (ev.coins >= SETTINGS.privateJetMinCoins) {
             // private jet: sender flies their own jet alongside the plane
             var pf = findTraveller(ev.viewer.name);
+            if (isFlagged(ev.viewer.name)) state.security = null;
             if (pf && pf.list === 'queue') state.queue.splice(pf.index, 1);
             if (pf && pf.list === 'boarded') state.boarded.splice(pf.index, 1);
             var jets = state.phase === 'boarding' ? state.privateJets : state.nextJets;
@@ -549,10 +731,37 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       if (apValEl) apValEl.classList.toggle('ap-pop', Math.abs(apFuelShown - apPrevFuel) > 6);
     }
     if (Date.now() > apStreakUntil && apStreak) { apStreak = 0; apComboEl.className = 'hidden'; }
+    if (state.security || state.turbulence) renderDepth();
     if (state.phase === 'boarding') {
-      if (state.queue.length && now - state.lastBoardedAt >= SETTINGS.boardingIntervalMs) {
+      // depth: security flags the queue front once per flight at half a tank
+      // queue>=2: a lone traveller is never flagged (boarding would stall with
+      // nobody aboard and nobody to clear them)
+      if (!state.security && !state.securityDone && state.queue.length >= 2 &&
+          state.fuel >= SETTINGS.fuelNeeded * SETTINGS.securityAtFuelFrac) {
+        state.securityDone = true;
+        state.security = { name: state.queue[0].name, clears: {}, until: now + SETTINGS.securitySeconds * 1000 };
+        apCallout('🛂 ' + state.security.name + ' FLAGGED! Comment CLEAR x' + SETTINGS.securityClearsNeeded + '!', false, 3400);
+        apShake(5, 400);
+        feed.push({ viewer: { name: 'Security' }, text: '🛂 ' + state.security.name + ' flagged! ' + SETTINGS.securityClearsNeeded + ' distinct CLEAR comments in ' + SETTINGS.securitySeconds + 's or back of the queue!' });
+        TikLive.audio.beep(300, 220);
+        render();
+      }
+      if (state.security && now >= state.security.until) {
+        var flaggedName = state.security.name;
+        state.security = null; state.securityFailed++;
+        var fi = state.queue.findIndex(function (x) { return x.name === flaggedName; });
+        if (fi >= 0) state.queue.push(state.queue.splice(fi, 1)[0]);
+        apCallout('🛂 ' + flaggedName + ' SENT TO THE BACK!', false, 3000);
+        feed.push({ viewer: { name: 'Security' }, text: '🛂 ' + flaggedName + ' not cleared in time — back of the queue!' });
+        render();
+      }
+      // boarding skips the flagged traveller; bumped travellers board faster
+      var nextIdx = state.queue.findIndex(function (x) { return !isFlagged(x.name); });
+      var interval = nextIdx >= 0 && state.queue[nextIdx].bumped ? SETTINGS.bumpedBoardingMs : SETTINGS.boardingIntervalMs;
+      if (nextIdx >= 0 && now - state.lastBoardedAt >= interval) {
         state.lastBoardedAt = now;
-        var t = state.queue.shift();
+        var t = state.queue.splice(nextIdx, 1)[0];
+        t.bumped = false;
         state.boarded.push(t);
         feed.push({ viewer: { name: t.name, photoUrl: t.photoUrl }, text: 'boarded! 🛫 Seat ' + state.boarded.length });
         apFloater(224, 430, '🛫 Seat ' + state.boarded.length + ' — ' + t.name, '#bbf7d0', 40);
@@ -561,6 +770,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       }
       if (state.fuel >= SETTINGS.fuelNeeded && state.boarded.length >= 1) takeOff();
     } else if (state.phase === 'flying') {
+      // depth: turbulence hits mid-flight; BRACE goal scales with passengers
+      if (!state.turbulence && !state.turbulenceDone && now >= state.turbulenceAt) {
+        state.turbulenceDone = true;
+        state.turbulence = { braces: {}, need: Math.min(8, Math.max(2, Math.ceil(state.boarded.length / 2))), until: state.phaseEndsAt };
+        apCallout('🌪️ TURBULENCE! Comment BRACE x' + state.turbulence.need + '!', false, 3400);
+        apShake(10, 900);
+        feed.push({ viewer: { name: 'Captain' }, text: '🌪️ Turbulence! ' + state.turbulence.need + ' distinct BRACE comments before landing for bonus fuel!' });
+        TikLive.audio.beep(260, 260);
+        render();
+      }
       if (now >= state.phaseEndsAt) land();
       else renderFlightPath(now);
     } else if (state.phase === 'landed') {
@@ -746,6 +965,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     TikLive.drawAvatar(ax, trav, cx - w / 2 + 29, y, 22, { fallbackBg: trav.color || '#0284c7' }); // pass13
     aText(label, cx + 26, y + 1, 27, '#0c4a6e');
     var badges = [];
+    if (isFlagged(trav.name)) badges.push(['🛂 FLAGGED', '#dc2626']);
+    if (trav.bumped) badges.push(['⭐ BUMPED', '#e11d48']);
     if (trav.newFlyer) badges.push(['NEW FLYER', '#0284c7']);
     if (trav.firstClass) badges.push(['FIRST CLASS', '#d97706']);
     var rank = rankFor(trav.name);
@@ -795,7 +1016,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var W = 1080, H = 1060;
     var flying = state.phase === 'flying', landed = state.phase === 'landed';
     ax.save();
-    var apSpool = state.phase === 'boarding' && state.fuel > SETTINGS.fuelNeeded * 0.9 && !apReduced ? 2.2 : 0;
+    var apSpool = state.turbulence && !apReduced ? 5.5 : state.phase === 'boarding' && state.fuel > SETTINGS.fuelNeeded * 0.9 && !apReduced ? 2.2 : 0;
     var apWallNow = Date.now(); // shake/floaters stamped with Date.now(), rAF now is performance time
     if ((apWallNow < apShakeUntil || apSpool) && !apReduced) {
       var apShK = apWallNow < apShakeUntil ? Math.min(1, (apShakeUntil - apWallNow) / 650) : 0.4;
@@ -1279,7 +1500,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         privateJets: state.privateJets.length,
         ranks: state.ranks, totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         events: state.events,
-        lastDestination: state.lastPostcard ? state.lastPostcard.destination : null
+        lastDestination: state.lastPostcard ? state.lastPostcard.destination : null,
+        queueNames: state.queue.map(function (t) { return t.name; }),
+        boardedNames: state.boarded.map(function (t) { return t.name; }),
+        miles: Object.assign({}, state.miles), milesEarned: Object.assign({}, state.milesEarned),
+        topMiles: topMiles(), upgrades: state.upgrades,
+        security: state.security ? { name: state.security.name, clears: Object.keys(state.security.clears).length,
+          need: SETTINGS.securityClearsNeeded, secsLeft: Math.max(0, Math.ceil((state.security.until - Date.now()) / 1000)) } : null,
+        securityCleared: state.securityCleared, securityFailed: state.securityFailed,
+        turbulence: state.turbulence ? { braces: Object.keys(state.turbulence.braces).length, need: state.turbulence.need,
+          secsLeft: Math.max(0, Math.ceil((state.turbulence.until - Date.now()) / 1000)) } : null,
+        braceWins: state.braceWins, roughLandings: state.roughLandings,
+        bumpedTotal: state.bumpedTotal, lastBumped: state.lastBumped.slice(),
+        bumpedWaiting: state.queue.filter(function (t) { return t.bumped; }).length,
+        stamps: Object.keys(state.stamps).reduce(function (o, n) { o[n] = stampCount(n); return o; }, {}),
+        stampCities: Object.keys(state.stampCities), topStamps: topStamps()
       };
     },
     reset: function () {
@@ -1296,6 +1531,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.nextVotes = {}; state.nextVotesByViewer = {};
       state.nextCaptain = null; state.nextJets = [];
       state.ranks = {};
+      state.miles = {}; state.milesEarned = {}; state.upgrades = 0;
+      state.security = null; state.securityDone = false; state.securityCleared = 0; state.securityFailed = 0;
+      state.turbulence = null; state.turbulenceAt = 0; state.turbulenceDone = false;
+      state.braceWins = 0; state.roughLandings = 0;
+      state.bumpedTotal = 0; state.lastBumped = [];
+      state.stamps = {}; state.stampCities = {};
       state.totalLikes = 0;
       state.totalGifts = 0;
       state.events = 0;

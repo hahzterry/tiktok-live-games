@@ -216,6 +216,10 @@
     state.roundWinner = null;
     state.phaseEndsAt = now() + SETTINGS.countdownMs;
     state.lastActivityAt = now();
+    if (typeof D !== 'undefined' && D) { // depth: LADDER re-arms per round, wobble clears
+      D.ladderUsed = false; D.ladder = null;
+      D.hazardUntil = 0; D.brace = null; D.chantBy = {}; D.chantVotes = 0;
+    }
     $('h-ceremony').className = 'hidden';
     $('h-banner').textContent = '🌀 ROUND ' + state.round + ' — type LEFT or RIGHT! 3… 2… 1…';
     setMoment('🌀 Round ' + state.round + ' — first ball to the base wins!');
@@ -229,6 +233,12 @@
     setMoment('⚔️ GO! Small drops, medium steals, large resets the rival!');
     TikLive.audio.pop();
     render();
+    if (typeof D !== 'undefined' && D) { // depth: banked SPIRAL/ORB/LADDER drops land
+      var banked = D.banked; D.banked = { left: 0, right: 0 };
+      SIDES.forEach(function (s) {
+        if (banked[s] > 0 && state.phase === 'duel') dropBall(s, banked[s], null, 'depth-banked');
+      });
+    }
   }
   function dropBall(side, floors, ev, why) {
     if (state.phase !== 'duel') return 0;
@@ -247,6 +257,7 @@
       }
       endRound(side);
     }
+    if (typeof checkLadder === 'function') checkLadder(); // depth comeback watch
     render();
     return applied;
   }
@@ -345,8 +356,9 @@
     state.lastActivityAt = now();
     state.lastActor[side] = ev.viewer;
     var before = state.progress[rival];
-    state.progress[rival] = Math.max(0, before - SETTINGS.mediumStealFloors);
-    feed.push({ viewer: ev.viewer, text: '🥷 stole a floor from ' + sideLabel(rival) + '!' });
+    var stealFloors = SETTINGS.mediumStealFloors + (depthSpikes() ? 1 : 0); // depth SPIKES vote
+    state.progress[rival] = Math.max(0, before - stealFloors);
+    feed.push({ viewer: ev.viewer, text: '🥷 stole ' + stealFloors + ' floor' + (stealFloors === 1 ? '' : 's') + ' from ' + sideLabel(rival) + '!' });
     setMoment('🥷 ' + ev.viewer.name + ' steals a ' + sideLabel(rival) + ' floor!');
     setLast('🥷 Steal! ' + sideLabel(rival) + ' pushed back to floor ' + state.progress[rival]);
     TikLive.audio.sad(); burst('🥷');
@@ -373,19 +385,329 @@
     render();
   }
 
+  /* ---- DEPTH PASS (bespoke helix-duel; best-of-3 tower loop unchanged):
+     SPIN charge — likes (+1 per 10), plain chat (+3, 5s per-viewer gate)
+     and SPIRAL pumps (+6, 5s) spin the towers, gifts (+6/+10/+14 by
+     tier), shares and follows (+5) too; at 60-99 SPIRAL claims a SPIRAL
+     SURGE (claimer side ball drops 2 floors — banked to the next duel
+     if claimed between rounds — plus a shield for that side), at 100
+     unspent the spin SLIPS: the leading ball climbs back 2 floors,
+     floored at the halfway checkpoint once passed, never above the top
+     (a dead-level tie slips both balls 1). GREASE vs SPIKES vote, first
+     to 3 distinct, switchable, 45s (grease: small gifts drop +1 extra
+     floor; spikes: medium steals push the rival up 2 floors instead of
+     1). TOWER WOBBLE hazard: 3 distinct viewers chanting WOBBLE (or the
+     periodic armed wobble, 3+ side members) vs STEADY x3 distinct in 8s
+     (+10 charge) or it bites (leader slips 2 floored as above, charge
+     -15). LADDER x3 comeback: a side trailing by 3+ floors locks in,
+     LADDER x3 distinct drops its ball 2 — once per round, re-armed when
+     a round starts. A GOLDEN ORB to claim (ORB: claimer side drops 1 +
+     shield) every 5 gifts. A side's shield blocks one slip/wobble bite
+     against it. Helix Crew XP ranks persisted in localStorage. All depth
+     words exact-match (case-insensitive) and are intercepted BEFORE the
+     LEFT/RIGHT comment path, so a depth word never joins a side (an
+     unjoined claimer backs the trailing side without joining); inactive
+     STEADY/LADDER/ORB are no-ops. ---- */
+  var CREW_KEY = '093-helix-duel-crew';
+  var D = { charge: 0, spiralClaims: 0, overflows: 0, overflowUntil: 0,
+    greaseVotes: 0, spikesVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null,
+    braceWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    ladder: null, ladderWins: 0, ladderUsed: false,
+    goldenPending: 0, orbClaims: 0, giftsSeen: 0,
+    shield: { left: false, right: false }, shieldedPenalties: 0,
+    banked: { left: 0, right: 0 },
+    crew: {}, rankUps: 0, chatAt: {}, spiralAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Spinner', 'Tower Runner', 'Spiral Ace', 'Helix Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Helix Crew.' }); }
+    saveCrew();
+  }
+  function depthGrease() { return typeof D !== 'undefined' && !!D && D.mode === 'grease'; }
+  function depthSpikes() { return typeof D !== 'undefined' && !!D && D.mode === 'spikes'; }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  // Claimer side without ever joining: own side, else the trailing side.
+  function depthSide(ev) {
+    return state.sides[ev.viewer.name] ||
+      (state.progress.left <= state.progress.right ? 'left' : 'right');
+  }
+  function depthDrop(side, floors, ev) {
+    if (state.phase === 'duel') return dropBall(side, floors, ev, 'depth');
+    D.banked[side] += floors;
+    return 0;
+  }
+  // Leader slip: floored at the halfway checkpoint once passed, never
+  // above the top; a shielded side spends its shield instead.
+  function leaderSlip(n) {
+    var out = { moved: 0, shielded: 0 };
+    if (state.phase !== 'duel') return out;
+    var half = Math.floor(SETTINGS.floorsPerTower / 2);
+    var targets = state.progress.left === state.progress.right
+      ? (state.progress.left > 0 ? SIDES.map(function (s) { return { side: s, n: 1 }; }) : [])
+      : [{ side: state.progress.left > state.progress.right ? 'left' : 'right', n: n }];
+    targets.forEach(function (t) {
+      var floorAt = state.progress[t.side] >= half ? half : 0;
+      if (state.progress[t.side] <= floorAt) return;
+      if (D.shield[t.side]) {
+        D.shield[t.side] = false; D.shieldedPenalties++; out.shielded++;
+        feed.push({ viewer: null, text: '🛡️ ' + sideLabel(t.side) + ' shield blocks the slip!' });
+        return;
+      }
+      var before = state.progress[t.side];
+      state.progress[t.side] = Math.max(floorAt, before - t.n);
+      state.finishAt[t.side] = 0;
+      out.moved += before - state.progress[t.side];
+    });
+    if (out.moved || out.shielded) render();
+    return out;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌀 Spin charge hit 100 unspent — SPIN SLIP!' });
+      var slip = leaderSlip(2);
+      setMoment('🌀 SPIN SLIP! Leader climbs back ' + slip.moved +
+        ' (checkpoint safe) — claim SPIRAL at 60-99!');
+      feed.push({ viewer: null, text: '🌀 Slip: leader back ' + slip.moved +
+        ' floors, floored at the checkpoint/top' +
+        (slip.shielded ? ', shield spent' : '') + '.' });
+      TikLive.audio.sad();
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkLadder() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.ladder || D.ladderUsed || state.phase !== 'duel') return;
+    var gap = state.progress.left - state.progress.right;
+    if (Math.abs(gap) < 3) return;
+    var trailing = gap > 0 ? 'right' : 'left';
+    D.ladder = { side: trailing, round: state.round, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🪜 ' + sideLabel(trailing) + ' trails by ' +
+      Math.abs(gap) + ' floors — chat comeback: LADDER x3 to drop them 2!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.brace = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🌬️ TOWER WOBBLE! Both towers sway — chat STEADY x3 in 8s!');
+    feed.push({ viewer: null, text: '🌬️ TOWER WOBBLE' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: STEADY x3 in 8s or the leader slips!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.brace = null; D.hazardWins++;
+    var slip = leaderSlip(2);
+    if (!(slip.shielded && !slip.moved)) D.charge = Math.max(0, D.charge - 15);
+    setMoment('🌬️ The wobble bites — leader slips ' + slip.moved + ', spin -15!');
+    feed.push({ viewer: null, text: '🌬️ Wobble bite: leader back ' + slip.moved +
+      ' floors (checkpoint safe), spin charge -15.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.spiralClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.greaseVotes = 0; D.spikesVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.brace = null;
+    D.braceWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.ladder = null; D.ladderWins = 0; D.ladderUsed = false;
+    D.goldenPending = 0; D.orbClaims = 0; D.giftsSeen = 0;
+    D.shield = { left: false, right: false }; D.shieldedPenalties = 0;
+    D.banked = { left: 0, right: 0 };
+    D.crew = {}; D.rankUps = 0; D.chatAt = {}; D.spiralAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { spiral: document.getElementById('d-spiral'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.spiral, '🌀 SLIP!', 'd-bad');
+    else set(dEls.spiral, D.charge >= 60 ? '🌀 SPIRAL ' + D.charge + '!' : '🌀 spin ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🛢️GREASE ' + D.greaseVotes + '·📌SPIKES ' + D.spikesVotes +
+      (D.mode === 'grease' ? ' 🛢️' : D.mode === 'spikes' ? ' 📌' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌬️ STEADY ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.ladder) set(dEls.context, '🪜 LADDER ' + D.ladder.count + '/3 →' +
+      (D.ladder.side === 'left' ? '🔵' : '🔴'), 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌬️ WOBBLE ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🟡 ORB ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield.left || D.shield.right) set(dEls.context,
+      '🛡️ shield ' + (D.shield.left ? '🔵' : '') + (D.shield.right ? '🔴' : ''), 'd-ready');
+    else set(dEls.context, '🟡 orb ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Helix XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SPIRAL') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.spiralClaims++; awardXP(ev.viewer, 10);
+        var side = depthSide(ev);
+        D.shield[side] = true;
+        burst('🌀');
+        feed.push({ viewer: null, text: '🌀 SPIRAL SURGE — ' + name + ' sends ' +
+          sideLabel(side) + ' down 2 floors with a shield!' });
+        setMoment('🌀 SPIRAL SURGE! ' + name + ' drops ' + sideLabel(side) + ' by 2 + shield!');
+        TikLive.audio.fanfare();
+        depthDrop(side, 2, ev);
+        render();
+      } else if (Date.now() - (D.spiralAt[name] || 0) >= 5000) {
+        D.spiralAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🌀 spins the towers — ' +
+          (D.charge + 6) + '/60 (SPIRAL surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'GREASE' || word === 'SPIKES') {
+      var vside = word === 'GREASE' ? 'grease' : 'spikes';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'grease') D.greaseVotes--; else if (prev === 'spikes') D.spikesVotes--;
+        D.voters[name] = vside;
+        if (vside === 'grease') D.greaseVotes++; else D.spikesVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'grease' ? '🛢️ GREASE' : '📌 SPIKES') +
+          ' — GREASE ' + D.greaseVotes + ' · SPIKES ' + D.spikesVotes +
+          ' (first to 3 sets the towers).' });
+        if (D.greaseVotes >= 3 || D.spikesVotes >= 3) {
+          D.mode = D.greaseVotes >= 3 ? 'grease' : 'spikes';
+          D.modeUntil = Date.now() + 45000;
+          D.greaseVotes = 0; D.spikesVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'grease'
+            ? '🛢️ GREASED towers for 45s — small gifts drop +1 extra floor!'
+            : '📌 SPIKED towers for 45s — steals push the rival up 2 floors!' });
+          render();
+        }
+      }
+    } else if (word === 'WOBBLE') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌬️ the towers stand steady — no wobble right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌬️ WOBBLE ' + D.chantVotes +
+          '/3 — the crowd is shaking the towers!' });
+      }
+    } else if (word === 'STEADY') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++;
+          setMoment('🌬️ Steadied! The towers stop swaying!');
+          feed.push({ viewer: null, text: '🌬️ STEADY — chat steadies the towers, +10 spin charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🌬️ STEADY ' + D.brace.count + '/3 — steady the towers!' });
+      }
+    } else if (word === 'LADDER') {
+      if (D.ladder && !D.ladder.by[name]) {
+        D.ladder.by[name] = 1; D.ladder.count++;
+        D.ladder.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.ladder.count >= 3) {
+          var lside = D.ladder.side, voters = D.ladder.voters;
+          D.ladder = null; D.ladderUsed = true; D.ladderWins++;
+          burst('🪜');
+          feed.push({ viewer: null, text: '🪜 LADDER — chat comeback! ' +
+            voters.join(', ') + ' drop ' + sideLabel(lside) + ' by 2 floors!' });
+          setMoment('🪜 LADDER! ' + sideLabel(lside) + ' climbs back into the duel!');
+          TikLive.audio.fanfare();
+          depthDrop(lside, 2, ev);
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🪜 LADDER ' + D.ladder.count +
+          '/3 — ladder ' + sideLabel(D.ladder.side) + '!' });
+      }
+    } else if (word === 'ORB') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.orbClaims++;
+        awardXP(ev.viewer, 15);
+        var oside = depthSide(ev);
+        D.shield[oside] = true;
+        burst('🟡');
+        feed.push({ viewer: null, text: '🟡 ' + name + ' claims the GOLDEN ORB — ' +
+          sideLabel(oside) + ' drops 1 floor and gains a shield!' });
+        setMoment('🟡 GOLDEN ORB! ' + name + ' takes the golden orb for ' + sideLabel(oside) + '!');
+        TikLive.audio.fanfare();
+        depthDrop(oside, 1, ev);
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🟡 A GOLDEN ORB rolls onto the tower — chat: ORB to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 8 : 5);
+    addCharge(tier === 'large' ? 14 : tier === 'medium' ? 10 : 6);
+    checkLadder();
+  }
+  renderDepth();
+  // depth: periodic wobble, hazard expiry, tower-mode expiry, ladder watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(state.sides).length >= 3 && state.phase === 'duel' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.brace && t >= D.hazardUntil) {
+      if (state.phase === 'duel') hazardBite();
+      else { D.brace = null; D.hazardUntil = 0; }
+    }
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkLadder();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     remember(ev);
     var t = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE LEFT/RIGHT (no side join)
+    if (['SPIRAL', 'GREASE', 'SPIKES', 'WOBBLE', 'STEADY', 'LADDER', 'ORB'].indexOf(t) >= 0) {
+      handleDepthWord(ev, t); render(); return;
+    }
     if (t === 'LEFT' || t === 'A') joinSide(ev, 'left');
     else if (t === 'RIGHT' || t === 'B') joinSide(ev, 'right');
-    else feed.push({ viewer: ev.viewer, text: '💬 ' + String(ev.text || '').slice(0, 40) });
+    else {
+      feed.push({ viewer: ev.viewer, text: '💬 ' + String(ev.text || '').slice(0, 40) });
+      if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat spins towers
+        D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
+    }
     render();
   });
   // Likes are batched per side; unjoined likers back the trailing side.
   var likeQueue = { left: 0, right: 0 };
   var likeMeter = TikLive.createLikeMeter(600, function () {
+    var likeBatchTotal = likeQueue.left + likeQueue.right;
     SIDES.forEach(function (side) {
       var batch = likeQueue[side];
       likeQueue[side] = 0;
@@ -401,6 +723,7 @@
         if (state.phase !== 'duel') break;
       }
     });
+    addCharge(Math.floor(likeBatchTotal / 10)); // depth: likes spin towers
     render();
   });
   TikLive.on('like', function (ev) {
@@ -414,19 +737,22 @@
     var side = sideOf(ev, true);
     state.gifters[side][ev.viewer.name] =
       (state.gifters[side][ev.viewer.name] || 0) + (ev.coins || 0);
+    var tier = ev.tier || TikLive.tier(ev.coins);
     if (state.phase !== 'duel') {
       // Between rounds: bank the drop into the next round's opening.
       feed.push({ viewer: ev.viewer, text: '🎁 gift banked — ' + sideLabel(side) + ' drops first next round!' });
       setTimeout(function () {
         if (state.phase === 'duel') giftDrop(ev, side, SETTINGS.smallDropFloors, '🎁');
       }, SETTINGS.countdownMs + SETTINGS.recapMs + 200);
+      depthGift(ev, tier); // depth: gifts spin towers, earn XP, drop golden orbs
       render();
       return;
     }
-    var tier = ev.tier || TikLive.tier(ev.coins);
-    if (tier === 'small') giftDrop(ev, side, SETTINGS.smallDropFloors, '⬇️');
+    if (tier === 'small') giftDrop(ev, side,
+      SETTINGS.smallDropFloors + (depthGrease() ? 1 : 0), '⬇️'); // depth GREASE vote
     else if (tier === 'medium') giftSteal(ev, side);
     else giftReset(ev, side);
+    depthGift(ev, tier); // depth: gifts spin towers, earn XP, drop golden orbs
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
@@ -435,6 +761,7 @@
     setMoment('➕ ' + ev.viewer.name + ' follows — ' + sideLabel(side) + ' drops!');
     TikLive.audio.pop(); burst('➕');
     if (state.phase === 'duel') dropBall(side, SETTINGS.followDropFloors, ev, 'follow');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows spin towers
     render();
   });
   TikLive.on('share', function (ev) {
@@ -442,6 +769,7 @@
     remember(ev);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the duel — burst! 🎉' });
     setMoment('🔁 ' + ev.viewer.name + ' shared — duel hype!');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares spin towers
     TikLive.audio.pop(); burst('🎉');
     render();
   });
@@ -475,6 +803,7 @@
     return html;
   }
   function render() {
+    if (typeof renderDepth === 'function') renderDepth();
     $('h-left-score').textContent = state.scores.left + ' · ' + sideCount('left') + ' fans';
     $('h-right-score').textContent = state.scores.right + ' · ' + sideCount('right') + ' fans';
     $('h-round').textContent = state.round + ' · ' + state.scores.left + '–' + state.scores.right;
@@ -496,6 +825,7 @@
   function reset() {
     var wins = state.matchWins;
     state = freshState();
+    if (typeof D !== 'undefined' && D) resetDepthAll();
     state.matchWins = wins;
     startRound();
   }
@@ -511,7 +841,26 @@
         likeTotals: state.likeTotals,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, spiralClaims: D.spiralClaims, overflows: D.overflows,
+        greaseVotes: D.greaseVotes, spikesVotes: D.spikesVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        brace: D.brace ? D.brace.count : null,
+        braceWins: D.braceWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        ladder: D.ladder ? D.ladder.count : null,
+        ladderSide: D.ladder ? D.ladder.side : null,
+        ladderWins: D.ladderWins, ladderUsed: D.ladderUsed,
+        goldenPending: D.goldenPending, orbClaims: D.orbClaims,
+        giftsSeen: D.giftsSeen, shield: { left: D.shield.left, right: D.shield.right },
+        shieldedPenalties: D.shieldedPenalties,
+        banked: { left: D.banked.left, right: D.banked.right },
+        crewXP: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var tp = topOf(D.crew, true);
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     }
   });

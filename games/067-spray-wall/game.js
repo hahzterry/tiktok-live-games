@@ -237,6 +237,7 @@
     } else {
       state.gallerySnapshots++;
       state.wallNumber++;
+      resetSessionDepth(); // depth: fresh mist/vote/buff/rewind/nozzle/shield each wall (crew XP persists)
       state.completed = [];
       feed.push({ viewer: null, text: '🖼️ Wall full! Gallery snapshot saved — fresh wall #' + state.wallNumber });
       burst('🖼️', 10);
@@ -705,9 +706,283 @@
     return false;
   }
 
+  /* ---- DEPTH PASS (bespoke spray-wall): can MIST charge — SPRAY taps
+     the can (+6 mist, 5s per-viewer) and normal chat/likes/gifts/shares/
+     follows also charge it; at 60-99 SPRAY is a full-can blast for the
+     claimer (front of the queue + portrait upgraded a tier, spray-speed
+     boost +0.8), at 100 unspent the NOZZLE CLOGS (boost wiped, current
+     portrait loses 15% of its dots to re-spray). WILDSTYLE vs STENCIL
+     vote, first to 3, switchable, 45s (wildstyle: shares/follows charge
+     mist double; stencil: likes charge mist double). BUFF SQUAD hazard
+     (periodic, also chat-spotted BUFF once 3+ mural crew stand) vs GUARD
+     x3 distinct in 8s (+10 mist) or the squad buffs the newest portrait
+     off the wall. REWIND x3 comeback: once a portrait is on the wall and
+     3+ wait, chat rewinds the back-of-queue viewer (no portrait yet) to
+     the front with an upgrade, once per wall. A GOLDEN NOZZLE to claim
+     (NOZZLE: front of the queue, gold outline, shield vs the next clog/
+     buff penalty) every 5 gifts. Mural Crew XP ranks persisted in
+     localStorage. All depth words exact-match, no-op while the clear-coat
+     sealing celebration is up; a fresh wall resets depth, crew persists. ---- */
+  var CREW_KEY = '067-spray-wall-crew';
+  var D = { mist: 0, sprayClaims: 0, clogs: 0, clogUntil: 0,
+    wildVotes: 0, stencilVotes: 0, mode: null, modeUntil: 0, voters: {},
+    buffs: 0, lastBuffAt: 0, hazardUntil: 0, guard: null, guardWins: 0, buffWins: 0,
+    nextBuffAt: Date.now() + 50000, buffCallers: {},
+    rewind: null, rewindWins: 0, rewindUsed: false,
+    goldenPending: 0, nozzleClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, sprayAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Tagger', 'Writer', 'Mural Master', 'Wall Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Mural Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'sealing'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden nozzle shields the mural from the ' + reason + ' — the wall holds.' });
+    renderDepth();
+    return true;
+  }
+  function upgradeEntry(entry) {
+    if (entry.size === 'standard') { entry.size = 'large'; entry.splash = true; }
+    else if (entry.size === 'large') { entry.size = 'xl'; entry.splash = true; entry.gold = true; }
+    else { entry.splash = true; entry.gold = true; }
+  }
+  function frontEntry(ev, via, opts) {
+    var name = ev.viewer.name;
+    if (isCurrent(name)) { upgradeEntry(state.current); return state.current; }
+    var idx = queuePos(name) - 1, entry;
+    if (idx >= 0) { entry = state.queue.splice(idx, 1)[0]; }
+    else entry = { viewer: viewerObj(ev), size: 'standard', splash: false,
+      gold: false, via: via, coins: 0, at: Date.now() };
+    if (opts && opts.upgrade) upgradeEntry(entry);
+    if (opts && opts.gold) { entry.gold = true; entry.splash = true;
+      if (entry.size === 'standard') entry.size = 'large'; }
+    state.queue.unshift(entry);
+    if (!state.current || state.current.decorative) { state.current = null; startNext(); }
+    return entry;
+  }
+  function addMist(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.mist + n >= 100) {
+      D.mist = 0; D.clogs++; D.clogUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫧 The mist hit 100 unspent — the NOZZLE CLOGS mid-portrait!' });
+      if (!consumeShield('clogged nozzle')) {
+        state.boost = 0;
+        var cur = state.current;
+        if (cur && cur.dots) cur.revealed = Math.max(0, cur.revealed - Math.floor(cur.dots.length * 0.15));
+        feed.push({ viewer: null, text: '🧑‍🎨 Splutter! Spray speed wiped and 15% of the portrait needs re-spraying.' });
+        renderAll();
+      }
+    } else D.mist += n;
+    renderDepth();
+  }
+  function checkRewind() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.rewind || D.rewindUsed) return;
+    if (state.completedCount < 1 || state.queue.length < 3) return;
+    var back = state.queue[state.queue.length - 1];
+    var fame = state.fame[back.viewer.name];
+    if (fame && fame.portraits > 0) return;
+    D.rewind = { by: {}, count: 0, target: back.viewer.name };
+    feed.push({ viewer: null, text: '⏪ ' + back.viewer.name + ' is stuck at the back of the queue — chat: REWIND x3 to rewind them to the front!' });
+    renderDepth();
+  }
+  function startBuff(caller) {
+    var now = Date.now();
+    D.lastBuffAt = now; D.hazardUntil = now + 8000; D.buffs++;
+    D.nextBuffAt = now + 60000;
+    D.guard = { by: {}, count: 0 };
+    if (caller) D.buffCallers[caller] = (D.buffCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🪣 The BUFF SQUAD rolls up with grey paint' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: GUARD x3 in 8s or the newest portrait gets buffed!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.mist = 0; D.clogUntil = 0;
+    D.wildVotes = 0; D.stencilVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.guard = null; D.nextBuffAt = Date.now() + 50000;
+    D.rewind = null; D.rewindUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.sprayAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.sprayClaims = 0; D.clogs = 0;
+    D.buffs = 0; D.lastBuffAt = 0; D.guardWins = 0; D.buffWins = 0; D.buffCallers = {};
+    D.rewindWins = 0; D.nozzleClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { mist: document.getElementById('d-mist'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.clogUntil) set(dEls.mist, '🫧 NOZZLE CLOG!', 'd-bad');
+    else set(dEls.mist, D.mist >= 60 ? '🎨 SPRAY ' + D.mist + '!' : '🎨 mist ' + D.mist + '/60',
+      D.mist >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🔥WILDSTYLE ' + D.wildVotes + '·🧩STENCIL ' + D.stencilVotes +
+      (D.mode === 'wildstyle' ? ' 🔥' : D.mode === 'stencil' ? ' 🧩' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🪣 GUARD ' + (D.guard ? D.guard.count : 0) + '/3', 'd-bad');
+    else if (D.rewind) set(dEls.context, '⏪ REWIND ' + D.rewind.target.slice(0, 8) + ' ' + D.rewind.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ NOZZLE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ nozzle ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Mural Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '💎 the clear-coat is sealing — hold that word for the next portrait.' }); return; }
+    if (word === 'SPRAY') {
+      if (D.mist >= 60) {
+        D.mist = 0; D.sprayClaims++; awardXP(ev.viewer, 10);
+        state.boost = Math.min(SETTINGS.likeBoostCap, state.boost + 0.8);
+        var entry = frontEntry(ev, 'spray', { upgrade: true });
+        feed.push({ viewer: null, text: '🎨 SPRAY — ' + name +
+          ' blasts to the front with a ' + SIZE_LABEL[entry.size] + ' portrait, spray speed up!' });
+        burst('✨', 10);
+        TikLive.audio.beep(880, 300);
+        renderAll(); save();
+      } else if (Date.now() - (D.sprayAt[name] || 0) >= 5000) {
+        D.sprayAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🎨 taps the can — mist ' + (D.mist + 6) + '/60 (SPRAY lands at 60-99).' });
+        addMist(6);
+      }
+    } else if (word === 'WILDSTYLE' || word === 'STENCIL') {
+      var side = word === 'WILDSTYLE' ? 'wildstyle' : 'stencil';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'wildstyle') D.wildVotes--; else if (prev === 'stencil') D.stencilVotes--;
+        D.voters[name] = side;
+        if (side === 'wildstyle') D.wildVotes++; else D.stencilVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'wildstyle' ? '🔥 WILDSTYLE' : '🧩 STENCIL') +
+          ' — WILDSTYLE ' + D.wildVotes + ' · STENCIL ' + D.stencilVotes + ' (first to 3 sets the wall style).' });
+        if (D.wildVotes >= 3 || D.stencilVotes >= 3) {
+          D.mode = D.wildVotes >= 3 ? 'wildstyle' : 'stencil';
+          D.modeUntil = Date.now() + 45000;
+          D.wildVotes = 0; D.stencilVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'wildstyle'
+            ? '🔥 WILDSTYLE for 45s — every share/follow charges mist double, loud and loose.'
+            : '🧩 STENCIL for 45s — every like charges mist double, clean and crisp.' });
+        }
+      }
+    } else if (word === 'BUFF') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🪣 no buff squad in sight — gather 3 mural crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastBuffAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🪣 the buff squad drifts past the alley.' });
+      else startBuff(name);
+    } else if (word === 'GUARD') {
+      if (Date.now() < D.hazardUntil && D.guard && !D.guard.by[name]) {
+        D.guard.by[name] = 1; D.guard.count++;
+        awardXP(ev.viewer, 5);
+        if (D.guard.count >= 3) {
+          D.hazardUntil = 0; D.guard = null; D.guardWins++;
+          feed.push({ viewer: null, text: '🛡️ GUARD — crew blocks the rollers, the mural stands, +10 mist.' });
+          addMist(10);
+        } else feed.push({ viewer: ev.viewer, text: '🪣 GUARD ' + D.guard.count + '/3 — guard the wall!' });
+      }
+    } else if (word === 'REWIND') {
+      if (D.rewind && !D.rewind.by[name]) {
+        D.rewind.by[name] = 1; D.rewind.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rewind.count >= 3) {
+          var target = D.rewind.target;
+          D.rewind = null; D.rewindUsed = true; D.rewindWins++;
+          var idx = queuePos(target) - 1;
+          if (idx >= 0) {
+            var tEntry = state.queue.splice(idx, 1)[0];
+            upgradeEntry(tEntry);
+            state.queue.unshift(tEntry);
+          }
+          feed.push({ viewer: null, text: '⏪ REWIND — ' + target +
+            ' rewinds from the back straight to the front, portrait upgraded!' });
+          burst('✨', 9);
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '⏪ REWIND ' + D.rewind.count + '/3 — rewind ' +
+          D.rewind.target + ' forward.' });
+      }
+    } else if (word === 'NOZZLE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.nozzleClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        frontEntry(ev, 'nozzle', { gold: true });
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN NOZZLE — front of the queue, ' +
+          'gold outline on, and its shine shields the mural from the next clog or buff.' });
+        burst('👑', 11);
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic buff squad, hazard expiry, style-mode expiry, rewind watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextBuffAt && now >= D.hazardUntil && now - D.lastBuffAt >= 20000) startBuff(null);
+    if (depthActive() && D.guard && now >= D.hazardUntil) {
+      D.guard = null; D.buffWins++;
+      if (!consumeShield('buff squad')) {
+        var newest = state.completed.pop();
+        if (newest) {
+          state.completedCount = Math.max(0, state.completedCount - 1);
+          var nf = state.fame[newest.viewer.name];
+          if (nf) nf.portraits = Math.max(0, nf.portraits - 1);
+          feed.push({ viewer: null, text: '🪣 The buff squad greys over ' + newest.viewer.name +
+            "'s portrait — buffed off the wall!" });
+        } else if (state.current && state.current.dots) {
+          state.current.revealed = Math.max(0,
+            state.current.revealed - Math.floor(state.current.dots.length * 0.25));
+          feed.push({ viewer: null, text: '🪣 The buff squad splashes grey over the fresh paint — 25% to re-spray!' });
+        }
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRewind();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SPRAY', 'WILDSTYLE', 'STENCIL', 'BUFF', 'GUARD', 'REWIND', 'NOZZLE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addMist(3); // depth: chat charges the mist
+    }
     var text = (ev.text || '').trim().toLowerCase();
     if (text === SETTINGS.joinKeyword || text === SETTINGS.joinKeyword + '!') {
       joinQueue(ev, 'comment');
@@ -720,6 +995,8 @@
   TikLive.on('like', function (ev) {
     var count = ev.count || 1;
     state.totalLikes += count;
+    if (depthActive()) addMist(Math.min(D.mode === 'stencil' ? 20 : 10,
+      Math.floor(count / 20) * (D.mode === 'stencil' ? 2 : 1))); // depth: likes charge mist (STENCIL doubles)
     likeMeter.add(count);
     if (SETTINGS.tapToJoin && count >= SETTINGS.tapToJoinBurst &&
         !isQueued(ev.viewer.name) && !isCurrent(ev.viewer.name)) {
@@ -730,6 +1007,17 @@
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: gifts charge mist, earn XP, drop golden nozzles
+      if (tier === 'large') { awardXP(ev.viewer, 20); addMist(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addMist(10); }
+      else { awardXP(ev.viewer, 5); addMist(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN NOZZLE — first NOZZLE takes it (front of queue + shield).' });
+      }
+      renderDepth();
+    }
     var size = SETTINGS.giftSizes[tier];
     var name = ev.viewer.name;
     var fame = state.fame[name] ||
@@ -763,6 +1051,7 @@
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addMist(D.mode === 'wildstyle' ? 10 : 5); } // depth: shares charge mist (WILDSTYLE doubles)
     var name = ev.viewer.name;
     if (isQueued(name)) {
       var moved = moveUpOne(name);
@@ -781,6 +1070,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addMist(D.mode === 'wildstyle' ? 10 : 5); } // depth: follows charge mist (WILDSTYLE doubles)
     if (!isQueued(ev.viewer.name) && !isCurrent(ev.viewer.name)) {
       joinQueue(ev, 'follow');
     } else {
@@ -1436,11 +1726,31 @@
         totalComments: state.totalComments,
         totalShares: state.totalShares,
         totalFollows: state.totalFollows,
-        totalJoins: state.totalJoins
+        totalJoins: state.totalJoins,
+        mist: D.mist, sprayClaims: D.sprayClaims, clogs: D.clogs,
+        wildVotes: D.wildVotes, stencilVotes: D.stencilVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        buffs: D.buffs, buffActive: Date.now() < D.hazardUntil,
+        guard: D.guard ? D.guard.count : null,
+        guardWins: D.guardWins, buffWins: D.buffWins,
+        buffInMs: Math.max(0, D.nextBuffAt - Date.now()),
+        topBuffCaller: (function () { var t = topOf(D.buffCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rewind: D.rewind ? D.rewind.count : null,
+        rewindTarget: D.rewind ? D.rewind.target : null,
+        rewindWins: D.rewindWins, rewindUsed: D.rewindUsed,
+        goldenPending: D.goldenPending, nozzleClaims: D.nozzleClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       store.clear();
       $('sw-spotlight').classList.add('hidden');
       startNext();

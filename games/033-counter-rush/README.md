@@ -21,6 +21,33 @@ earn coins and stars before the lunch-rush timer ends.
 - **➕ Follow** — jump to the front of the queue, once per shift.
 - **Join** — appear at the back of the queue automatically.
 
+### Depth commands (exact word, case-insensitive)
+
+Comments, likes, gifts, shares and follows also heat the **🔥 sizzle
+meter** and earn **Counter Crew XP** (ranks: Counter Newbie → Counter
+Regular → Taste Tester → Sous Chef → Head Chef, persisted in
+localStorage across sessions). Depth words never join the queue.
+
+- **`SIZZLE`** — call it while the meter is at **60–99**: free sides
+  for everyone queued (+5 coins each) and cooking orders jump ahead.
+  Let it hit **100** unspent and the batch burns: −15 coins and
+  cooking orders knocked back half.
+- **`EXPRESS` / `GOURMET`** — vote the kitchen style (switchable,
+  tie = house style). EXPRESS leading: cooks 1.4× faster, −1⭐ per
+  serve. GOURMET leading: cooks 0.75×, +50% coins and +1⭐ per serve.
+- **`FLARE` / `VENT`** — a grease flare hits periodically (first at
+  ~30 s into the shift, then every ~45 s; `FLARE` can also summon one
+  early, 20 s cooldown). Smoke slows cooks to half speed until three
+  different viewers type **`VENT`** (+10 saved-batch coins), or it
+  blows over after 15 s.
+- **`SECOND`** — when 4+ customers are stranded unserved, a SECOND
+  HELPING rescue opens (once per shift): three different viewers
+  typing `SECOND` move the three longest-waiting stranded customers
+  to the front with a free order each.
+- **`TICKET`** — every 5th gift drops a golden ticket (max 3
+  waiting); first `TICKET` claims +30 coins and the front of the
+  queue.
+
 ## The loop
 
 Shift-based (5 minutes, test default 60 s), then a 20-second
@@ -67,6 +94,7 @@ thresholds, auto-start next shift, NPC arrival rate.
 
 ```bash
 bash tests/run-all.sh 033-counter-rush
+node tests/depth-033.mjs   # depth systems proof (33 checks) + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/033-counter-rush/?sim=1`

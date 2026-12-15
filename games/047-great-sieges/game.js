@@ -64,7 +64,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   var cooldowns = TikLive.createCooldowns();
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     var pct = Math.floor(batch / SETTINGS.likesPerDamagePct);
-    if (pct > 0) damageWall(pct, 'likes', null, true);
+    if (pct > 0) damageWall(D.mode === 'ram' ? pct * 2 : pct, 'likes', null, true); // depth: RAM plan x2
   });
   var board = TikLive.leaderboard(SETTINGS.leaderboardRows);
 
@@ -84,6 +84,119 @@ release:function(id){if(id&&api())api().release(id);}};})();
   document.getElementById('gs-feed').appendChild(feed.root);
   document.getElementById('gs-lb').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke siege): WAR DRUMS charged by comments/likes/
+     gifts/share/follow — CHARGE at 60-99 smashes -8% wall, 100 unspent is
+     a MUTINY (defenders repair +8%, army scatters); RAM vs ARROWS war-plan
+     vote, first to 3, switchable, 45s (RAM: comment/like damage x2;
+     ARROWS: gift damage x1.5); defenders' SORTIE (periodic + chat-summoned
+     SORTIE, 20s cooldown) vs SHIELD x3 distinct or the wall repairs +6%;
+     RALLY x3 comeback (-10% wall, +5s) once per siege after a repair/rout
+     slump or a low timer vs a high wall; a GOLDEN BANNER to claim (BANNER,
+     -6% wall +3 reinforcements) every 5 gifts; Siege Crew XP ranks in
+     localStorage. Depth words are exact whole-comment matches, no-ops when
+     inactive or in results; gift damage during results is banked (cap 30)
+     into the next siege. JOIN stays the only join word. ---- */
+  var CREW_KEY = '047-great-sieges-siege-crew';
+  var D = { drums: 0, charges: 0, mutinies: 0, mutinyUntil: 0, banked: 0,
+    ramVotes: 0, arrowsVotes: 0, mode: null, modeUntil: 0, voters: {},
+    sorties: 0, lastSortieAt: 0, hazardUntil: 0, shield: null, shieldWins: 0, sortieWins: 0,
+    nextSortieAt: Date.now() + 50000, sortieCallers: {},
+    wallLow: 100, rally: null, rallySaves: 0, rallyUsed: false,
+    bannersPending: 0, bannersClaimed: 0, crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Spearman', 'Sergeant', 'Captain', 'Warlord'];
+  var RANK_SHORT = ['Recr.', 'Spear', 'Sgt.', 'Capt.', 'Warlord'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Siege Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function repairWall(n) { // defenders mend the wall (mutiny / sortie expiry)
+    if (state.phase !== 'siege') return;
+    state.wallPct = Math.min(100, state.wallPct + n);
+    renderHud(); renderWall();
+  }
+  function checkComeback() {
+    if (D.rally || D.rallyUsed || state.phase !== 'siege') return;
+    var slump = D.wallLow <= 75 && state.wallPct >= D.wallLow + 7.5;
+    var desperate = state.timerStarted && state.wallPct >= 60 &&
+      state.timerEndsAt - Date.now() <= effRoundMs * 0.25 && state.timerEndsAt > Date.now();
+    if (!slump && !desperate) return;
+    D.rally = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '📯 ' + (slump
+      ? 'The wall was mended back to ' + Math.round(state.wallPct) + '% after nearly cracking at ' + Math.round(D.wallLow) + '%'
+      : 'Time is nearly out and the wall still stands at ' + Math.round(state.wallPct) + '%') +
+      ' — chat: RALLY x3 for one last push (-10% wall, +5s)!' });
+  }
+  function addCharge(n) {
+    if (state.phase !== 'siege') return; // drums bank through results, never mutiny there
+    if (D.drums + n >= 100) {
+      D.drums = 0; D.mutinies++; D.mutinyUntil = Date.now() + 8000;
+      repairWall(8);
+      feed.push({ viewer: null, text: '🥁 MUTINY! The war drums hit 100 unspent — the army routs, soldiers scatter and defenders repair +8% wall!' });
+      TikLive.audio.thud();
+      checkComeback();
+    } else D.drums += n;
+  }
+  function startSortie(caller) {
+    var now = Date.now();
+    D.lastSortieAt = now; D.hazardUntil = now + 15000; D.sorties++;
+    D.nextSortieAt = now + 60000;
+    D.shield = { by: {}, count: 0 };
+    if (caller) D.sortieCallers[caller] = (D.sortieCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🛢️ DEFENDERS\' SORTIE' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — boiling oil and a sally from the gate! Chat: SHIELD x3 or the wall repairs +6%!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthSiege() { // per-siege reset; crew, drums, banners, bank carry over
+    D.ramVotes = 0; D.arrowsVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.shield = null; D.lastSortieAt = 0;
+    D.nextSortieAt = Date.now() + 50000;
+    D.wallLow = state.wallPct; D.rally = null; D.rallyUsed = false;
+  }
+  function resetDepthAll() {
+    D.drums = 0; D.charges = 0; D.mutinies = 0; D.mutinyUntil = 0; D.banked = 0;
+    D.sorties = 0; D.shieldWins = 0; D.sortieWins = 0; D.sortieCallers = {};
+    D.rallySaves = 0; D.bannersPending = 0; D.bannersClaimed = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    resetDepthSiege();
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { drums: document.getElementById('d-drums'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.mutinyUntil) set(dEls.drums, '🥁 MUTINY!', 'd-bad');
+    else set(dEls.drums, D.drums >= 60 ? '🥁 CHARGE ' + D.drums + '!' : '🥁 drums ' + D.drums + '/60',
+      D.drums >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🐏RAM ' + D.ramVotes + '·🏹ARROWS ' + D.arrowsVotes +
+      (D.mode === 'ram' ? ' 🐏' : D.mode === 'arrows' ? ' 🏹' : ''), D.mode ? 'd-ready' : '');
+    if (D.rally) set(dEls.context, '📯 RALLY ' + D.rally.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🛢️ SHIELD ' + (D.shield ? D.shield.count : 0) + '/3', 'd-bad');
+    else if (D.bannersPending > 0) set(dEls.context, '🚩 BANNER ×' + D.bannersPending + '!', 'd-ready');
+    else set(dEls.context, '🚩 banner ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Siege Crew XP', '');
+  }
+
   // ------------------------------------------------------------ helpers
   function soldierCount() { return Object.keys(state.soldiers).length + state.reinforcements; }
   function wallMaxHp() { return Math.round(100 * (1 + SETTINGS.wallStrengthPerCity * (state.campaign - 1))); }
@@ -101,6 +214,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     pct = Math.max(0, pct);
     if (pct <= 0) return;
     state.wallPct = Math.max(0, state.wallPct - pct);
+    if (state.wallPct < D.wallLow) D.wallLow = state.wallPct;
     if (viewer) addDamage(viewer.name, pct);
     state.lastStrike = source;
     if (isRam) { ramEl.classList.remove('gs-ram-hit'); void ramEl.offsetWidth; ramEl.classList.add('gs-ram-hit'); }
@@ -194,7 +308,13 @@ release:function(id){if(id&&api())api().release(id);}};})();
     breachEl.classList.add('hidden');
     resultEl.classList.add('hidden');
     statusEl.textContent = '💬 Type JOIN to march in the army — the siege timer starts when the first soldier joins!';
-    renderHud(); renderWall(); renderArmy(); renderLeaderboard(); save();
+    if (D.banked > 0) { // depth: gift damage banked during results hits the new wall
+      state.wallPct = Math.max(1, 100 - D.banked);
+      feed.push({ viewer: null, text: '🎁 Banked strikes land — ' + state.city + ' starts at ' + Math.round(state.wallPct) + '% wall!' });
+      D.banked = 0;
+    }
+    resetDepthSiege();
+    renderHud(); renderWall(); renderArmy(); renderLeaderboard(); renderDepth(); save();
   }
   function advanceCampaign() {
     state.campaign++;
@@ -259,8 +379,90 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function renderLeaderboard() { board.render(topDamage(SETTINGS.leaderboardRows)); }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("charge please" stays a ram push).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (state.phase !== 'siege') { renderDepth(); return; } // results: no-op, drums/banners bank
+    if (word === 'CHARGE') {
+      if (D.drums < 60) feed.push({ viewer: ev.viewer, text: '🥁 war drums at ' + D.drums + '/60 — comments, likes and gifts beat them louder!' });
+      else {
+        D.drums = 0; D.charges++; awardXP(ev.viewer, 10);
+        feed.push({ viewer: null, text: '🥁 CHARGE! ' + name + ' sounds the war drums — the whole army surges, -8% wall!' });
+        TikLive.audio.fanfare();
+        damageWall(8, 'large', ev.viewer, true);
+      }
+    } else if (word === 'RAM' || word === 'ARROWS') {
+      var side = word === 'RAM' ? 'ram' : 'arrows';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'ram') D.ramVotes--; else if (prev === 'arrows') D.arrowsVotes--;
+        D.voters[name] = side;
+        if (side === 'ram') D.ramVotes++; else D.arrowsVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'ram' ? '🐏 RAM' : '🏹 ARROWS') +
+          ' plan — RAM ' + D.ramVotes + ' · ARROWS ' + D.arrowsVotes + ' (first to 3 sets the war plan!)' });
+        if (D.ramVotes >= 3 || D.arrowsVotes >= 3) {
+          D.mode = D.ramVotes >= 3 ? 'ram' : 'arrows';
+          D.modeUntil = Date.now() + 45000;
+          D.ramVotes = 0; D.arrowsVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'ram'
+            ? '🐏 RAM PLAN for 45s — comment + like damage x2, push!'
+            : '🏹 ARROWS PLAN for 45s — gift damage x1.5, loose!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'SORTIE') {
+      if (!state.timerStarted || state.wallPct > 90)
+        feed.push({ viewer: ev.viewer, text: '🛢️ the defenders stay behind their wall — start the siege and crack it below 90% first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastSortieAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🛢️ the gate crew needs a breather — sortie recharging!' });
+      else startSortie(name);
+    } else if (word === 'SHIELD') {
+      if (Date.now() < D.hazardUntil && D.shield && !D.shield.by[name]) {
+        D.shield.by[name] = 1; D.shield.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shield.count >= 3) {
+          D.hazardUntil = 0; D.shield = null; D.shieldWins++;
+          feed.push({ viewer: null, text: '🛡️ SHIELD WALL! The oil splashes harmlessly and the ram surges — -3% wall!' });
+          TikLive.audio.pop();
+          damageWall(3, 'comment', ev.viewer, true);
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ SHIELD ' + D.shield.count + '/3 — hold the line!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          D.rally = null; D.rallySaves++; D.rallyUsed = true;
+          if (state.timerStarted) state.timerEndsAt += 5000;
+          feed.push({ viewer: null, text: '📯 RALLY! The army reforms for one last push — -10% wall, +5s on the timer!' });
+          TikLive.audio.fanfare();
+          damageWall(10, 'large', ev.viewer, true);
+        } else feed.push({ viewer: ev.viewer, text: '📯 RALLY ' + D.rally.count + '/3 — to the banner!' });
+      }
+    } else if (word === 'BANNER') {
+      if (D.bannersPending > 0) {
+        D.bannersPending--; D.bannersClaimed++;
+        awardXP(ev.viewer, 15); state.reinforcements += 3;
+        feed.push({ viewer: null, text: '🚩 ' + name + ' claims the GOLDEN BANNER — -6% wall, +3 reinforcements rally to it!' });
+        TikLive.audio.chaChing();
+        renderArmy();
+        damageWall(6, 'medium', ev.viewer, true);
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'CHARGE' || depthWord === 'RAM' || depthWord === 'ARROWS' ||
+        depthWord === 'SORTIE' || depthWord === 'SHIELD' || depthWord === 'RALLY' || depthWord === 'BANNER') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    if (state.phase === 'siege' && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
     if (words.indexOf('JOIN') !== -1) {
       if (state.phase !== 'siege') { feed.push({ viewer: ev.viewer, text: '💬 the next siege starts soon — hold your JOIN!' }); return; }
@@ -275,30 +477,47 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
     // Other comments: small wall-damage tick, per-viewer 2s cooldown.
     if (state.phase === 'siege' && cooldowns.check('c:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
-      damageWall(SETTINGS.commentDamagePct, 'comment', ev.viewer, false);
+      damageWall(D.mode === 'ram' ? SETTINGS.commentDamagePct * 2 : SETTINGS.commentDamagePct, 'comment', ev.viewer, false); // depth: RAM plan x2
     }
     save();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes beat the drums
     likeMeter.add(n);
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+    else { awardXP(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.bannersPending < 3) {
+      D.bannersPending++;
+      feed.push({ viewer: null, text: '🚩 Every 5th gift raises a GOLDEN BANNER — first BANNER claims -6% wall +3 reinforcements!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
-        if (state.phase !== 'siege') return;
+        var base = ev.tier === 'small' ? SETTINGS.smallGiftDamagePct
+          : ev.tier === 'medium' ? SETTINGS.mediumGiftDamagePct : SETTINGS.largeGiftDamagePct;
+        if (state.phase !== 'siege') { // depth: bank gift damage into the next siege
+          D.banked = Math.min(30, D.banked + base);
+          feed.push({ viewer: ev.viewer, text: '🎁 strike banked for the next city (-' + D.banked + '% waiting)!' });
+          renderDepth(); save();
+          return;
+        }
+        var pct = D.mode === 'arrows' ? base * 1.5 : base; // depth: ARROWS plan x1.5
         if (ev.tier === 'small') {
-          damageWall(SETTINGS.smallGiftDamagePct, 'small', ev.viewer, false);
-          feed.push({ viewer: ev.viewer, text: '🏹 ARROW VOLLEY! -' + SETTINGS.smallGiftDamagePct + '% wall!' });
+          damageWall(pct, 'small', ev.viewer, false);
+          feed.push({ viewer: ev.viewer, text: '🏹 ARROW VOLLEY! -' + pct + '% wall!' });
         } else if (ev.tier === 'medium') {
-          damageWall(SETTINGS.mediumGiftDamagePct, 'medium', ev.viewer, false);
-          feed.push({ viewer: ev.viewer, text: '🪨 CATAPULT STONE! -' + SETTINGS.mediumGiftDamagePct + '% wall!' });
+          damageWall(pct, 'medium', ev.viewer, false);
+          feed.push({ viewer: ev.viewer, text: '🪨 CATAPULT STONE! -' + pct + '% wall!' });
         } else {
-          damageWall(SETTINGS.largeGiftDamagePct, 'large', ev.viewer, true);
-          feed.push({ viewer: ev.viewer, text: '🐏 BATTERING-RAM CHARGE! -' + SETTINGS.largeGiftDamagePct + '% wall!' });
+          damageWall(pct, 'large', ev.viewer, true);
+          feed.push({ viewer: ev.viewer, text: '🐏 BATTERING-RAM CHARGE! -' + pct + '% wall!' });
         }
         TikLive.audio.chaChing();
         renderHud(); save();
@@ -307,6 +526,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(5); renderDepth();
     state.reinforcements += SETTINGS.shareReinforcements;
     startTimerIfNeeded();
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! +' + SETTINGS.shareReinforcements + ' reinforcements march in!' });
@@ -314,6 +534,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(8); renderDepth();
     if (state.phase === 'siege') {
       var wasNew = addSoldier(ev, true);
       if (!wasNew) feed.push({ viewer: ev.viewer, text: '➕ followed — banner-bearer of ' + state.city + '! 🎖️' });
@@ -339,8 +560,20 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
     // Siege phase: ambient damage + timer (timer paused until first soldier).
     state.wallPct = Math.max(0, state.wallPct - SETTINGS.ambientDamagePctPerSec * 0.25);
+    if (state.wallPct < D.wallLow) D.wallLow = state.wallPct;
     renderHud(); renderWall();
-    if (state.wallPct <= 0) { endSiege('breach'); return; }
+    if (state.wallPct <= 0) { endSiege('breach'); return; } // breach before timer/depth: tie = win
+    // depth: periodic sortie, hazard expiry, war-plan expiry, desperate rally
+    if (state.timerStarted && state.wallPct <= 85 && now >= D.nextSortieAt &&
+        now >= D.hazardUntil && now - D.lastSortieAt >= 20000) startSortie(null);
+    if (D.shield && now >= D.hazardUntil) {
+      D.shield = null; D.sortieWins++; repairWall(6);
+      feed.push({ viewer: null, text: '🛢️ The sortie burns the ram crew back — defenders repair +6% wall!' });
+      checkComeback();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
     if (state.timerStarted && now >= state.timerEndsAt) {
       // Tie already handled: wall at 0 in this tick breached above; here wall stands.
       endSiege('hold');
@@ -348,7 +581,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }, 250);
 
   // ------------------------------------------------------------ boot
-  renderHud(); renderWall(); renderArmy(); renderLeaderboard();
+  renderHud(); renderWall(); renderArmy(); renderLeaderboard(); renderDepth();
 
   window.__tikliveDemoSequence = [
     { event: { type: 'comment', viewer: { name: 'Ava', photoUrl: '' }, text: 'JOIN' }, delayMs: 200 },
@@ -892,7 +1125,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
         totalFollows: state.totalFollows, totalJoins: state.totalJoins,
-        timerStarted: state.timerStarted, lastStrike: state.lastStrike
+        timerStarted: state.timerStarted, lastStrike: state.lastStrike,
+        wallExact: state.wallPct,
+        timerRemainingMs: state.timerStarted ? Math.max(0, state.timerEndsAt - Date.now()) : 0,
+        drums: D.drums, charges: D.charges, mutinies: D.mutinies,
+        mutinyActive: Date.now() < D.mutinyUntil, banked: D.banked,
+        ramVotes: D.ramVotes, arrowsVotes: D.arrowsVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        sorties: D.sorties, sortieActive: Date.now() < D.hazardUntil,
+        sortieInMs: Math.max(0, D.nextSortieAt - Date.now()),
+        shield: D.shield ? D.shield.count : 0, shieldWins: D.shieldWins, sortieWins: D.sortieWins,
+        wallLow: D.wallLow, rally: D.rally ? D.rally.count : null, rallySaves: D.rallySaves,
+        bannersPending: D.bannersPending, bannersClaimed: D.bannersClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topSortieCaller: (function () { var t = topOf(D.sortieCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -913,8 +1163,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
       breachEl.classList.add('hidden');
       resultEl.classList.add('hidden');
       cooldowns.reset();
+      resetDepthAll();
       store.clear();
-      renderHud(); renderWall(); renderArmy(); renderLeaderboard();
+      statusEl.textContent = '💬 Type JOIN to march in the army — the siege timer starts when the first soldier joins!';
+      renderHud(); renderWall(); renderArmy(); renderLeaderboard(); renderDepth();
     }
   });
 })();

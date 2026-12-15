@@ -208,6 +208,7 @@
     };
   }
   function setupRound() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackTarget = null; D.comebackUsed = false; } // depth: REBOUND re-arms per round
     state.phase = 'round';
     state.winner = null;
     state.sharedWin = false;
@@ -431,7 +432,7 @@
       c.y += c.vy * s;
       // Gentle speed normalisation so shockwaves settle.
       var sp = Math.hypot(c.vx, c.vy);
-      var want = 130;
+      var want = depthDelta().speedTarget; // depth: BOUNCE/GULP arena
       if (sp > 1) {
         var f = 1 + (want / sp - 1) * Math.min(1, s * 0.7);
         c.vx *= f; c.vy *= f;
@@ -471,10 +472,11 @@
         if (SETTINGS.absorptionEnabled && state.phase === 'round') {
           var big = a.r >= b.r ? a : b;
           var small = big === a ? b : a;
-          if (big.r >= small.r * SETTINGS.absorptionRatio &&
+          var dd = depthDelta(); // depth: BOUNCE/GULP absorption
+          if (big.r >= small.r * dd.absorbRatio &&
               t >= big.absorbReadyAt && small.r > SETTINGS.minRadius) {
             big.absorbReadyAt = t + SETTINGS.absorptionCooldownMs;
-            var slice = small.r * SETTINGS.absorptionPct / 100;
+            var slice = small.r * dd.absorbPct / 100;
             small.r = Math.max(SETTINGS.minRadius, small.r - slice);
             big.r = Math.min(SETTINGS.maxRadius, big.r + slice * 0.6);
             big.pulseAt = t;
@@ -1196,6 +1198,301 @@
 
 
 
+  /* ---- DEPTH PASS (bespoke circle-clash; arena loop unchanged):
+     Arena-air charge — likes (+1 per 10), plain chat (+3, 5s
+     per-viewer gate) and PUMP pumps (+6, 5s) raise it, gifts
+     (+6/+10/+14 by tier), shares and follows (+5) too; at 60-99
+     PUMP claims it: the claimer's circle drops in (or is already
+     bouncing) and swells +12% growth with a pulse. At 100 unspent
+     the air POPS: the biggest circle shrinks 10% (floored at the
+     46 start radius — nobody is deflated below spawn size, wins
+     and rounds are never taken). BOUNCE vs GULP arena vote, first
+     to 3 distinct, switchable, 45s (bounce: circles settle at a
+     faster 190 speed and absorption slices halve to 5%, so small
+     circles survive; gulp: absorption bites at 1.6x size for a
+     16% slice but circles settle slower at 105). PIN hazard: 3
+     distinct viewers chanting PIN (or the periodic armed pin,
+     3+ human circles) drops a giant pin vs PATCH x3 distinct in
+     8s (+10 air) or it pricks the leader (biggest circle -8%
+     floored at 46, air -15). REBOUND x3 comeback: once a human
+     circle is at most half the leader's radius, REBOUND x3
+     distinct re-inflates the smallest human +35% — once per
+     round, re-armed at each round start. A GOLDEN ORB to claim
+     (ORB: shield vs the next pop/pinprick, claimer drops in and
+     grows +10%) every 5 gifts. Arena Crew XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive)
+     and are intercepted BEFORE the any-comment drop / country-flag
+     path, so a depth word never drops a circle or raises a flag
+     by itself (only a successful PUMP/ORB benefit drops one);
+     inactive PATCH/REBOUND/ORB are no-ops with no XP. ---- */
+  var CREW_KEY = '103-circle-clash-crew';
+  var D = { charge: 0, pumpClaims: 0, overflows: 0, overflowUntil: 0,
+    bounceVotes: 0, gulpVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, patch: null,
+    patchWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackTarget: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, orbClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, pumpAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie Orb', 'Bouncer', 'Absorber', 'Arena Giant', 'Circle Royalty'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the arena crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  // Depth arena deltas applied to the real bounce/absorption numbers.
+  function depthDelta() {
+    var d = { speedTarget: 130, absorbRatio: SETTINGS.absorptionRatio,
+      absorbPct: SETTINGS.absorptionPct };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'bounce') { d.speedTarget = 190; d.absorbPct = 5; }
+    else if (D.mode === 'gulp') { d.speedTarget = 105; d.absorbRatio = 1.6; d.absorbPct = 16; }
+    return d;
+  }
+  function shrinkLeader(pct) {
+    var leader = bySize()[0];
+    if (!leader) return null;
+    leader.r = Math.max(SETTINGS.startRadius, leader.r * (1 - pct / 100));
+    leader.pulseAt = now();
+    return leader;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🌟 The golden orb shields the arena from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫧💥 Arena air hit 100 unspent — POP!' });
+      if (!consumeShield('pop')) {
+        var popped = shrinkLeader(10);
+        setMoment('💥 POP! ' + (popped ? popped.name : 'The leader') +
+          ' deflates 10% — claim PUMP at 60-99!');
+        feed.push({ viewer: null, text: '💥 Pop: biggest circle -10% (floored at spawn size; wins and rounds safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'round') return;
+    var humans = state.circles.filter(function (c) { return !c.isBot; });
+    if (humans.length < 2) return;
+    var leader = bySize()[0];
+    var smallest = humans.slice().sort(function (a, b) { return a.r - b.r; })[0];
+    if (!leader || smallest === leader) return;
+    if (smallest.r * 2 > leader.r) return;
+    D.comeback = { by: {}, count: 0, voters: [] };
+    D.comebackTarget = smallest.name;
+    feed.push({ viewer: null, text: '↩️ ' + smallest.name +
+      ' is half the leader\'s size — chat comeback: REBOUND x3 to re-inflate them +35%!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.patch = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('📌 A giant PIN drops over the arena! Chat PATCH x3 in 8s!');
+    feed.push({ viewer: null, text: '📌 PIN' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: PATCH x3 in 8s or the leader gets pricked!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.patch = null; D.hazardWins++;
+    if (consumeShield('pinprick')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var pricked = shrinkLeader(8);
+    setMoment('📌 The pin pricks ' + (pricked ? pricked.name : 'the leader') +
+      ' — biggest circle -8%, air -15!');
+    feed.push({ viewer: null, text: '📌 Pinprick: biggest circle -8% (floored at spawn size), arena air -15 (wins and rounds safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.pumpClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.bounceVotes = 0; D.gulpVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.patch = null;
+    D.patchWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackTarget = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.orbClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.pumpAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { pump: document.getElementById('d-pump'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.pump, '💥 POP!', 'd-bad');
+    else set(dEls.pump, D.charge >= 60 ? '🫧 PUMP ' + D.charge + '!' : '🫧 air ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🏀BOUNCE ' + D.bounceVotes + '·🫧GULP ' + D.gulpVotes +
+      (D.mode === 'bounce' ? ' 🏀' : D.mode === 'gulp' ? ' 🫧' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🩹 PATCH ' + (D.patch ? D.patch.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '↩️ REBOUND ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '📌 PIN ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🌟 ORB ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🌟 golden shield up', 'd-ready');
+    else set(dEls.context, '🌟 orb ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Arena XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'PUMP') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.pumpClaims++; awardXP(ev.viewer, 10);
+        var pumped = spawnCircle(ev.viewer, '', 0);
+        if (pumped) { pumped.pendingGrowth += 12; pumped.pulseAt = now(); }
+        else queueGrowth(name, 12);
+        burst('🫧');
+        feed.push({ viewer: null, text: '🫧 PUMP! ' + name +
+          ' claims the arena air — their circle swells +12%!' });
+        setMoment('🫧 PUMP! ' + name + ' inflates +12%!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.pumpAt[name] || 0) >= 5000) {
+        D.pumpAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🫧 pumps the arena air — ' +
+          (D.charge + 6) + '/60 (PUMP claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'BOUNCE' || word === 'GULP') {
+      var vside = word === 'BOUNCE' ? 'bounce' : 'gulp';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'bounce') D.bounceVotes--; else if (prev === 'gulp') D.gulpVotes--;
+        D.voters[name] = vside;
+        if (vside === 'bounce') D.bounceVotes++; else D.gulpVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'bounce' ? '🏀 BOUNCE' : '🫧 GULP') +
+          ' — BOUNCE ' + D.bounceVotes + ' · GULP ' + D.gulpVotes +
+          ' (first to 3 sets the arena).' });
+        if (D.bounceVotes >= 3 || D.gulpVotes >= 3) {
+          D.mode = D.bounceVotes >= 3 ? 'bounce' : 'gulp';
+          D.modeUntil = Date.now() + 45000;
+          D.bounceVotes = 0; D.gulpVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'bounce'
+            ? '🏀 BOUNCE arena for 45s — circles fly faster, absorption slices halve!'
+            : '🫧 GULP arena for 45s — big circles absorb at 1.6x for fatter slices, but bounce slower!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'PIN') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '📌 the pin rack is empty — no pin right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '📌 PIN ' + D.chantVotes +
+          '/3 — a giant pin swings over the arena…' });
+      }
+    } else if (word === 'PATCH') {
+      if (Date.now() < D.hazardUntil && D.patch && !D.patch.by[name]) {
+        D.patch.by[name] = 1; D.patch.count++;
+        awardXP(ev.viewer, 5);
+        if (D.patch.count >= 3) {
+          D.hazardUntil = 0; D.patch = null; D.patchWins++;
+          setMoment('🩹 PATCH — chat patches the arena, the pin bounces off!');
+          feed.push({ viewer: null, text: '🩹 PATCH — chat patches the arena, +10 air.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🩹 PATCH ' + D.patch.count + '/3 — patch it up!' });
+      }
+    } else if (word === 'REBOUND') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = circleOf(D.comebackTarget);
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          if (target) {
+            target.r = Math.min(SETTINGS.maxRadius, target.r * 1.35);
+            target.pulseAt = now();
+          }
+          burst('↩️');
+          feed.push({ viewer: null, text: '↩️ REBOUND — chat comeback! ' +
+            voters.join(', ') + ' re-inflate ' + D.comebackTarget + ' +35%!' });
+          setMoment('↩️ REBOUND! ' + D.comebackTarget + ' bounces back +35%!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '↩️ REBOUND ' + D.comeback.count + '/3 — pump them back up…' });
+      }
+    } else if (word === 'ORB') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.orbClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var orbed = spawnCircle(ev.viewer, '', 0);
+        if (orbed) { orbed.pendingGrowth += 10; orbed.pulseAt = now(); }
+        else queueGrowth(name, 10);
+        burst('🌟');
+        feed.push({ viewer: null, text: '🌟 ' + name +
+          ' claims the GOLDEN ORB — +10% growth, and its shine shields the arena from the next pop or pinprick.' });
+        setMoment('🌟 GOLDEN ORB! ' + name + ' takes the golden orb!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🌟 A GOLDEN ORB glints over the arena — chat: ORB to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 12);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic pin, hazard expiry, arena-vote expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    var humans = state.circles.filter(function (c) { return !c.isBot; }).length;
+    if (humans >= 3 && state.phase === 'round' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.patch && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ persistence
   function save() {
     store.save({ roundNumber: state.roundNumber, wins: state.wins,
@@ -1212,6 +1509,14 @@
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE the any-comment drop + country-flag paths
+    if (['PUMP', 'BOUNCE', 'GULP', 'PIN', 'PATCH', 'REBOUND', 'ORB'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat raises arena air
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     if (SETTINGS.joinWord && words.indexOf(SETTINGS.joinWord) === -1) {
       if (state.cooldowns.check('hint:' + ev.viewer.name, 4000)) {
@@ -1237,6 +1542,7 @@
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
+    addCharge(Math.floor((ev.count || 1) / 10)); // depth: likes raise arena air
     var name = ev.viewer.name;
     state.likeBank[name] = (state.likeBank[name] || 0) + (ev.count || 1);
     while (state.likeBank[name] >= SETTINGS.likesPerGrowth) {
@@ -1252,6 +1558,7 @@
     state.giftQueue.push({ viewer: { name: ev.viewer.name,
       photoUrl: ev.viewer.photoUrl || '' }, coins: ev.coins || 0,
       tier: TikLive.tier(ev.coins) });
+    depthGift(ev, TikLive.tier(ev.coins)); // depth: gifts raise air, earn XP, drop golden orbs
     renderBoards();
   });
   TikLive.on('share', function (ev) {
@@ -1264,6 +1571,7 @@
     feed.push({ viewer: ev.viewer, text: '🔁 shared — +' +
       SETTINGS.shareGrowthPct + '% growth burst!' });
     setMoment('🔁 ' + ev.viewer.name + ' grows from a share!');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise arena air
     TikLive.audio.pop();
     renderAll();
   });
@@ -1283,6 +1591,7 @@
       feed.push({ viewer: ev.viewer,
         text: '➕ followed — bigger spawn next round!' });
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise arena air
     TikLive.audio.chaChing();
     renderAll();
   });
@@ -1431,7 +1740,26 @@
         absorptionEnabled: SETTINGS.absorptionEnabled,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, pumpClaims: D.pumpClaims, overflows: D.overflows,
+        bounceVotes: D.bounceVotes, gulpVotes: D.gulpVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        patch: D.patch ? D.patch.count : null,
+        patchWins: D.patchWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comebackTarget,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, orbClaims: D.orbClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: (function () { var tp = topFan();
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     },
     reset: function () {
@@ -1441,6 +1769,7 @@
       $('cc-last').textContent =
         '👑 Biggest circle when the timer ends — or first to target size — rules the arena!';
       store.clear();
+      if (typeof D !== 'undefined' && D) resetDepthAll();
       setupRound();
     }
   });

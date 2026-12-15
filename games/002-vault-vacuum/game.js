@@ -78,6 +78,12 @@ var S = {
   helperQueue: [],            // viewer names waiting for a helper slot
   topGifters: {},             // name -> {name, photoUrl, value}
   won: false,
+  // DEPTH 002: focus vote / pressure-turbo / crew ranks / gem milestones / swarm
+  focus: 'none', focusVotes: {}, // viewer name -> 'gold'|'bills'|'gems'
+  pressure: 0, overdriveUntil: 0, overdriveMult: 1, overdriveCount: 0,
+  crew: {}, // name -> {name, photoUrl, points, bundles, rank}
+  rankUps: 0, lastBundleValue: 0,
+  gemsFound: 0, lastGemBy: '', gemHits: {}, lastContributor: '',
   paused: false,
   startedAt: Date.now(),
   sessionOver: false,
@@ -161,6 +167,146 @@ function drawSuction(vacuumed, suction) {
   }
 }
 
+// ---------------------------------------------------------------- depth 002
+// Bespoke to the vacuum-tycoon loop (no borrowed systems):
+// 1) NOZZLE FOCUS vote: GOLD/BILLS/GEMS trades suction vs cash-per-unit.
+// 2) PRESSURE gauge builds from vacuuming/likes/gifts; chat TURBO (>=40)
+//    releases it as a timed overdrive multiplier — timing is the decision.
+// 3) VAULT CREW ranks from contributions; ranked crew drop bigger bundles.
+// 4) GEM MILESTONES buried at 75/50/25% of every pile, credited to the
+//    last contributor (GEMS focus pays double).
+// 5) HELPER SWARM: 3+ helper bots gain bonus suction per extra bot.
+var FOCUS = {
+  none:  { label: 'Vote GOLD · BILLS · GEMS', suction: 1,    cash: 1 },
+  bills: { label: 'BILLS', suction: 1.25, cash: 1 },
+  gold:  { label: 'GOLD',  suction: 0.85, cash: 1.6 },
+  gems:  { label: 'GEMS',  suction: 0.7,  cash: 1.15 }
+};
+var CREW_RANKS = [
+  { at: 0, title: 'Intern' }, { at: 3, title: 'Bundle Runner' },
+  { at: 8, title: 'Vault Hand' }, { at: 16, title: 'Safe Cracker' },
+  { at: 30, title: 'Heist Captain' }
+];
+var GEM_AT = [0.75, 0.5, 0.25], GEM_CASH = 75, TURBO_MIN = 40;
+
+function focusCounts() {
+  var c = { bills: 0, gold: 0, gems: 0 };
+  Object.keys(S.focusVotes).forEach(function (k) { if (c[S.focusVotes[k]] != null) c[S.focusVotes[k]]++; });
+  return c;
+}
+function voteFocus(viewer, mode) {
+  var had = S.focusVotes[viewer.name];
+  S.focusVotes[viewer.name] = mode;
+  S.lastContributor = viewer.name;
+  var c = focusCounts(), best = S.focus, bestN = c[best] || 0;
+  ['bills', 'gold', 'gems'].forEach(function (m) { if (c[m] > bestN) { best = m; bestN = c[m]; } });
+  if (best !== S.focus) {
+    S.focus = best;
+    var f = FOCUS[best];
+    banner('🎯 FOCUS: ' + f.label + ' — suction x' + f.suction + ' · cash x' + f.cash);
+    feed.push({ viewer: viewer, text: viewer.name + ' swung the nozzle to ' + f.label + ' focus!' });
+    if (window.__art && __art.focus) __art.focus(best);
+    TikLive.audio.beep(880, 110);
+  } else if (had !== mode) {
+    feed.push({ viewer: viewer, text: viewer.name + ' voted ' + FOCUS[mode].label + ' focus (' + c[mode] + ').' });
+  }
+  renderDepth();
+}
+function overdriveActive() { return Date.now() < S.overdriveUntil; }
+function addPressure(n) {
+  if (overdriveActive() || S.paused) return;
+  S.pressure = Math.min(100, S.pressure + n);
+}
+function releaseTurbo(viewer) {
+  if (overdriveActive()) return false;
+  if (S.pressure < TURBO_MIN) {
+    feed.push({ viewer: viewer, text: viewer.name + ' called TURBO — pressure ' +
+      Math.floor(S.pressure) + '% (need ' + TURBO_MIN + '). Tap LIKE to build it!' });
+    banner('🌀 Pressure ' + Math.floor(S.pressure) + '% — TURBO needs ' + TURBO_MIN + '!');
+    return false;
+  }
+  S.overdriveMult = Math.round((1 + S.pressure / 100) * 100) / 100;
+  S.overdriveUntil = Date.now() + 4000 + S.pressure * 60;
+  S.overdriveCount++;
+  S.lastContributor = viewer.name;
+  banner('🚀 TURBO x' + S.overdriveMult + ' — ' + viewer.name + ' released the pressure!');
+  feed.push({ viewer: viewer, text: viewer.name + ' released TURBO x' + S.overdriveMult + ' suction!' });
+  if (window.__art && __art.turbo) __art.turbo(S.overdriveMult);
+  TikLive.audio.fanfare();
+  S.pressure = 0;
+  renderDepth();
+  return true;
+}
+function crewRank(points) {
+  var r = 0;
+  CREW_RANKS.forEach(function (t, i) { if (points >= t.at) r = i; });
+  return r;
+}
+function awardCrew(viewer, points, isBundle) {
+  if (!viewer || !viewer.name) return null;
+  var c = S.crew[viewer.name] || { name: viewer.name, photoUrl: '', points: 0, bundles: 0, rank: 0 };
+  c.photoUrl = viewer.photoUrl || c.photoUrl;
+  c.points += points;
+  if (isBundle) c.bundles++;
+  var r = crewRank(c.points);
+  if (r > c.rank) {
+    c.rank = r; S.rankUps++;
+    banner('⛏️ ' + c.name + ' is now ' + CREW_RANKS[r].title + ' — bundles +$' + (5 * r) + '!');
+    feed.push({ viewer: viewer, text: c.name + ' ranked up to ' + CREW_RANKS[r].title + '!' });
+    if (window.__art && __art.rankUp) __art.rankUp(c.name, CREW_RANKS[r].title);
+    TikLive.audio.chaChing();
+  }
+  S.crew[viewer.name] = c;
+  S.lastContributor = viewer.name;
+  return c;
+}
+function topCrew() {
+  return Object.keys(S.crew).map(function (k) { return S.crew[k]; })
+    .sort(function (a, b) { return b.points - a.points || b.bundles - a.bundles; });
+}
+function swarmBonus() {
+  var n = activeHelpers().length;
+  return n >= 3 ? (n - 2) * 5 : 0;
+}
+function checkGems() {
+  if (S.pileValue <= 0) return;
+  var frac = S.pileRemaining / S.pileValue;
+  GEM_AT.forEach(function (at) {
+    var key = S.pileNumber + ':' + at;
+    if (frac <= at && !S.gemHits[key]) {
+      S.gemHits[key] = true;
+      S.gemsFound++;
+      var pay = GEM_CASH * (S.focus === 'gems' ? 2 : 1);
+      S.cash += pay;
+      S.lastGemBy = S.lastContributor || 'the crew';
+      banner('◆ GEM FOUND by ' + S.lastGemBy + ' — +$' + pay + '!');
+      feed.push({ text: '◆ Buried gem at ' + Math.round(at * 100) + '% of pile #' + S.pileNumber +
+        ' — ' + S.lastGemBy + ' gets credit, +$' + pay + ' banked!' });
+      if (window.__art && __art.gem) __art.gem(S.lastGemBy, pay);
+      sparkle(true);
+      TikLive.audio.chaChing();
+    }
+  });
+}
+function renderDepth() {
+  var c = focusCounts(), f = FOCUS[S.focus];
+  $('depthFocus').textContent = S.focus === 'none' ? f.label
+    : f.label + ' x' + f.suction + '/x' + f.cash + ' · B' + c.bills + ' G' + c.gold + ' ◆' + c.gems;
+  $('chipFocus').classList.toggle('vv-ready', S.focus !== 'none');
+  var od = overdriveActive(), secs = Math.max(0, Math.ceil((S.overdriveUntil - Date.now()) / 1000));
+  $('depthPressureFill').style.width = (od ? 100 : Math.floor(S.pressure)) + '%';
+  $('depthPressure').textContent = od ? '🚀 TURBO x' + S.overdriveMult + ' · ' + secs + 's'
+    : Math.floor(S.pressure) + '% · ' + (S.pressure >= TURBO_MIN ? 'comment TURBO!' : 'TURBO at ' + TURBO_MIN);
+  $('chipPressure').classList.toggle('vv-overdrive', od);
+  $('chipPressure').classList.toggle('vv-ready', !od && S.pressure >= TURBO_MIN);
+  var sw = swarmBonus();
+  $('depthPressureH').textContent = '🌀 PRESSURE' + (sw ? ' · SWARM +' + sw : '');
+  var top = topCrew()[0];
+  $('depthCrew').textContent = top
+    ? top.name + ' · ' + CREW_RANKS[top.rank].title + (S.gemsFound ? ' · ◆' + S.gemsFound : '')
+    : 'Comment to join crew';
+}
+
 // ---------------------------------------------------------------- economy
 function machine() { return SETTINGS.machines[S.machineIndex]; }
 function nextMachine() { return SETTINGS.machines[S.machineIndex + 1] || null; }
@@ -172,8 +318,9 @@ function currentSuction() {
   S.likeBoosts = S.likeBoosts.filter(function (b) { return b.until > now; });
   S.likeBoosts.forEach(function (b) { like += b.amount; });
   var gift = (now < S.giftBoostUntil) ? base * S.giftBoostPct : 0;
-  var helpers = activeHelpers().length * SETTINGS.giftLargeHelperSuction;
-  return base + like + gift + helpers;
+  var helpers = activeHelpers().length * SETTINGS.giftLargeHelperSuction + swarmBonus();
+  var total = base + like + gift + helpers;
+  return total * FOCUS[S.focus].suction * (overdriveActive() ? S.overdriveMult : 1);
 }
 
 function activeHelpers() {
@@ -231,9 +378,10 @@ function winGame() {
 }
 
 function bankVacuumed(amount) {
-  S.cash += amount * SETTINGS.cashPerUnitVacuumed;
+  S.cash += amount * SETTINGS.cashPerUnitVacuumed * FOCUS[S.focus].cash;
   S.totalVacuumed += amount;
   S.pileRemaining -= amount;
+  checkGems(); // buried gems pay out as the pile crosses 75/50/25%
   if (S.pileRemaining > 0) return;
 
   var firstPile = S.pileNumber;
@@ -265,6 +413,7 @@ function tick() {
   var vac = suction * (dt / 1000);
   $('nozzle').classList.remove('vv-boosting');
   if (Number.isFinite(vac) && vac > 0) {
+    addPressure(vac * 0.35 + dt / 1000 * 0.6); // vacuuming builds pressure
     bankVacuumed(vac);
     if (Math.random() < Math.min(.9, .18 + suction / 105)) drawSuction(vac, suction);
   }
@@ -367,6 +516,7 @@ function renderHUD() {
   }
   renderPile();
   renderHelpers();
+  renderDepth();
   // Vacuum hum pitch proxy: nozzle wiggles faster with suction.
   $('nozzle').style.animationDuration = Math.max(0.25, 1.6 - suction / 60) + 's';
 }
@@ -389,32 +539,42 @@ function renderHUD() {
 // ---------------------------------------------------------------- events
 var likeMeter = TikLive.createLikeMeter(SETTINGS.likeBucketMs, function (n) {
   S.totalLikes += n;
+  addPressure(Math.min(15, n * 0.05));
   S.likeBoosts.push({ amount: n * SETTINGS.likeSuction, until: Date.now() + SETTINGS.likeSuctionDurationMs });
   renderHUD();
   save();
 });
 
 function spawnBundle(viewer) {
-  if (window.__art) __art.bundle(viewer);
+  var crew = awardCrew(viewer, 2, true); // crew rank fattens the bundle
+  var value = SETTINGS.bundleCashValue + (crew ? crew.rank * 5 : 0);
+  S.lastBundleValue = value;
+  if (window.__art) __art.bundle(viewer, value);
+  addPressure(3);
   S.bundlesSpawned++;
-  S.pileValue += SETTINGS.bundleCashValue;
-  S.pileRemaining += SETTINGS.bundleCashValue;
+  S.pileValue += value;
+  S.pileRemaining += value;
   var box = $('bundles');
   var d = document.createElement('div');
   d.className = 'vv-bundle';
   d.innerHTML = TikLive.avatarHTML(viewer, 48)+
     '<span class="vv-bundle-name">' + TikLive.escapeHtml(viewer.name) + '</span>' +
-    '<span class="vv-bundle-cash">+$' + SETTINGS.bundleCashValue + '</span>';
+    '<span class="vv-bundle-cash">+$' + value + '</span>';
   box.appendChild(d);
   setTimeout(function () { d.remove(); }, 4500);
   while (box.children.length > 6) box.removeChild(box.firstChild);
-  feed.push({ viewer: viewer, text: viewer.name + ' dropped a cash bundle (+$' + SETTINGS.bundleCashValue + ')!' });
+  feed.push({ viewer: viewer, text: viewer.name + ' dropped a cash bundle (+$' + value + ')!' });
 }
 
 TikLive.on('comment', function (ev) {
   S.events++;
   S.totalComments++;
   var t = (ev.text || '').trim().toUpperCase();
+  if (t === 'GOLD' || t === 'BILLS' || t === 'BILL' || t === 'GEMS' || t === 'GEM') {
+    voteFocus(ev.viewer, t === 'GOLD' ? 'gold' : (t === 'GEMS' || t === 'GEM') ? 'gems' : 'bills');
+  } else if (t === 'TURBO' || t === 'BOOST') {
+    releaseTurbo(ev.viewer);
+  }
   if (t === SETTINGS.joinWord) {
     banner('Welcome to the vault, ' + ev.viewer.name + '!');
     feed.push({ viewer: ev.viewer, text: ev.viewer.name + ' joined the vault crew!' });
@@ -443,6 +603,8 @@ TikLive.on('gift', function (ev) {
 
 function doGift(ev) {
   if (window.__art) __art.gift(ev.tier, ev.viewer);
+  awardCrew(ev.viewer, ev.tier === 'large' ? 10 : ev.tier === 'medium' ? 6 : 3, false);
+  addPressure(ev.tier === 'large' ? 18 : ev.tier === 'medium' ? 12 : 8);
   if (ev.tier === 'small') {
     S.giftBoostPct = Math.min(1, S.giftBoostPct + SETTINGS.giftSmall.suctionPct);
     S.giftBoostUntil = Date.now() + SETTINGS.giftSmall.durationMs;
@@ -473,6 +635,7 @@ function doGift(ev) {
 TikLive.on('follow', function (ev) {
   S.events++;
   S.totalFollows++;
+  awardCrew(ev.viewer, 4, false);
   S.cash += SETTINGS.followCashBonus;
   if (window.__art) __art.follow(ev.viewer);
   banner('Thanks for the follow, ' + ev.viewer.name + '! +$' + SETTINGS.followCashBonus);
@@ -485,6 +648,8 @@ TikLive.on('follow', function (ev) {
 TikLive.on('share', function (ev) {
   S.events++;
   S.totalShares++;
+  awardCrew(ev.viewer, 3, false);
+  addPressure(6);
   sparkle(true);
   banner(ev.viewer.name + ' shared the LIVE!');
   feed.push({ viewer: ev.viewer, text: ev.viewer.name + ' shared the stream — golden sparkles!' });
@@ -526,6 +691,10 @@ function resetGame() {
   S.giftBoostPct = 0; S.giftBoostUntil = 0;
   S.helpers = []; S.helperQueue = [];
   S.topGifters = {};
+  S.focus = 'none'; S.focusVotes = {};
+  S.pressure = 0; S.overdriveUntil = 0; S.overdriveMult = 1; S.overdriveCount = 0;
+  S.crew = {}; S.rankUps = 0; S.lastBundleValue = 0;
+  S.gemsFound = 0; S.lastGemBy = ''; S.gemHits = {}; S.lastContributor = '';
   S.won = false;
   S.paused = false;
   SETTINGS.sessionTimerMs = TikLive.roundSeconds(0) * 1000; // pass13: host round length (0=config default 0s)
@@ -546,7 +715,9 @@ function save() {
     machineIndex: S.machineIndex, totalVacuumed: S.totalVacuumed,
     totalLikes: S.totalLikes, totalGifts: S.totalGifts, totalComments: S.totalComments,
     totalShares: S.totalShares, totalFollows: S.totalFollows,
-    bundlesSpawned: S.bundlesSpawned, topGifters: S.topGifters, won: S.won
+    bundlesSpawned: S.bundlesSpawned, topGifters: S.topGifters, won: S.won,
+    focus: S.focus, focusVotes: S.focusVotes, crew: S.crew,
+    gemsFound: S.gemsFound, gemHits: S.gemHits, lastContributor: S.lastContributor
   });
 }
 setInterval(save, 15000);
@@ -568,6 +739,12 @@ setInterval(save, 15000);
     S.totalFollows = saved.totalFollows || 0;
     S.bundlesSpawned = saved.bundlesSpawned || 0;
     S.topGifters = saved.topGifters || {};
+    if (FOCUS[saved.focus]) S.focus = saved.focus;
+    S.focusVotes = saved.focusVotes || {};
+    S.crew = saved.crew || {};
+    S.gemsFound = saved.gemsFound || 0;
+    S.gemHits = saved.gemHits || {};
+    S.lastContributor = saved.lastContributor || '';
     S.won = !!saved.won;
     if (S.won) $('winOverlay').hidden = false;
   } catch (e) { /* corrupt save: start fresh */ }
@@ -609,6 +786,23 @@ TikLive.registerGame(SETTINGS.gameId, {
       bundlesSpawned: S.bundlesSpawned,
       helpersActive: activeHelpers().length,
       helpersQueued: S.helperQueue.length,
+      focus: S.focus,
+      focusVotes: focusCounts(),
+      focusSuctionMult: FOCUS[S.focus].suction,
+      focusCashMult: FOCUS[S.focus].cash,
+      pressure: Math.floor(S.pressure),
+      overdrive: overdriveActive(),
+      overdriveMult: overdriveActive() ? S.overdriveMult : 1,
+      overdriveCount: S.overdriveCount,
+      crew: topCrew().slice(0, 5).map(function (c) {
+        return { name: c.name, points: c.points, bundles: c.bundles, rank: c.rank, title: CREW_RANKS[c.rank].title };
+      }),
+      crewTop: topCrew().length ? topCrew()[0].name : null,
+      rankUps: S.rankUps,
+      lastBundleValue: S.lastBundleValue,
+      gemsFound: S.gemsFound,
+      lastGemBy: S.lastGemBy,
+      swarmBonus: swarmBonus(),
       won: S.won,
       events: S.events,
       queueLength: attackQueue.length()
@@ -695,8 +889,8 @@ renderHUD();
       burst(p.cx, p.base - p.h * .7, gold ? ['#ffd700', '#ffec8b', '#ffb700', '#fff6bf'] : ['#7CFC00', '#2ed573', '#a3e635'],
         gold ? 40 : 26, 7, 62, 8);
     },
-    bundle: function (viewer) {
-      bundles.push({ name: viewer.name, x: 600 + Math.random() * 260, y: -70, vy: 0, sway: Math.random() * TAU });
+    bundle: function (viewer, value) {
+      bundles.push({ name: viewer.name, value: value || SETTINGS.bundleCashValue, x: 600 + Math.random() * 260, y: -70, vy: 0, sway: Math.random() * TAU });
       if (bundles.length > 4) bundles.shift();
     },
     gift: function (tier, viewer) {
@@ -711,6 +905,28 @@ renderHUD();
         burst(180, GROUND - 60, ['#ffd700', '#ffffff', '#7CFC00'], 34, 7, 58, 8);
         popup(240, GROUND - 190, 'HELPER IN!', '#ffd700', 42);
       }
+    },
+    focus: function (mode) {
+      var nz = nozzlePos(), p = pileGeom();
+      var col = mode === 'gold' ? '#ffd700' : mode === 'gems' ? '#f472b6' : '#4ade80';
+      burst(p.cx, p.base - p.h * .7, [col, '#ffffff'], 30, 7, 58, 8);
+      popup(nz.x + 90, nz.y - 130, '🎯 ' + mode.toUpperCase() + ' FOCUS', col, 44);
+    },
+    turbo: function (mult) {
+      boostUntil = performance.now() + 4000;
+      celebrateUntil = performance.now() + 1400;
+      var nz = nozzlePos();
+      burst(nz.x + 60, nz.y, ['#fb923c', '#fde047', '#ffffff'], 44, 9, 62, 9);
+      popup(516, 180, '🚀 TURBO x' + mult, '#fb923c', 60);
+    },
+    gem: function (by, pay) {
+      var p = pileGeom();
+      coinShower(30);
+      burst(p.cx, p.base - p.h * .8, ['#f472b6', '#a78bfa', '#ffffff'], 36, 8, 62, 9);
+      popup(p.cx, p.base - p.h - 70, '◆ GEM +$' + pay, '#f9a8d4', 52);
+    },
+    rankUp: function (name, title) {
+      popup(300, 210, '⛏️ ' + name + ': ' + title, '#fde047', 38);
     },
     upgrade: function () {
       machinePopAt = performance.now();
@@ -1340,7 +1556,7 @@ renderHUD();
       line(x + 52, b.y - 64, x + 12, b.y - 34, 'rgba(255,255,255,.85)', 2.6);
       line(x, b.y - 94, x, b.y - 36, 'rgba(255,255,255,.6)', 2.6);
       moneyBag(x, b.y + 26, 1, true);
-      if (i < bundles.length - 8) { if (b.y >= landY) { bundles.splice(i, 1); burst(x, landY + 16, ['#7CFC00', '#ffd700', '#ffffff'], 24, 6, 52, 7.5); popup(x, landY - 44, '+$' + SETTINGS.bundleCashValue, '#7CFC00', 42); } continue; } // pass14: cap bundle pills to newest 8 discs
+      if (i < bundles.length - 8) { if (b.y >= landY) { bundles.splice(i, 1); burst(x, landY + 16, ['#7CFC00', '#ffd700', '#ffffff'], 24, 6, 52, 7.5); popup(x, landY - 44, '+$' + (b.value || SETTINGS.bundleCashValue), '#7CFC00', 42); } continue; } // pass14: cap bundle pills to newest 8 discs
       var label = b.name.length > 11 ? b.name.slice(0, 10) + '…' : b.name;
       ctx.font = '800 23px system-ui, sans-serif';
       var w = Math.max(126, ctx.measureText(label).width + 84); // pass13: avatar disc slot
@@ -1352,7 +1568,7 @@ renderHUD();
       if (b.y >= landY) {
         bundles.splice(i, 1);
         burst(x, landY + 16, ['#7CFC00', '#ffd700', '#ffffff'], 24, 6, 52, 7.5);
-        popup(x, landY - 44, '+$' + SETTINGS.bundleCashValue, '#7CFC00', 42);
+        popup(x, landY - 44, '+$' + (b.value || SETTINGS.bundleCashValue), '#7CFC00', 42);
       }
     }
   }
@@ -1437,11 +1653,11 @@ renderHUD();
   colors: ['#4ade80','#fde047','#a3e635','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#vault', muteBtn: false,
-  teach: ['Tap LIKE to speed the vacuum!','Comment = drop YOUR $10 cash bundle!','Medium gift = +$250 instant!','Big gift = helper machine for 30s!'],
+  teach: ['Tap LIKE to speed the vacuum!','Comment GOLD / BILLS / GEMS to vote focus!','Pressure 40+? Comment TURBO!','Comment = drop YOUR bundle — crew rank = bigger!','Gems hide at 75/50/25% of the pile!'],
   target: function(ev){ return ev.type==='comment'?{x:760,y:760}:{x:430,y:820}; },
   label: function(ev){
     if (ev.type==='gift') return ev.tier==='large'?'🤖 HELPER MACHINE!':ev.tier==='medium'?'💵 +$250 BONUS!':'🌀 +10% SUCTION!';
-    if (ev.type==='comment') return '💵 '+ev.viewer.name+' +$10';
+    if (ev.type==='comment') return '💵 '+ev.viewer.name+' bundle!';
     if (ev.type==='follow') return '💵 +$25 THANKS!';
     if (ev.type==='share') return '✨ GOLDEN SPARKLE!';
     if (ev.type==='like') return '🌀 SUCTION UP!';

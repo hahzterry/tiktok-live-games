@@ -110,3 +110,43 @@ offline build is the **overlay itself**: a CSS/emoji office desk
 with an animated worker, sticky notes and pop-up cards, meant to be
 composited over the camera in OBS (or run standalone). No external
 assets.
+
+## Depth pass (chat systems)
+
+One 48px strip between header and scene (scene height unchanged at
+886px; header tightened to reclaim the footprint) tracks four chips:
+coffee, work-style vote, context (storm/overtime/keycard/shield), and
+top Office Crew rank. All depth words are exact-match comments, no-op
+outside the work phase; a new task resets depth, crew XP persists.
+
+- **☕ COFFEE charge** — plain chat (+3, 5s per-viewer), likes
+  (+1/20, capped), accepted gifts (small +6 / medium +10 / large
+  +14), shares/follows (+5) and `COFFEE` espresso taps (+6 under 60,
+  5s per-viewer) charge the meter. At 60–99, `COFFEE` is a
+  **deep-work sprint** for the claimer: +6% task progress, +3s on the
+  deadline, focus boost. At 100 unspent the caffeine **crashes**:
+  −4% progress, −2s, focus lost.
+- **🗳️ FOCUS vs HUSTLE vote** — first to 3 distinct voters
+  (switchable), 45s. FOCUS: likes charge coffee double and the focus
+  boost runs 2.4× instead of 1.8×. HUSTLE: shares/follows charge
+  coffee double and dismissing a manager grants +2% progress.
+- **📧 REPLY-ALL STORM hazard** — periodic (50s in, then every 60s)
+  or chat-spotted with `STORM` once 3+ office crew stand (20s
+  cooldown). `MUTE` x3 distinct in 8s mutes the thread (+10 coffee,
+  meltdown meter −1); expiry frays nerves (meltdown meter +1, which
+  can end the run in a meltdown).
+- **⏰ OVERTIME comeback** — once 4+ managers crowd the desk (active
+  + queued) or the meltdown meter hits 2, `OVERTIME` x3 distinct
+  buys +6s on the deadline, resets the meltdown meter and grants
+  focus. Once per task.
+- **✨ GOLDEN KEYCARD** — every 5 accepted gifts drops one; first
+  `KEYCARD` claims it: instantly dismisses the oldest open
+  interruption (or +4% progress if the desk is clear) and shields
+  the desk from the next caffeine crash or reply-all storm penalty.
+- **🏆 Office Crew XP** — Intern → Junior → Associate → Senior →
+  Chief of Staff (0/10/25/50/100 XP), persisted in localStorage
+  (`075-micro-manager-crew`). XP from chat, votes, mutes, claims,
+  overtime, keycards, gifts, shares and follows.
+
+Proof: `node tests/depth-075.mjs` (42 checks, screenshots in
+`tests/screenshots/depth/075-*.png`).

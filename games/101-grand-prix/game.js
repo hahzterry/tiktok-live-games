@@ -160,13 +160,14 @@
   }
   function fuelOf(car) {
     var frac = Math.max(0, Math.min(1, car.dist / totalDist()));
-    var drain = SETTINGS.fuelDrain * (car.pitCrew ? 0.8 : 1);
+    var drain = SETTINGS.fuelDrain * (car.pitCrew ? 0.8 : 1) * depthDelta().fuelMult; // depth: SOFT/HARD
     return Math.max(0, Math.round(100 - frac * drain));
   }
   function boostMult(car, t) {
     var m = 1;
     car.boosts.forEach(function (b) { if (t < b.until) m *= b.mult; });
     if (car.slowUntil && t < car.slowUntil) m *= SETTINGS.sabotageMult;
+    if (car.boosts.some(function (b) { return t < b.until; })) m *= depthDelta().boostMult; // depth tyres
     return Math.min(2.4, m);
   }
 
@@ -183,6 +184,7 @@
     };
   }
   function setupGrid() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth: TOW re-arms per race
     state.phase = 'grid';
     state.winner = null;
     state.photoFinish = false;
@@ -253,6 +255,7 @@
     var winner = ord[0];
     var second = ord[1];
     state.phase = 'ceremony';
+    if (typeof D !== 'undefined' && D) D.comeback = null; // depth: tow window closes
     state.winner = winner.name;
     state.lastWinner = winner.isBot ? null : winner.name;
     state.racesRun++;
@@ -424,6 +427,296 @@
     TikLive.audio.chaChing();
     renderAll();
   }
+
+  /* ---- DEPTH PASS (bespoke grand-prix; race loop unchanged):
+     ERS battery charge — likes (+1 per 10), plain chat (+3, 5s
+     per-viewer gate) and ERS pumps (+6, 5s) raise it, gifts
+     (+6/+10/+14 by tier), shares and follows (+5) too; at 60-99
+     ERS claims it: the claimer takes a car (or queues with a
+     banked nitro) and surges +90 units. At 100 unspent a THERMAL
+     RUNAWAY: the leader sheds 120 units, floored at the start of
+     their current lap — wins and sponsors are never taken. SOFT
+     vs HARD tyre vote, first to 3 distinct, switchable, 45s
+     (soft: pace x1.10, boost x0.90, fuel drain x1.30; hard: pace
+     x0.96, boost x1.25, fuel drain x0.70). RAIN hazard: 3 distinct
+     viewers chanting RAIN (or the periodic armed rain shower,
+     2+ humans racing) vs INTERS x3 distinct in 8s (+10 charge)
+     or it bites (charge -15, whole grid aquaplanes slow for 2s).
+     TOW x3 comeback: a human car in the bottom two trailing the
+     leader by 120+ once the leader passes 500 gets towed +180 (never past
+     leader-25) — once per race, re-armed on each new grid. A
+     GOLDEN WHEEL to claim (WHEEL: shield vs the next runaway or
+     rain bite, claimer takes a car and surges +40) every 5
+     gifts. Pit Crew XP ranks persisted in localStorage. All depth
+     words exact-match (case-insensitive) and are intercepted
+     BEFORE the any-comment-claims-a-car path (and the joinWord
+     gate), so a depth word never claims a car by itself (only a
+     successful ERS/WHEEL benefit claims one); inactive
+     INTERS/TOW/WHEEL are no-ops with no XP. ---- */
+  var CREW_KEY = '101-grand-prix-crew';
+  var D = { charge: 0, ersClaims: 0, overflows: 0, overflowUntil: 0,
+    softVotes: 0, hardVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, inters: null,
+    intersWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, wheelClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, ersAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Tyre Gunner', 'Race Engineer', 'Strategist', 'Team Principal'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the pit crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  // Depth tyre deltas applied to the real pace/boost/fuel numbers.
+  function depthDelta() {
+    var d = { speedMult: 1, boostMult: 1, fuelMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'soft') { d.speedMult = 1.10; d.boostMult = 0.90; d.fuelMult = 1.30; }
+    else if (D.mode === 'hard') { d.speedMult = 0.96; d.boostMult = 1.25; d.fuelMult = 0.70; }
+    return d;
+  }
+  function lapFloor(dist) {
+    return Math.floor(Math.max(0, dist) / SETTINGS.trackUnitsPerLap) *
+      SETTINGS.trackUnitsPerLap;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏆 The golden wheel shields the grid from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔋🔥 ERS battery hit 100 unspent — THERMAL RUNAWAY!' });
+      if (!consumeShield('thermal runaway')) {
+        var leader = order()[0];
+        if (leader) leader.dist = Math.max(lapFloor(leader.dist), leader.dist - 120);
+        setMoment('🔥 THERMAL RUNAWAY! Leader sheds 120 — claim ERS at 60-99!');
+        feed.push({ viewer: null, text: '🔥 Thermal runaway: leader -120 units, floored at the lap start (wins and sponsors safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'race') return;
+    var ord = order();
+    if (!ord.length || ord[0].dist < 500) return;
+    var bottom = ord.slice(-2).filter(function (c) { return !c.isBot; });
+    if (!bottom.length) return;
+    var last = bottom[bottom.length - 1];
+    if (ord[0].dist - last.dist < 120) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: last.name };
+    feed.push({ viewer: null, text: '🛟 ' + last.name + ' is trailing — chat comeback: TOW x3 to tow them back into the fight!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.inters = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🌧️ RAIN over the circuit! Chat INTERS x3 in 8s!');
+    feed.push({ viewer: null, text: '🌧️ RAIN' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: INTERS x3 in 8s or the grid aquaplanes!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.inters = null; D.hazardWins++;
+    if (consumeShield('rain')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var t = Date.now();
+    state.cars.forEach(function (car) { car.slowUntil = t + 2000; });
+    setMoment('🌧️ Aquaplaning! ERS -15, whole grid slows — INTERS x3 next time!');
+    feed.push({ viewer: null, text: '🌧️ Rain bite: ERS charge -15, every car aquaplanes slow for 2s (wins and sponsors safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.ersClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.softVotes = 0; D.hardVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.inters = null;
+    D.intersWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.wheelClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.ersAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.charge, '🔥 RUNAWAY!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '🔋 ERS ' + D.charge + '!' : '🔋 ERS ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🛞SOFT ' + D.softVotes + '·HARD ' + D.hardVotes +
+      (D.mode === 'soft' ? ' 🔴' : D.mode === 'hard' ? ' ⚪' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌧️ INTERS ' + (D.inters ? D.inters.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context,
+      '🛟 TOW ' + D.comeback.target.slice(0, 8) + ' ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌧️ RAIN ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🏆 WHEEL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏆 golden shield up', 'd-ready');
+    else set(dEls.context, '🏆 wheel ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Pit Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'ERS') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.ersClaims++; awardXP(ev.viewer, 10);
+        var car = claimCar(ev.viewer);
+        if (car) car.dist = Math.min(totalDist() - 1, car.dist + 90);
+        else queueBoost(name, 'nitro'); // podium/full grid: banked, never dropped
+        burst('🔋');
+        feed.push({ viewer: null, text: '🔋 ERS! ' + name +
+          ' deploys the battery — +90 unit surge!' });
+        setMoment('🔋 ERS! ' + name + ' surges on battery power!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.ersAt[name] || 0) >= 5000) {
+        D.ersAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🔋 charges the ERS battery — ' +
+          (D.charge + 6) + '/60 (ERS claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SOFT' || word === 'HARD') {
+      var vside = word === 'SOFT' ? 'soft' : 'hard';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'soft') D.softVotes--; else if (prev === 'hard') D.hardVotes--;
+        D.voters[name] = vside;
+        if (vside === 'soft') D.softVotes++; else D.hardVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'soft' ? '🔴 SOFT' : '⚪ HARD') +
+          ' — SOFT ' + D.softVotes + ' · HARD ' + D.hardVotes +
+          ' (first to 3 picks the tyres).' });
+        if (D.softVotes >= 3 || D.hardVotes >= 3) {
+          D.mode = D.softVotes >= 3 ? 'soft' : 'hard';
+          D.modeUntil = Date.now() + 45000;
+          D.softVotes = 0; D.hardVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'soft'
+            ? '🔴 SOFT tyres for 45s — raw pace up, boosts and fuel suffer!'
+            : '⚪ HARD tyres for 45s — boosts hit harder and fuel lasts, raw pace dips!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'RAIN') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the skies hold — no rain right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌧️ RAIN ' + D.chantVotes +
+          '/3 — clouds gather over the circuit…' });
+      }
+    } else if (word === 'INTERS') {
+      if (Date.now() < D.hazardUntil && D.inters && !D.inters.by[name]) {
+        D.inters.by[name] = 1; D.inters.count++;
+        awardXP(ev.viewer, 5);
+        if (D.inters.count >= 3) {
+          D.hazardUntil = 0; D.inters = null; D.intersWins++;
+          setMoment('🌧️ INTERS on — the grid dances through the rain!');
+          feed.push({ viewer: null, text: '🌧️ INTERS — chat fits the wet tyres, +10 ERS charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🌧️ INTERS ' + D.inters.count + '/3 — get the wet tyres on!' });
+      }
+    } else if (word === 'TOW') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = carOf(D.comeback.target);
+          var leader = order()[0];
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          if (target && leader) {
+            target.dist = Math.max(target.dist,
+              Math.min(totalDist() - 1, leader.dist - 25, target.dist + 180));
+          }
+          burst('🛟');
+          feed.push({ viewer: null, text: '🛟 TOW — chat comeback! ' +
+            voters.join(', ') + ' tow ' + (target ? target.name : 'the backmarker') +
+            ' back into the fight: +180 units!' });
+          setMoment('🛟 TOW! The backmarker is back in it!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🛟 TOW ' + D.comeback.count + '/3 — haul them back…' });
+      }
+    } else if (word === 'WHEEL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.wheelClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var wcar = claimCar(ev.viewer);
+        if (wcar) wcar.dist = Math.min(totalDist() - 1, wcar.dist + 40);
+        else queueBoost(name, 'drs');
+        burst('🏆');
+        feed.push({ viewer: null, text: '🏆 ' + name +
+          ' claims the GOLDEN WHEEL — +40 surge, and its shine shields the grid from the next runaway or rain.' });
+        setMoment('🏆 GOLDEN WHEEL! ' + name + ' takes the golden wheel!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🏆 A GOLDEN WHEEL glints on the pit wall — chat: WHEEL to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic rain, hazard expiry, tyre expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    var humans = state.cars.filter(function (c) { return !c.isBot; }).length;
+    if (humans >= 2 && state.phase === 'race' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.inters && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
 
   // ------------------------------------------------------------ rendering
   function renderHud() {
@@ -1068,6 +1361,14 @@
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE the claim-a-car / joinWord paths
+    if (['ERS', 'SOFT', 'HARD', 'RAIN', 'INTERS', 'TOW', 'WHEEL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat charges ERS
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     if (SETTINGS.joinWord && words.indexOf(SETTINGS.joinWord) === -1) {
       if (state.cooldowns.check('hint:' + ev.viewer.name, 4000)) {
@@ -1089,6 +1390,7 @@
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
+    addCharge(Math.floor((ev.count || 1) / 10)); // depth: likes charge ERS
     var name = ev.viewer.name;
     state.likeBank[name] = (state.likeBank[name] || 0) + (ev.count || 1);
     while (state.likeBank[name] >= SETTINGS.likesPerBoost) {
@@ -1106,6 +1408,7 @@
     state.giftQueue.push({ viewer: { name: ev.viewer.name,
       photoUrl: ev.viewer.photoUrl || '' }, coins: ev.coins || 0,
       tier: TikLive.tier(ev.coins) });
+    depthGift(ev, TikLive.tier(ev.coins)); // depth: gifts charge ERS, earn XP, drop golden wheels
     renderBoards();
   });
   TikLive.on('share', function (ev) {
@@ -1114,6 +1417,7 @@
     if (car) car.pendingBoosts.push('slipstream');
     else queueBoost(ev.viewer.name, 'slipstream');
     feed.push({ viewer: ev.viewer, text: '🔁 shared — slipstream boost!' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge ERS
     TikLive.audio.pop();
     renderAll();
   });
@@ -1133,6 +1437,7 @@
       feed.push({ viewer: ev.viewer,
         text: '🔧 followed — pit crew ready for next race!' });
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge ERS
     TikLive.audio.chaChing();
     renderAll();
   });
@@ -1196,7 +1501,7 @@
       promoteBoosts(t);
       state.cars.forEach(function (car) {
         var fuelFactor = fuelOf(car) < 15 ? 0.94 : 1;
-        car.dist += SETTINGS.baseSpeed * car.skill *
+        car.dist += SETTINGS.baseSpeed * car.skill * depthDelta().speedMult * // depth tyres
           (1 + car.permBonus) * boostMult(car, t) * fuelFactor * dt / 1000;
       });
       var ord = order();
@@ -1272,7 +1577,26 @@
         wins: state.wins, lastEvent: state.lastEvent, paused: state.paused,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, ersClaims: D.ersClaims, overflows: D.overflows,
+        softVotes: D.softVotes, hardVotes: D.hardVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        inters: D.inters ? D.inters.count : null,
+        intersWins: D.intersWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, wheelClaims: D.wheelClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: (function () { var tp = topFan();
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     },
     reset: function () {
@@ -1282,6 +1606,7 @@
       $('gp-last').textContent =
         '🏁 First car home after 3 laps takes the trophy — the timing tower shows live gaps!';
       store.clear();
+      if (typeof D !== 'undefined' && D) resetDepthAll();
       setupGrid();
     }
   });
@@ -1292,7 +1617,7 @@
 (function () {
   'use strict';
   if (window.__p2_101_grand_prix) return; window.__p2_101_grand_prix = true;
-  var CFG = {"p": "gp", "react": "#gp-canvas", "a": "#f59e0b", "a2": "#22d3ee", "side": "right", "promptStyle": "pill", "glyphs": ["🏁", "💨", "✨"], "particle": "rect", "pg": "", "wave": "sawtooth", "scale": [196, 247, 294, 392, 494], "prompt": "💬 Comment = claim a car · 🎁 = DRS / nitro / ROCKET", "nextPrompt": "🏁 Next grid forming — comment to claim your car!", "teach": ["💬 Comment to claim a car — your name rides the cockpit", "🎁 Small = DRS · Medium = nitro · Large = rocket overtake", "❤️ 50 likes = +5% speed · 🔁 Share = slipstream"], "gifts": ["🪽 DRS OPEN!", "🔥 NITRO!", "🚀 ROCKET OVERTAKE!"], "like": "❤️ +speed", "comment": "🏎️ on the grid!", "mood": {"idle": "😤", "small": "😏", "medium": "🤩", "large": "😱", "end": "🏆"}, "moodPos": "top:356px;right:22px", "end": ["ceremony"], "rank":true,"combo": "PIT CREW COMBO",hero:function(s){var o=s.order||[];if(!o.length)return{k:'🏁 GRID',v:0,suf:' cars',sub:'comment to claim one',key:''};
+  var CFG = {"p": "gp", "react": "#gp-canvas", "a": "#f59e0b", "a2": "#22d3ee", "side": "right", "promptStyle": "pill", "glyphs": ["🏁", "💨", "✨"], "particle": "rect", "pg": "", "wave": "sawtooth", "scale": [196, 247, 294, 392, 494], "prompt": "💬 Comment = claim a car · 🎁 = DRS / nitro / ROCKET", "nextPrompt": "🏁 Next grid forming — comment to claim your car!", "teach": ["💬 Comment to claim a car — your name rides the cockpit", "🎁 Small = DRS · Medium = nitro · Large = rocket overtake", "❤️ 50 likes = +5% speed · 🔁 Share = slipstream", "🔋 ERS at 60-99 · SOFT vs HARD vote · INTERS x3 vs rain · TOW x3 · WHEEL = golden shield"], "gifts": ["🪽 DRS OPEN!", "🔥 NITRO!", "🚀 ROCKET OVERTAKE!"], "like": "❤️ +speed", "comment": "🏎️ on the grid!", "mood": {"idle": "😤", "small": "😏", "medium": "🤩", "large": "😱", "end": "🏆"}, "moodPos": "top:356px;right:22px", "end": ["ceremony"], "rank":true,"combo": "PIT CREW COMBO",hero:function(s){var o=s.order||[];if(!o.length)return{k:'🏁 GRID',v:0,suf:' cars',sub:'comment to claim one',key:''};
  var gap=o.length>1?Math.max(0,o[0].dist-o[1].dist):0;
  return{k:'👑 '+(s.leader||'—'),v:gap,suf:' ahead',sub:'lap '+(s.leaderLap||1)+'/'+(s.lapsPerRace||3)+(o[1]?' · P2 '+o[1].name:''),key:s.leader||''};},tension:function(s){var o=s.order||[];if(s.phase!=='race'||o.length<2)return'';
  var gap=o[0].dist-o[1].dist,total=(s.lapsPerRace||3)*1000;

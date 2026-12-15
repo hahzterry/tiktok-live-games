@@ -628,7 +628,7 @@
       $('ag-profile').className = '';
       $('ag-profile-photo').innerHTML = TikLive.avatarHTML(item.viewer, 150);
       $('ag-profile-name').textContent = name;
-      $('ag-profile-tag').textContent = item.vip ? '👑 VIP profile' : item.free ? '🆓 free check' : '🎁 ' + item.coins + ' coins';
+      $('ag-profile-tag').textContent = item.vip ? '👑 VIP profile' : item.charm ? '💖 charm check' : item.free ? '🆓 free check' : '🎁 ' + item.coins + ' coins';
     }
     $('ag-verdict').className = 'hidden';
     setMeter(0);
@@ -686,7 +686,7 @@
     banner.textContent = verdict === 'type' ? '💘 MY TYPE!' : '🙈 NOT MY TYPE';
     if (verdict === 'type') {
       setMood('love', 'ag-dance');
-      burst('💖', item.vip ? 16 : 10);
+      burst('💖', (item.vip ? 16 : 10) + (item.charm ? 6 : 0)); // depth charm bonus hearts
       TikLive.audio.fanfare();
     } else {
       setMood('playful', 'ag-shake');
@@ -725,6 +725,7 @@
   function ceremony() {
     state.phase = 'ceremony';
     state.ceremonies++;
+    if (typeof D !== 'undefined' && D) D.comebackUsed = false; // depth BOOST re-arms per ceremony cycle
     var star = state.typeOfHour;
     $('ag-ceremony').className = '';
     $('ag-ceremony-face').innerHTML = star ? TikLive.avatarHTML(star, 190) : '<span style="font-size:120px">💖</span>';
@@ -756,8 +757,354 @@
     speak('Mwah! Thank you for all the likes, chat!', 'reply', function () { setMood('smile'); });
   }
 
+  /* ---- DEPTH PASS (bespoke ai-girl; profile-check loop unchanged):
+     Sparkle charge — CHARM pumps it (+6, 5s per-viewer) and accepted
+     chat (+3, 5s gate), likes (+1 per 20, capped), gifts (+6/+10/+14
+     by tier), shares and follows (+5) also charge it; at 60-99 CHARM
+     claims it for the claimer: a bonus heart burst and their check
+     jumps to the front of the FREE queue (a granted free check there
+     if they have none pending; paid FIFO order is never touched, so
+     paid checks still go first). At 100 unspent an AWKWARD SILENCE:
+     the sparkle fizzles, likes-to-kiss progress is halved (floored
+     at 0) and any pending kiss is lost — tally, streak and verdicts
+     are never taken. SWEET vs SASSY tone vote, first to 3 distinct,
+     switchable, 45s (sweet: Mia's template replies turn sugary and
+     likes charge sparkle double; sassy: replies turn bold-but-kind
+     and shares/follows charge double). WIFI GLITCH hazard: 3
+     distinct viewers chanting GLITCH (or the periodic armed glitch,
+     3+ admirers) freezes Mia's stream vs REBOOT x3 distinct in 8s
+     (+10 sparkle) or the glitch bites (sparkle -15 floored at 0,
+     pending kiss lost, likes-to-kiss halved). BOOST x3 comeback:
+     when 4+ checks are waiting and someone is stuck in the free
+     queue, chat boosts the free waiter at the back to the front of
+     the free queue, once per type-of-the-hour ceremony cycle
+     (re-armed at each ceremony). A GOLDEN ROSE to claim (ROSE:
+     shield vs the next awkward-silence/glitch penalty, heart burst,
+     pending free check to the front) every 5 gifts. Admirer XP
+     ranks persisted in localStorage. CRITICAL: depth words are
+     exact-match commands intercepted BEFORE the chat strip, the
+     "check me" free queue and template replies — Mia never speaks
+     or reads them aloud, they never enter the chat strip as a
+     comment or reply, and they never trigger a check by themselves
+     (only a successful CHARM/ROSE benefit moves a check). Blocked
+     viewers cannot use them; a sentence containing a depth word is
+     a normal comment. The verdict stays weighted chance only —
+     depth never touches the verdict weight, RNG or streak. ---- */
+  var CREW_KEY = '107-ai-girl-crew';
+  var D = { charge: 0, charmClaims: 0, overflows: 0, overflowUntil: 0,
+    sweetVotes: 0, sassyVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, reboot: null,
+    rebootWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackTarget: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, roseClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, charmAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['New Face', 'Regular', 'Sweetheart', 'Superfan', "Mia's Favourite"];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' among Mia\'s admirers.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthMode() {
+    if (!D.mode || Date.now() >= D.modeUntil) return null;
+    return D.mode;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ text: '🌹 The golden rose shields Mia from the ' + reason + ' — the sparkle survives.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ text: '💖💨 The sparkle hit 100 unspent — AWKWARD SILENCE!' });
+      if (!consumeShield('awkward silence')) {
+        state.likeRemainder = Math.floor(state.likeRemainder / 2);
+        state.pendingKiss = false;
+        if (state.phase === 'idle') {
+          setMood('playful', 'ag-shake');
+          setBanner('🙈 Awkward silence… claim CHARM at 60-99 sparkle!');
+        }
+        feed.push({ text: '🙈 Awkward silence: likes-to-kiss halved, pending kiss lost (tally and verdicts safe).' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function queueDepthTotal() {
+    return state.checkQueue.length + state.overflowQueue.length + state.freeQueue.length;
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback) {
+      var stillWaiting = state.freeQueue.some(function (c) {
+        return c.viewer.name === D.comebackTarget; });
+      if (!stillWaiting) { D.comeback = null; D.comebackTarget = null; }
+      else return;
+    }
+    if (D.comebackUsed) return;
+    if (queueDepthTotal() < 4 || !state.freeQueue.length) return;
+    var target = state.freeQueue[state.freeQueue.length - 1].viewer.name;
+    D.comeback = { by: {}, count: 0, voters: [] };
+    D.comebackTarget = target;
+    feed.push({ text: '🚀 ' + target + ' is stuck at the back of the free-check queue — chat BOOST x3 to lift them to the front!' });
+    renderDepth();
+  }
+  function liftFreeCheck(viewer, grantIfNone) {
+    // Move the viewer's pending free check to the front of the free
+    // queue (paid FIFO untouched). With none pending, optionally
+    // grant one there. Returns 'lifted' | 'granted' | 'paid' | null.
+    var idx = -1;
+    for (var i = 0; i < state.freeQueue.length; i++)
+      if (state.freeQueue[i].viewer.name === viewer.name) { idx = i; break; }
+    if (idx !== -1) {
+      var item = state.freeQueue.splice(idx, 1)[0];
+      item.charm = true;
+      state.freeQueue.unshift(item);
+      render();
+      return 'lifted';
+    }
+    var inPaid = state.checkQueue.concat(state.overflowQueue).some(function (c) {
+      return c.viewer.name === viewer.name; });
+    if (inPaid || (state.current && state.current.viewer.name === viewer.name)) return 'paid';
+    if (!grantIfNone) return null;
+    if (state.freeQueue.length >= SETTINGS.freeQueueMax) return null;
+    state.freeQueue.unshift({ viewer: { name: viewer.name, photoUrl: viewer.photoUrl || '' },
+      coins: 0, free: true, vip: false, charm: true, at: Date.now() });
+    render();
+    interruptSpeech();
+    pump();
+    return 'granted';
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.reboot = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    if (state.phase === 'idle') setBanner('📶 WIFI GLITCH! Chat REBOOT x3 in 8s!');
+    feed.push({ text: '📶 WIFI GLITCH' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — Mia\'s stream froze! Chat: REBOOT x3 in 8s or the glitch bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.reboot = null; D.hazardWins++;
+    if (consumeShield('wifi glitch')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.likeRemainder = Math.floor(state.likeRemainder / 2);
+    state.pendingKiss = false;
+    if (state.phase === 'idle') {
+      setMood('playful', 'ag-shake');
+      setBanner('📶 The glitch bit — sparkle -15, kiss progress halved!');
+    }
+    feed.push({ text: '📶 Glitch bite: sparkle -15, likes-to-kiss halved, pending kiss lost (tally safe).' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.charmClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.sweetVotes = 0; D.sassyVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.reboot = null;
+    D.rebootWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackTarget = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.roseClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.charmAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { charm: document.getElementById('d-charm'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.charm, '🙈 AWKWARD SILENCE!', 'd-bad');
+    else set(dEls.charm, D.charge >= 60 ? '💖 CHARM ' + D.charge + '!' : '💖 sparkle ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🍬SWEET ' + D.sweetVotes + '·💅SASSY ' + D.sassyVotes +
+      (depthMode() === 'sweet' ? ' 🍬' : depthMode() === 'sassy' ? ' 💅' : ''), depthMode() ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🔁 REBOOT ' + (D.reboot ? D.reboot.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🚀 BOOST ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '📶 GLITCH ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🌹 ROSE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🌹 golden shield up', 'd-ready');
+    else set(dEls.context, '🌹 rose ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Admirer XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    ensureViewer(ev);
+    if (word === 'CHARM') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.charmClaims++; awardXP(ev.viewer, 10);
+        var lifted = liftFreeCheck(ev.viewer, true);
+        burst('💖', 14);
+        if (state.phase === 'idle') setMood('love', 'ag-dance');
+        feed.push({ text: '💖 CHARM! ' + name + ' claims the sparkle — heart burst' +
+          (lifted === 'lifted' ? ' and their free check jumps to the front of the free queue!'
+            : lifted === 'granted' ? ' and a charm free check at the front of the free queue!'
+            : lifted === 'paid' ? ' (their paid check keeps its FIFO place)!'
+            : ' (free queue full, hearts only)!') });
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.charmAt[name] || 0) >= 5000) {
+        D.charmAt[name] = Date.now();
+        feed.push({ text: '💖 ' + name + ' pumps the sparkle — ' +
+          (D.charge + 6) + '/60 (CHARM claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SWEET' || word === 'SASSY') {
+      var side = word === 'SWEET' ? 'sweet' : 'sassy';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'sweet') D.sweetVotes--; else if (prev === 'sassy') D.sassyVotes--;
+        D.voters[name] = side;
+        if (side === 'sweet') D.sweetVotes++; else D.sassyVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ text: (side === 'sweet' ? '🍬 SWEET' : '💅 SASSY') +
+          ' — SWEET ' + D.sweetVotes + ' · SASSY ' + D.sassyVotes +
+          ' (first to 3 sets Mia\'s tone).' });
+        if (D.sweetVotes >= 3 || D.sassyVotes >= 3) {
+          D.mode = D.sweetVotes >= 3 ? 'sweet' : 'sassy';
+          D.modeUntil = Date.now() + 45000;
+          D.sweetVotes = 0; D.sassyVotes = 0; D.voters = {};
+          feed.push({ text: D.mode === 'sweet'
+            ? '🍬 SWEET Mia for 45s — sugary replies, likes charge sparkle double!'
+            : '💅 SASSY Mia for 45s — bold-but-kind replies, shares/follows charge sparkle double!' });
+          if (state.phase === 'idle')
+            setBanner(D.mode === 'sweet' ? '🍬 Sweet Mia era — likes charge double!' : '💅 Sassy Mia era — shares charge double!');
+          render();
+        }
+      }
+    } else if (word === 'GLITCH') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ text: '📶 the wifi holds — no glitch right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ text: '📶 GLITCH ' + D.chantVotes +
+          '/3 — the stream starts to stutter…' });
+      }
+    } else if (word === 'REBOOT') {
+      if (Date.now() < D.hazardUntil && D.reboot && !D.reboot.by[name]) {
+        D.reboot.by[name] = 1; D.reboot.count++;
+        awardXP(ev.viewer, 5);
+        if (D.reboot.count >= 3) {
+          D.hazardUntil = 0; D.reboot = null; D.rebootWins++;
+          if (state.phase === 'idle') setBanner('🔁 REBOOTED — Mia is back, +10 sparkle!');
+          feed.push({ text: '🔁 REBOOT — chat fixes the wifi, +10 sparkle.' });
+          burst('✨', 8);
+          addCharge(10);
+        } else feed.push({ text: '🔁 REBOOT ' + D.reboot.count + '/3 — fix the wifi!' });
+      }
+    } else if (word === 'BOOST') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var target = D.comebackTarget, voters = D.comeback.voters;
+          D.comeback = null; D.comebackTarget = null;
+          D.comebackUsed = true; D.comebackWins++;
+          var idx = -1;
+          for (var i = 0; i < state.freeQueue.length; i++)
+            if (state.freeQueue[i].viewer.name === target) { idx = i; break; }
+          if (idx !== -1) {
+            var item = state.freeQueue.splice(idx, 1)[0];
+            item.charm = true;
+            state.freeQueue.unshift(item);
+          }
+          burst('🚀', 10);
+          feed.push({ text: '🚀 BOOST — ' + voters.join(', ') + ' lift ' + target +
+            ' from the back to the front of the free-check queue!' });
+          if (state.phase === 'idle') setBanner('🚀 BOOST! ' + target + ' jumps the free queue!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ text: '🚀 BOOST ' + D.comeback.count + '/3 — lift ' + D.comebackTarget + '…' });
+      }
+    } else if (word === 'ROSE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.roseClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        state.accessory = '🌹';
+        var roseLift = liftFreeCheck(ev.viewer, false);
+        burst('🌹', 12);
+        feed.push({ text: '🌹 ' + name + ' claims the GOLDEN ROSE — heart burst' +
+          (roseLift === 'lifted' ? ', free check to the front,' : '') +
+          ' and its shine shields Mia from the next awkward silence or glitch.' });
+        if (state.phase === 'idle') setBanner('🌹 GOLDEN ROSE! ' + name + ' takes the rose!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ text: '🌹 A GOLDEN ROSE drops in the studio — chat: ROSE to claim it!' });
+    }
+    var tier = TikLive.tier(ev.coins);
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  function chargeChat(ev, xp) {
+    var name = ev.viewer.name;
+    if (Date.now() - (D.chatAt[name] || 0) < 5000) return;
+    D.chatAt[name] = Date.now();
+    awardXP(ev.viewer, xp);
+    addCharge(3);
+  }
+  renderDepth();
+  // depth: periodic glitch, hazard expiry, tone expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.fans).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.reboot && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ replies
   function replyFor(name, text) {
+    var line = replyBase(name, text);
+    var tone = (typeof D !== 'undefined' && D) ? depthMode() : null; // depth SWEET/SASSY tone
+    if (tone === 'sweet') return line + ' You are so sweet!';
+    if (tone === 'sassy') return line + ' Bold of you — I like it!';
+    return line;
+  }
+  function replyBase(name, text) {
     var t = text.toLowerCase();
     if (/\b(hi|hello|hey|hii+)\b/.test(t)) return pick(['Hi ' + name + '! Gift me and I will check you!', 'Hello hello, ' + name + '! You look checkable today!']);
     if (/beautiful|cute|pretty|gorgeous|love you/.test(t)) return 'Aww, ' + name + ', you are making me blush!';
@@ -782,12 +1129,19 @@
     v.gifts++; v.coins += ev.coins;
     state.totalGifts++;
     queueCheck({ name: ev.viewer.name, photoUrl: ev.viewer.photoUrl || '' }, ev.coins, false);
+    depthGift(ev); // depth: gifts charge sparkle, earn XP, drop golden roses
   });
   TikLive.on('comment', function (ev) {
     ensureViewer(ev);
     state.totalComments++;
     var name = ev.viewer.name, text = ev.text || '';
     if (SETTINGS.blockedUsers.indexOf(name) >= 0) return;
+    // depth: exact-match commands are never spoken, never enter the
+    // chat strip as a comment/reply, and never trigger "check me".
+    var depthWord = String(text || '').trim().toUpperCase();
+    if (['CHARM', 'SWEET', 'SASSY', 'GLITCH', 'REBOOT', 'BOOST', 'ROSE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     if (bannedIn(text)) {
       state.filtered++;
       feed.push({ viewer: ev.viewer, text: '🚫 ' + name + ': ' + mask(text) });
@@ -796,6 +1150,7 @@
     }
     feed.push({ viewer: ev.viewer, text: '💬 ' + name + ': ' + text.slice(0, 60) });
     if (text.trim().toLowerCase() === SETTINGS.freeCheckKeyword) {
+      chargeChat(ev, 2); // depth: free-queue join charges sparkle
       if (SETTINGS.freeCheckEnabled) {
         queueCheck({ name: name, photoUrl: ev.viewer.photoUrl || '' }, 0, true);
         feed.push({ viewer: ev.viewer, text: '🆓 ' + name + ' joined the free-check queue' });
@@ -804,6 +1159,7 @@
       }
       render(); pump(); return;
     }
+    chargeChat(ev, 1); // depth: accepted chat charges sparkle
     if (cooldowns.check('reply:' + name, SETTINGS.commentCooldownMs)) {
       state.speechQueue.push({ text: replyFor(name, text), kind: 'reply' });
       if (/sing|dance/.test(text.toLowerCase())) setMood('smile', 'ag-dance');
@@ -817,6 +1173,8 @@
       state.likeRemainder -= SETTINGS.likesPerKiss;
       state.pendingKiss = true;
     }
+    addCharge(Math.min(10, Math.floor(batch / 20)) *
+      (depthMode() === 'sweet' ? 2 : 1)); // depth: likes charge sparkle
     render(); pump();
   });
   TikLive.on('like', function (ev) { ensureViewer(ev); likeMeter.add(ev.count); });
@@ -831,8 +1189,8 @@
     burst('👋', 6);
     render(); pump();
   }
-  TikLive.on('follow', function (ev) { state.totalFollows++; welcome(ev, '➕ followed:'); });
-  TikLive.on('share', function (ev) { state.totalShares++; welcome(ev, '🔁 shared:'); });
+  TikLive.on('follow', function (ev) { state.totalFollows++; awardXP(ev.viewer, 3); addCharge(depthMode() === 'sassy' ? 10 : 5); welcome(ev, '➕ followed:'); }); // depth
+  TikLive.on('share', function (ev) { state.totalShares++; awardXP(ev.viewer, 3); addCharge(depthMode() === 'sassy' ? 10 : 5); welcome(ev, '🔁 shared:'); }); // depth
   TikLive.on('join', function (ev) {
     ensureViewer(ev);
     state.totalJoins++;
@@ -882,6 +1240,7 @@
     setBanner('🎁 Send a gift and I\'ll check you!');
     $('ag-caption-text').textContent = 'Hi hi! Gift me and I\'ll check your profile…';
     $('ag-last').textContent = '💖 No checks yet — be the first profile Mia checks!';
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth
     render();
   }
   var saved = store.load(6 * 3600 * 1000);
@@ -915,7 +1274,27 @@
         ceremonies: state.ceremonies, kisses: state.kisses,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, filtered: state.filtered, merged: state.merged,
-        linesSpoken: state.linesSpoken
+        linesSpoken: state.linesSpoken,
+        speechQueue: state.speechQueue.length,
+        likeRemainder: state.likeRemainder, pendingKiss: state.pendingKiss,
+        queueNames: state.checkQueue.map(function (c) { return c.viewer.name; }),
+        overflowNames: state.overflowQueue.map(function (c) { return c.viewer.name; }),
+        freeQueueNames: state.freeQueue.map(function (c) { return c.viewer.name; }),
+        verdictTypeWeight: SETTINGS.verdictTypeWeight,
+        charge: D.charge, charmClaims: D.charmClaims, overflows: D.overflows,
+        sweetVotes: D.sweetVotes, sassyVotes: D.sassyVotes, mode: depthMode(),
+        modeRemainingMs: depthMode() ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        reboot: D.reboot ? D.reboot.count : null,
+        rebootWins: D.rebootWins, hazardWins: D.hazardWins, chantVotes: D.chantVotes,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comebackTarget, comebackWins: D.comebackWins,
+        comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, roseClaims: D.roseClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: D.fans, topFan: topFan()
       };
     }
   });

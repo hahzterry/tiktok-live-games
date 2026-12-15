@@ -96,6 +96,110 @@ release:function(id){if(id&&api())api().release(id);}};})();
   var resultEl = document.getElementById('sh-result');
   document.getElementById('sh-feed').appendChild(feed.root);
 
+  /* ---- DEPTH PASS (bespoke sky): WIND pressure charged by comments/likes/
+     gifts — GUST at 60-99 lifts +2 islands, 100 unspent is a DOWNDRAFT
+     (-2); BALLOON vs ANCHOR vote, first to 3, switchable, 45s (balloon:
+     rescue meter gains x1.5; anchor: sabotage kicks softened by 1);
+     periodic STORM CELL (also chat-summoned STORM) vs SHELTER x3 distinct
+     or hero drops 3; WINGS x3 comeback (+3) after a fall 3+ below a peak
+     of 7+, once per run; a GOLDEN FEATHER to claim (FEATHER, +2 islands
+     and a shield vs the next kick) every 5 gifts; Sky Crew XP ranks
+     persisted in localStorage. All depth words exact-match, guarded to
+     the run phase (intermission/results = no-op). ---- */
+  var CREW_KEY = '048-sky-hop-saga-sky-crew';
+  var D = { wind: 0, gusts: 0, downdrafts: 0, downdraftUntil: 0,
+    balloonVotes: 0, anchorVotes: 0, mode: null, modeUntil: 0, voters: {},
+    storms: 0, lastStormAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, stormWins: 0,
+    nextStormAt: Date.now() + 50000, stormCallers: {},
+    wings: null, wingsSaves: 0, wingsUsed: false,
+    feathersPending: 0, feathersClaimed: 0, shield: false, shieldedKicks: 0, anchoredKicks: 0,
+    crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Cloud Cadet', 'Gust Rider', 'Island Hopper', 'Sky Captain', 'Storm Legend'];
+  var RANK_SHORT = ['Cadet', 'Gust', 'Hopper', 'Captain', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Sky Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function checkComeback() {
+    if (D.wings || D.wingsUsed || state.phase !== 'run') return;
+    if (state.highest < 7 || state.island > state.highest - 3 || state.island <= 0) return;
+    D.wings = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🪽 The hero tumbled to island ' + state.island +
+      ' from a peak of ' + state.highest + ' — chat: WINGS x3 to swoop back up (+3 islands)!' });
+  }
+  function addCharge(n) {
+    if (state.phase !== 'run' || n <= 0) return;
+    if (D.wind + n >= 100) {
+      D.wind = 0; D.downdrafts++; D.downdraftUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌪️ DOWNDRAFT! The wind hit 100 unspent — a downdraft slams the hero down 2 islands!' });
+      TikLive.audio.thud();
+      moveHero(-2, 'downdraft', null);
+    } else D.wind += n;
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastStormAt = now; D.hazardUntil = now + 15000; D.storms++;
+    D.nextStormAt = now + 60000;
+    D.shelter = { by: {}, count: 0 };
+    if (caller) D.stormCallers[caller] = (D.stormCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '⛈️ STORM CELL' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — lightning over the islands! Chat: SHELTER x3 or the hero drops 3 islands!' });
+    TikLive.audio.thud();
+  }
+  function resetRunDepth() {
+    D.wind = 0; D.downdraftUntil = 0;
+    D.balloonVotes = 0; D.anchorVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.shelter = null; D.nextStormAt = Date.now() + 50000;
+    D.wings = null; D.wingsUsed = false;
+    D.feathersPending = 0; D.shield = false; D.chargeAt = {};
+  }
+  function resetDepthAll() {
+    resetRunDepth();
+    D.gusts = 0; D.downdrafts = 0;
+    D.storms = 0; D.lastStormAt = 0; D.shelterWins = 0; D.stormWins = 0; D.stormCallers = {};
+    D.wingsSaves = 0; D.feathersClaimed = 0; D.shieldedKicks = 0; D.anchoredKicks = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { wind: document.getElementById('d-wind'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.downdraftUntil) set(dEls.wind, '🌪️ DOWNDRAFT!', 'd-bad');
+    else set(dEls.wind, D.wind >= 60 ? '💨 GUST ' + D.wind + '!' : '💨 wind ' + D.wind + '/60',
+      D.wind >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎈BALLOON ' + D.balloonVotes + '·⚓ANCHOR ' + D.anchorVotes +
+      (D.mode === 'balloon' ? ' 🎈' : D.mode === 'anchor' ? ' ⚓' : ''), D.mode ? 'd-ready' : '');
+    if (D.wings) set(dEls.context, '🪽 WINGS ' + D.wings.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⛈️ SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.feathersPending > 0) set(dEls.context, '🪶 FEATHER ×' + D.feathersPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪶 shield ready', 'd-ready');
+    else set(dEls.context, '🪶 feather ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Sky Crew XP', '');
+  }
+
+
   // ------------------------------------------------------------ helpers
   function viewerObj(ev) {
     var v = TikLive.viewerFrom(ev.viewer.name);
@@ -110,6 +214,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function memberCount() { return Object.keys(state.members).length; }
   // Add meter points for a side, respecting the per-second cap. Returns points actually added.
   function addMeter(side, pts) {
+    if (D.mode === 'balloon' && side === 'rescue') pts = Math.ceil(pts * 1.5); // depth: BALLOON rescue gains x1.5
     var now = Date.now();
     if (now - state.capWindowAt >= 1000) { state.capWindowAt = now; state.capUsed = { sabotage: 0, rescue: 0 }; }
     var allowed = Math.max(0, SETTINGS.meterCapPerSec - state.capUsed[side]);
@@ -130,8 +235,22 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var m = state.members[name];
     if (m) m.points += pts;
   }
-  function moveHero(delta, cause, viewer) {
+  function moveHero(delta, cause, viewer, softenable) {
     if (state.phase !== 'run') return;
+    if (delta < 0 && softenable && D.shield) { // depth: golden feather shield eats one kick
+      D.shield = false; D.shieldedKicks++;
+      state.lastEvent = cause + ':shielded';
+      feed.push({ viewer: null, text: '🪶 The golden feather shield absorbs the kick — hero holds island ' + state.island + '!' });
+      renderHud(); renderIslands(); return;
+    }
+    if (delta < 0 && softenable && D.mode === 'anchor') { // depth: ANCHOR softens sabotage kicks by 1
+      delta += 1; D.anchoredKicks++;
+      if (delta === 0) {
+        state.lastEvent = cause + ':anchored';
+        feed.push({ viewer: null, text: '⚓ ANCHOR holds — the kick fizzles and the hero stays on island ' + state.island + '!' });
+        renderHud(); renderIslands(); return;
+      }
+    }
     var before = state.island;
     state.island = Math.max(0, Math.min(SETTINGS.topIsland, state.island + delta));
     if (state.island > state.highest) state.highest = state.island;
@@ -146,6 +265,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
     if (viewer) feed.push({ viewer: viewer, text: (delta > 0 ? '🪽 lifted the hero ' : '🦶 kicked the hero ') + Math.abs(delta) + ' island(s)! (' + cause + ')' });
     renderHud(); renderIslands();
+    if (delta < 0) checkComeback(); // depth: WINGS comeback after a big fall
     if (state.island >= SETTINGS.topIsland) endRun('victory');
     else if (state.island <= 0) endRun('defeat');
   }
@@ -165,7 +285,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (state.pendingKick) {
       state.pendingKick = false;
       feed.push({ viewer: null, text: '🦶 GIANT KICK! The sabotage meter is full — hero drops ' + SETTINGS.kickIslands + ' islands!' });
-      moveHero(-SETTINGS.kickIslands, 'giant-kick', null);
+      moveHero(-SETTINGS.kickIslands, 'giant-kick', null, true);
     }
     if (state.pendingLift) {
       state.pendingLift = false;
@@ -203,6 +323,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function endRun(result) {
     if (state.phase !== 'run') return;
     state.phase = 'results';
+    D.hazardUntil = 0; D.shelter = null; D.wings = null; // depth: no hazard/comeback into intermission
     state.result = result;
     state.resultsEndsAt = Date.now() + SETTINGS.intermissionMs;
     var titleEl = document.getElementById('sh-result-title');
@@ -240,6 +361,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.pendingKick = false;
     state.pendingLift = false;
     state.result = null;
+    resetRunDepth(); // depth: fresh wind/vote/hazard/wings/feather/shield each run (crew persists)
     state.nextHopAt = Date.now() + SETTINGS.hopIntervalMs;
     state.lastGentleLiftAt = Date.now();
     resultEl.classList.add('hidden');
@@ -268,6 +390,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     sabFillEl.style.width = Math.min(100, (state.sabotageMeter / SETTINGS.meterThreshold) * 100) + '%';
     resFillEl.style.width = Math.min(100, (state.rescueMeter / SETTINGS.meterThreshold) * 100) + '%';
     heightFillEl.style.width = Math.min(100, (state.island / SETTINGS.topIsland) * 100) + '%';
+    renderDepth();
   }
   function renderIslands() {
     var html = '';
@@ -326,8 +449,90 @@ release:function(id){if(id&&api())api().release(id);}};})();
     TikLive.audio.pop();
     renderHud(); renderSides(); save();
   }
+
+  // Depth words are exact-match only ("gust please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (state.phase !== 'run') { feed.push({ viewer: ev.viewer, text: '💬 next run starts soon — hold that thought!' }); return; }
+    if (word === 'GUST') {
+      if (D.wind < 60) feed.push({ viewer: ev.viewer, text: '💨 wind at ' + D.wind + '/60 — comments, likes and gifts build the wind!' });
+      else {
+        D.wind = 0; D.gusts++; awardXP(ev.viewer, 10);
+        feed.push({ viewer: null, text: '💨 GUST! ' + name + ' called the wind — hero rides it up 2 islands!' });
+        TikLive.audio.fanfare();
+        moveHero(2, 'gust', null);
+      }
+    } else if (word === 'BALLOON' || word === 'ANCHOR') {
+      var side = word === 'BALLOON' ? 'balloon' : 'anchor';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'balloon') D.balloonVotes--; else if (prev === 'anchor') D.anchorVotes--;
+        D.voters[name] = side;
+        if (side === 'balloon') D.balloonVotes++; else D.anchorVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'balloon' ? '🎈 BALLOON' : '⚓ ANCHOR') +
+          ' — BALLOON ' + D.balloonVotes + ' · ANCHOR ' + D.anchorVotes + ' (first to 3 sets the sky!)' });
+        if (D.balloonVotes >= 3 || D.anchorVotes >= 3) {
+          D.mode = D.balloonVotes >= 3 ? 'balloon' : 'anchor';
+          D.modeUntil = Date.now() + 45000;
+          D.balloonVotes = 0; D.anchorVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'balloon'
+            ? '🎈 BALLOON SKY for 45s — rescue meter gains x1.5, float that hero up!'
+            : '⚓ ANCHOR SKY for 45s — sabotage kicks softened by 1, hold steady!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'STORM') {
+      if (state.island < 4)
+        feed.push({ viewer: ev.viewer, text: '⛈️ the hero is too low for a storm cell — climb first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastStormAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '⛈️ the sky needs a breather — storm recharging!' });
+      else startStorm(name);
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.hazardUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.hazardUntil = 0; D.shelter = null; D.shelterWins++;
+          feed.push({ viewer: null, text: '⛈️ SHELTERED! The crew rides out the storm cell — hero drifts up 1 island!' });
+          TikLive.audio.pop();
+          moveHero(1, 'shelter', null);
+        } else feed.push({ viewer: ev.viewer, text: '⛈️ SHELTER ' + D.shelter.count + '/3 — hold the canopy!' });
+      }
+    } else if (word === 'WINGS') {
+      if (D.wings && !D.wings.by[name]) {
+        D.wings.by[name] = 1; D.wings.count++;
+        awardXP(ev.viewer, 10);
+        if (D.wings.count >= 3) {
+          D.wings = null; D.wingsSaves++; D.wingsUsed = true;
+          feed.push({ viewer: null, text: '🪽 WINGS! The crew swoops the hero back up 3 islands!' });
+          TikLive.audio.fanfare();
+          moveHero(3, 'wings', null);
+        } else feed.push({ viewer: ev.viewer, text: '🪽 WINGS ' + D.wings.count + '/3 — flap harder!' });
+      }
+    } else if (word === 'FEATHER') {
+      if (D.feathersPending > 0) {
+        D.feathersPending--; D.feathersClaimed++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        burstFx('🪶', 5);
+        feed.push({ viewer: null, text: '🪶 ' + name + ' claimed the GOLDEN FEATHER — +2 islands and a shield vs the next kick!' });
+        TikLive.audio.chaChing();
+        moveHero(2, 'feather', null);
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'GUST' || depthWord === 'BALLOON' || depthWord === 'ANCHOR' ||
+        depthWord === 'STORM' || depthWord === 'SHELTER' || depthWord === 'WINGS' || depthWord === 'FEATHER') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    if (state.phase === 'run' && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
     if (SETTINGS.sabotageWords.some(function (w) { return words.indexOf(w) !== -1; })) { pickSide(ev, 'sabotage'); return; }
     if (SETTINGS.rescueWords.some(function (w) { return words.indexOf(w) !== -1; })) { pickSide(ev, 'rescue'); return; }
@@ -337,6 +542,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes stir the wind
     likePending[ev.viewer.name] = (likePending[ev.viewer.name] || 0) + n;
     if (!likeTimer) {
       likeTimer = setTimeout(function () {
@@ -360,6 +566,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (state.phase === 'run') { // depth: gifts stir the wind, earn crew XP, drop feathers
+      if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+      else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+      else { awardXP(ev.viewer, 5); addCharge(8); }
+      if (state.totalGifts % 5 === 0 && D.feathersPending < 3) {
+        D.feathersPending++;
+        feed.push({ viewer: null, text: '🪶 Every 5th gift drops a GOLDEN FEATHER — first FEATHER claims +2 islands + shield!' });
+      }
+      renderDepth();
+    }
     queueFx.push({
       run: function () {
         if (state.phase !== 'run') return;
@@ -378,7 +594,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         var label = ev.tier === 'small' ? (isLift ? 'small lift' : 'small kick')
           : ev.tier === 'medium' ? (isLift ? 'AIRSHIP!' : 'GIANT KICK!')
           : (isLift ? 'SKY WHALE CARRY! 🐳' : 'STORM GUST! 🌩️');
-        moveHero(delta, label, ev.viewer);
+        moveHero(delta, label, ev.viewer, delta < 0);
         TikLive.audio.chaChing();
         renderSides(); save();
       }
@@ -386,6 +602,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); renderDepth(); // depth: Sky Crew XP
     var side = state.sides[ev.viewer.name];
     if (!side) { feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! Pick a side (SABOTAGE / RESCUE) to bank +20 points.' }); return; }
     var added = addMeter(side, SETTINGS.sharePoints);
@@ -395,6 +612,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); renderDepth(); // depth: Sky Crew XP
     state.doubleNext[ev.viewer.name] = true;
     feed.push({ viewer: ev.viewer, text: '➕ followed — your first side pick counts DOUBLE!' });
     save();
@@ -414,6 +632,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
       }
       return;
     }
+    // depth: periodic storm cell, hazard expiry, sky-mode expiry
+    if (memberCount() > 0 && state.island >= 6 && now >= D.nextStormAt &&
+        now >= D.hazardUntil && now - D.lastStormAt >= 20000) startStorm(null);
+    if (D.shelter && now >= D.hazardUntil) {
+      D.shelter = null; D.stormWins++;
+      feed.push({ viewer: null, text: '⛈️ The storm cell breaks over the hero — down 3 islands!' });
+      moveHero(-3, 'storm-cell', null);
+      if (state.phase !== 'run') return;
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     resolvePending();
     if (state.phase !== 'run') return;
     // Empty room: hero hops slower, with an occasional gentle lift.
@@ -434,7 +663,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   // ------------------------------------------------------------ boot
   state.nextHopAt = Date.now() + SETTINGS.hopIntervalMs;
   state.lastGentleLiftAt = Date.now();
-  renderHud(); renderIslands(); renderSides();
+  renderHud(); renderIslands(); renderSides(); renderDepth();
 
   window.__tikliveDemoSequence = [
     { event: { type: 'comment', viewer: { name: 'Ava', photoUrl: '' }, text: 'RESCUE' }, delayMs: 200 },
@@ -1009,7 +1238,23 @@ release:function(id){if(id&&api())api().release(id);}};})();
         result: state.result, lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        wind: D.wind, gusts: D.gusts, downdrafts: D.downdrafts,
+        downdraftActive: Date.now() < D.downdraftUntil,
+        balloonVotes: D.balloonVotes, anchorVotes: D.anchorVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        storms: D.storms, stormActive: Date.now() < D.hazardUntil,
+        stormInMs: Math.max(0, D.nextStormAt - Date.now()),
+        shelter: D.shelter ? D.shelter.count : 0, shelterWins: D.shelterWins, stormWins: D.stormWins,
+        wings: D.wings ? D.wings.count : null, wingsSaves: D.wingsSaves, wingsUsed: D.wingsUsed,
+        feathersPending: D.feathersPending, feathersClaimed: D.feathersClaimed,
+        shield: D.shield, shieldedKicks: D.shieldedKicks, anchoredKicks: D.anchoredKicks,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topStormCaller: (function () { var t = topOf(D.stormCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1033,9 +1278,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
       state.doubleNext = {};
       state.capUsed = { sabotage: 0, rescue: 0 };
       cooldowns.reset();
+      resetDepthAll();
       resultEl.classList.add('hidden');
       store.clear();
-      renderHud(); renderIslands(); renderSides();
+      renderHud(); renderIslands(); renderSides(); renderDepth();
     }
   });
 })();

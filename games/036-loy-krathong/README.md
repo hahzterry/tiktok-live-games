@@ -26,6 +26,45 @@ The viewer with the most coins when the round timer ends is crowned
   collection radius for 30s.
 - **Join** — a firefly effect, no game effect.
 
+## Depth systems (exact-word chat commands)
+
+A compact strip under the header tracks all of these live. Depth words
+are exact-match only (`wish please` is a normal comment) and each has
+its own dedupe; typing one also launches your swimmer if you have none.
+
+- **🌕 Moonlight meter → `WISH`** — comments (+3, 5s per-viewer gate),
+  likes (+1 per 10, cap 25 per event), gifts (+8/+12/+18 by tier),
+  shares (+5) and follows (+8) charge the full moon. At **60–99** anyone
+  can type `WISH`: every collector gets **+20 coins and a 15s lantern**
+  (caller +10 XP). If it hits **100 unspent, river mist rolls in** for
+  12s: every collector −10 coins, collectors slowed to 60%, krathongs
+  hurry downstream 30% faster. Spend it before it mists over!
+- **🪷 `LOTUS` vs 🌼 `MARIGOLD` vote** — vote for the krathong style
+  (switchable, tie = plain banana leaf, first vote +2 XP). LOTUS
+  leading: every catch pays **+5 bonus coins**. MARIGOLD leading:
+  collectors move **+25% faster**.
+- **💨 Monsoon gust → `SHELTER` ×3** — a gust sweeps the river
+  periodically (first ~50s in, then every ~60s; chat can also summon
+  one with `GUST`, 20s cooldown). For 15s krathongs race away 60%
+  faster and collectors are slowed to 75%. Three distinct viewers
+  typing `SHELTER` shield the candles: gust ends, river calms (drift
+  60% for 8s), shelter crew +5 XP each.
+- **🪷 `RELAUNCH` ×3 comeback** — when a collector trails the leader by
+  60+ coins (leader at 60+), a relaunch opens once per round. Three
+  distinct viewers typing `RELAUNCH` float the trailers a second
+  krathong: **+30 coins, 20s lantern, speed boost**, repositioned
+  mid-river (crew +10 XP each).
+- **🌸 Golden Bloom every 5 gifts** — every 5th gift blooms a golden
+  lotus on the river (max 3 waiting). First viewer to type `BLOOM`
+  claims **+60 coins and a 30s lantern** (+15 XP).
+- **🏆 River Crew ranks** — XP for playing (comments 1, votes 2, shares
+  3, follows/shelter 5, gifts 5/8/20, wish/relaunch 10, bloom 15):
+  River Guest → Krathong Maker (10) → Lantern Keeper (25) → Festival
+  Guide (50) → Moonlit Legend (100). XP **persists in localStorage**
+  across rounds and reloads; the strip shows the top crew member.
+  Moon/vote/gust/relaunch reset each round; crew XP and unclaimed
+  blooms carry over.
+
 ## The loop
 
 Krathongs spawn from gifts (plus a slow ambient trickle so the river
@@ -60,6 +99,7 @@ boost, lantern duration, NPC collectors, river speed.
 
 ```bash
 bash tests/run-all.sh 036-loy-krathong
+node tests/depth-036.mjs   # depth systems proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/036-loy-krathong/?sim=1`

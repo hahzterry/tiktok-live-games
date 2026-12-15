@@ -21,6 +21,43 @@ session-complete celebration plays and a fresh gallery wall starts.
   your own charm is on the pegboard upgrades its shape live.
 - **Join** — a small welcome bead pops; no queue effect.
 
+
+## Depth pass (bespoke studio systems)
+
+- **✨ Sparkle / `TWEEZE`** — chat, likes, gifts, shares and follows charge
+  the sparkle (glitter dust); `TWEEZE` under 60 taps the tweezers
+  (+6 sparkle, 5s per-viewer). At **60-99** `TWEEZE` is a tweezer flurry:
+  **+24 beads placed, the current charm glittered, +15 supporter points**
+  for the claimer. At **100 unspent** the bead jar spills: **-16 placed
+  beads** scatter off the pegboard.
+- **🗳️ `PASTEL` vs `NEON` vote** — first to 3 distinct voters (switchable)
+  sets the bead finish for 45s: PASTEL = every like charges sparkle
+  double; NEON = every gift charges +5 bonus sparkle and +5 supporter
+  points.
+- **🐾 Studio-cat paw vs `SHOO` x3** — the cat lifts a paw over the
+  pegboard periodically (or chat-spotted with `PAW` once 3+ bead crew
+  stand); 3 distinct `SHOO` in 8s shoos it down (+10 sparkle), otherwise
+  it bats the board: **-20 placed beads** and the top supporter is
+  knocked **-10 points**.
+- **🧵 `THREAD` x3 comeback** — once 4+ viewers wait in the queue, `THREAD`
+  x3 threads the back-of-the-line viewer to the front of the queue
+  (+20 supporter points), once per gallery session.
+- **🏆 Golden bead / `BEAD`** — every 5th gift raises a golden bead; first
+  `BEAD` claims it: front of the queue with a ⭐ star charm (or a glittered
+  charm if already on the pegboard), +20 supporter points, and a shield
+  against the next bead spill or cat paw.
+- **🏆 Bead Crew ranks** — XP for charging, voting, flurrying, shooing,
+  threading, claiming and gifting (Bead Sorter → Pegboard Hand → Tweezer
+  Pro → Glitter Artist → Charm Master), persisted in localStorage across
+  gallery sessions and reloads.
+
+All depth words are exact-match only (they never collide with `me`) and
+are no-ops during the gallery-complete celebration. One compact 48px
+strip under the header shows sparkle, vote, paw/thread/bead context and
+the top crew member; the scene height is unchanged (890px).
+Proof: `node tests/depth-064.mjs`, screenshots
+`tests/screenshots/depth/064-*.png`.
+
 ## Input → action table
 
 Gift→shape mapping is not stated on the source page beyond "gifts

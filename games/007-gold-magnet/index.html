@@ -11,12 +11,18 @@
 </head>
 <body>
 <div id="stage">
-  <div id="topbar">
+  <div id="topbar" class="hud-top">
     <div id="counter-label">🪙 COINS LEFT IN VAULT</div>
     <div id="coins-big"><span id="coins">10,000</span></div>
     <div id="vault-line">VAULT <span id="vault-num">1</span> • <span id="vault-size">10,000</span> coins</div>
     <div id="progress-track"><div id="progress-fill"></div></div>
     <div id="status-line"><span id="pull-rate">Pull: 2/s</span> &nbsp;•&nbsp; <span id="jail-line"></span></div>
+    <div id="depth-strip">
+      <div class="d-chips">
+        <span class="d-chip" id="d-aim"></span><span class="d-chip" id="d-heat"></span><span class="d-chip" id="d-flip"></span><span class="d-chip" id="d-bet"></span><span class="d-chip" id="d-rescue"></span>
+      </div>
+      <div class="d-cmds"><b>LEFT/RIGHT</b> aim at RICH pile · <b>COOL</b> heat · <b>FLIP</b> x5 = repel · bet <b>LIGHTNING/JAIL</b></div>
+    </div>
   </div>
   <canvas id="scene" width="1080" height="1050"></canvas>
   <div id="strips">
@@ -24,7 +30,7 @@
     <div class="strip"><div class="strip-title">😈 TOP SABOTEURS</div><div id="saboteurs"></div></div>
   </div>
   <div id="feed-wrap"><div id="feed"></div></div>
-  <div id="prompt">💬 Comment to drop YOUR coin! 👍 Likes power the magnet</div>
+  <div id="prompt">💬 Comment = YOUR coin · LEFT/RIGHT · FLIP · COOL</div>
   <div id="win" class="hidden">
     <div id="win-title">🏆 VAULT CLEARED!</div>
     <div id="win-sub"></div>

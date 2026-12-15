@@ -43,6 +43,46 @@ results screen (top saboteur, top rescuer, highest island) →
   wins (rescue beats sabotage; `tieLiftWins` setting flips it to
   both landing as a net move).
 
+## Depth systems (exact-word commands)
+
+All depth words are exact-match only (`gust please` is a normal
+comment), no-op while inactive, and guarded to the run phase —
+during intermission/results they do nothing. Island stays clamped
+0–20 and the kick/lift tie rule is unchanged. A one-row depth strip
+(wind / vote / context / crew rank) sits below the header.
+
+- **💨 WIND + `GUST`** — comments (+3, 5s per-viewer cooldown),
+  likes (+1 per 10, capped +25) and gifts (small +8, medium +12,
+  large +18) charge the wind. At 60–99, `GUST` spends it for
+  **+2 islands**. At 100 unspent it breaks as a **DOWNDRAFT**
+  (−2 islands).
+- **🎈 `BALLOON` vs ⚓ `ANCHOR` vote** — switchable, first to 3
+  sets the sky for 45s. BALLOON: rescue meter gains ×1.5.
+  ANCHOR: sabotage kicks/gifts softened by 1 island (a −1 kick
+  fizzles to 0). A fresh vote can replace the active sky.
+- **⛈️ STORM CELL + `SHELTER` ×3** — a storm cell rolls in
+  periodically (~50s, hero on island 6+, room not empty) or when
+  chat summons it with `STORM` (island 4+, 20s cooldown). Three
+  distinct `SHELTER` comments ride it out (+1 island); if the 15s
+  timer expires first, the hero drops 3 islands.
+- **🪽 `WINGS` ×3 comeback** — after a fall of 3+ islands below a
+  run peak of island 7+, three distinct `WINGS` comments swoop
+  the hero back up +3 islands. Once per run.
+- **🪶 GOLDEN FEATHER + `FEATHER`** — every 5th gift drops a
+  golden feather (max 3 pending); first `FEATHER` claims
+  **+2 islands and a shield** that absorbs the next sabotage
+  kick/gift.
+- **🏆 Sky Crew XP** — comments, votes, gusts, shelters, wings,
+  feathers, gifts, shares and follows earn XP across 5 ranks
+  (Cloud Cadet → Gust Rider → Island Hopper → Sky Captain →
+  Storm Legend), persisted in `localStorage`
+  (`048-sky-hop-saga-sky-crew`); crew survives run resets, the
+  test reset clears it. Wind/vote/hazard/wings/feather/shield
+  reset each run.
+
+Depth proof: `node tests/depth-048.mjs` (35 checks, screenshots in
+`tests/screenshots/depth/048-*.png`).
+
 ## Edge cases
 
 - **Empty room:** the hero hops at half speed with an occasional

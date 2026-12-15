@@ -281,6 +281,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     $('sg-solo').classList.add('hidden');
     setMoment(mode().welcome);
     seedAiGuests();
+    resetEveningDepth(); // depth: fresh muhabbet/vote/smoke/minder/demlik/shield each evening (regulars persist)
     renderAll();
     feed.push({ viewer: null, text: '🌙 Evening #' + evening + ' — comment to take your seat!' });
     save();
@@ -332,7 +333,251 @@ release:function(id){if(id&&api())api().release(id);}};})();
       startDance(name, false);
     }
     addWarmth(SETTINGS.giftWarmth[kind], 'gift');
+    if (D.tune === 'oyun') addWarmth(2, 'oyun'); // depth: OYUN tune, gifts +2 warmth
     renderHud(); save();
+  }
+
+  /* ---- DEPTH PASS (bespoke sıra gecesi): MUHABBET (warm conversation)
+     meter — ALKIS (clap along, +6, 5s per-viewer, seats the caller) and
+     normal comments/likes/gifts/shares/follows also charge it; at 60-99
+     ALKIS calls a rhythm break (+4% warmth, tea round, caller takes a
+     front-row cushion by the musicians), at 100 unspent the çay overboils
+     (-4% warmth). UZUN (uzun hava, heartfelt) vs OYUN (oyun havası, lively)
+     vote, first to 3, switchable, 45s (uzun: share/follow +2% warmth;
+     oyun: gifts +2% warmth). Periodic mangal smoke DUMAN (also
+     chat-spotted DUMAN once 3+ real guests sit) vs PENCERE (open the
+     window) x3 distinct in 8s (+10 muhabbet) or the smoke costs -3%
+     warmth and 2 teas go cold. MINDER x3 comeback: once 6+ real guests
+     sit, the back 3 real guests are brought to front-row cushions
+     (+3% warmth), once per evening. A GOLDEN DEMLIK (teapot) to claim
+     (DEMLIK: front-row cushion, tea round, shield vs the next
+     overboil/smoke penalty) every 5 gifts. Sıra Regular XP ranks
+     persisted in localStorage. All depth words exact-match, no-op while
+     closing. ---- */
+  var REGULAR_KEY = '059-sira-gecesi-regulars';
+  var D = { muhabbet: 0, alkisBreaks: 0, overboils: 0, overboilUntil: 0,
+    uzunVotes: 0, oyunVotes: 0, tune: null, tuneUntil: 0, voters: {},
+    smokes: 0, lastSmokeAt: 0, hazardUntil: 0, pencere: null, pencereWins: 0, smokeWins: 0,
+    nextSmokeAt: Date.now() + 50000, smokeCallers: {},
+    minder: null, minderWins: 0, minderUsed: false,
+    goldenPending: 0, demlikClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    regulars: {}, rankUps: 0, chargeAt: {}, alkisAt: {} };
+  try { var savedRegulars = JSON.parse(localStorage.getItem(REGULAR_KEY) || '{}');
+    if (savedRegulars && typeof savedRegulars === 'object') D.regulars = savedRegulars; } catch (e) { D.regulars = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Misafir', 'Çay Dostu', 'Sıra Yoldaşı', 'Halay Başı', 'Gecenin Ağası'];
+  function saveRegulars() { try { localStorage.setItem(REGULAR_KEY, JSON.stringify(D.regulars)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.regulars[viewer.name] || (D.regulars[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' among the Sıra Regulars.' }); }
+    saveRegulars();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return !state.closing; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🫖 The golden demlik shields the evening from the ' + reason + ' — the muhabbet holds.' });
+    renderDepth();
+    return true;
+  }
+  function addMuhabbet(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.muhabbet + n >= 100) {
+      D.muhabbet = 0; D.overboils++; D.overboilUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫖 The muhabbet hit 100 unspent — the çay overboiled and hissed over the mangal!' });
+      if (!consumeShield('overboiled çay')) {
+        addWarmth(-4, 'overboil');
+        feed.push({ viewer: null, text: '☕ Fresh tea is brewed while the room settles — warmth -4%.' });
+      }
+    } else D.muhabbet += n;
+    renderDepth();
+  }
+  // Seat a depth-word caller (seat warmth if new, like a normal comment),
+  // optionally on a front-row cushion, swapping if the front row is full.
+  function seatDepth(ev, front) {
+    var name = ev.viewer.name;
+    var isNew = !state.guests[name];
+    seatGuest(ev, front ? { frontRow: true } : {});
+    if (isNew) addWarmth(SETTINGS.seatWarmth, 'seat');
+    if (front) moveToFront(name, null);
+    checkMinder();
+    return state.guests[name];
+  }
+  function moveToFront(name, exclude) {
+    var g = state.guests[name];
+    if (!g) return false;
+    if (g.seat !== null && g.seat < SETTINGS.seatsPerRow) { g.frontRow = true; return true; }
+    var taken = takenSeats();
+    var i;
+    for (i = 0; i < SETTINGS.seatsPerRow; i++) {
+      if (!taken[i]) { g.seat = i; g.frontRow = true; renderRows(); renderHud(); return true; }
+    }
+    // Front row full: swap with an AI guest first, else the front guest
+    // with the least contribution (never someone in `exclude`).
+    var swapName = null;
+    for (i = 0; i < SETTINGS.seatsPerRow; i++) {
+      var n = taken[i];
+      if (!n || n === name || (exclude && exclude.indexOf(n) >= 0)) continue;
+      if (state.guests[n].ai) { swapName = n; break; }
+      if (!swapName || state.guests[n].contribution < state.guests[swapName].contribution) swapName = n;
+    }
+    if (!swapName) return false;
+    var other = state.guests[swapName];
+    var mySeat = g.seat;
+    g.seat = other.seat; g.frontRow = true;
+    other.seat = mySeat; other.frontRow = false;
+    renderRows(); renderHud();
+    return true;
+  }
+  function checkMinder() {
+    if (!depthActive() || D.minder || D.minderUsed || realGuests().length < 6) return;
+    D.minder = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🛋️ The back rows are far from the musicians — chat: MINDER x3 to bring the last 3 guests to front-row cushions.' });
+    renderDepth();
+  }
+  function startSmoke(caller) {
+    var now = Date.now();
+    D.lastSmokeAt = now; D.hazardUntil = now + 8000; D.smokes++;
+    D.nextSmokeAt = now + 60000;
+    D.pencere = { by: {}, count: 0 };
+    if (caller) D.smokeCallers[caller] = (D.smokeCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '💨 Mangal smoke drifts into the room' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: PENCERE x3 in 8s to open the windows!' });
+    renderDepth();
+  }
+  function resetEveningDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.muhabbet = 0; D.overboilUntil = 0;
+    D.uzunVotes = 0; D.oyunVotes = 0; D.tune = null; D.tuneUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.pencere = null; D.nextSmokeAt = Date.now() + 50000;
+    D.minder = null; D.minderUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.alkisAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetEveningDepth();
+    D.alkisBreaks = 0; D.overboils = 0;
+    D.smokes = 0; D.lastSmokeAt = 0; D.pencereWins = 0; D.smokeWins = 0; D.smokeCallers = {};
+    D.minderWins = 0; D.demlikClaims = 0; D.shieldedPenalties = 0;
+    D.regulars = {}; D.rankUps = 0;
+    try { localStorage.removeItem(REGULAR_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { muhabbet: document.getElementById('d-muhabbet'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overboilUntil) set(dEls.muhabbet, '🫖 ÇAY TAŞTI!', 'd-bad');
+    else set(dEls.muhabbet, D.muhabbet >= 60 ? '👏 ALKIS ' + D.muhabbet + '!' : '🫖 muhabbet ' + D.muhabbet + '/60',
+      D.muhabbet >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎻UZUN ' + D.uzunVotes + '·💃OYUN ' + D.oyunVotes +
+      (D.tune === 'uzun' ? ' 🎻' : D.tune === 'oyun' ? ' 💃' : ''), D.tune ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '💨 PENCERE ' + (D.pencere ? D.pencere.count : 0) + '/3', 'd-bad');
+    else if (D.minder) set(dEls.context, '🛋️ MINDER ' + D.minder.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🫖 DEMLIK ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🫖 golden shield up', 'd-ready');
+    else set(dEls.context, '🫖 demlik ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.regulars, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Sıra Regulars XP', '');
+  }
+  // Depth words are exact-match only ("alkis please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🌙 the evening is closing — hold that word for the next one.' }); return; }
+    if (word === 'ALKIS') {
+      if (D.muhabbet >= 60) {
+        D.muhabbet = 0; D.alkisBreaks++; awardXP(ev.viewer, 10);
+        seatDepth(ev, true);
+        state.teaServed++; renderTrays();
+        setMoment('👏 ALKIS! Rhythm break — ' + name + ' claps the room into the beat, tea comes round!');
+        feed.push({ viewer: null, text: '👏 ALKIS — ' + name + ' calls the rhythm break, +4% warmth, a front-row cushion and tea for the rows.' });
+        TikLive.audio.fanfare();
+        addWarmth(4, 'alkis');
+      } else if (Date.now() - (D.alkisAt[name] || 0) >= 5000) {
+        D.alkisAt[name] = Date.now();
+        seatDepth(ev, false);
+        feed.push({ viewer: ev.viewer, text: '👏 claps along — muhabbet ' + (D.muhabbet + 6) + '/60 (ALKIS breaks at 60-99).' });
+        addMuhabbet(6);
+      }
+    } else if (word === 'UZUN' || word === 'OYUN') {
+      var side = word === 'UZUN' ? 'uzun' : 'oyun';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'uzun') D.uzunVotes--; else if (prev === 'oyun') D.oyunVotes--;
+        D.voters[name] = side;
+        if (side === 'uzun') D.uzunVotes++; else D.oyunVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'uzun' ? '🎻 UZUN' : '💃 OYUN') +
+          ' — UZUN ' + D.uzunVotes + ' · OYUN ' + D.oyunVotes + ' (first to 3 sets the tune).' });
+        if (D.uzunVotes >= 3 || D.oyunVotes >= 3) {
+          D.tune = D.uzunVotes >= 3 ? 'uzun' : 'oyun';
+          D.tuneUntil = Date.now() + 45000;
+          D.uzunVotes = 0; D.oyunVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.tune === 'uzun'
+            ? '🎻 UZUN HAVA for 45s — heartfelt shares and follows earn +2% warmth.'
+            : '💃 OYUN HAVASI for 45s — every gift earns +2% warmth.' });
+          setMoment(D.tune === 'uzun' ? '🎻 The uzun hava begins — slow and heartfelt…' : '💃 Oyun havası! The room is on its feet!');
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'DUMAN') {
+      if (realGuests().length < 3)
+        feed.push({ viewer: ev.viewer, text: '💨 the air is clear — gather 3 real guests first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastSmokeAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '💨 the smoke has passed — the room breathes again.' });
+      else startSmoke(name);
+    } else if (word === 'PENCERE') {
+      if (Date.now() < D.hazardUntil && D.pencere && !D.pencere.by[name]) {
+        D.pencere.by[name] = 1; D.pencere.count++;
+        awardXP(ev.viewer, 5);
+        if (D.pencere.count >= 3) {
+          D.hazardUntil = 0; D.pencere = null; D.pencereWins++;
+          feed.push({ viewer: null, text: '🪟 PENCERE — windows fly open, night air clears the smoke, +10 muhabbet.' });
+          addMuhabbet(10);
+        } else feed.push({ viewer: ev.viewer, text: '🪟 PENCERE ' + D.pencere.count + '/3 — open the windows!' });
+      }
+    } else if (word === 'MINDER') {
+      if (D.minder && !D.minder.by[name]) {
+        D.minder.by[name] = 1; D.minder.count++;
+        awardXP(ev.viewer, 10);
+        if (D.minder.count >= 3) {
+          D.minder = null; D.minderUsed = true; D.minderWins++;
+          var back = realGuests().slice(-3);
+          back.forEach(function (n) { moveToFront(n, back); });
+          feed.push({ viewer: null, text: '🛋️ MINDER — cushions are passed forward: ' + back.join(', ') +
+            ' take front-row seats by the musicians, +3% warmth.' });
+          setMoment('🛋️ Make room! The back rows come forward!');
+          addWarmth(3, 'minder');
+        } else feed.push({ viewer: ev.viewer, text: '🛋️ MINDER ' + D.minder.count + '/3 — pass the cushions forward!' });
+      }
+    } else if (word === 'DEMLIK') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.demlikClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        seatDepth(ev, true);
+        state.teaServed++; renderTrays();
+        feed.push({ viewer: null, text: '🫖 ' + name + ' takes up the GOLDEN DEMLIK — front-row cushion, tea for the rows, and its shine shields the evening from the next overboil or smoke.' });
+        setMoment('🫖 ' + name + ' pours from the golden demlik!');
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); renderHud(); save();
   }
 
   // ------------------------------------------------------------ rendering
@@ -468,6 +713,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['ALKIS', 'UZUN', 'OYUN', 'DUMAN', 'PENCERE', 'MINDER', 'DEMLIK'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     var isJoin = true;
     if (SETTINGS.joinWords.length) {
       var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
@@ -484,6 +733,11 @@ release:function(id){if(id&&api())api().release(id);}};})();
     } else if (existing && state.cooldowns.check('chat:' + ev.viewer.name, SETTINGS.chatWarmthCooldownMs)) {
       addWarmth(SETTINGS.chatWarmth, 'chat');
     }
+    if ((isJoin || existing) && depthActive() &&
+        Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addMuhabbet(3); // depth: comments charge the muhabbet
+    }
+    checkMinder(); renderDepth();
     renderHud(); save();
   });
   TikLive.on('like', function (ev) {
@@ -496,20 +750,39 @@ release:function(id){if(id&&api())api().release(id);}};})();
       addWarmth(gain, 'likes');
       feed.push({ viewer: ev.viewer, text: '❤️ tapping warmed the room +' + gain + '%!' });
     }
+    if (depthActive()) addMuhabbet(Math.min(10, Math.floor(n / 20))); // depth: likes charge the muhabbet
     renderHud();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     seatGuest(ev);
-    queueFx.push({ run: function () { giftMoment(ev); } });
+    queueFx.push({ run: function () {
+      if (depthActive()) { // depth: gifts charge the muhabbet, earn XP, raise golden demliks
+        var dtier = TikLive.tier(ev.coins);
+        if (dtier === 'large') { awardXP(ev.viewer, 20); addMuhabbet(14); }
+        else if (dtier === 'medium') { awardXP(ev.viewer, 8); addMuhabbet(10); }
+        else { awardXP(ev.viewer, 5); addMuhabbet(6); }
+        D.giftsSeen++;
+        if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+          D.goldenPending++;
+          feed.push({ viewer: null, text: '🫖 Every 5th gift raises a GOLDEN DEMLIK — first DEMLIK takes it up (front row + shield).' });
+        }
+        renderDepth();
+      }
+      giftMoment(ev);
+      checkMinder(); renderDepth();
+    } });
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
     seatGuest(ev);
     addContribution(ev.viewer.name, 25);
-    feed.push({ viewer: ev.viewer, text: '🔁 shared the evening! +' + SETTINGS.shareWarmth + '% warmth!' });
+    var shareGain = SETTINGS.shareWarmth + (D.tune === 'uzun' ? 2 : 0); // depth: UZUN tune
+    feed.push({ viewer: ev.viewer, text: '🔁 shared the evening! +' + shareGain + '% warmth!' });
     TikLive.audio.pop();
-    addWarmth(SETTINGS.shareWarmth, 'share');
+    if (depthActive()) { awardXP(ev.viewer, 3); addMuhabbet(5); } // depth: shares charge the muhabbet
+    addWarmth(shareGain, 'share');
+    checkMinder(); renderDepth();
     renderHud(); save();
   });
   TikLive.on('follow', function (ev) {
@@ -520,8 +793,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
     feed.push({ viewer: ev.viewer, text: g.frontRow
       ? '➕ followed — front row seat by the musicians! ⭐'
       : '➕ followed and joined the rows!' });
-    if (!wasSeated) addWarmth(SETTINGS.followWarmth, 'follow');
+    if (depthActive()) { awardXP(ev.viewer, 5); addMuhabbet(5); } // depth: follows charge the muhabbet
+    if (!wasSeated) addWarmth(SETTINGS.followWarmth + (D.tune === 'uzun' ? 2 : 0), 'follow'); // depth: UZUN tune
     TikLive.audio.pop();
+    checkMinder(); renderDepth();
     renderRows(); renderHud(); save();
   });
   TikLive.on('join', function (ev) {
@@ -536,6 +811,21 @@ release:function(id){if(id&&api())api().release(id);}};})();
       if (now >= state.closingEndsAt) newEvening();
       return;
     }
+    // depth: periodic smoke, hazard expiry, tune expiry, minder watch
+    if (depthActive() && realGuests().length >= 3 &&
+        now >= D.nextSmokeAt && now >= D.hazardUntil && now - D.lastSmokeAt >= 20000) startSmoke(null);
+    if (D.pencere && now >= D.hazardUntil) {
+      D.pencere = null; D.smokeWins++;
+      feed.push({ viewer: null, text: '💨 The smoke settles over the rows — warmth -3%, teas go cold.' });
+      if (!consumeShield('mangal smoke')) {
+        state.teaServed = Math.max(0, state.teaServed - 2); renderTrays();
+        addWarmth(-3, 'smoke');
+      }
+      save();
+    }
+    if (D.tune && now >= D.tuneUntil) { D.tune = null; D.tuneUntil = 0; }
+    checkMinder();
+    renderDepth();
     if (state.started && SETTINGS.autoAdvance) {
       var elapsed = now - state.phaseStartedAt;
       if (elapsed >= effRoundMs) {
@@ -1070,6 +1360,28 @@ release:function(id){if(id&&api())api().release(id);}};})();
       }
       sgX.restore();
     });
+    // depth visuals: golden demlik waiting / shield shine, mangal smoke
+    if (typeof D !== 'undefined' && (D.goldenPending > 0 || D.shield)) {
+      var dGlow = sgX.createRadialGradient(516, 548, 8, 516, 548, 120);
+      dGlow.addColorStop(0, 'rgba(251,191,36,.55)'); dGlow.addColorStop(1, 'rgba(251,191,36,0)');
+      sgX.fillStyle = dGlow; sgX.fillRect(396, 428, 240, 240);
+      sgX.font = '64px system-ui'; sgX.textAlign = 'center'; sgX.textBaseline = 'middle';
+      sgX.fillText('🫖', 516, 548 + Math.sin(t / 420) * 5);
+      if (D.goldenPending > 1) {
+        sgX.font = '900 30px system-ui'; sgX.fillStyle = '#fde68a';
+        sgX.fillText('×' + D.goldenPending, 566, 522);
+      }
+    }
+    if (typeof D !== 'undefined' && Date.now() < D.hazardUntil) {
+      sgX.fillStyle = 'rgba(68,64,60,.34)'; sgX.fillRect(0, 0, SGW, SGH);
+      sgX.font = '58px system-ui'; sgX.textAlign = 'center'; sgX.textBaseline = 'middle';
+      for (var sm = 0; sm < 6; sm++) {
+        var smx = ((sm * 197 + t / 14) % (SGW + 160)) - 80;
+        sgX.globalAlpha = 0.55;
+        sgX.fillText('💨', smx, 330 + (sm % 3) * 150 + Math.sin(t / 600 + sm) * 16);
+      }
+      sgX.globalAlpha = 1;
+    }
     // warm vignette scaled by warmth
     var vg = sgX.createRadialGradient(516, 470, 320, 516, 470, 760);
     vg.addColorStop(0, 'rgba(251,146,60,0)');
@@ -1082,7 +1394,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   // ------------------------------------------------------------ boot
   restore();
   seedAiGuests();
-  renderAll();
+  renderAll(); renderDepth(); checkMinder();
   setMoment(mode().welcome);
   feed.push({ viewer: null, text: mode().welcome });
 
@@ -1121,7 +1433,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        realGuestNames: realGuests(),
+        seats: realGuests().reduce(function (acc, n) { acc[n] = state.guests[n].seat; return acc; }, {}),
+        muhabbet: D.muhabbet, alkisBreaks: D.alkisBreaks, overboils: D.overboils,
+        uzunVotes: D.uzunVotes, oyunVotes: D.oyunVotes, tune: D.tune,
+        tuneRemainingMs: D.tune ? Math.max(0, D.tuneUntil - Date.now()) : 0,
+        smokes: D.smokes, smokeActive: Date.now() < D.hazardUntil,
+        smokeInMs: Math.max(0, D.nextSmokeAt - Date.now()),
+        pencere: D.pencere ? D.pencere.count : null,
+        pencereWins: D.pencereWins, smokeWins: D.smokeWins,
+        topSmokeCaller: topOf(D.smokeCallers, false),
+        minder: D.minder ? D.minder.count : null,
+        minderWins: D.minderWins, minderUsed: D.minderUsed,
+        goldenPending: D.goldenPending, demlikClaims: D.demlikClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        regulars: D.regulars, topRegular: (function () { var t = topOf(D.regulars, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
@@ -1131,8 +1460,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
       $('sg-solo').classList.add('hidden');
       store.clear();
       seedAiGuests();
+      resetDepthAll();
       setMoment(mode().welcome);
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

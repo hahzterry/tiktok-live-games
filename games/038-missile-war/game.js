@@ -102,6 +102,109 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
   var feed = TikLive.feed(5);
+  /* ---- DEPTH PASS (bespoke, castle-siege fiction): shared ARSENAL meter
+     charged by chat — SALVO at 60-99 fires a mega-missile worth the meter
+     from the caller's castle, 100 unspent BACKFIRES into the pusher's own
+     castle (-40 HP); SIEGE vs BLITZ doctrine vote (3 votes switch: gift
+     shells +25% vs tap missiles +60%); periodic EMBER STORM (also chat-
+     summoned) halves tap damage vs SHIELD x3; REBUILD x3 comeback heals a
+     castle trailing by 250+ HP by +150, once per match; a GOLDEN WARHEAD
+     to claim (WARHEAD, 120 dmg) every 5 gifts; War Crew XP ranks
+     persisted in localStorage. Keywords are exact-match and never collide
+     with RED/BLUE. ---- */
+  var CREW_KEY = '038-missile-war-war-crew';
+  var D = { charge: 0, salvos: 0, backfires: 0,
+    siegeVotes: 0, blitzVotes: 0, mode: null, voters: {},
+    storms: 0, lastStormAt: 0, stormUntil: 0, shield: null, shieldWins: 0,
+    nextStormAt: Date.now() + 45000,
+    rebuild: null, rebuildTeam: null, rebuildSaves: 0, rebuildUsed: false,
+    warheadsPending: 0, warheadsClaimed: 0, crew: {}, stormCallers: {}, rankUps: 0 };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Gunner', 'Bombardier', 'Siege Captain', 'Warlord'];
+  var RANK_SHORT = ['Recruit', 'Gunner', 'Bombardier', 'Captain', 'Warlord'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the War Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function addCharge(n, viewerName) {
+    if (n <= 0 || state.phase === 'over') return;
+    if (D.charge + n >= 100) { // gamble: SALVO at 60-99 or the magazine blows
+      D.charge = 0; D.backfires++;
+      var team = viewerName ? ensureTeam(viewerName) : smallerTeam();
+      feed.push({ viewer: null, text: '💥 MAGAZINE BACKFIRE! The arsenal hit 100 unspent — ' +
+        SETTINGS.teams[team].name + ' castle takes 40 damage from its own powder store! SALVO at 60-99 next time!' });
+      TikLive.audio.thud();
+      applyDamage(team, 40, null, 'backfire');
+      checkComeback();
+    } else D.charge += n;
+  }
+  function checkComeback() {
+    if (D.rebuild || D.rebuildUsed || state.phase !== 'battle') return;
+    if (state.hp.red <= 0 || state.hp.blue <= 0) return;
+    var gap = state.hp.red - state.hp.blue;
+    if (Math.abs(gap) < 250) return;
+    D.rebuildTeam = gap > 0 ? 'blue' : 'red';
+    D.rebuild = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🧱 ' + SETTINGS.teams[D.rebuildTeam].name + ' castle trails by ' +
+      Math.abs(Math.round(gap)) + ' HP — chat: REBUILD x3 to raise the walls again (+150 HP)!' });
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastStormAt = now; D.stormUntil = now + 15000; D.storms++;
+    D.nextStormAt = now + 60000;
+    D.shield = { by: {}, count: 0 };
+    if (caller) D.stormCallers[caller] = (D.stormCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌪️ An EMBER STORM sweeps the valley' + (caller ? ' (called by ' + caller + ')' : '') +
+      ' — tap missiles blown off course, half damage! Chat: SHIELD x3 to raise the castle shields!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthRound() {
+    D.charge = 0;
+    D.siegeVotes = 0; D.blitzVotes = 0; D.mode = null; D.voters = {};
+    D.stormUntil = 0; D.shield = null; D.nextStormAt = Date.now() + 45000;
+    D.rebuild = null; D.rebuildTeam = null; D.rebuildUsed = false;
+  }
+  function resetDepthAll() {
+    resetDepthRound();
+    D.salvos = 0; D.backfires = 0; D.storms = 0; D.lastStormAt = 0; D.shieldWins = 0;
+    D.rebuildSaves = 0; D.warheadsPending = 0; D.warheadsClaimed = 0;
+    D.crew = {}; D.stormCallers = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.charge, D.charge >= 60 ? '🚀 SALVO ' + D.charge + '!' : '🚀 arsenal ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🏰SIEGE ' + D.siegeVotes + '·⚡BLITZ ' + D.blitzVotes +
+      (D.mode === 'siege' ? ' 🏰' : D.mode === 'blitz' ? ' ⚡' : ''), D.mode ? 'd-ready' : '');
+    if (D.rebuild) set(dEls.context, '🧱 REBUILD ' + D.rebuild.count + '/3!', 'd-ready');
+    else if (Date.now() < D.stormUntil) set(dEls.context,
+      '🌪️ SHIELD ' + (D.shield ? D.shield.count : 0) + '/3', 'd-bad');
+    else if (D.warheadsPending > 0) set(dEls.context, '🏆 WARHEAD ×' + D.warheadsPending + '!', 'd-ready');
+    else set(dEls.context, '🏆 warhead ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 War Crew XP', '');
+  }
 
   var canvas = document.getElementById('mw-canvas');
   var ctx = canvas.getContext('2d');
@@ -197,6 +300,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         state.hp[team] > 0 && state.hp[team] <= SETTINGS.castleHp * SETTINGS.lastStandThreshold) {
       m *= SETTINGS.lastStandBonus;
     }
+    if (isTap && D.mode === 'blitz') m *= 1.6; // depth: BLITZ doctrine, tap missiles +60%
+    if (isTap && Date.now() < D.stormUntil) m *= 0.5; // depth: ember storm blows taps off course
     return m;
   }
   function applyDamage(targetTeam, amount, attackerName, kind) {
@@ -222,11 +327,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       TikLive.audio.thud();
       feed.push({ viewer: null, text: '🚨 ' + SETTINGS.teams[targetTeam].name + ' castle is falling!' });
     }
+    checkComeback(); // depth: trailing by 250+ opens REBUILD
     renderHud();
     return amount;
   }
   function fireProjectile(fromTeam, kind, damage, attackerName) {
     if (state.phase === 'over') return false;
+    if (D.mode === 'siege' && (kind === 'bomb' || kind === 'super' || kind === 'nuke'))
+      damage = Math.round(damage * 1.25); // depth: SIEGE doctrine, gift shells +25%
     if (isBlocked(fromTeam)) {
       state.missilesBlocked++;
       feed.push({ viewer: null, text: '☢️ ' + SETTINGS.teams[fromTeam].name + ' volley BLOCKED by fallout!' });
@@ -377,6 +485,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     SETTINGS.matchLengthMs = TikLive.roundSeconds(60) * 1000; // pass13: host round length (0=config default 60s) SETTINGS.suddenDeathMs = Math.round(SETTINGS.matchLengthMs / 2); // pass13
     state.matchEndsAt = Date.now() + SETTINGS.matchLengthMs;
     state.rematchAt = 0;
+    resetDepthRound(); // depth: arsenal/vote/storm/rebuild reset; crew XP + warheads persist
     overlayEl.classList.add('hidden');
     feed.push({ viewer: null, text: '⚔️ Rematch! Castles rebuilt — teams stay the same. Fight!' });
     renderHud();
@@ -396,6 +505,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.totalShares = 0;
     state.totalFollows = 0;
     state.lastNukeAt = { red: 0, blue: 0 };
+    resetDepthAll(); // depth: counters, crew XP and localStorage cleared too
     cooldowns.reset();
     store.clear();
     rematch();
@@ -453,6 +563,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ls ? '🔥 RED castle on LAST STAND — RED taps deal +50% damage!' :
       lsB ? '🔥 BLUE castle on LAST STAND — BLUE taps deal +50% damage!' :
       '💬 Write RED or BLUE to join — every like fires a missile from your castle!';
+    renderDepth(); // depth strip rides the HUD refresh
   }
   // ------------------------------------------------------------ ART (presentation only)
   // Layered dusk battlefield, detailed castles + knight crews, rich
@@ -1078,7 +1189,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     for (var i = 1; i < p.trail.length; i++) {
       var tp = p.trail[i], frac = i / p.trail.length;
       ctx.save(); ctx.globalAlpha = frac * 0.4;
-      ctx.fillStyle = p.kind === 'nuke' ? '#a3e635' : p.kind === 'super' ? '#f97316' : '#e2e8f0';
+      ctx.fillStyle = p.kind === 'nuke' ? '#a3e635' : p.kind === 'golden' ? '#facc15' : p.kind === 'salvo' ? '#fb7185' : p.kind === 'super' ? '#f97316' : '#e2e8f0'; // depth kinds
       circ(ctx, tp.x, tp.y, 3 + frac * (p.kind === 'missile' ? 6 : 10));
       ctx.restore();
     }
@@ -1289,9 +1400,100 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("salvo please" stays a normal comment)
+  // and never collide with the RED/BLUE join words.
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SALVO') {
+      if (D.charge < 60) feed.push({ viewer: ev.viewer, text: '🚀 arsenal at ' + D.charge + '/60 — comments, likes and gifts charge the magazine!' });
+      else if (state.phase === 'over') feed.push({ viewer: ev.viewer, text: '🚀 the battle is over — SALVO holds for the rematch!' });
+      else {
+        var team = ensureTeam(name);
+        if (isBlocked(team)) feed.push({ viewer: ev.viewer, text: '☢️ fallout blocks the SALVO — arsenal stays charged at ' + D.charge + '!' });
+        else {
+          var dmg = D.charge;
+          D.charge = 0; D.salvos++; awardXP(ev.viewer, 10);
+          fireProjectile(team, 'salvo', dmg, name);
+          feed.push({ viewer: null, text: '🚀 MEGA SALVO! ' + name + ' empties the arsenal — a ' + dmg +
+            '-damage missile from ' + SETTINGS.teams[team].name + ' castle!' });
+          TikLive.audio.fanfare();
+        }
+      }
+    } else if (word === 'SIEGE' || word === 'BLITZ') {
+      var side = word === 'SIEGE' ? 'siege' : 'blitz';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'siege') D.siegeVotes--; else if (prev === 'blitz') D.blitzVotes--;
+        D.voters[name] = side;
+        if (side === 'siege') D.siegeVotes++; else D.blitzVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        var votes = side === 'siege' ? D.siegeVotes : D.blitzVotes;
+        if (votes >= 3) { // 3 votes switch the doctrine, ballot resets
+          D.mode = side; D.siegeVotes = 0; D.blitzVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: (side === 'siege'
+            ? '🏰 SIEGE doctrine! Gift bombs, supers and nukes deal +25% damage!'
+            : '⚡ BLITZ doctrine! Tap missiles deal +60% damage!') });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: (side === 'siege' ? '🏰 SIEGE' : '⚡ BLITZ') +
+          ' vote ' + votes + '/3 — SIEGE ' + D.siegeVotes + ' · BLITZ ' + D.blitzVotes });
+      }
+    } else if (word === 'STORM') {
+      if (Date.now() < D.stormUntil || Date.now() - D.lastStormAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🌪️ the ember winds need a breather — storm recharging!' });
+      } else startStorm(name);
+    } else if (word === 'SHIELD') {
+      if (Date.now() < D.stormUntil && D.shield && !D.shield.by[name]) {
+        D.shield.by[name] = 1; D.shield.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shield.count >= 3) {
+          D.stormUntil = 0; D.shield = null; D.shieldWins++;
+          feed.push({ viewer: null, text: '🛡️ SHIELDS UP! Three crews raise the castle shields — the ember storm breaks!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ SHIELD ' + D.shield.count + '/3 — raise the shields!' });
+      }
+    } else if (word === 'REBUILD') {
+      if (D.rebuild && !D.rebuild.by[name]) {
+        D.rebuild.by[name] = 1; D.rebuild.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rebuild.count >= 3) {
+          var rt = D.rebuildTeam;
+          D.rebuild = null; D.rebuildTeam = null; D.rebuildSaves++; D.rebuildUsed = true;
+          state.hp[rt] = Math.min(SETTINGS.castleHp, state.hp[rt] + 150);
+          var c = CASTLE[rt];
+          addFloat(c.x, c.baseY - c.h - 86, '+150', '#4ade80');
+          explode(c.x, c.baseY - c.h / 2, 24, '#4ade80');
+          feed.push({ viewer: null, text: '🧱 REBUILT! Chat raises ' + SETTINGS.teams[rt].name +
+            ' castle walls again — +150 HP, the siege goes on!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🧱 REBUILD ' + D.rebuild.count + '/3 — one more crew on the walls!' });
+      }
+    } else if (word === 'WARHEAD') {
+      if (D.warheadsPending > 0 && state.phase !== 'over') {
+        var wteam = ensureTeam(name);
+        if (isBlocked(wteam)) feed.push({ viewer: ev.viewer, text: '☢️ fallout blocks the warhead launch — it stays in the vault!' });
+        else {
+          D.warheadsPending--; D.warheadsClaimed++;
+          awardXP(ev.viewer, 15);
+          fireProjectile(wteam, 'golden', 120, name);
+          feed.push({ viewer: null, text: '🏆 ' + name + ' claimed the GOLDEN WARHEAD — 120 damage from ' +
+            SETTINGS.teams[wteam].name + ' castle!' });
+          TikLive.audio.chaChing();
+        }
+      }
+    }
+    renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'SALVO' || depthWord === 'SIEGE' || depthWord === 'BLITZ' ||
+        depthWord === 'STORM' || depthWord === 'SHIELD' || depthWord === 'REBUILD' || depthWord === 'WARHEAD') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    // depth: every other comment (join words included) charges the arsenal
+    if (cooldowns.check('charge:' + ev.viewer.name, 5000)) { awardXP(ev.viewer, 1); addCharge(3, ev.viewer.name); }
     var team = matchWord(ev.text);
-    if (!team) return; // other comments have no effect
+    if (!team) { renderHud(); return; } // other comments only charge the arsenal
     var switched = joinTeam(ev.viewer.name, team);
     feed.push({
       viewer: ev.viewer,
@@ -1304,6 +1506,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10)), ev.viewer.name); // depth: likes charge the arsenal
+    renderDepth();
     if (!cooldowns.check('tap:' + ev.viewer.name, SETTINGS.tapCooldownMs)) {
       state.missilesBlocked++;
       renderHud();
@@ -1316,6 +1520,15 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    // depth: gifts charge the arsenal, earn War Crew XP, every 5th vaults a warhead
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18, ev.viewer.name); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12, ev.viewer.name); }
+    else { awardXP(ev.viewer, 5); addCharge(8, ev.viewer.name); }
+    if (state.totalGifts % 5 === 0 && D.warheadsPending < 3) {
+      D.warheadsPending++;
+      feed.push({ viewer: null, text: '🏆 Every 5th gift vaults a GOLDEN WARHEAD — first WARHEAD launches it for 120 damage!' });
+    }
+    renderDepth();
     var team = ensureTeam(ev.viewer.name);
     var target = other(team);
     if (ev.tier === 'small') {
@@ -1335,6 +1548,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(5, ev.viewer.name); renderDepth(); // depth
     var team = ensureTeam(ev.viewer.name);
     var target = other(team);
     var per = Math.round(SETTINGS.shareVolleyDamage / SETTINGS.shareVolleyMissiles);
@@ -1350,6 +1564,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(8, ev.viewer.name); renderDepth(); // depth
     var team = ensureTeam(ev.viewer.name);
     var target = other(team);
     fireProjectile(team, 'missile', SETTINGS.followDamage, ev.viewer.name);
@@ -1374,6 +1589,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     // Disconnect freezes the timer and the battlefield; the engine queues
     // live events while offline and replays them on reconnect.
     if (!TikLive.isConnected()) return;
+    // depth: periodic ember storm + storm expiry
+    if (state.phase !== 'over' && now >= D.nextStormAt && now >= D.stormUntil &&
+        now - D.lastStormAt >= 20000) startStorm(null);
+    if (D.shield && now >= D.stormUntil) {
+      D.shield = null;
+      feed.push({ viewer: null, text: '🌪️ The ember storm burns itself out — skies clear over the valley.' });
+    }
     updateProjectiles(dt);
     if (state.dmgLog.length > 500) {
       var cutoff = now - 60000;
@@ -1452,7 +1674,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         dpm: { red: dpm('red'), blue: dpm('blue') },
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalShares: state.totalShares, totalFollows: state.totalFollows,
-        projectiles: state.projectiles.length
+        projectiles: state.projectiles.length,
+        charge: D.charge, salvos: D.salvos, backfires: D.backfires,
+        siegeVotes: D.siegeVotes, blitzVotes: D.blitzVotes, mode: D.mode,
+        storms: D.storms, stormActive: Date.now() < D.stormUntil,
+        stormInMs: Math.max(0, D.nextStormAt - Date.now()),
+        shield: D.shield ? D.shield.count : 0, shieldWins: D.shieldWins,
+        rebuild: D.rebuild ? D.rebuild.count : null, rebuildTeam: D.rebuildTeam,
+        rebuildSaves: D.rebuildSaves,
+        warheadsPending: D.warheadsPending, warheadsClaimed: D.warheadsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topStormCaller: (function () { var t = topOf(D.stormCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: resetMatch
@@ -1473,14 +1709,23 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🚀 VOLLEY', scale: [262,330,392,494,587,740,880,988], leaderVerb: 'castle is winning',
   labels: { like: 'MISSILE', share: '🔁 5-MISSILE VOLLEY', follow: '➕ +25 REINFORCEMENT',
     giftSmall: '💣 BOMB 50 DMG', giftMedium: '🔥 SUPER 150 DMG', giftLarge: '☢️ NUKE 400 DMG' },
-  prompts: ['💬 Comment RED or BLUE — join a castle!', '❤️ Every like fires a missile!',
-    '🎁 Gift = bomb · super attack · NUKE ☢️', '🔁 Share = 5-missile volley'],
+  prompts: ['🚀 SALVO 60+ · 🛡️ SHIELD ×3 · SIEGE/BLITZ vote',
+    '💬 Comment RED or BLUE — join a castle!', '❤️ Every like fires a missile!',
+    '🎁 Gift = bomb · super · NUKE ☢️',
+    '🧱 REBUILD ×3 · 🏆 WARHEAD · 100 = BACKFIRE!'],
   attract: ['💬 Comment RED or BLUE to join a castle', '❤️ Tap likes to fire missiles at the enemy',
-    '🎁 Big gift = nuclear strike + fallout', '🏰 First castle to fall loses — or highest HP at time end'],
+    '🎁 Big gift = nuclear strike + fallout', '🏰 First castle to fall loses — or highest HP at time end',
+    '🚀 Charge the arsenal, SALVO at 60+ — 100 backfires!'],
   focal: function (ev) { var t = (ev.text || '').toUpperCase();
     if (t.indexOf('RED') !== -1) return [0.18, 0.55]; if (t.indexOf('BLUE') !== -1) return [0.82, 0.55];
     return [0.5, 0.4]; },
   commentLabel: function (ev) { var t = (ev.text || '').trim().toUpperCase();
+    if (t === 'SALVO') return '🚀 SALVO!';
+    if (t === 'SHIELD') return '🛡️ SHIELD!';
+    if (t === 'REBUILD') return '🧱 REBUILD!';
+    if (t === 'WARHEAD') return '🏆 WARHEAD!';
+    if (t === 'STORM') return '🌪️ STORM!';
+    if (t === 'SIEGE' || t === 'BLITZ') return '🗳️ ' + t + '!';
     return (t === 'RED' || t === 'BLUE') ? '🏰 ' + t + ' ARMY!' : null; },
   hero: function (s) { var gap = Math.abs(s.hp.red - s.hp.blue);
     return { v: gap, danger: Math.min(s.hp.red, s.hp.blue) <= 180,

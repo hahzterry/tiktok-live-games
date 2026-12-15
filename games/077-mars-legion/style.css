@@ -154,3 +154,24 @@
 #ml-scene .p2-prompt{font-size:31px!important;max-width:56%!important;
   padding:12px 24px!important;line-height:1.18!important}
 #ml-scene .p2-mood{margin-top:64px}
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 1006px/canvas 1000; header tightened to reclaim footprint) */
+#depth-strip{display:flex;align-items:center;gap:8px;justify-content:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#431407,#9a3412); /* opaque: legend behind must not bleed through */
+  border:3px solid rgba(253,186,116,.9);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fff7ed;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#431407;background:#fdba74;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#ml-header{padding-top:2px}
+#ml-title{font-size:40px;line-height:1.05}
+#ml-hud{margin-top:4px}
+.ml-hud-box{padding:3px 12px}
+.ml-hud-k{font-size:17px}
+.ml-hud-v{font-size:27px}
+#ml-bossbar{margin-top:4px}
+#ml-bossbar .tl-bar-track{height:22px}

@@ -176,6 +176,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     t.points += n;
     t.reachedAt = Date.now(); // ties: team that reached the score first wins
     renderTeams(); renderLeaderboard();
+    checkHoist(); // depth: a 30+ point gap opens the HOIST comeback
   }
   function addBuildPoints(n, why) {
     if (state.celebrating || n <= 0) return;
@@ -256,6 +257,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.chedisCompleted = done;
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
     $('pb-celebration').classList.add('hidden');
+    resetChediDepth(); // depth: fresh glow/vote/monsoon/hoist/trowel/shield each chedi (crew XP persists)
     setMoment('🙏 A new chedi site is blessed — comment GOLD, RED or GREEN!');
     seedAiBuilders();
     renderAll();
@@ -384,6 +386,227 @@ release:function(id){if(id&&api())api().release(id);}};})();
     });
   }
 
+  /* ---- DEPTH PASS (bespoke pagoda builders): MERIT GLOW — CHIME calls
+     the temple bell (+6 glow, 5s per-viewer, joins smallest team if new)
+     and normal comments/สาธุ/likes/gifts/shares/follows also charge it;
+     at 60-99 CHIME rings the bell (+4 build, +15 team pts, +1 merit for
+     the ringer), at 100 unspent the SCAFFOLD SWAYS (-4 build). GILD vs
+     MORTAR vote, first to 3, switchable, 45s (gild: gifts +5 bonus team
+     pts; mortar: สาธุ +5 bonus team pts). Periodic MONSOON gust (also
+     chat-spotted MONSOON once 3+ real builders stand) vs TARP x3 distinct
+     in 8s (+10 glow) or the rain costs -3 build and soaks the leading
+     team's top builder for -10 team pts. HOIST x3 comeback: once a team
+     trails the leader by 30+ team pts, its top builder is hoisted +25
+     team pts and the chedi +3 build, once per chedi. A GOLDEN TROWEL to
+     claim (TROWEL: front of the base, +20 team pts, +1 merit, shield vs
+     the next sway/monsoon penalty) every 5 gifts. Site Crew XP ranks
+     persisted in localStorage. All depth words exact-match (never GOLD/
+     RED/GREEN/สาธุ), no-op while celebrating. ---- */
+  var CREW_KEY = '060-pagoda-builders-crew';
+  var D = { glow: 0, chimes: 0, sways: 0, swayUntil: 0,
+    gildVotes: 0, mortarVotes: 0, mode: null, modeUntil: 0, voters: {},
+    monsoons: 0, lastMonsoonAt: 0, hazardUntil: 0, tarp: null, tarpWins: 0, monsoonWins: 0,
+    nextMonsoonAt: Date.now() + 50000, monsoonCallers: {},
+    hoist: null, hoistWins: 0, hoistUsed: false,
+    goldenPending: 0, trowelClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, chimeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Brickhand', 'Mortar Hand', 'Gilder', 'Scaffold Master', 'Master Builder'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Site Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return !state.celebrating; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden trowel shields the scaffold from the ' + reason + ' — the chedi holds.' });
+    renderDepth();
+    return true;
+  }
+  function loseBuild(n) {
+    state.buildPoints = Math.max(0, state.buildPoints - n);
+    state.tiersBuilt = Math.floor((percent() / 100) * SETTINGS.chediTiers);
+    renderChedi(); renderHud(); save();
+  }
+  function addGlow(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.glow + n >= 100) {
+      D.glow = 0; D.sways++; D.swayUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🎋 The merit glow hit 100 unspent — the bamboo scaffold sways!' });
+      if (!consumeShield('scaffold sway')) {
+        loseBuild(4);
+        feed.push({ viewer: null, text: '🧱 Bricks tumble from the top tier — build -4.' });
+      }
+    } else D.glow += n;
+    renderDepth();
+  }
+  function checkHoist() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.hoist || D.hoistUsed) return;
+    var sorted = sortedTeams();
+    var lead = state.teams[sorted[0].id].points;
+    var last = sorted[sorted.length - 1];
+    if (lead - state.teams[last.id].points < 30) return;
+    if (!topBuilderOf(last.id)) return; // trailing team needs a real builder to hoist
+    D.hoist = { by: {}, count: 0, team: last.id };
+    feed.push({ viewer: null, text: '🏗️ ' + teamDef(last.id).icon + ' ' + teamDef(last.id).name +
+      ' trails by ' + (lead - state.teams[last.id].points) + ' — chat: HOIST x3 to lift their top builder +25!' });
+    renderDepth();
+  }
+  function startMonsoon(caller) {
+    var now = Date.now();
+    D.lastMonsoonAt = now; D.hazardUntil = now + 8000; D.monsoons++;
+    D.nextMonsoonAt = now + 60000;
+    D.tarp = { by: {}, count: 0 };
+    if (caller) D.monsoonCallers[caller] = (D.monsoonCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌧️ A MONSOON gust rolls over the site' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: TARP x3 in 8s or the fresh mortar washes away!' });
+    renderDepth();
+  }
+  function resetChediDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.glow = 0; D.swayUntil = 0;
+    D.gildVotes = 0; D.mortarVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.tarp = null; D.nextMonsoonAt = Date.now() + 50000;
+    D.hoist = null; D.hoistUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.chimeAt = {};
+  }
+  function resetDepthAll() {
+    resetChediDepth();
+    D.chimes = 0; D.sways = 0;
+    D.monsoons = 0; D.lastMonsoonAt = 0; D.tarpWins = 0; D.monsoonWins = 0; D.monsoonCallers = {};
+    D.hoistWins = 0; D.trowelClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { glow: document.getElementById('d-glow'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.swayUntil) set(dEls.glow, '🎋 SCAFFOLD SWAY!', 'd-bad');
+    else set(dEls.glow, D.glow >= 60 ? '🔔 CHIME ' + D.glow + '!' : '🙏 merit glow ' + D.glow + '/60',
+      D.glow >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '✨GILD ' + D.gildVotes + '·🧱MORTAR ' + D.mortarVotes +
+      (D.mode === 'gild' ? ' ✨' : D.mode === 'mortar' ? ' 🧱' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌧️ TARP ' + (D.tarp ? D.tarp.count : 0) + '/3', 'd-bad');
+    else if (D.hoist) set(dEls.context, '🏗️ HOIST ' + teamDef(D.hoist.team).name + ' ' + D.hoist.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ TROWEL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ trowel shield up', 'd-ready');
+    else set(dEls.context, '✨ trowel ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Site Crew XP', '');
+  }
+  // Depth words are exact-match only ("chime please" stays a normal brick).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🎆 the chedi is celebrating — hold that word for the next build.' }); return; }
+    if (word === 'CHIME') {
+      if (D.glow >= 60) {
+        D.glow = 0; D.chimes++; awardXP(ev.viewer, 10);
+        var b = ensureBuilder(ev, null);
+        b.merit++;
+        addTeamPoints(name, 15);
+        feed.push({ viewer: null, text: '🔔 CHIME — ' + name + ' rings the temple bell over the site, +4 build, +15 ' +
+          teamDef(b.team).icon + ' ' + teamDef(b.team).name + ' pts, merit ×' + b.merit + '.' });
+        setMoment('🔔 The temple bell rings — สาธุ! 🙏');
+        TikLive.audio.beep(880, 300);
+        addBuildPoints(4, 'chime');
+        renderBuilders();
+      } else if (Date.now() - (D.chimeAt[name] || 0) >= 5000) {
+        D.chimeAt[name] = Date.now();
+        ensureBuilder(ev, null);
+        feed.push({ viewer: ev.viewer, text: '🔔 taps the temple bell — merit glow ' + (D.glow + 6) + '/60 (CHIME rings at 60-99).' });
+        addGlow(6);
+      }
+    } else if (word === 'GILD' || word === 'MORTAR') {
+      var side = word === 'GILD' ? 'gild' : 'mortar';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'gild') D.gildVotes--; else if (prev === 'mortar') D.mortarVotes--;
+        D.voters[name] = side;
+        if (side === 'gild') D.gildVotes++; else D.mortarVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'gild' ? '✨ GILD' : '🧱 MORTAR') +
+          ' — GILD ' + D.gildVotes + ' · MORTAR ' + D.mortarVotes + ' (first to 3 sets the site finish).' });
+        if (D.gildVotes >= 3 || D.mortarVotes >= 3) {
+          D.mode = D.gildVotes >= 3 ? 'gild' : 'mortar';
+          D.modeUntil = Date.now() + 45000;
+          D.gildVotes = 0; D.mortarVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'gild'
+            ? '✨ GILD for 45s — every gift earns +5 bonus team pts in gold leaf.'
+            : '🧱 MORTAR for 45s — every สาธุ earns +5 bonus team pts, bonds strengthened.' });
+        }
+      }
+    } else if (word === 'MONSOON') {
+      if (realBuilders().length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the sky is clear — gather 3 real builders first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastMonsoonAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the gust has passed — the sky settles.' });
+      else startMonsoon(name);
+    } else if (word === 'TARP') {
+      if (Date.now() < D.hazardUntil && D.tarp && !D.tarp.by[name]) {
+        D.tarp.by[name] = 1; D.tarp.count++;
+        awardXP(ev.viewer, 5);
+        if (D.tarp.count >= 3) {
+          D.hazardUntil = 0; D.tarp = null; D.tarpWins++;
+          feed.push({ viewer: null, text: '🛡️ TARP — tarps snap over the fresh mortar, the monsoon passes, +10 merit glow.' });
+          addGlow(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ TARP ' + D.tarp.count + '/3 — cover the mortar!' });
+      }
+    } else if (word === 'HOIST') {
+      if (D.hoist && !D.hoist.by[name]) {
+        D.hoist.by[name] = 1; D.hoist.count++;
+        awardXP(ev.viewer, 10);
+        if (D.hoist.count >= 3) {
+          var hoistTeam = D.hoist.team;
+          D.hoist = null; D.hoistUsed = true; D.hoistWins++;
+          var lifted = topBuilderOf(hoistTeam);
+          if (lifted) addTeamPoints(lifted, 25);
+          feed.push({ viewer: null, text: '🏗️ HOIST — the crane lifts ' + (lifted || teamDef(hoistTeam).name) +
+            ' (' + teamDef(hoistTeam).icon + ' ' + teamDef(hoistTeam).name + ') +25 team pts, chedi +3 build!' });
+          setMoment('🏗️ HOIST! ' + teamDef(hoistTeam).name + ' surges back!');
+          addBuildPoints(3, 'hoist');
+          renderBuilders();
+        } else feed.push({ viewer: ev.viewer, text: '🏗️ HOIST ' + D.hoist.count + '/3 — lift them up.' });
+      }
+    } else if (word === 'TROWEL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.trowelClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var tb = ensureBuilder(ev, null);
+        tb.merit++;
+        addTeamPoints(name, 20);
+        state.builderOrder = [name].concat(state.builderOrder.filter(function (n) { return n !== name; }));
+        feed.push({ viewer: null, text: '✨ ' + name + ' takes up the GOLDEN TROWEL — front of the base, +20 ' +
+          teamDef(tb.team).icon + ' ' + teamDef(tb.team).name + ' pts, and its shine shields the scaffold from the next sway or monsoon.' });
+        renderBuilders(); renderHud();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
+
   // ------------------------------------------------------------ events
   function parseTeam(text) {
     var upper = String(text || '').toUpperCase();
@@ -405,12 +628,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalComments++;
     var name = ev.viewer.name;
     var text = String(ev.text || '');
+    var depthWord = text.trim().toUpperCase();
+    if (['CHIME', 'GILD', 'MORTAR', 'MONSOON', 'TARP', 'HOIST', 'TROWEL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addGlow(3); // depth: chat/สาธุ charge the merit glow
+    }
     if (text.indexOf(SETTINGS.sadhuWord) !== -1) {
       if (!state.cooldowns.check('sadhu:' + name, SETTINGS.sadhuCooldownMs)) return;
       var b = state.builders[name] || ensureBuilder(ev, null);
       b.merit++;
       state.sadhuCount++;
-      addTeamPoints(name, SETTINGS.sadhuTeamPoints);
+      addTeamPoints(name, SETTINGS.sadhuTeamPoints + (D.mode === 'mortar' ? 5 : 0)); // depth: MORTAR สาธุ bonus
       setMoment('🙏 ' + name + ' says สาธุ — merit and progress for everyone!');
       feed.push({ viewer: ev.viewer, text: '🙏 สาธุ! +' + SETTINGS.sadhuBuildPoints + ' build, merit ×' + b.merit });
       TikLive.audio.pop();
@@ -449,6 +679,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addGlow(Math.min(10, Math.floor(n / 20))); // depth: likes charge the merit glow
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var buckets = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerBuildPoint);
@@ -468,10 +699,21 @@ release:function(id){if(id&&api())api().release(id);}};})();
     queueFx.push({
       run: function () {
         var tier = TikLive.tier(ev.coins);
+        if (depthActive()) { // depth: gifts charge the glow, earn XP, raise golden trowels
+          if (tier === 'large') { awardXP(ev.viewer, 20); addGlow(14); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addGlow(10); }
+          else { awardXP(ev.viewer, 5); addGlow(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '✨ Every 5th gift raises a GOLDEN TROWEL — first TROWEL takes it up (front + shield).' });
+          }
+          renderDepth();
+        }
         var b = state.builders[ev.viewer.name];
         var what = tier === 'small' ? 'a row of bricks 🧱' :
           tier === 'medium' ? 'a golden tier section ✨' : 'a spire piece 🛕';
-        addTeamPoints(ev.viewer.name, SETTINGS.giftTeamPoints[tier]);
+        addTeamPoints(ev.viewer.name, SETTINGS.giftTeamPoints[tier] + (D.mode === 'gild' ? 5 : 0)); // depth: GILD gift bonus
         setMoment('🎁 ' + ev.viewer.name + ' gifts ' + what + ' for ' +
           teamDef(b.team).icon + ' ' + teamDef(b.team).name + '!');
         feed.push({ viewer: ev.viewer, text: '🎁 ' + what + ' +' + SETTINGS.giftBuildPoints[tier] +
@@ -485,6 +727,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, SETTINGS.shareCooldownMs)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addGlow(5); } // depth: shares charge the merit glow
     ensureBuilder(ev, null);
     addTeamPoints(ev.viewer.name, SETTINGS.shareTeamPoints);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the build! +' + SETTINGS.shareBuildPoints + ' build!' });
@@ -494,6 +737,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addGlow(5); } // depth: follows charge the merit glow
     var was = state.builders[ev.viewer.name];
     var b = ensureBuilder(ev, null);
     addTeamPoints(ev.viewer.name, SETTINGS.followTeamPoints);
@@ -518,7 +762,30 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (effRoundMs > 0 && state.started &&
         now - state.buildStartedAt >= effRoundMs) {
       completeChedi(true); // race expiry: top team declared
+      return;
     }
+    // depth: periodic monsoon, hazard expiry, finish-mode expiry, hoist watch
+    if (depthActive() && realBuilders().length >= 3 &&
+        now >= D.nextMonsoonAt && now >= D.hazardUntil && now - D.lastMonsoonAt >= 20000) startMonsoon(null);
+    if (D.tarp && now >= D.hazardUntil) {
+      D.tarp = null; D.monsoonWins++;
+      feed.push({ viewer: null, text: '🌧️ The monsoon washes over the site — build -3, leading builder soaked -10 team pts.' });
+      if (!consumeShield('monsoon gust')) {
+        loseBuild(3);
+        var leadTeam = sortedTeams()[0].id;
+        var soaked = topBuilderOf(leadTeam);
+        if (soaked) {
+          var cut = Math.min(10, state.builders[soaked].teamPoints);
+          state.builders[soaked].teamPoints -= cut;
+          state.teams[leadTeam].points = Math.max(0, state.teams[leadTeam].points - cut);
+          renderTeams(); renderLeaderboard(); renderBuilders();
+        }
+      }
+      checkHoist(); save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkHoist();
+    renderDepth();
   }, 250);
   // AI house builders lay a brick now and then once the build has started,
   // so the chedi visibly grows in a quiet room.
@@ -943,6 +1210,25 @@ release:function(id){if(id&&api())api().release(id);}};})();
     pbEll(872, 792, 15, 15, '#292524'); pbEll(872, 792, 6, 6, '#a8a29e');
     pbX.strokeStyle = '#78350f'; pbX.lineWidth = 6; pbX.lineCap = 'round';
     pbX.beginPath(); pbX.moveTo(920, 778); pbX.lineTo(952, 766); pbX.stroke();
+    // depth visuals: monsoon rain, golden trowels waiting, trowel shield
+    if (Date.now() < D.hazardUntil) {
+      pbX.strokeStyle = 'rgba(56,189,248,.75)'; pbX.lineWidth = 4; pbX.lineCap = 'round';
+      for (var rn = 0; rn < 46; rn++) {
+        var rx = ((rn * 173 + t / 3) % 1100) - 40, ry3 = ((rn * 211 + t / 2) % 760);
+        pbX.beginPath(); pbX.moveTo(rx, ry3); pbX.lineTo(rx - 14, ry3 + 42); pbX.stroke();
+      }
+      pbX.fillStyle = 'rgba(30,58,95,.28)'; pbX.fillRect(0, 0, PBW, 660);
+    }
+    if (D.shield) {
+      pbX.strokeStyle = 'rgba(253,224,71,.85)'; pbX.lineWidth = 6;
+      pbX.beginPath(); pbX.ellipse(516, 520, 360, 300, 0, Math.PI * 1.05, Math.PI * 1.95); pbX.stroke();
+    }
+    for (var gt = 0; gt < D.goldenPending; gt++) {
+      var gx = 516 + (gt - (D.goldenPending - 1) / 2) * 74, gy = 742 + Math.sin(t / 300 + gt) * 6;
+      pbEll(gx, gy, 30, 30, 'rgba(253,224,71,.4)');
+      pbX.font = '40px system-ui'; pbX.textAlign = 'center'; pbX.textBaseline = 'middle';
+      pbX.fillText('✨', gx, gy);
+    }
     // --- builders in two rows at the base
     var names = state.builderOrder.slice(0, SETTINGS.builderCap);
     var tops = {};
@@ -1034,7 +1320,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   // ------------------------------------------------------------ boot
   restore();
   seedAiBuilders();
-  renderAll();
+  renderAll(); renderDepth();
   feed.push({ viewer: null, text: '🛕 Welcome, builders! Comment GOLD, RED or GREEN — or สาธุ 🙏 to help everyone.' });
 
   window.__tikliveDemoSequence = [
@@ -1086,16 +1372,41 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        builderNames: state.builderOrder.slice(),
+        builderInfo: (function () { var o = {}; state.builderOrder.forEach(function (n) {
+          var b = state.builders[n];
+          o[n] = { team: b.team, teamPoints: b.teamPoints, merit: b.merit, bricks: b.bricks, ai: b.ai };
+        }); return o; })(),
+        glow: D.glow, chimes: D.chimes, sways: D.sways,
+        gildVotes: D.gildVotes, mortarVotes: D.mortarVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        monsoons: D.monsoons, monsoonActive: Date.now() < D.hazardUntil,
+        tarp: D.tarp ? D.tarp.count : null,
+        tarpWins: D.tarpWins, monsoonWins: D.monsoonWins,
+        monsoonInMs: Math.max(0, D.nextMonsoonAt - Date.now()),
+        topMonsoonCaller: (function () { var t = topOf(D.monsoonCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        hoist: D.hoist ? D.hoist.count : null,
+        hoistTeam: D.hoist ? D.hoist.team : null,
+        hoistWins: D.hoistWins, hoistUsed: D.hoistUsed,
+        goldenPending: D.goldenPending, trowelClaims: D.trowelClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
       $('pb-celebration').classList.add('hidden');
       store.clear();
+      resetDepthAll();
       seedAiBuilders();
       setMoment('🙏 The site is blessed — pick a team and lay the first bricks!');
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

@@ -48,7 +48,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     followVotes: 2,         // follow: +2 votes to the current underdog
     allowSelfRating: false, // contestants may not rate themselves
     championDefends: true,  // the reigning champion auto-enters the next game
-    commentCooldownMs: 2000 // per-viewer cooldown on rating/vote comments
+    commentCooldownMs: 2000, // per-viewer cooldown on rating/vote comments
+    // Depth pass knobs:
+    objectionEveryMs: 45000, // periodic OBJECTION hazard interval (rating/duel)
+    objectionWindowMs: 12000, // time chat has to OBJECT x3 before the penalty
+    objectionCooldownMs: 20000, // min gap between objections (manual or auto)
+    appealGap: 10,          // duel vote gap that opens the APPEAL comeback
+    appealVotes: 12         // votes the trailer gains when APPEAL x3 lands
   };
 
   // ------------------------------------------------------------ state
@@ -74,6 +80,132 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
   var topBoard = TikLive.leaderboard(5);
+  /* ---- DEPTH PASS: COURT FAVOR meter (VERDICT at 60-99 surges the
+     underdog/stand, 100 = CONTEMPT docking the leader), MERCY/STRICT
+     court-mood tug, periodic OBJECTION hazard vs OBJECT x3, APPEAL x3
+     comeback when a duel gap hits 10, GOLD SEAL every 5 gifts, Jury
+     XP ranks persisted in localStorage ---- */
+  var D = { favor: 0, verdicts: 0, contempts: 0,
+    mercyVotes: 0, strictVotes: 0, mode: null, voters: {},
+    objection: null, objections: 0, sustained: 0, objectionExpired: 0,
+    lastObjectionAt: Date.now(),
+    appeal: null, appealSaves: 0,
+    sealsPending: 0, sealsClaimed: 0, crew: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Gallery', 'Juror', 'Foreperson', "Judge's Favorite", 'Chief Justice'];
+  var RANK_SHORT = ['Gallery', 'Juror', 'Foreperson', 'Favorite', 'Chief'];
+  var XP_KEY = SETTINGS.gameId + ':jury-xp';
+  try { var savedCrew = JSON.parse(localStorage.getItem(XP_KEY) || 'null');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { /* storage unavailable */ }
+  function saveCrew() {
+    try { localStorage.setItem(XP_KEY, JSON.stringify(D.crew)); } catch (e) { /* storage unavailable */ }
+  }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+    saveCrew();
+  }
+  function topCrew() {
+    var best = null;
+    for (var n in D.crew) { var v = D.crew[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.crew[n].rank],
+        rankShort: RANK_SHORT[D.crew[n].rank] }; }
+    return best;
+  }
+  function inDuelPhase() {
+    return !!state.duel && (state.phase === 'qf1' || state.phase === 'qf2' ||
+      state.phase === 'final' || state.phase === 'overtime');
+  }
+  function leaderSide() {
+    if (!state.duel) return null;
+    return state.duel.votesA >= state.duel.votesB ? 'A' : 'B';
+  }
+  function dockLeader(n, targetName) {
+    if (inDuelPhase()) {
+      var d = state.duel, side = leaderSide();
+      if (side === 'A') d.votesA = Math.max(0, d.votesA - n); else d.votesB = Math.max(0, d.votesB - n);
+      return (side === 'A' ? d.a : d.b) + ' docked ' + n + ' votes';
+    }
+    var c = targetName ? contestant(targetName)
+      : (state.phase === 'rating' ? state.contestants[state.ratingIdx] : null);
+    if (c) {
+      c.cheer = Math.max(0, c.cheer - 10);
+      return c.name + ' loses 10 cheers';
+    }
+    return 'the court is displeased';
+  }
+  function addFavor(n) {
+    if (n <= 0) return;
+    if (D.favor + n >= 100) { // gamble: VERDICT at 60-99 or contempt hits
+      D.favor = 0; D.contempts++;
+      var docked = dockLeader(8);
+      state.contestants.forEach(function (c) { c.cheer = Math.floor(c.cheer / 2); });
+      feed.push({ viewer: null, text: '🔨 CONTEMPT OF COURT! Favor hit 100 unspent — ' + docked + ', all cheers halved!' });
+      TikLive.audio.thud();
+    } else D.favor += n;
+    renderDepth();
+  }
+  function fireObjection(source) {
+    if (D.objection || Date.now() - D.lastObjectionAt < SETTINGS.objectionCooldownMs) return false;
+    if (!inDuelPhase() && state.phase !== 'rating') {
+      D.lastObjectionAt = Date.now(); // hazard only ticks during rating/duels
+      return false;
+    }
+    D.lastObjectionAt = Date.now(); D.objections++;
+    D.objection = { by: {}, count: 0, until: Date.now() + SETTINGS.objectionWindowMs,
+      target: state.phase === 'rating' && state.contestants[state.ratingIdx]
+        ? state.contestants[state.ratingIdx].name : null };
+    feed.push({ viewer: null, text: '⚖️ OBJECTION! ' + (source ? source + ' objects — ' : '') +
+      'chat: OBJECT x3 within ' + Math.round(SETTINGS.objectionWindowMs / 1000) + 's or the leader is docked!' });
+    TikLive.audio.beep(330, 200);
+    renderDepth();
+    return true;
+  }
+  function checkAppeal() {
+    if (!inDuelPhase() || state.phase === 'overtime') { D.appeal = null; return; }
+    var d = state.duel;
+    if (D.appeal && D.appeal.duel !== d) D.appeal = null;
+    if (!D.appeal && !d.appealUsed && Math.abs(d.votesA - d.votesB) >= SETTINGS.appealGap) {
+      var side = d.votesA < d.votesB ? 'A' : 'B';
+      D.appeal = { by: {}, count: 0, side: side, duel: d };
+      feed.push({ viewer: null, text: '📜 ' + (side === 'A' ? d.a : d.b) + ' is down by ' +
+        Math.abs(d.votesA - d.votesB) + ' — chat: APPEAL x3 for +' + SETTINGS.appealVotes + ' comeback votes!' });
+      renderDepth();
+    }
+  }
+  function resetDepthGame() { // per game: meter/tug/hazard/comeback re-arm
+    D.favor = 0; D.mercyVotes = 0; D.strictVotes = 0; D.mode = null; D.voters = {};
+    D.objection = null; D.appeal = null; D.lastObjectionAt = Date.now();
+  }
+  function resetDepthAll() {
+    resetDepthGame();
+    D.verdicts = 0; D.contempts = 0; D.objections = 0; D.sustained = 0;
+    D.objectionExpired = 0; D.appealSaves = 0;
+    D.sealsPending = 0; D.sealsClaimed = 0; D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(XP_KEY); } catch (e) { /* noop */ }
+  }
+  var dEls = { favor: document.getElementById('d-favor'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.favor, D.favor >= 60 ? '⚖️ VERDICT ' + D.favor + '!' : '⚖️ favor ' + D.favor + '/60',
+      D.favor >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🕊️MERCY ' + D.mercyVotes + '·🔨STRICT ' + D.strictVotes +
+      (D.mode === 'mercy' ? ' 🕊️' : D.mode === 'strict' ? ' 🔨' : ''), D.mode ? 'd-ready' : '');
+    if (D.objection) set(dEls.context, '⚖️ OBJECT ' + D.objection.count + '/3!', 'd-bad');
+    else if (D.appeal) set(dEls.context, '📜 APPEAL ' + D.appeal.count + '/3!', 'd-bad');
+    else if (D.sealsPending > 0) set(dEls.context, '🏅 SEAL ×' + D.sealsPending + '!', 'd-ready');
+    else set(dEls.context, '🏅 seal ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topCrew();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Jury XP', '');
+  }
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     // Every N likes = +1 comeback vote to the duelist with fewer votes.
     if (!state.duel || (state.phase !== 'qf1' && state.phase !== 'qf2' && state.phase !== 'final' && state.phase !== 'overtime')) return;
@@ -83,10 +215,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       d.likeBank -= SETTINGS.likesPerComebackVote;
       var under = underdog();
       if (!under) break;
-      if (under === 'A') d.votesA++; else d.votesB++;
-      feed.push({ viewer: null, text: '❤️ ' + SETTINGS.likesPerComebackVote + ' likes — comeback vote for ' + (under === 'A' ? d.a : d.b) + '!' });
+      var gain = D.mode === 'mercy' ? 2 : 1; // MERCY court: comeback votes double
+      if (under === 'A') d.votesA += gain; else d.votesB += gain;
+      feed.push({ viewer: null, text: '❤️ ' + SETTINGS.likesPerComebackVote + ' likes — +' + gain +
+        ' comeback vote' + (gain > 1 ? 's (MERCY court!)' : '') + ' for ' + (under === 'A' ? d.a : d.b) + '!' });
     }
-    renderHud();
+    renderHud(); renderDepth();
   });
 
   var phaseNameEl = document.getElementById('bj-phase-name');
@@ -241,6 +375,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         return { name: c.name, photoUrl: c.photoUrl, value: Math.round(avgOf(c) * 10) / 10, color: TikLive.colorFor(c.name) };
       });
     topBoard.render(rows);
+    renderDepth();
   }
 
   // ------------------------------------------------------------ phase flow
@@ -254,7 +389,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
   function buildBracket() {
     var ranked = state.contestants.slice().sort(function (a, b) {
-      return avgOf(b) - avgOf(a) || ratingCount(b) - ratingCount(a);
+      // Depth: cheers (VERDICT/SEAL/gifts) break average ties before rating count.
+      return avgOf(b) - avgOf(a) || b.cheer - a.cheer || ratingCount(b) - ratingCount(a);
     });
     var adv = ranked.slice(0, Math.min(SETTINGS.advanceCount, ranked.length));
     state.seeds = adv.map(function (c) { return c.name; });
@@ -337,6 +473,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     save();
   }
   function newGame(keepChampion) {
+    resetDepthGame();
     var champ = keepChampion ? state.reigningChampion : null;
     var games = state.gamesCompleted;
     state = freshState();
@@ -395,6 +532,100 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.totalComments++;
     var text = (ev.text || '').trim();
     var upper = text.toUpperCase();
+    var name = ev.viewer.name;
+    // Depth commands (exact words only; anything else is a normal comment).
+    if (upper === 'VERDICT' || upper === 'MERCY' || upper === 'STRICT' ||
+        upper === 'OBJECTION' || upper === 'OBJECT' || upper === 'APPEAL' || upper === 'SEAL') {
+      if (upper === 'VERDICT') {
+        if (D.favor < 60) feed.push({ viewer: ev.viewer, text: '⚖️ court favor at ' + D.favor + '/60 — comments, likes and gifts charge it up!' });
+        else if (!inDuelPhase() && !state.contestants.length)
+          feed.push({ viewer: ev.viewer, text: '⚖️ VERDICT ready, but no contestants yet — type ME first!' });
+        else {
+          D.favor = 0; D.verdicts++; awardXP(ev.viewer, 10);
+          var surge;
+          if (inDuelPhase()) {
+            var d0 = state.duel, under0 = underdog();
+            if (under0 === 'A') d0.votesA += 8; else d0.votesB += 8;
+            surge = '+8 votes to the underdog ' + (under0 === 'A' ? d0.a : d0.b);
+          } else if (state.phase === 'rating' && state.contestants[state.ratingIdx]) {
+            state.contestants[state.ratingIdx].cheer += 15;
+            surge = '+15 cheers for ' + state.contestants[state.ratingIdx].name + ' on the stand';
+          } else {
+            state.contestants.forEach(function (c) { c.cheer += 5; });
+            surge = '+5 cheers to every contestant';
+          }
+          feed.push({ viewer: null, text: '⚖️ VERDICT! ' + name + ' called it — ' + surge + '!' });
+          TikLive.audio.fanfare();
+        }
+      } else if (upper === 'MERCY' || upper === 'STRICT') {
+        var side = upper === 'MERCY' ? 'mercy' : 'strict';
+        var prev = D.voters[name];
+        if (prev !== side) {
+          if (prev === 'mercy') D.mercyVotes--; else if (prev === 'strict') D.strictVotes--;
+          D.voters[name] = side;
+          if (side === 'mercy') D.mercyVotes++; else D.strictVotes++;
+          if (!prev) awardXP(ev.viewer, 2);
+          D.mode = D.mercyVotes > D.strictVotes ? 'mercy' : D.strictVotes > D.mercyVotes ? 'strict' : null;
+          feed.push({ viewer: ev.viewer, text: (side === 'mercy' ? '🕊️ MERCY' : '🔨 STRICT') +
+            ' vote — MERCY ' + D.mercyVotes + ' · STRICT ' + D.strictVotes +
+            (D.mode === 'mercy' ? ' (comeback votes + follow double, gift cheers x2!)' :
+             D.mode === 'strict' ? ' (leader gifts +50%, gift cheers +2!)' : ' (tied — neutral court)') });
+        }
+      } else if (upper === 'OBJECTION') {
+        if (!fireObjection(name))
+          feed.push({ viewer: ev.viewer, text: '⚖️ no objection right now — the court needs a rating or a duel, and a breather between objections.' });
+      } else if (upper === 'OBJECT') {
+        if (D.objection && !D.objection.by[name]) {
+          D.objection.by[name] = 1; D.objection.count++;
+          if (D.objection.count >= 3) {
+            var crewNames = Object.keys(D.objection.by);
+            D.objection = null; D.sustained++;
+            crewNames.forEach(function (n) { awardXP({ name: n }, 5); });
+            feed.push({ viewer: null, text: '⚖️ OBJECTION SUSTAINED! The jury stands together — +10 court favor, no docking!' });
+            TikLive.audio.pop();
+            addFavor(10);
+          } else feed.push({ viewer: ev.viewer, text: '⚖️ OBJECT ' + D.objection.count + '/3 — two more voices!' });
+        }
+      } else if (upper === 'APPEAL') {
+        checkAppeal();
+        if (D.appeal && !D.appeal.by[name]) {
+          D.appeal.by[name] = 1; D.appeal.count++;
+          if (D.appeal.count >= 3) {
+            var d1 = state.duel;
+            var trailer = d1.votesA < d1.votesB ? 'A' : d1.votesB < d1.votesA ? 'B' : D.appeal.side;
+            var appealCrew = Object.keys(D.appeal.by);
+            D.appeal = null; D.appealSaves++; d1.appealUsed = true;
+            if (trailer === 'A') d1.votesA += SETTINGS.appealVotes; else d1.votesB += SETTINGS.appealVotes;
+            appealCrew.forEach(function (n) { awardXP({ name: n }, 10); });
+            feed.push({ viewer: null, text: '📜 APPEAL GRANTED! +' + SETTINGS.appealVotes +
+              ' comeback votes for ' + (trailer === 'A' ? d1.a : d1.b) + ' — ' + d1.votesA + '–' + d1.votesB + '!' });
+            TikLive.audio.fanfare();
+          } else feed.push({ viewer: ev.viewer, text: '📜 APPEAL ' + D.appeal.count + '/3 — keep pleading!' });
+        }
+      } else if (upper === 'SEAL') {
+        if (D.sealsPending > 0) {
+          D.sealsPending--; D.sealsClaimed++; awardXP(ev.viewer, 15);
+          var sealGain;
+          if (inDuelPhase()) {
+            var d2 = state.duel, side2 = d2.voters[name] || underdog();
+            if (side2 === 'A') d2.votesA += 6; else d2.votesB += 6;
+            sealGain = '+6 votes for ' + (side2 === 'A' ? d2.a : d2.b);
+          } else if (state.phase === 'rating' && state.contestants[state.ratingIdx]) {
+            state.contestants[state.ratingIdx].cheer += 10;
+            sealGain = '+10 cheers for ' + state.contestants[state.ratingIdx].name;
+          } else {
+            state.contestants.forEach(function (c) { c.cheer += 3; });
+            sealGain = '+3 cheers to every contestant';
+          }
+          feed.push({ viewer: null, text: '🏅 ' + name + ' claimed the GOLD SEAL — ' + sealGain + '!' });
+          TikLive.audio.chaChing();
+        }
+      }
+      renderHud(); save();
+      return;
+    }
+    // Normal comments charge court favor (+1 Jury XP), 5s per viewer.
+    if (cooldowns.check('favor:' + name, 5000)) { awardXP(ev.viewer, 1); addFavor(3); }
     if (upper === 'ME' || upper === 'JOIN') {
       if (state.phase !== 'lobby') {
         feed.push({ viewer: ev.viewer, text: 'entries are closed — the ' + state.phase + ' is running!' });
@@ -414,6 +645,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       queueFx.push({
         run: function () {
           state.contestants.push({ name: ev.viewer.name, photoUrl: ev.viewer.photoUrl || '', ratings: {}, cheer: 0, joinedAt: Date.now() });
+          awardXP(ev.viewer, 2);
           feed.push({ viewer: ev.viewer, text: 'entered the contestant pool! (' + state.contestants.length + '/' + SETTINGS.contestantCap + ')' });
           TikLive.audio.pop();
           renderHud(); save();
@@ -433,6 +665,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       var score = Number(rating[1]);
       var replaced = onStand.ratings[ev.viewer.name] != null;
       onStand.ratings[ev.viewer.name] = score;
+      if (!replaced) awardXP(ev.viewer, 2);
       feed.push({ viewer: ev.viewer, text: 'rated ' + onStand.name + ' ' + score + '/10' + (replaced ? ' (replaces their old rating)' : '') + ' — avg now ' + avgOf(onStand).toFixed(1) });
       renderHud(); save();
       return;
@@ -454,6 +687,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         if (prev === 'A') d.votesA--;
         if (prev === 'B') d.votesB--;
         d.voters[ev.viewer.name] = choice;
+        if (!prev) awardXP(ev.viewer, 2);
         if (choice === 'A') d.votesA++; else d.votesB++;
         feed.push({ viewer: ev.viewer, text: 'voted ' + choice + ' (' + (choice === 'A' ? d.a : d.b) + ')' + (prev ? ' — switched from ' + prev : '') + '! ' + d.votesA + '–' + d.votesB });
         renderHud(); save();
@@ -467,16 +701,26 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addFavor(Math.min(25, Math.floor(n / 10))); // likes charge court favor
     likeMeter.add(n);
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (state.totalGifts % 5 === 0 && D.sealsPending < 3) { // GOLD SEAL milestone
+      D.sealsPending++;
+      feed.push({ viewer: null, text: '🏅 GOLD SEAL dropped (' + state.totalGifts + ' gifts) — chat: SEAL to claim it!' });
+      renderDepth();
+    }
     var votes = SETTINGS.giftVotes[ev.tier] || 0;
     queueFx.push({
       run: function () {
+        awardXP(ev.viewer, ev.tier === 'large' ? 20 : ev.tier === 'medium' ? 8 : 5);
+        addFavor(ev.tier === 'large' ? 18 : ev.tier === 'medium' ? 12 : 8);
         if ((state.phase === 'qf1' || state.phase === 'qf2' || state.phase === 'final') && state.duel) {
           var d = state.duel;
           var side = d.voters[ev.viewer.name] || underdog();
+          // STRICT court: gifts backing the leader hit +50%.
+          if (D.mode === 'strict' && side === leaderSide()) votes += Math.ceil(votes / 2);
           if (side === 'A') d.votesA += votes; else d.votesB += votes;
           if (ev.tier === 'large') {
             gavelEl.classList.remove('hidden');
@@ -493,6 +737,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           var onStand = state.contestants[state.ratingIdx];
           if (onStand) {
             var cheer = ev.tier === 'large' ? 5 : ev.tier === 'medium' ? 3 : 1;
+            if (D.mode === 'mercy') cheer *= 2; else if (D.mode === 'strict') cheer += 2;
             onStand.cheer += cheer;
             feed.push({ viewer: ev.viewer, text: '🎁 gift — +' + cheer + ' cheers for ' + onStand.name + ' on the stand!' });
             TikLive.audio.chaChing();
@@ -507,6 +752,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('share', function (ev) {
     queueFx.push({
       run: function () {
+        awardXP(ev.viewer, 3); addFavor(5);
         if ((state.phase === 'qf1' || state.phase === 'qf2' || state.phase === 'final') && state.duel) {
           var d = state.duel;
           var fav = highestRatedBy(ev.viewer.name);
@@ -529,11 +775,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('follow', function (ev) {
     queueFx.push({
       run: function () {
+        awardXP(ev.viewer, 5); addFavor(8);
         if ((state.phase === 'qf1' || state.phase === 'qf2' || state.phase === 'final') && state.duel) {
           var d = state.duel;
           var side = underdog();
-          if (side === 'A') d.votesA += SETTINGS.followVotes; else d.votesB += SETTINGS.followVotes;
-          feed.push({ viewer: ev.viewer, text: '➕ followed — +' + SETTINGS.followVotes + ' votes to the underdog ' + (side === 'A' ? d.a : d.b) + '!' });
+          var fv = SETTINGS.followVotes * (D.mode === 'mercy' ? 2 : 1); // MERCY doubles underdog follows
+          if (side === 'A') d.votesA += fv; else d.votesB += fv;
+          feed.push({ viewer: ev.viewer, text: '➕ followed — +' + fv + ' votes to the underdog ' + (side === 'A' ? d.a : d.b) + '!' });
         } else if (state.phase === 'rating') {
           var onStand = state.contestants[state.ratingIdx];
           if (onStand) { onStand.cheer += SETTINGS.followVotes; feed.push({ viewer: ev.viewer, text: '➕ followed — +' + SETTINGS.followVotes + ' cheers for ' + onStand.name + '!' }); }
@@ -1373,6 +1621,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect freezes the phase timer
     if (now() >= state.phaseEndsAt) advancePhase();
+    // Depth: periodic OBJECTION hazard + expiry penalty + APPEAL opening.
+    if (D.objection && now() >= D.objection.until) {
+      var target = D.objection.target;
+      D.objection = null; D.objectionExpired++;
+      var docked = dockLeader(6, target);
+      feed.push({ viewer: null, text: '⚖️ OBJECTION unanswered — ' + docked + '!' });
+      TikLive.audio.thud();
+    } else if (!D.objection && now() - D.lastObjectionAt >= SETTINGS.objectionEveryMs) {
+      fireObjection(null);
+    }
+    checkAppeal();
     renderHud();
   }, 250);
 
@@ -1428,10 +1687,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         duel: state.duel ? { kind: state.duel.kind, a: state.duel.a, b: state.duel.b, votesA: state.duel.votesA, votesB: state.duel.votesB } : null,
         champion: state.champion, reigningChampion: state.reigningChampion,
         gamesCompleted: state.gamesCompleted,
-        totalComments: state.totalComments, totalLikes: state.totalLikes, totalGifts: state.totalGifts
+        totalComments: state.totalComments, totalLikes: state.totalLikes, totalGifts: state.totalGifts,
+        favor: D.favor, verdicts: D.verdicts, contempts: D.contempts,
+        mercyVotes: D.mercyVotes, strictVotes: D.strictVotes, mode: D.mode,
+        objection: D.objection ? D.objection.count : null, objections: D.objections,
+        sustained: D.sustained, objectionExpired: D.objectionExpired,
+        appeal: D.appeal ? D.appeal.count : null, appealSaves: D.appealSaves,
+        sealsPending: D.sealsPending, sealsClaimed: D.sealsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)), topCrew: topCrew(), rankUps: D.rankUps
       };
     },
     reset: function () {
+      resetDepthAll();
       state = freshState();
       crownOverlayEl.classList.add('hidden');
       gavelEl.classList.add('hidden');
@@ -1456,10 +1723,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🔨 JURY ROAR', scale: [349,440,523,659,698,880,1047,1319], leaderVerb: 'leads the duel',
   labels: { like: 'COMEBACK VOTES', share: '🔁 +1 VOTE', follow: '➕ +2 UNDERDOG',
     giftSmall: '🗳️ +3 VOTES', giftMedium: '🗳️ +10 VOTES', giftLarge: '🔨 +25 JURY BRIBE!' },
-  prompts: ['💬 Type ME or JOIN to enter the bracket!', '💬 Rate the contestant 1–10!',
-    '💬 Comment A or B to vote in the duel!', '🎁 Big gift = +25 jury bribe 🔨'],
+  prompts: ['💬 ME/JOIN to enter — VERDICT at 60+ favor, OBJECT x3 vs objections!',
+    '🕊️ MERCY or 🔨 STRICT — vote the court mood!', '💬 Rate 1–10, then A or B in duels!',
+    '📜 APPEAL x3 saves the trailer · 🏅 SEAL claims the gold seal!'],
   attract: ['💬 Type ME to enter as a contestant', '⭐ Chat rates each contestant 1–10',
-    '⚔️ Top 4 duel — comment A or B to vote', '👑 Winner takes the crown and defends it next game'],
+    '⚔️ Top 4 duel — comment A or B to vote', '⚖️ VERDICT at 60+ favor · MERCY/STRICT vote · OBJECT x3',
+    '👑 Winner takes the crown and defends it next game'],
   focal: function (ev) { var t = (ev.text || '').trim().toUpperCase();
     if (t === 'A') return [0.26, 0.5]; if (t === 'B') return [0.74, 0.5]; return [0.5, 0.36]; },
   commentLabel: function (ev) { var t = (ev.text || '').trim().toUpperCase();

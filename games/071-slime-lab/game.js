@@ -63,6 +63,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
         { name: 'Volcano Jelly', icon: '🌋', colour: '#ef4444', colourName: 'volcano', texture: 'wild',
           lines: ['VOLCANO JELLY! Stand back, it is erupting adorably!', 'Warm, wobbly, slightly dramatic — like me!'] }
       ],
+      fizz: [
+        { name: 'Fizz Crystal', icon: '🫧', colour: '#67e8f9', colourName: 'fizz aqua', texture: 'bubbly',
+          lines: ['FIZZ CRYSTAL! The bowl is doing tiny fireworks!', 'It fizzes! It pops! It is legally a celebration!'] }
+      ],
       sprinkle: [
         { name: 'Confetti Sprinkle', icon: '🎉', colour: null, colourName: null, texture: 'glittery',
           lines: ['A sprinkle! Every masterpiece needs sprinkles.', 'Sprinkle power! Small but mighty.'] }
@@ -293,6 +297,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     say('A fresh bowl! Who dares to add the first ingredient?');
     setMoment('🫧 Bowl #' + state.bowl + ' — send a gift to start the recipe!');
     feed.push({ viewer: null, text: '🫧 Fresh bowl #' + state.bowl + ' — gifts add ingredients!' });
+    resetSessionDepth(); // depth: fresh fizz/vote/acid/stir/gloop/shield each bowl (crew XP persists)
     renderAll(); save();
     pumpQueue(); // ingredients queued during the showcase land now
   }
@@ -356,9 +361,272 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.finishedCount = saved.finishedCount || 0;
   }
 
+
+  /* ---- DEPTH PASS (bespoke slime-lab): bowl FIZZ PRESSURE charge —
+     FIZZ taps the bowl (+6 fizz, 5s per-viewer) and normal chat/likes/
+     gifts/shares/follows also charge it; at 60-99 FIZZ drops a free
+     bonus Fizz Crystal ingredient for the claimer (+ stir boost), at
+     100 unspent the bowl FOAMS OVER (last ingredient lost, texture
+     flat, stir boost wiped). NEON vs BOUNCE vote, first to 3,
+     switchable, 45s (neon: likes charge fizz double + glowing slime;
+     bounce: shares/follows charge fizz double + bubbly slime). ACID
+     DRIP hazard (periodic, also chat-spotted ACID once 3+ lab crew
+     stand) vs VENT x3 distinct in 8s (+10 fizz) or the acid curdles
+     the slime and the last ingredient is lost. STIR x3 comeback: once
+     3+ ingredients queue up waiting (or a penalty knocks the bowl
+     back) chat rescue-stirs for +20 fizz and a long stir boost, once
+     per bowl. A GOLDEN GLOOP to claim (GLOOP: stir boost + shield vs
+     the next foam-over/acid penalty) every 5 gifts. Lab Crew XP ranks
+     persisted in localStorage. All depth words exact-match, no-op
+     during the showcase (celebration guard; gifts still queue); a
+     fresh bowl resets depth, crew persists. No pre-existing chat
+     commands in this game, so FIZZ/NEON/BOUNCE/ACID/VENT/STIR/GLOOP
+     collide with nothing. ---- */
+  var CREW_KEY = '071-slime-lab-crew';
+  var D = { fizz: 0, fizzClaims: 0, overflows: 0, overflowUntil: 0,
+    neonVotes: 0, bounceVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, vent: null, ventWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, acidCallers: {},
+    stir: null, stirWins: 0, stirUsed: false,
+    goldenPending: 0, gloopClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, fizzAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Goo Rookie', 'Stirrer', 'Slime Tech', 'Lab Captain', 'Gloop Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Lab Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'mixing'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden gloop shields the bowl from the ' + reason + ' — the slime holds.' });
+    renderDepth();
+    return true;
+  }
+  function loseIngredient(texture) {
+    var lost = null;
+    if (state.ingredientCount > 0) {
+      state.ingredientCount--;
+      lost = state.ingredients.pop() || null;
+    }
+    state.texture = texture;
+    return lost;
+  }
+  function addFizz(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.fizz + n >= 100) {
+      D.fizz = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫧 The fizz hit 100 unspent — FOAM-OVER across the bench!' });
+      if (!consumeShield('foam-over')) {
+        var lost = loseIngredient('flat');
+        state.stirBoostUntil = 0;
+        say('FOAM EVERYWHERE! My eyebrows are bubbles now! 🫧');
+        feed.push({ viewer: null, text: '🫧 Foam flood! ' + (lost
+          ? 'The ' + lost + ' foamed right out of the bowl — ingredient lost, slime flat.'
+          : 'The slime goes flat and the stirring stalls.') });
+        armStir(); // knocked back: rescue stir opens
+        renderAll(); save();
+      }
+    } else D.fizz += n;
+    renderDepth();
+  }
+  function armStir() {
+    if (!depthActive() || D.stir || D.stirUsed) return;
+    D.stir = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🥄 The bowl is trailing — chat: STIR x3 for a rescue stir (+20 fizz, long stir boost)!' });
+    renderDepth();
+  }
+  function checkStir() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.stir || D.stirUsed) return;
+    if (state.queue.length < 3) return;
+    armStir();
+  }
+  function startAcid(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.vent = { by: {}, count: 0 };
+    if (caller) D.acidCallers[caller] = (D.acidCallers[caller] || 0) + 1;
+    say('ACID DRIP! Vent the lab, quick! ☣️');
+    feed.push({ viewer: null, text: '☣️ An ACID DRIP hisses over the bowl' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: VENT x3 in 8s or the acid curdles the slime!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.fizz = 0; D.overflowUntil = 0;
+    D.neonVotes = 0; D.bounceVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.vent = null; D.nextHazardAt = Date.now() + 50000;
+    D.stir = null; D.stirUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.fizzAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.fizzClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.ventWins = 0; D.hazardWins = 0; D.acidCallers = {};
+    D.stirWins = 0; D.gloopClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { fizz: document.getElementById('d-fizz'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.fizz, '🫧 FOAM-OVER!', 'd-bad');
+    else set(dEls.fizz, D.fizz >= 60 ? '🫧 FIZZ ' + D.fizz + '!' : '🫧 fizz ' + D.fizz + '/60',
+      D.fizz >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌟NEON ' + D.neonVotes + '·🫧BOUNCE ' + D.bounceVotes +
+      (D.mode === 'neon' ? ' 🌟' : D.mode === 'bounce' ? ' 🫧' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '☣️ VENT ' + (D.vent ? D.vent.count : 0) + '/3', 'd-bad');
+    else if (D.stir) set(dEls.context, '🥄 STIR ' + D.stir.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ GLOOP ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ gloop ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Lab Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🏆 showcase up — hold that word for the fresh bowl.' }); return; }
+    if (word === 'FIZZ') {
+      if (D.fizz >= 60) {
+        D.fizz = 0; D.fizzClaims++; awardXP(ev.viewer, 10);
+        state.stirBoostUntil = Date.now() + 6000;
+        feed.push({ viewer: null, text: '🫧 FIZZ — ' + name +
+          ' pops the pressure: a bonus Fizz Crystal drops in free!' });
+        burst('🫧', 10);
+        TikLive.audio.beep(880, 300);
+        queueIngredient(ev, 'fizz', 'fizz');
+        renderAll(); save();
+      } else if (Date.now() - (D.fizzAt[name] || 0) >= 5000) {
+        D.fizzAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🫧 taps the bowl — fizz ' + (D.fizz + 6) + '/60 (FIZZ lands at 60-99).' });
+        addFizz(6);
+      }
+    } else if (word === 'NEON' || word === 'BOUNCE') {
+      var side = word === 'NEON' ? 'neon' : 'bounce';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'neon') D.neonVotes--; else if (prev === 'bounce') D.bounceVotes--;
+        D.voters[name] = side;
+        if (side === 'neon') D.neonVotes++; else D.bounceVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'neon' ? '🌟 NEON' : '🫧 BOUNCE') +
+          ' — NEON ' + D.neonVotes + ' · BOUNCE ' + D.bounceVotes + ' (first to 3 sets the lab style).' });
+        if (D.neonVotes >= 3 || D.bounceVotes >= 3) {
+          D.mode = D.neonVotes >= 3 ? 'neon' : 'bounce';
+          D.modeUntil = Date.now() + 45000;
+          D.neonVotes = 0; D.bounceVotes = 0; D.voters = {};
+          state.texture = D.mode === 'neon' ? 'glowing' : 'bubbly';
+          feed.push({ viewer: null, text: D.mode === 'neon'
+            ? '🌟 NEON lab for 45s — slime glows, every like charges fizz double.'
+            : '🫧 BOUNCE lab for 45s — slime bubbles, every share/follow charges fizz double.' });
+          renderAll(); save();
+        }
+      }
+    } else if (word === 'ACID') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '☣️ no acid in sight — gather 3 lab crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '☣️ the bench gleams — no acid right now.' });
+      else startAcid(name);
+    } else if (word === 'VENT') {
+      if (Date.now() < D.hazardUntil && D.vent && !D.vent.by[name]) {
+        D.vent.by[name] = 1; D.vent.count++;
+        awardXP(ev.viewer, 5);
+        if (D.vent.count >= 3) {
+          D.hazardUntil = 0; D.vent = null; D.ventWins++;
+          say('Vented! The lab smells like mint again! 🌿');
+          feed.push({ viewer: null, text: '☣️ VENT — crew vents the acid away, the slime stands, +10 fizz.' });
+          addFizz(10);
+        } else feed.push({ viewer: ev.viewer, text: '☣️ VENT ' + D.vent.count + '/3 — vent the acid!' });
+      }
+    } else if (word === 'STIR') {
+      if (D.stir && !D.stir.by[name]) {
+        D.stir.by[name] = 1; D.stir.count++;
+        awardXP(ev.viewer, 10);
+        if (D.stir.count >= 3) {
+          D.stir = null; D.stirUsed = true; D.stirWins++;
+          D.fizz = Math.min(99, D.fizz + 20);
+          state.stirBoostUntil = Date.now() + 10000;
+          say('RESCUE STIR! Six legs, one spoon, zero mercy! 🥄');
+          feed.push({ viewer: null, text: '🥄 STIR — chat rescue-stirs the bowl: +20 fizz and a long stir boost!' });
+          burst('🎉', 10);
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '🥄 STIR ' + D.stir.count + '/3 — stir the bowl back!' });
+      }
+    } else if (word === 'GLOOP') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.gloopClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        state.stirBoostUntil = Date.now() + 8000;
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN GLOOP — a long stir boost, ' +
+          'and its shine shields the bowl from the next foam-over or acid drip.' });
+        burst('✨', 11);
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic acid drip, hazard expiry, lab-style expiry, stir watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startAcid(null);
+    if (depthActive() && D.vent && now >= D.hazardUntil) {
+      D.vent = null; D.hazardWins++;
+      if (!consumeShield('acid drip')) {
+        var lost = loseIngredient('curdled');
+        say('IT CURDLED! Like cottage cheese, but science! ☣️');
+        feed.push({ viewer: null, text: '☣️ The acid drip curdles the slime' + (lost
+          ? ' — the ' + lost + ' is ruined and scooped out!' : '!') });
+        armStir(); // knocked back: rescue stir opens
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkStir();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['FIZZ', 'NEON', 'BOUNCE', 'ACID', 'VENT', 'STIR', 'GLOOP'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addFizz(3); // depth: chat charges the fizz
+    }
     if (!state.cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs)) return;
     // Pre-written line bank only — never echo the viewer's comment.
     say(SETTINGS.commentLines[state.lineIdx++ % SETTINGS.commentLines.length]);
@@ -368,6 +636,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addFizz(Math.min(D.mode === 'neon' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'neon' ? 2 : 1))); // depth: likes charge fizz (NEON doubles)
     state.likeRemainder += n;
     if (state.likeRemainder >= SETTINGS.likesPerStirBoost) {
       state.likeRemainder = state.likeRemainder % SETTINGS.likesPerStirBoost;
@@ -383,8 +653,20 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalGifts++;
     state.lastGiftAt = Date.now();
     var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: gifts charge fizz, earn XP, drop golden gloops
+      if (tier === 'large') { awardXP(ev.viewer, 20); addFizz(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addFizz(10); }
+      else { awardXP(ev.viewer, 5); addFizz(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN GLOOP — first GLOOP takes it (stir boost + shield).' });
+      }
+      renderDepth();
+    }
     setMoment('🎁 ' + ev.viewer.name + ' sends a ' + tier + ' gift — ingredient incoming!');
     queueIngredient(ev, tier, 'gift');
+    checkStir(); // depth: 3+ queued ingredients open the rescue stir
     renderAll();
   });
   function sprinkle(ev, icon, verb) {
@@ -397,10 +679,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addFizz(D.mode === 'bounce' ? 10 : 5); } // depth: shares charge fizz (BOUNCE doubles)
     sprinkle(ev, '🔁', 'shared the lab');
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addFizz(D.mode === 'bounce' ? 10 : 5); } // depth: follows charge fizz (BOUNCE doubles)
     sprinkle(ev, '➕', 'followed');
   });
   TikLive.on('join', function (ev) {
@@ -967,11 +1251,31 @@ release:function(id){if(id&&api())api().release(id);}};})();
         topGifter: top ? { name: top.name, coins: top.coins, gifts: top.gifts } : null,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        stirBoostRemainingMs: Math.max(0, state.stirBoostUntil - Date.now()),
+        fizz: D.fizz, fizzClaims: D.fizzClaims, overflows: D.overflows,
+        neonVotes: D.neonVotes, bounceVotes: D.bounceVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        vent: D.vent ? D.vent.count : null,
+        ventWins: D.ventWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topAcidCaller: (function () { var t = topOf(D.acidCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        stir: D.stir ? D.stir.count : null,
+        stirWins: D.stirWins, stirUsed: D.stirUsed,
+        goldenPending: D.goldenPending, gloopClaims: D.gloopClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       $('sl-showcase').classList.add('hidden');
       $('sl-callout').textContent = '🎁 No ingredient yet — your gift, your ingredient, your callout card!';
       store.clear();

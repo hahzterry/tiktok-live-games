@@ -33,6 +33,39 @@ session count of completed chedis.
   with +10 team points.
 - **Join** — a builder walks onto the site (cosmetic).
 
+## Depth pass (bespoke site systems)
+
+- **🔔 Merit glow / `CHIME`** — chat, สาธุ, likes, gifts, shares and
+  follows charge the merit glow; `CHIME` under 60 taps the temple bell
+  (+6 glow, 5s per-viewer, joins the smallest team if new). At **60-99**
+  `CHIME` rings the bell: **+4 build, +15 team points and +1 merit** for
+  the ringer. At **100 unspent** the bamboo scaffold sways: **-4 build**.
+- **🗳️ `GILD` vs `MORTAR` vote** — first to 3 distinct voters (switchable)
+  sets the site finish for 45s: GILD = every gift +5 bonus team points in
+  gold leaf; MORTAR = every สาธุ +5 bonus team points, bonds strengthened.
+- **🌧️ Monsoon vs `TARP` x3** — a monsoon gust rolls in periodically (or
+  chat-spotted with `MONSOON` once 3+ real builders stand); 3 distinct
+  `TARP` in 8s covers the fresh mortar (+10 glow), otherwise the rain
+  costs **-3 build** and soaks the leading team's top builder for
+  **-10 team points**.
+- **🏗️ `HOIST` x3 comeback** — once a team trails the leader by 30+ team
+  points, `HOIST` x3 lifts its top builder **+25 team points** and the
+  chedi **+3 build**, once per chedi.
+- **✨ Golden trowel / `TROWEL`** — every 5th gift raises a golden trowel;
+  first `TROWEL` claims it: front of the base, +20 team points, +1 merit,
+  and a shield against the next scaffold-sway or monsoon penalty.
+- **🏆 Site Crew ranks** — XP for charging, voting, ringing, tarping,
+  hoisting, claiming and gifting (Brickhand → Mortar Hand → Gilder →
+  Scaffold Master → Master Builder), persisted in localStorage across
+  chedis and reloads.
+
+All depth words are exact-match only (they never collide with
+`GOLD`/`RED`/`GREEN`/สาธุ) and are no-ops during the celebration. One
+compact 48px strip under the header shows glow, vote, hazard/hoist/trowel
+context and the top crew member; the scene height is unchanged.
+Proof: `node tests/depth-060.mjs`, screenshots
+`tests/screenshots/depth/060-*.png`.
+
 ## Input → action table
 
 Build progress is points toward `chediGoalPoints`; percent =

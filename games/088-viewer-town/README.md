@@ -68,6 +68,47 @@ tallest leaderboard and the town feed. Each plot shows the CSS
 house for its tier, the owner's photo sign and name, decoration
 emoji, and a tier/growth tag.
 
+## Depth pass (chat systems; endless loop unchanged)
+
+One 48px strip under the header (scene unchanged at 1006px). No
+round reset was added: city goals, the parade/decorations/rush
+rotation and the tier-up banner queue work exactly as before.
+Depth words are exact-match and intercepted before the
+claim/growth comment path, so a depth word from a new viewer
+never claims a plot itself (only a successful BUILD/KEY benefit
+claims one via the normal growth path); inactive
+SHELTER/LIFT/KEY are no-ops. AI residents never charge the crane
+or earn XP.
+
+- **🏗️ Crane charge / BUILD surge** — BUILD pumps +6 (5s per
+  viewer); plain chat +3 (5s gate), likes +1 per 10, gifts
+  +6/+10/+14 by tier, share/follow +5. At 60–99 BUILD claims a
+  surge: the claimer builds +15 growth and a decoration, and the
+  city meter fills too. At 100 unspent a power outage trims every
+  house by 5 growth, floored at its earned tier threshold — no
+  house ever demotes or is deleted, and the city meter drops by
+  the trimmed total, floored at the previous goal.
+- **🌻 GARDEN vs 🛒 MARKET town vote** — first to 3 distinct
+  voters, switchable, 45s. Garden: comments grow houses +2
+  instead of +1. Market: every gift also feeds the city meter
+  +5 extra.
+- **⛈️ Storm vs SHELTER x3** — 3 distinct STORM chants (or
+  periodic, crew 3+) vs SHELTER x3 distinct in 8s (+10 crane
+  charge); expiry bites: the storm strips 1 decoration from
+  every decorated house, crane −15, growth and tiers safe.
+- **🛗 LIFT x3 comeback** — with 3+ human houses and the
+  smallest human house 60+ growth behind the biggest, LIFT x3
+  distinct lifts the locked smallest house +20 growth and a
+  decoration. Once per city goal: it re-arms when a city goal
+  fires, which is the endless re-arm rule.
+- **🔑 Golden key** — every 5 gifts; KEY claims +10 growth, a
+  gold sign and a shield vs the next outage or storm bite.
+- **🏆 Citizen XP** — ranks Citizen → Neighbor → Builder →
+  Councillor → Mayor, persisted in localStorage.
+
+Proof: `node tests/depth-088.mjs` (45 checks), screenshots
+`tests/screenshots/depth/088-*.png`.
+
 ## Edge cases
 
 - **Empty room** — four AI residents (🤖 Mayor Mia and friends)

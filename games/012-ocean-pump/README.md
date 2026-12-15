@@ -25,6 +25,10 @@ the cove; a fresh 10-million-litre cove refills.
 - **❤️ Like** — each like = +1 pumping power for 0.5 s.
 - **Follow** — a splash bonus (−10,000 litres). **Share** — a wave
   animation. **Join** — welcome only.
+- **💬 Comment "DIG"** — claim a revealed treasure chest (below).
+- **💬 Comment "VENT"** — release pump pressure (below).
+- **💬 Comment "EYE" / "TENTACLE" / "BELLY"** — hit the Kraken's weak
+  spot while it is up (below).
 
 ## The Kraken
 
@@ -39,6 +43,44 @@ the cove; a fresh 10-million-litre cove refills.
   harpoon is banked, it is spent automatically and the Kraken is driven
   off the moment it appears — no countdown, no penalty. A harpoon gift
   is never wasted on calm water.
+
+## Depth systems
+
+Five extra systems run on top of the gift loop; all five are shown live
+in the depth strip under the litres counter, and the CTA line switches
+to whichever command is live (DIG / VENT / weak spot).
+
+- **🌊 Tide cycle (90 s):** LOW TIDE ×1.5 pump rate (30 s) → TIDE
+  TURNING ×1.0 (30 s) → HIGH TIDE ×0.6 (30 s), then repeats. The
+  multiplier applies to every pump (hand, likes, gift pumps, boat) and
+  the water surface visibly rises/falls with the tide. Time gift pumps
+  into low tide.
+- **💰 Sunken treasure:** when the cove falls past 75% / 50% / 25% /
+  10% litres remaining, a chest is revealed in the shallows for 45 s.
+  First viewer to comment **DIG** claims it: −150,000 litres (1.5% of
+  the cove), a golden buoy, +15 crew XP. Nobody digs in time and it
+  sinks. One chest at a time; a second threshold crossed while one is
+  showing queues the next chest.
+- **💨 Pump pressure:** likes (+0.1 each, capped +10 per batch) and
+  gifts (+8 small / +12 medium / +18 large) build pressure 0–100; it
+  bleeds off at 1/s. Comment **VENT** at 75+ for the sweet-spot burst:
+  pressure × 2,000 × 1.5 litres drained at once (≈225,000–297,000 L).
+  Venting early wastes 15 pressure. Letting it hit 100 unvented
+  **overheats** the pumps: half power for 8 s. The gauge sits right of
+  the cove; the strip chip turns gold in the sweet spot.
+- **⚓ Crew ranks:** every action earns crew XP — buoy comment +1,
+  share +2, small/medium/large gift +5/+10/+20, follow +5, weak-spot
+  hit +8, VENT +10, DIG +15, harpoon +20. Ranks: Deckhand → Sailor
+  (10) → Bosun (30) → Captain (60) → Admiral (120), with a promotion
+  callout. The strip shows the top crew member; ranks persist across
+  coves and the win screen names the top crew.
+- **🎯 Kraken weak spot:** while the Kraken is up, its weak spot
+  rotates every 8 s between **EYE / TENTACLE / BELLY** (banner, strip
+  chip and canvas pill all name it). Comment the right word: a hit
+  (+5 s on the countdown, +8 XP); 3 hits drive the Kraken off with no
+  large gift and drain −100,000 litres in its wake. A wrong word
+  splashes +25,000 litres back in. One shot per viewer per 5 s. The
+  large-gift harpoon and banked harpoons work exactly as before.
 
 ## Lucky wheel prizes
 
@@ -78,12 +120,16 @@ just fired.
 Edit the `SETTINGS` object at the top of `game.js`: starting litres,
 pump rates, like → power value, gift-tier mapping and durations,
 Kraken interval / countdown / penalty, lucky-wheel prize table, jail
-duration, mute (`TikLive.audio.setMuted(true)` from the `?sim=1` panel).
+duration, tide cycle length, treasure thresholds / DIG window / bonus,
+pressure vent point / burst value / overheat length, weak-spot rotation
+/ hits needed / miss splash, mute (`TikLive.audio.setMuted(true)` from
+the `?sim=1` panel).
 
 ## How to test
 
 ```bash
 bash tests/run-all.sh 012-ocean-pump
+node tests/depth-012.mjs   # depth systems proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/012-ocean-pump/?sim=1` and use the

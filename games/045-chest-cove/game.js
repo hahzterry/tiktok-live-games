@@ -77,15 +77,135 @@ release:function(id){if(id&&api())api().release(id);}};})();
   var feed = TikLive.feed(5);
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var board = TikLive.leaderboard(SETTINGS.leaderboardRows);
+
+  /* ---- DEPTH PASS (bespoke cove): TIDE meter charged by chat — DIG at
+     60-99 (+40 coins, hero opens next chest now, hint names whose chest
+     glitters), 100 unspent is FLOOD TIDE (sweeps oldest NON-TOKEN chest,
+     wipes OPEN votes); HUNT vs LOOT mode vote first-to-3 for 45s (hunt:
+     OPEN votes count double + hero opens twice as fast; loot: golden
+     chest pays 100, empty pays 10, like-chest every 15 likes); periodic
+     CRAB RAID (also chat-summoned CRABS) vs SHOO x3 or crabs steal a
+     non-token chest; MAP x3 comeback after a flood/crab loss or 4 empties
+     in a row (+30 coins, glitter hint, fast open; once per round); a
+     PEARL to claim (+60 coins + golden chest, banked past celebration)
+     every 5 gifts; Cove Crew XP ranks persisted in localStorage. The
+     token chest is NEVER removed by any depth system. ---- */
+  var CREW_KEY = '045-chest-cove-cove-crew';
+  var D = { tide: 0, digs: 0, floods: 0, floodUntil: 0, lastHint: null,
+    huntVotes: 0, lootVotes: 0, mode: null, modeUntil: 0, voters: {},
+    crabRaids: 0, lastCrabAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, crabWins: 0,
+    nextCrabAt: Date.now() + 50000, crabCallers: {},
+    emptyStreak: 0, map: null, mapSaves: 0, mapUsed: false,
+    pearlsPending: 0, pearlsClaimed: 0, bankedGolden: 0, bankedBy: null,
+    crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Beachcomber', 'Digger', 'Lookout', 'Captain', 'Token Legend'];
+  var RANK_SHORT = ['Beach', 'Digger', 'Look', 'Capt.', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Cove Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function glitterHint() {
+    for (var i = 0; i < state.chests.length; i++)
+      if (state.chests[i].token) { D.lastHint = state.chests[i].owner.name; return D.lastHint; }
+    D.lastHint = null; return null;
+  }
+  function sweepNonTokenChest(why) { // depth removals: token chest NEVER swept
+    if (state.phase !== 'playing') return false;
+    for (var i = 0; i < state.chests.length; i++) {
+      if (!state.chests[i].token) {
+        var removed = state.chests.splice(i, 1)[0];
+        if (removed.el.parentNode) removed.el.parentNode.removeChild(removed.el);
+        fx.waveUntil = Date.now() + 1100; fx.waveX = 78 + removed.x * 9.3;
+        sparkle(removed.x, removed.y, 4, '💨');
+        feed.push({ viewer: null, text: why + ' ' + removed.owner.name + '\'s chest is gone! (Token chest is untouchable.)' });
+        drainPending(); renderHud();
+        return true;
+      }
+    }
+    return false;
+  }
+  function openMapComeback(why) {
+    if (D.map || D.mapUsed) return; // may open during celebration; carries into next round
+    D.map = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🗺️ ' + why + ' — chat: MAP x3 to read the treasure map (+30 coins, glitter hint, fast open)!' });
+  }
+  function addCharge(n) {
+    if (D.tide + n >= 100) {
+      D.tide = 0; D.floods++; D.floodUntil = Date.now() + 8000;
+      var swept = sweepNonTokenChest('🌊 FLOOD TIDE! The tide hit 100 unspent and sweeps the beach —');
+      state.chests.forEach(function (c) { c.votes = 0; });
+      state.votedThisRound = {};
+      if (!swept) feed.push({ viewer: null, text: '🌊 FLOOD TIDE! The tide hit 100 unspent — OPEN votes washed away!' });
+      TikLive.audio.thud();
+      openMapComeback('The flood knocked the hunt back');
+    } else D.tide += n;
+  }
+  function startCrabRaid(caller) {
+    var now = Date.now();
+    D.lastCrabAt = now; D.hazardUntil = now + 15000; D.crabRaids++;
+    D.nextCrabAt = now + 60000;
+    D.shoo = { by: {}, count: 0 };
+    if (caller) D.crabCallers[caller] = (D.crabCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🦀 CRAB RAID' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — crabs are dragging chests to sea! Chat: SHOO x3 or they steal one!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthAll() {
+    D.tide = 0; D.digs = 0; D.floods = 0; D.floodUntil = 0; D.lastHint = null;
+    D.huntVotes = 0; D.lootVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.crabRaids = 0; D.lastCrabAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.crabWins = 0; D.nextCrabAt = Date.now() + 50000; D.crabCallers = {};
+    D.emptyStreak = 0; D.map = null; D.mapSaves = 0; D.mapUsed = false;
+    D.pearlsPending = 0; D.pearlsClaimed = 0; D.bankedGolden = 0; D.bankedBy = null;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { tide: document.getElementById('d-tide'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.floodUntil) set(dEls.tide, '🌊 FLOOD!', 'd-bad');
+    else set(dEls.tide, D.tide >= 60 ? '🌊 DIG ' + D.tide + '!' : '🌊 tide ' + D.tide + '/60',
+      D.tide >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🔍HUNT ' + D.huntVotes + '·💰LOOT ' + D.lootVotes +
+      (D.mode === 'hunt' ? ' 🔍' : D.mode === 'loot' ? ' 💰' : ''), D.mode ? 'd-ready' : '');
+    if (D.map) set(dEls.context, '🗺️ MAP ' + D.map.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🦀 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.pearlsPending > 0) set(dEls.context, '🦪 PEARL ×' + D.pearlsPending + '!', 'd-ready');
+    else set(dEls.context, '🦪 pearl ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Cove Crew XP', '');
+  }
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.likeAcc += batch;
-    while (state.likeAcc >= SETTINGS.likesPerChest) {
+    var perChest = D.mode === 'loot' ? 15 : SETTINGS.likesPerChest; // depth: LOOT like-chest cheaper
+    while (state.likeAcc >= perChest) {
       var now = Date.now();
       if (now - state.lastLikeChestAt < SETTINGS.likeChestMinGapMs) break;
-      state.likeAcc -= SETTINGS.likesPerChest;
+      state.likeAcc -= perChest;
       state.lastLikeChestAt = now;
       spawnChest({ viewer: state.lastLiker || TikLive.viewerFrom('Likes'), source: 'likes' });
-      feed.push({ viewer: null, text: '❤️ ' + SETTINGS.likesPerChest + ' likes — a chest washes ashore!' });
+      feed.push({ viewer: null, text: '❤️ ' + perChest + ' likes — a chest washes ashore!' });
     }
   });
 
@@ -241,7 +361,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (!chest) return;
     state.opening = true;
     fx.openingId = chest.id;
-    state.nextOpenAt = Date.now() + (state.totalSpawnedThisRound >= SETTINGS.roundCapChests ? SETTINGS.rapidOpenIntervalMs : SETTINGS.openIntervalMs);
+    state.nextOpenAt = Date.now() + (state.totalSpawnedThisRound >= SETTINGS.roundCapChests ? SETTINGS.rapidOpenIntervalMs : D.mode === 'hunt' ? SETTINGS.openIntervalMs / 2 : SETTINGS.openIntervalMs); // depth: HUNT hero twice as fast
     // Hero walks to the chest.
     heroEl.style.left = Math.min(88, chest.x + 2) + '%';
     heroEl.style.top = Math.min(80, chest.y + 16) + '%';
@@ -263,8 +383,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var rp = chestPos(chest);
     fx.reveal = { kind: chest.token ? 'token' : chest.gold ? 'gold' : 'empty', x: rp.x, y: rp.y, s: rp.s, owner: chest.owner, at: Date.now(), until: Date.now() + (chest.token ? SETTINGS.celebrationMs : 2600) };
     fx.mood = (chest.token || chest.gold) ? 'excited' : 'sad'; fx.moodUntil = Date.now() + 2300; fx.openingId = 0;
-    if (chest.gold) floatText(rp.x, rp.y - 190, '+' + SETTINGS.goldenChestCoinBonus + ' coins!', '#ffe58a');
+    var goldBonus = D.mode === 'loot' ? 100 : SETTINGS.goldenChestCoinBonus; // depth: LOOT golden pays double
+    if (chest.gold) floatText(rp.x, rp.y - 190, '+' + goldBonus + ' coins!', '#ffe58a');
     if (chest.token) {
+      D.emptyStreak = 0;
       state.tokenFound = true;
       state.roundsCompleted++;
       state.tokenFinder = chest.owner.name;
@@ -280,14 +402,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
       TikLive.audio.fanfare();
       feed.push({ viewer: chest.owner, text: '👑 FOUND THE GOLDEN TOKEN! Round #' + state.round + ' winner!' });
     } else if (chest.gold) {
-      state.coinsEarned += SETTINGS.goldenChestCoinBonus;
+      D.emptyStreak = 0;
+      state.coinsEarned += goldBonus;
       sparkle(chest.x, chest.y, 8, '🪙');
       TikLive.audio.chaChing();
-      feed.push({ viewer: chest.owner, text: '🌟 GOLDEN chest! +' + SETTINGS.goldenChestCoinBonus + ' coin bonus (it never holds the token)!' });
+      feed.push({ viewer: chest.owner, text: '🌟 GOLDEN chest! +' + goldBonus + ' coin bonus (it never holds the token)!' });
     } else {
+      D.emptyStreak++;
+      var emptyCoins = D.mode === 'loot' ? 10 : 0; // depth: LOOT empties still pay
+      state.coinsEarned += emptyCoins;
       sparkle(chest.x, chest.y, 4, '💨');
       TikLive.audio.beep(330, 120);
-      feed.push({ viewer: chest.owner, text: 'opened an empty chest… just a puff of coins. The token is still out there!' });
+      feed.push({ viewer: chest.owner, text: 'opened an empty chest…' + (emptyCoins ? ' LOOT mode still pays +' + emptyCoins + ' coins!' : ' just a puff of coins. The token is still out there!') });
+      if (D.emptyStreak >= 4) openMapComeback(D.emptyStreak + ' empty chests in a row');
     }
     // If every chest is opened and the token was never found, it re-hides in
     // the next spawned chest.
@@ -310,18 +437,115 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.votedThisRound = {};
     state.capNoted = false;
     state.opening = false;
+    D.mapUsed = false; D.emptyStreak = 0; // depth: MAP re-arms each round; an open MAP carries over
     state.round++;
     state.phase = 'playing';
     state.nextOpenAt = Date.now() + SETTINGS.openIntervalMs;
     celebrateEl.classList.add('hidden'); fx.reveal = null; fx.openingId = 0;
+    while (D.bankedGolden > 0) { // depth: PEARL golden chests banked past the celebration
+      D.bankedGolden--;
+      spawnChest({ viewer: D.bankedBy || TikLive.viewerFrom('Cove Crew'), gold: true, countsForToken: false });
+    }
     feed.push({ viewer: null, text: '🏝️ Round #' + state.round + ' — a fresh token hides in one of the new chests!' });
     renderHud(); save();
   }
 
   // ------------------------------------------------------------ events
+
+  // Depth words are exact-match only ("dig please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = viewerObj(ev);
+    if (word === 'DIG') {
+      if (D.tide < 60) feed.push({ viewer: ev.viewer, text: '🌊 tide at ' + D.tide + '/60 — comments, likes and gifts raise the tide!' });
+      else {
+        D.tide = 0; D.digs++; awardXP(ev.viewer, 10);
+        state.coinsEarned += 40;
+        state.nextOpenAt = Math.min(state.nextOpenAt, Date.now()); // hero digs in now
+        var hint = glitterHint();
+        feed.push({ viewer: null, text: '⛏️ DIG! ' + name + ' called it — +40 coins, hero opens the next chest NOW!' +
+          (hint ? ' ✨ ' + hint + '\'s chest glitters…' : ' No glitter on the beach yet…') });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'HUNT' || word === 'LOOT') {
+      var side = word === 'HUNT' ? 'hunt' : 'loot';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'hunt') D.huntVotes--; else if (prev === 'loot') D.lootVotes--;
+        D.voters[name] = side;
+        if (side === 'hunt') D.huntVotes++; else D.lootVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'hunt' ? '🔍 HUNT' : '💰 LOOT') +
+          ' — HUNT ' + D.huntVotes + ' · LOOT ' + D.lootVotes + ' (first to 3 sets the mode!)' });
+        if (D.huntVotes >= 3 || D.lootVotes >= 3) {
+          D.mode = D.huntVotes >= 3 ? 'hunt' : 'loot';
+          D.modeUntil = Date.now() + 45000;
+          D.huntVotes = 0; D.lootVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'hunt'
+            ? '🔍 HUNT MODE for 45s — OPEN votes count DOUBLE and the hero opens twice as fast!'
+            : '💰 LOOT MODE for 45s — golden chests pay 100, empties pay 10, like-chest every 15 likes!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'CRABS') {
+      if (state.chests.length < 4)
+        feed.push({ viewer: ev.viewer, text: '🦀 the crabs need at least 4 chests on the beach to raid!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastCrabAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🦀 the crabs are regrouping — raid recharging!' });
+      else startCrabRaid(name);
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          state.coinsEarned += 25;
+          feed.push({ viewer: null, text: '🦀 SHOOED! The crew waves the crabs off — +25 coins, chests safe!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🦀 SHOO ' + D.shoo.count + '/3 — wave them off!' });
+      }
+    } else if (word === 'MAP') {
+      if (D.map && !D.map.by[name]) {
+        D.map.by[name] = 1; D.map.count++;
+        awardXP(ev.viewer, 10);
+        if (D.map.count >= 3) {
+          D.map = null; D.mapSaves++; D.mapUsed = true;
+          state.coinsEarned += 30;
+          state.nextOpenAt = Math.min(state.nextOpenAt, Date.now());
+          var hint2 = glitterHint();
+          feed.push({ viewer: null, text: '🗺️ MAP READ! +30 coins, hero opens the next chest NOW!' +
+            (hint2 ? ' ✨ X marks ' + hint2 + '\'s glittering chest…' : ' No glitter on the beach yet…') });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🗺️ MAP ' + D.map.count + '/3 — unroll it!' });
+      }
+    } else if (word === 'PEARL') {
+      if (D.pearlsPending > 0) {
+        D.pearlsPending--; D.pearlsClaimed++;
+        awardXP(ev.viewer, 15);
+        state.coinsEarned += 60;
+        if (state.phase === 'playing' && spawnChest({ viewer: viewer, gold: true, countsForToken: false })) {
+          feed.push({ viewer: null, text: '🦪 ' + name + ' claimed the PEARL — +60 coins and a GOLDEN chest washes ashore!' });
+        } else {
+          D.bankedGolden++; D.bankedBy = viewer;
+          feed.push({ viewer: null, text: '🦪 ' + name + ' claimed the PEARL — +60 coins, golden chest banked for the next round!' });
+        }
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     if (!ev.text || !ev.text.trim()) return;
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'DIG' || depthWord === 'HUNT' || depthWord === 'LOOT' ||
+        depthWord === 'CRABS' || depthWord === 'SHOO' || depthWord === 'MAP' || depthWord === 'PEARL') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     var m = String(ev.text).trim().match(/^open\s+(.+)$/i);
     if (m) {
       var target = m[1].trim().toLowerCase();
@@ -335,7 +559,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
         if (state.chests[i].owner.name.toLowerCase().indexOf(target) !== -1) { found = state.chests[i]; break; }
       }
       if (found) {
-        found.votes++;
+        found.votes += D.mode === 'hunt' ? 2 : 1; // depth: HUNT OPEN votes count double
+        awardXP(ev.viewer, 2);
         var vp = chestPos(found); burst(vp.x, vp.y - 90, 7, 'heart', 0.8); floatText(vp.x, vp.y - 150, 'OPEN!', '#fda4af');
         state.votedThisRound[name] = true;
         feed.push({ viewer: ev.viewer, text: '💬 voted to OPEN ' + found.owner.name + '\'s chest! (' + found.votes + ' votes)' });
@@ -353,12 +578,21 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var n = ev.count || 1;
     state.totalLikes += n;
     state.lastLiker = viewerObj(ev);
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes raise the tide
     likeMeter.add(n);
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var viewer = viewerObj(ev);
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+    else { awardXP(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.pearlsPending < 3) {
+      D.pearlsPending++;
+      feed.push({ viewer: null, text: '🦪 Every 5th gift washes up a PEARL — first PEARL claims +60 coins + a golden chest!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         // Removal gift: a gift at/above the threshold removes the oldest chest.
@@ -391,12 +625,14 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(5); renderDepth();
     spawnChests(viewerObj(ev), SETTINGS.shareChests);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! +' + SETTINGS.shareChests + ' chest!' });
     save();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(8); renderDepth();
     spawnChests(viewerObj(ev), SETTINGS.followChests);
     feed.push({ viewer: ev.viewer, text: '➕ followed! +' + SETTINGS.followChests + ' chest with your name on it!' });
     save();
@@ -940,6 +1176,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze the hero, queue holds
     var now = Date.now();
+    // depth: periodic crab raid, hazard expiry, mode expiry
+    if (state.phase === 'playing' && state.chests.length >= 4 && now >= D.nextCrabAt &&
+        now >= D.hazardUntil && now - D.lastCrabAt >= 20000) startCrabRaid(null);
+    if (D.shoo && now >= D.hazardUntil) {
+      D.shoo = null; D.crabWins++;
+      if (!sweepNonTokenChest('🦀 The crabs win — they drag away'))
+        feed.push({ viewer: null, text: '🦀 The crabs find nothing they can steal — the token chest is untouchable!' });
+      openMapComeback('The crabs knocked the hunt back');
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     if (state.phase === 'celebration') {
       if (now >= state.celebrationEndsAt) startRound();
       return;
@@ -968,7 +1215,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   })();
   state.lastAmbientAt = Date.now();
   state.tokenNumber = resolveTokenNumber();
-  renderHud();
+  renderHud(); renderDepth();
   feed.push({ viewer: null, text: '🏝️ Round #' + state.round + ' — gifts and likes add chests, one hides the Golden Token!' });
 
   window.__tikliveDemoSequence = [
@@ -999,7 +1246,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
         finders: Object.keys(state.finders).map(function (n) { return { name: n, wins: state.finders[n] }; }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        chestVotes: state.chests.map(function (c) { return { owner: c.owner.name, votes: c.votes, gold: c.gold }; }),
+        tide: D.tide, digs: D.digs, floods: D.floods,
+        floodActive: Date.now() < D.floodUntil, lastHint: D.lastHint,
+        huntVotes: D.huntVotes, lootVotes: D.lootVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        crabRaids: D.crabRaids, crabActive: Date.now() < D.hazardUntil,
+        crabInMs: Math.max(0, D.nextCrabAt - Date.now()),
+        shoo: D.shoo ? D.shoo.count : 0, shooWins: D.shooWins, crabWins: D.crabWins,
+        emptyStreak: D.emptyStreak,
+        map: D.map ? D.map.count : null, mapSaves: D.mapSaves, mapUsed: D.mapUsed,
+        pearlsPending: D.pearlsPending, pearlsClaimed: D.pearlsClaimed, bankedGolden: D.bankedGolden,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topCrabCaller: (function () { var t = topOf(D.crabCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1030,9 +1294,11 @@ release:function(id){if(id&&api())api().release(id);}};})();
       state.opening = false;
       state.phase = 'playing';
       state.nextOpenAt = Date.now() + SETTINGS.openIntervalMs;
+      state.lastAmbientAt = Date.now();
       celebrateEl.classList.add('hidden'); fx.reveal = null; fx.openingId = 0;
+      resetDepthAll();
       store.clear();
-      renderHud();
+      renderHud(); renderDepth();
     }
   });
 })();

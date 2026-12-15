@@ -21,6 +21,33 @@ across the map until one country conquers the world.
 - **Follow** — +1 soldier for your country. **Share** — flag wave + 1 soldier.
 - **Join** — welcome only.
 
+## Depth systems (commands intercept before country parsing)
+
+- **🎯 BOUNTY** — a sole leader holding 3+ regions carries a bounty
+  (10 soldiers, +5 per extra region, cap 40). Stealing any leader region
+  pays the bounty to the thief. A large-gift missile from a non-leader
+  hunts the leader's capital first, so the bounty is always contestable.
+  The leader's capital tile shows 🎯.
+- **🛡️ FORTIFY** — a joined viewer shields their capital (or first owned
+  region) for 60s: it absorbs the next capture attempt (border push, tank,
+  missile, airstrike clear). One shield at a time; 40s country cooldown
+  after it drops. `FORTIFY Brazil` joins Brazil first, then fortifies.
+- **📣 RALLY** — joined viewers add +25 morale to their country (10s
+  per-viewer cooldown). At 100 morale the country SURGES: 2 forced border
+  captures, morale resets.
+- **🌿 GUERRILLA** — while a bounty leader exists, underdogs (2+ regions
+  behind the leader) get +3 bonus soldiers on join and on every
+  soldier-granting gift.
+- **🕊️ PEACE** — 5 distinct viewers voting PEACE within 60s triggers a
+  20s ceasefire: no region can change hands (tank pushes and captures are
+  blocked; a missile converts to +15 recruits instead of being wasted).
+  75s cooldown before the next ceasefire can trigger.
+
+All five show live in the depth strip under the leaderboard. Normal
+country/flag comments are unchanged; RALLY/FORTIFY/PEACE never spawn the
+unknown-country hint. Knobs live in `SETTINGS` (bounty*, fortify*,
+rally*, guerrillaBonus, peace*/ceasefire*).
+
 ## Rounds
 
 10-minute rounds (default). A country wins by holding 100% of the map, or by

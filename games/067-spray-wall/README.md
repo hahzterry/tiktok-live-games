@@ -139,3 +139,44 @@ waiting queue viewers as waving characters on the pavement;
 dot-grid portraits with tape corners, paint drips and name
 plates; mist/confetti/heart particles — no external assets,
 works fully offline.
+
+## Depth pass (2026-12-15)
+
+One 48px strip between header and wall (scene 808px before and after,
+header tightened to reclaim the footprint) showing mist meter, style
+vote, live context (guard/rewind/nozzle/shield) and top Mural Crew rank.
+CTA teaches SPRAY / GUARD / NOZZLE. All depth words are exact-match,
+case-insensitive, and no-op (no XP, no charge) while the clear-coat
+sealing celebration is up or when nothing is active; a fresh wall resets
+depth, crew XP persists; `reset()` clears depth and crew.
+
+- **Can MIST charge** — chat +3 (5s per-viewer), likes +1/20 (cap 10),
+  gifts +6/+10/+14 by tier, share/follow +5. **SPRAY** taps the can
+  (+6, 5s per-viewer) under 60; at 60-99 SPRAY is a full-can blast:
+  claimer jumps to the front of the queue (or upgrades the live
+  portrait) with their portrait upgraded a tier and spray-speed boost
+  +0.8. At 100 unspent the **nozzle clogs**: boost wiped, current
+  portrait loses 15% of its dots to re-spray.
+- **WILDSTYLE vs STENCIL vote** — first to 3, switchable, 45s.
+  WILDSTYLE: shares/follows charge mist double. STENCIL: likes charge
+  mist double.
+- **BUFF SQUAD hazard** — periodic (armed 50s, then 60s) and
+  chat-spotted **BUFF** once 3+ mural crew stand (20s cooldown).
+  **GUARD** x3 distinct viewers in 8s blocks them (+10 mist); expiry
+  buffs the newest portrait off the wall (or splashes 25% of the live
+  portrait if the wall is empty).
+- **REWIND comeback** — once a portrait is on the wall and 3+ wait,
+  REWIND x3 distinct rewinds the back-of-queue viewer (no portrait yet)
+  to the front with an upgrade. Once per wall.
+- **GOLDEN NOZZLE** — every 5 gifts; **NOZZLE** claims it: front of the
+  queue, gold outline, shield absorbing the next clog/buff penalty.
+- **Mural Crew XP** — Rookie/Tagger/Writer/Mural Master/Wall Legend
+  (0/10/25/50/100 XP), persisted in localStorage
+  `067-spray-wall-crew`, cleared by `reset()`.
+
+Proof: `node tests/depth-067.mjs` 41/41, `node tests/harness.mjs
+067-spray-wall` PASS, screenshots `tests/screenshots/depth/067-*.png`
+(idle/feature/hazard/comeback/results/flood/phone) vision-read.
+Weak spots: engine legend/MVP/mood overlays cover strip centre/scene
+when busy (pre-existing), mist has no decay, periodic buff armed but
+not waited out in proof.

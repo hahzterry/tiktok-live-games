@@ -276,6 +276,7 @@
     }
     state.blades.push(blade);
     state.entrants[viewer.name] = true;
+    if (typeof applyDepthBanked === 'function') applyDepthBanked(blade); // depth banked SPARK/COG benefits land
     state.lastEvent = 'spawn:' + viewer.name;
     burstSparks(blade.x, blade.y, opts.sparkle ? 26 : 12,
       opts.sparkle ? '#f9a8d4' : '#93c5fd');
@@ -383,6 +384,7 @@
       return;
     }
     state.phase = 'battle';
+    if (typeof checkComeback === 'function') checkComeback(); // depth REFORGE watch at battle start
     state.battleStartedWith = aliveBlades().length;
     state.effBattleMs = TikLive.roundSeconds(SETTINGS.battleMs / 1000) * 1000; // pass13
     state.phaseEndsAt = now() + state.effBattleMs;
@@ -430,6 +432,7 @@
     });
     state.hall = state.hall.slice(0, 8);
     state.phase = 'ceremony';
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.anchor = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth: no magnet bite in ceremony
     state.phaseEndsAt = now() + SETTINGS.ceremonyMs;
     state.lastEvent = 'champion:' + state.champions.join('+');
     setBanner('👑 ' + state.champions.join(' & ').toUpperCase() +
@@ -482,6 +485,7 @@
     state.champion = null;
     state.champions = [];
     state.phase = 'lobby';
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; D.anchor = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth REFORGE re-arms per round
     state.lobbyStartedAt = now();
     state.phaseEndsAt = now() + SETTINGS.lobbyMs;
     $('ba-ceremony').classList.add('hidden');
@@ -503,6 +507,7 @@
     if (killer && killer.alive && killer.name !== blade.name) {
       killer.kos++;
       state.totalKos++;
+      if (typeof awardXP === 'function') awardXP(killer.viewer, 8); // depth blade-crew XP
     }
     state.lastEvent = 'eliminated:' + blade.name;
     addShake(14, 480); hitStopUntil = now() + 110;
@@ -527,14 +532,391 @@
     }
   }
 
+
+  /* ---- DEPTH PASS (bespoke blade-arena; join/blade spawn, gift
+     powers, clash/KO/crown loop unchanged): SPARK pit-charge —
+     SPARK pumps (+6, 5s per-viewer gate), plain chat (+3, 5s gate),
+     gifts (+6/+10/+14 by tier), likes (+1 per 10), shares/follows
+     (+5) raise it; at 60-99 SPARK claims it: the claimer's blade
+     (a sideless claimer auto-spawns like a gifter; an eliminated or
+     queued claimer's benefit banks to their next spawn) gets a
+     sharp edge + spin-up + repair 8, and every rival blade is
+     chipped 6 floored at 12 durability (a discharge never KOs).
+     At 100 unspent the pit OVERHEATS: the leading blade is checked
+     — durability -12 floored at 15, 1 shield stripped, spin killed.
+     Penalties never eliminate, never touch wins/KOs, the paid gift
+     queue or banked benefits, and can never end the round.
+     RUSH vs GUARD tactic vote, first to 3 distinct, switchable, 45s
+     (rush: steer x1.5, speed cap x1.2, clash damage dealt x1.15 and
+     taken x1.15 — bloodier; guard: steer x0.7, speed x0.85, dealt
+     x0.85, taken x0.7 — tankier, gentler). MAGNET hazard: 3 distinct
+     chanting MAGNET (or the periodic magnet surge during a battle)
+     vs ANCHOR x3 distinct in 8s (+10 charge, every blade spin +2)
+     or it bites (charge -15, every blade -6 floored at 10, dragged
+     to centre). REFORGE x3 comeback: opens for the weakest blade
+     when it is at <=75% durability and trails the leader by 18+ —
+     REFORGE x3 distinct repairs it 22 + shield ring + spin, once
+     per round, re-armed each round. A golden COG to claim every 5
+     gifts (COG: pit shield vs the next overheat/magnet bite + the
+     claimer's blade repair 12 + shield ring; sideless claimer
+     auto-spawns like a gift). Blade Crew XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive)
+     and are intercepted BEFORE the join/blade substring matching —
+     and no depth word (SPARK/RUSH/GUARD/MAGNET/ANCHOR/REFORGE/COG)
+     contains JOIN or BLADE — so a depth word never spawns a blade
+     by itself; only a successful SPARK/COG claim auto-spawns a
+     sideless claimer, like a gift. Inactive ANCHOR/REFORGE/COG are
+     no-ops with no XP. ---- */
+  var CREW_KEY = '114-blade-arena-crew';
+  var D = { charge: 0, sparkClaims: 0, overflows: 0, overflowUntil: 0,
+    rushVotes: 0, guardVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, anchor: null,
+    anchorWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, cogClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, banked: {}, likeRem: 0,
+    fans: {}, rankUps: 0, chatAt: {}, sparkAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Pit Rookie', 'Spark Tender', 'Edge Runner', 'Arena Veteran', 'Blade Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the blade crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { steerMult: 1, speedMult: 1, dmgMult: 1, takenMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'rush') { d.steerMult = 1.5; d.speedMult = 1.2; d.dmgMult = 1.15; d.takenMult = 1.15; }
+    else if (D.mode === 'guard') { d.steerMult = 0.7; d.speedMult = 0.85; d.dmgMult = 0.85; d.takenMult = 0.7; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '⚙️ The golden cog shield absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function leaderBlade() {
+    var alive = aliveBlades().slice().sort(function (a, b) {
+      return b.durability - a.durability || b.kos - a.kos; });
+    return alive[0] || null;
+  }
+  function weakestBlade() {
+    var alive = aliveBlades().slice().sort(function (a, b) {
+      return a.durability - b.durability; });
+    return alive[0] || null;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '⚡💨 Pit-charge hit 100 unspent — OVERHEAT!' });
+      if (!consumeShield('overheat')) {
+        var lead = leaderBlade();
+        if (lead) {
+          lead.durability = Math.max(15, lead.durability - 12); // floored: never a KO
+          if (lead.shieldCharges > 0) lead.shieldCharges--;
+          lead.spinBoost = 0;
+          burstSparks(lead.x, lead.y, 30, '#fb923c');
+        }
+        setStatus('🔥 OVERHEAT! The leading blade is checked — claim SPARK at 60-99!');
+        feed.push({ viewer: null, text: '🔥 Overheat: ' + (lead
+          ? lead.name + ' was leading and is checked (-12 floored at 15, shield -1, spin killed)'
+          : 'empty pit, nothing to check') +
+          '. Queued paid gift powers and banked benefits safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function claimBlade(viewer) {
+    // Claimer's own live blade; a sideless claimer auto-spawns like a
+    // gifter. Eliminated/queued claimers get null — benefit banks.
+    var b = bladeOf(viewer.name);
+    if (b && b.alive) return b;
+    if (!state.entrants[viewer.name]) {
+      ensureBlade(viewer, { sparkle: true });
+      b = bladeOf(viewer.name);
+      if (b && b.alive) return b;
+    }
+    return null;
+  }
+  function bankBenefit(name, kind) {
+    (D.banked[name] = D.banked[name] || []).push(kind);
+  }
+  function applyBenefit(blade, kind) {
+    if (kind === 'spark') {
+      blade.damageMul = SETTINGS.sharpDamageMul;
+      blade.sharpUntil = now() + SETTINGS.sharpMs;
+      blade.spinBoost = Math.min(SETTINGS.spinBoostCap, blade.spinBoost + SETTINGS.spinGiftBoost);
+      blade.durability = Math.min(blade.maxDurability, blade.durability + 8);
+    } else { // cog
+      blade.durability = Math.min(blade.maxDurability, blade.durability + 12);
+      blade.shieldCharges = Math.min(2, blade.shieldCharges + 1);
+    }
+    blade.powerPopAt = now();
+    burstSparks(blade.x, blade.y, 26, kind === 'spark' ? '#fde047' : '#f59e0b');
+  }
+  function applyDepthBanked(blade) {
+    if (typeof D === 'undefined' || !D || !blade) return;
+    var kinds = D.banked[blade.name];
+    if (!kinds || !kinds.length) return;
+    delete D.banked[blade.name];
+    kinds.forEach(function (kind) { applyBenefit(blade, kind); });
+    feed.push({ viewer: blade.viewer, text: '⚙️ banked depth benefit lands on the new blade' });
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback) {
+      var t = bladeOf(D.comeback.target);
+      if (state.phase !== 'battle' || !t || !t.alive) { D.comeback = null; renderDepth(); }
+      return;
+    }
+    if (D.comebackUsed || state.phase !== 'battle') return;
+    var alive = aliveBlades();
+    if (alive.length < 2) return;
+    var weak = weakestBlade(), lead = leaderBlade();
+    if (!weak || !lead || weak === lead) return;
+    if (weak.durability / weak.maxDurability > 0.75) return;
+    if (lead.durability - weak.durability < 18) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: weak.name };
+    feed.push({ viewer: null, text: '🔨 ' + weak.name +
+      ' is trailing — chat comeback: REFORGE x3 to rebuild them!' });
+    setStatus('🔨 REFORGE x3 to rebuild trailing ' + weak.name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.anchor = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🧲 MAGNET SURGE! Blades drag to centre — chat ANCHOR x3 in 8s!');
+    feed.push({ viewer: null, text: '🧲 MAGNET SURGE' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: ANCHOR x3 in 8s or the magnet bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.anchor = null; D.hazardWins++;
+    if (consumeShield('magnet surge')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    aliveBlades().forEach(function (b) {
+      b.durability = Math.max(10, b.durability - 6); // floored: never a KO
+      var a = Math.atan2(ARENA.cy - b.y, ARENA.cx - b.x);
+      b.vx += Math.cos(a) * 190; b.vy += Math.sin(a) * 190;
+      burstSparks(b.x, b.y, 16, '#93c5fd');
+    });
+    setStatus('🧲 The magnet bites — charge -15, every blade -6 (floored at 10)!');
+    feed.push({ viewer: null, text: '🧲 Magnet bite: pit-charge -15, every blade -6 floored at 10, dragged to centre. Queued paid gift powers and banked benefits safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.sparkClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.rushVotes = 0; D.guardVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.anchor = null;
+    D.anchorWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.cogClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.banked = {}; D.likeRem = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.sparkAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { spark: document.getElementById('d-spark'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.spark, '🔥 OVERHEAT!', 'd-bad');
+    else set(dEls.spark, D.charge >= 60 ? '⚡ SPARK ' + D.charge + '!' : '⚡ spark ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🏃RUSH ' + D.rushVotes + '·🛡️GUARD ' + D.guardVotes +
+      (D.mode === 'rush' ? ' 🏃' : D.mode === 'guard' ? ' 🛡️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⚓ ANCHOR ' + (D.anchor ? D.anchor.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🔨 REFORGE ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🧲 MAGNET ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '⚙️ COG ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '⚙️ cog shield up', 'd-ready');
+    else set(dEls.context, '⚙️ cog ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Blade Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = rememberViewer(ev.viewer);
+    if (word === 'SPARK') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.sparkClaims++; awardXP(ev.viewer, 10);
+        var blade = claimBlade(viewer);
+        if (blade) applyBenefit(blade, 'spark'); else bankBenefit(name, 'spark');
+        var chipped = 0;
+        aliveBlades().forEach(function (b) {
+          if (blade && b === blade) return;
+          if (!blade && b.name === name) return;
+          b.durability = Math.max(12, b.durability - 6); // floored: never a KO
+          burstSparks(b.x, b.y, 14, '#fde047'); chipped++;
+        });
+        canvasFloat('⚡ SPARK DISCHARGE!', ARENA.cx, ARENA.cy - 120, '#fde047', 56);
+        feed.push({ viewer: null, text: '⚡ SPARK! ' + name + ' discharges the pit-charge' +
+          (blade ? ' — sharp edge + spin + repair 8' : ' — benefit banked for their next blade') +
+          (chipped ? ', ' + chipped + ' rival blade' + (chipped === 1 ? '' : 's') + ' chipped 6 (floored at 12)' : '') + '!' });
+        setStatus('⚡ SPARK! ' + name + ' discharges the pit-charge!');
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      } else if (Date.now() - (D.sparkAt[name] || 0) >= 5000) {
+        D.sparkAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '⚡ pumps the pit-charge — ' +
+          (D.charge + 6) + '/60 (SPARK claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'RUSH' || word === 'GUARD') {
+      var vside = word === 'RUSH' ? 'rush' : 'guard';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'rush') D.rushVotes--; else if (prev === 'guard') D.guardVotes--;
+        D.voters[name] = vside;
+        if (vside === 'rush') D.rushVotes++; else D.guardVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'rush' ? '🏃 RUSH' : '🛡️ GUARD') +
+          ' — RUSH ' + D.rushVotes + ' · GUARD ' + D.guardVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.rushVotes >= 3 || D.guardVotes >= 3) {
+          D.mode = D.rushVotes >= 3 ? 'rush' : 'guard';
+          D.modeUntil = Date.now() + 45000;
+          D.rushVotes = 0; D.guardVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'rush'
+            ? '🏃 RUSH tactic for 45s — blades hunt x1.5, speed x1.2, clashes bloodier (dealt/taken x1.15)!'
+            : '🛡️ GUARD tactic for 45s — blades prowl slower (steer x0.7, speed x0.85), damage taken x0.7!' });
+          render();
+        }
+      }
+    } else if (word === 'MAGNET') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🧲 the pit magnets hold — no surge right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🧲 MAGNET ' + D.chantVotes +
+          '/3 — the pit floor hums…' });
+      }
+    } else if (word === 'ANCHOR') {
+      if (Date.now() < D.hazardUntil && D.anchor && !D.anchor.by[name]) {
+        D.anchor.by[name] = 1; D.anchor.count++;
+        awardXP(ev.viewer, 5);
+        if (D.anchor.count >= 3) {
+          D.hazardUntil = 0; D.anchor = null; D.anchorWins++;
+          aliveBlades().forEach(function (b) {
+            b.spinBoost = Math.min(SETTINGS.spinBoostCap, b.spinBoost + 2); });
+          setStatus('⚓ ANCHOR — chat holds the pit, battle on!');
+          feed.push({ viewer: null, text: '⚓ ANCHOR — chat holds the pit, +10 pit-charge, every blade spin +2.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '⚓ ANCHOR ' + D.anchor.count + '/3 — hold the pit!' });
+      }
+    } else if (word === 'REFORGE') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = bladeOf(D.comeback.target);
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          if (target && target.alive) {
+            target.durability = Math.min(target.maxDurability, target.durability + 22);
+            target.shieldCharges = Math.min(2, target.shieldCharges + 1);
+            target.spinBoost = Math.min(SETTINGS.spinBoostCap, target.spinBoost + 4);
+            burstSparks(target.x, target.y, 36, '#fdba74');
+            canvasFloat('🔨 REFORGED!', target.x, Math.max(120, target.y - target.r - 40), '#fdba74', 50);
+          }
+          feed.push({ viewer: null, text: '🔨 REFORGE — chat comeback! ' +
+            voters.join(', ') + ' rebuild trailing ' + (target ? target.name : '?') +
+            ': repair 22 + shield ring + spin!' });
+          setStatus('🔨 REFORGE! Trailing ' + (target ? target.name : 'blade') + ' is rebuilt!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🔨 REFORGE ' + D.comeback.count + '/3 — keep hammering…' });
+      }
+    } else if (word === 'COG') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.cogClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var cblade = claimBlade(viewer);
+        if (cblade) applyBenefit(cblade, 'cog'); else bankBenefit(name, 'cog');
+        feed.push({ viewer: null, text: '⚙️ ' + name +
+          ' claims the golden COG' +
+          (cblade ? ' — repair 12 + shield ring, and' : ' — benefit banked for their next blade, and') +
+          ' its shine shields the pit from the next overheat or magnet surge.' });
+        setStatus('⚙️ COG! ' + name + ' takes the golden cog!');
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '⚙️ A golden COG glints in the pit — chat: COG to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic magnet surge, hazard expiry, tactic expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'battle' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.anchor && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE join/blade substring
+    // matching (none contains JOIN or BLADE), so a depth word never
+    // spawns a blade by itself
+    if (['SPARK', 'RUSH', 'GUARD', 'MAGNET', 'ANCHOR', 'REFORGE', 'COG'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim();
     if (/\b(join|blade)\b/i.test(text) || text.indexOf('⚔️') !== -1 ||
         text.indexOf('🪚') !== -1) {
       state.lastEvent = 'join-comment:' + viewer.name;
+      if (!state.entrants[viewer.name]) awardXP(ev.viewer, 2); // depth blade-crew XP
       if (state.entrants[viewer.name]) {
         var b = bladeOf(viewer.name);
         setStatus(b && b.alive
@@ -555,6 +937,9 @@
       if (state.cooldowns.check('cheer:' + viewer.name, SETTINGS.commentCooldownMs)) {
         floatingCheer(viewer.name, '📣');
       }
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) { // depth: plain chat raises pit-charge
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       state.lastEvent = 'cheer:' + viewer.name;
       feed.push({ viewer: viewer, text: '💬 ' + text.slice(0, 42) });
       render();
@@ -564,6 +949,8 @@
     var viewer = rememberViewer(ev.viewer);
     var count = ev.count || 1;
     state.totalLikes += count;
+    D.likeRem += count; // depth: likes raise pit-charge (+1 per 10)
+    if (D.likeRem >= 10) { addCharge(Math.floor(D.likeRem / 10)); D.likeRem %= 10; }
     // Tap to join: a first like spawns the viewer's blade.
     var blade = ensureBlade(viewer, {});
     if (blade && blade.alive) {
@@ -587,6 +974,7 @@
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop golden cogs
     applyGift({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
   });
   TikLive.on('follow', function (ev) {
@@ -596,6 +984,7 @@
     floatingCheer(viewer.name, '✨');
     feed.push({ viewer: viewer, text: '➕ followed — sparkle entrance!' });
     ensureBlade(viewer, { sparkle: true });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise pit-charge
     render();
   });
   TikLive.on('share', function (ev) {
@@ -615,6 +1004,7 @@
       feed.push({ viewer: viewer, text: '🔁 shared the arena' });
     }
     TikLive.audio.pop();
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise pit-charge
     render();
   });
   TikLive.on('join', function (ev) {
@@ -683,8 +1073,9 @@
       (SETTINGS.baseSpin + attacker.spinBoost) / 16);
     // Big blades still take meaningful chip damage.
     var sizeFactor = target.r / SETTINGS.bladeRadius;
+    var dd = (typeof depthDelta === 'function') ? depthDelta() : { dmgMult: 1, takenMult: 1 }; // depth RUSH/GUARD
     var dmg = SETTINGS.baseDamage * spinFactor * attacker.damageMul *
-      sizeFactor * (0.8 + rng() * 0.4);
+      sizeFactor * (0.8 + rng() * 0.4) * dd.dmgMult * dd.takenMult;
     target.hitFlashUntil = now() + 220;
     target.lastHitBy = attacker.name;
     if (target.shieldCharges > 0) {
@@ -723,8 +1114,9 @@
         var ty = target ? target.y : ARENA.cy;
         var dx = tx - b.x, dy = ty - b.y;
         var len = Math.hypot(dx, dy) || 1;
-        b.vx += (dx / len) * SETTINGS.steerAccel * dt;
-        b.vy += (dy / len) * SETTINGS.steerAccel * dt;
+        var steer = SETTINGS.steerAccel * ((typeof depthDelta === 'function') ? depthDelta().steerMult : 1); // depth RUSH/GUARD
+        b.vx += (dx / len) * steer * dt;
+        b.vy += (dy / len) * steer * dt;
       } else {
         // Lobby / ceremony: lazy orbit so the pit never looks frozen.
         var ox = ARENA.cx - b.x, oy = ARENA.cy - b.y;
@@ -733,7 +1125,8 @@
         b.vy += (ox / olen) * 26 * dt + (oy / olen) * 8 * dt;
       }
       var speed = Math.hypot(b.vx, b.vy);
-      var cap = state.phase === 'battle' ? SETTINGS.bladeSpeedCap : 150;
+      var cap = state.phase === 'battle' ? SETTINGS.bladeSpeedCap *
+        ((typeof depthDelta === 'function') ? depthDelta().speedMult : 1) : 150; // depth RUSH/GUARD
       if (speed > cap) { b.vx *= cap / speed; b.vy *= cap / speed; }
       b.vx *= 0.995; b.vy *= 0.995;
       b.x += b.vx * dt;
@@ -1546,6 +1939,7 @@
     });
     prevBoardOrder = rows.map(function (b) { return b.name; });
     updateTensionAttractPrompt(rows);
+    if (typeof renderDepth === 'function') renderDepth(); // depth strip
   }
   function updateTensionAttractPrompt(rows) {
     var msg = '';
@@ -1565,9 +1959,9 @@
     tEl.textContent = msg;
     tEl.style.display = msg ? 'block' : 'none';
     var cta = $('ba-cta');
-    if (state.phase === 'lobby') cta.innerHTML = '❤️ Tap or comment <b>“join”</b> — your blade spawns before the battle!';
-    else if (state.phase === 'battle') cta.innerHTML = '🎁 Gift YOUR blade: spin-up / sharp edge / shield / golden · ❤️ likes spin you faster';
-    else cta.innerHTML = '👑 Next round soon — tap or comment “join” to enter!';
+    if (state.phase === 'lobby') cta.innerHTML = '❤️ Tap or comment <b>“join”</b> — spawn! · ⚡ SPARK at 60 · 🏃RUSH/🛡️GUARD vote · ⚙️ COG every 5 gifts';
+    else if (state.phase === 'battle') cta.innerHTML = '🎁 Gift YOUR blade · ⚡ SPARK 60-99 · 🏃RUSH/🛡️GUARD · 🧲MAGNET→⚓ANCHOR x3 · ⚙️ COG';
+    else cta.innerHTML = '👑 Next round soon — “join” to enter! · ⚡ SPARK · 🏃RUSH/🛡️GUARD · ⚙️ COG';
     var attract = $('ba-attract');
     if (state.phase === 'lobby' && !state.blades.length) {
       attract.style.display = 'flex';
@@ -1632,6 +2026,7 @@
     settings: SETTINGS,
     reset: function () {
       state = freshState();
+      if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh pit)
       store.clear();
       $('ba-ceremony').classList.add('hidden');
       $('ba-last').textContent =
@@ -1651,7 +2046,9 @@
         blades: state.blades.map(function (b) {
           return { name: b.name, alive: b.alive,
             durability: Math.max(0, Math.round(b.durability)),
-            kos: b.kos, shield: b.shieldCharges, golden: b.golden };
+            kos: b.kos, shield: b.shieldCharges, golden: b.golden,
+            spinBoost: Math.round(b.spinBoost * 10) / 10,
+            sharp: b.sharpUntil > now() };
         }),
         eliminations: state.eliminations.slice(),
         totalKos: state.totalKos,
@@ -1666,7 +2063,26 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, sparkClaims: D.sparkClaims, overflows: D.overflows,
+        rushVotes: D.rushVotes, guardVotes: D.guardVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, anchor: D.anchor ? D.anchor.count : null,
+        anchorWins: D.anchorWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, cogClaims: D.cogClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        bankedDepth: Object.keys(D.banked).reduce(function (a, k) { return a + D.banked[k].length; }, 0),
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

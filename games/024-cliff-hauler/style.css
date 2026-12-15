@@ -95,3 +95,25 @@
 #stage::after{content:"⛰️ 🌲 ⛰️ 🌲 ⛰️";position:absolute;left:0;right:0;bottom:170px;
   text-align:center;font-size:104px;letter-spacing:30px;opacity:.9;pointer-events:none;
   filter:drop-shadow(0 10px 14px rgba(0,0,0,.5))}
+
+/* DEPTH PASS: ONE compact strip (<=54px), single row, no header growth */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px 0 266px; /* clear engine MOOD pill */overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(30,25,55,.94),rgba(60,40,20,.94));
+  border:3px solid rgba(245,158,11,.75);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff;animation:ch-blink .6s steps(2) infinite}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca}
+
+/* depth compaction: reclaim the strip's height, tension clear of the strip */
+.p2-hero{padding:5px 22px 7px!important}
+.p2-face{font-size:46px!important}
+.p2-hero-value{font-size:48px!important}
+.p2-hero-label{font-size:23px!important}
+.p2-hero-sub{font-size:22px!important}
+.p2-tension{top:596px!important}
+#ch-bottom{padding-bottom:64px!important}
+#ch-cta{font-size:21px!important;padding:10px 12px!important}

@@ -21,6 +21,38 @@ deep before the fishing line snaps.
     fully cools the line.
 - **Follow** — one-off pull burst (−5 m). **Join** — welcome only.
 
+## Depth systems (chat commands)
+
+Commands are exact-word, case-insensitive comments (`GRAB`, `grab` work;
+`GRAB!` is a normal pull comment). A command comment is consumed — it does
+not also pull, and it ignores the comment cooldown. Commands with nothing
+to act on are harmless no-ops with a hint in the crew feed. The depth strip
+under the heat bar shows all five systems live.
+
+- **🪙 Treasure chest / `GRAB`** — every 40 m pulled (lifetime, across
+  rounds) a chest surfaces for 45 s. First `GRAB` claims it: hauls the
+  monster up 10 m, cools the line 20, +15 Sailor XP. Extra chests queue
+  and surface one at a time; an unclaimed chest sinks (missed).
+- **⚙️ Winch charge / `HEAVE`** — helping charges the winch: comment +4,
+  share +8, follow +10, small/medium/large gift +12/+18/+25, chest +6.
+  At 70+ type `HEAVE` for a power haul (−15 m, −10 heat, +10 XP). Letting
+  charge hit 100 unspent **overwinds**: charge resets and the line strains
+  +15 heat (capped at 99, so it never snaps by itself).
+- **🐙 Kraken rage / `CHOP`** — the first time each round the monster is
+  pulled to half its starting depth it rages: tentacle on the boat, heat
+  builds 1.5× faster for 45 s. Three **distinct** viewers typing `CHOP`
+  (+5 XP each) cut the tentacle: −25 heat, −5 m. If nobody chops in time
+  the monster dives +20 m and strains the line +10 heat.
+- **🗳️ `BAIT` / `CHUM` vote** — one vote per viewer, lasts 60 s, +2 XP for
+  a first vote. Whichever side strictly leads sets the buff (tie = none):
+  **BAIT** winning makes comment pulls −3 m (base −2); **CHUM** winning
+  makes shares cool −25 (base −15).
+- **⚓ Sailor ranks (XP)** — every kind of help earns XP (like event +1,
+  comment +1, vote +2, share +3, follow/chop/small gift +5, heave/medium
+  gift +10, grab +15, large gift +20) and ranks persist across rounds:
+  Deckhand 0 → Rigger 10 → Harpooner 25 → Captain 50 → Krakenbane 100.
+  Top sailor shows in the depth strip.
+
 ## Objective, win, lose
 
 Pull the monster to the surface (depth 0) = **catch** 🎉, top puller named
@@ -56,7 +88,9 @@ length 2–5 minutes depending on chat activity.
 Edit the `SETTINGS` object at the top of `game.js`: starting depth per
 round and depth increase per catch, heat build rate, like/comment pull
 values, share cooling value, gift→bomb/sub mappings and thresholds, snap
-penalty (one level shallower), round-end length, music and sound-effect
+penalty (one level shallower), round-end length, and the depth systems
+(chest interval/window/reward, winch HEAVE threshold and overwind heat,
+rage depth fraction/window/chops, BAIT/CHUM vote length and buffs), music and sound-effect
 volumes (mute via `TikLive.audio.setMuted(true)` from the `?sim=1` panel),
 reset (`TikLive.registerGame` reset, or the Reset button in the `?sim=1`
 panel).

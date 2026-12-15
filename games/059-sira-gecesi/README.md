@@ -44,6 +44,39 @@ Gift coins also count as contribution points (1 pt/coin; share 25,
 follow 10) for the top-contributors leaderboard. Ties go to
 whoever reached the score first.
 
+## Depth mechanics (chat words, exact-match)
+
+One compact strip under the header tracks these; all words are
+exact-match only (`alkis please` stays a normal comment) and no-op
+while the evening is closing.
+
+- **👏 ALKIS / muhabbet meter** — clapping along (+6, 5s per viewer,
+  seats the caller) and normal comments (+3, 5s), likes (+1 per 20,
+  cap 10), gifts (+6/+10/+14 by tier), shares and follows (+5) charge
+  the muhabbet (warm conversation) meter. At **60–99, ALKIS** calls a
+  rhythm break: +4% warmth, a tea round, and the caller takes a
+  front-row cushion by the musicians (swapping if the front row is
+  full). At **100 unspent the çay overboils**: −4% warmth, meter spent.
+- **🎻 UZUN vs 💃 OYUN vote** — first to 3 distinct voters (switchable)
+  sets the tune for 45s: *uzun hava* (heartfelt — shares and new
+  follows earn +2% warmth) or *oyun havası* (lively — every gift earns
+  +2% warmth).
+- **💨 DUMAN / 🪟 PENCERE x3** — mangal smoke drifts in periodically
+  (~50s in, then ~60s) or when chat spots it with `DUMAN` (3+ real
+  guests, 20s cooldown). Three distinct `PENCERE` (open the windows)
+  in 8s clears it (+10 muhabbet); uncountered it costs −3% warmth and
+  2 teas go cold.
+- **🛋️ MINDER x3 comeback** — once 6+ real guests are seated, three
+  distinct `MINDER` bring the back 3 real guests to front-row cushions
+  (+3% warmth), once per evening.
+- **🫖 GOLDEN DEMLIK every 5 gifts** — first `DEMLIK` claims the
+  golden teapot: front-row cushion, a tea round, and a shield that
+  absorbs the next overboil or smoke penalty.
+- **🏆 Sıra Regulars** — viewers earn XP for comments, votes, gifts,
+  shares, follows and depth plays; ranks Misafir → Çay Dostu (10) →
+  Sıra Yoldaşı (25) → Halay Başı (50) → Gecenin Ağası (100), persisted
+  in `localStorage` across evenings and reloads (reset clears them).
+
 ## The evening loop
 
 Guests arrive (0%) → music set (8%) → tea & food round (18%) →
@@ -85,6 +118,7 @@ AI guests.
 
 ```bash
 bash tests/run-all.sh 059-sira-gecesi
+node tests/depth-059.mjs   # depth mechanics proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/059-sira-gecesi/?sim=1` and

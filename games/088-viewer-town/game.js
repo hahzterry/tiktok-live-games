@@ -228,6 +228,7 @@
     }
     checkCityGoal();
     renderAll();
+    if (typeof D !== 'undefined' && D) checkLift(); // depth comeback watch
     return house;
   }
   function addDecoration(viewer) {
@@ -251,6 +252,7 @@
       var type = SETTINGS.cityEvents[state.goalIndex % SETTINGS.cityEvents.length];
       state.goalIndex++;
       state.eventsFired++;
+      if (typeof D !== 'undefined' && D) D.liftUsed = false; // depth: LIFT re-arms per city goal (endless)
       state.activeEvent = { type: type, endsAt: now() + SETTINGS.eventMs,
         id: state.eventsFired };
       state.lastEvent = { type: type, goal: goal };
@@ -422,11 +424,302 @@
     });
   }
 
+
+  /* ---- DEPTH PASS (bespoke viewer-town; endless collaborative loop
+     unchanged — no round reset, city goals/tier banners queue as
+     before): CRANE charge — plain chat (+3, 5s per-viewer gate) and
+     BUILD pumps (+6, 5s), likes (+1 per 10), gifts (+6/+10/+14 by
+     tier), shares and follows (+5) charge it; at 60-99 BUILD claims
+     a BUILD SURGE (claimer +15 growth and a decoration through the
+     normal addGrowth path, so the city meter fills too and a tier
+     banner queues as usual), at 100 unspent a POWER OUTAGE trims
+     every house by 5 growth, floored at its earned tier threshold
+     (a tier is never demoted, no house is deleted; the city meter
+     drops by the trimmed total, floored at the previous goal).
+     GARDEN vs MARKET town vote, first to 3 distinct, switchable,
+     45s (garden: comments grow +2 instead of +1; market: every gift
+     also feeds the city meter +5). STORM hazard: 3 distinct viewers
+     chanting STORM (or the periodic armed storm, crew 3+) vs
+     SHELTER x3 distinct in 8s (+10 charge) or it bites (the storm
+     strips 1 decoration from every decorated house, charge -15).
+     LIFT x3 comeback: with 3+ human houses and the smallest human
+     house 60+ growth behind the biggest, LIFT x3 distinct lifts
+     the locked smallest house +20 growth and a decoration — once
+     per city goal, re-armed when a city goal fires (the endless
+     re-arm rule). A GOLDEN KEY to claim (KEY: +10 growth, gold
+     sign, shield vs the next outage or storm bite) every 5 gifts.
+     Citizen XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE the
+     claim/growth comment path, so a depth word from a new viewer
+     never claims a plot itself (only a successful BUILD/KEY
+     benefit claims one via addGrowth); inactive SHELTER/LIFT/KEY
+     are no-ops. AI residents never charge the crane or earn XP. ---- */
+  var CREW_KEY = '088-viewer-town-crew';
+  var D = { charge: 0, buildClaims: 0, overflows: 0, overflowUntil: 0,
+    gardenVotes: 0, marketVotes: 0, townMode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shelter: null,
+    shelterWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, stormBy: {}, stormVotes: 0,
+    lift: null, liftWins: 0, liftUsed: false,
+    goldenPending: 0, keyClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, buildAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Citizen', 'Neighbor', 'Builder', 'Councillor', 'Mayor'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in Viewer Town.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🔑 The golden key shields the town from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Outage trim: -5 growth per house, floored at the earned tier
+  // threshold so no house ever demotes or is deleted; the city meter
+  // drops by the trimmed total, floored at the previous goal.
+  function outageTrim(perHouse) {
+    var trimmed = 0;
+    state.houseOrder.forEach(function (n) {
+      var h = state.houses[n];
+      var floor = SETTINGS.tiers[h.tier].threshold;
+      var cut = Math.min(perHouse, Math.max(0, h.growth - floor));
+      h.growth -= cut; trimmed += cut;
+    });
+    state.cityGrowth = Math.max(prevGoal(), state.cityGrowth - trimmed);
+    return trimmed;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '⚡ Crane charge hit 100 unspent — POWER OUTAGE!' });
+      if (!consumeShield('power outage')) {
+        var trimmed = outageTrim(5);
+        setMoment('⚡ POWER OUTAGE! Houses stall (-' + trimmed + ' growth, tiers safe) — claim BUILD at 60-99!');
+        feed.push({ viewer: null, text: '⚡ Outage: every house trimmed up to 5 growth (floored at its tier, none demoted).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkLift() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.lift || D.liftUsed) return;
+    var humans = state.houseOrder.filter(function (n) { return !state.houses[n].bot; });
+    if (humans.length < 3) return;
+    var smallest = null, biggest = null;
+    humans.forEach(function (n) {
+      var h = state.houses[n];
+      if (!smallest || h.growth < smallest.growth) smallest = h;
+      if (!biggest || h.growth > biggest.growth) biggest = h;
+    });
+    if (!smallest || !biggest || biggest.growth - smallest.growth < 60) return;
+    D.lift = { target: smallest.name, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🛗 ' + smallest.name + '\'s house is ' +
+      (biggest.growth - smallest.growth) + ' growth behind ' + biggest.name +
+      ' — chat comeback: LIFT x3 to lift it +20!' });
+    renderDepth();
+  }
+  function startStorm(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shelter = { by: {}, count: 0 };
+    D.stormBy = {}; D.stormVotes = 0;
+    setMoment('⛈️ STORM! Wind tears at the town — chat SHELTER x3 in 8s!');
+    feed.push({ viewer: null, text: '⛈️ STORM' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SHELTER x3 in 8s or decorations blow away!' });
+    renderDepth();
+  }
+  function stormBite() {
+    D.shelter = null; D.hazardWins++;
+    if (consumeShield('storm')) return;
+    var stripped = 0;
+    state.houseOrder.forEach(function (n) {
+      var h = state.houses[n];
+      if (h.decorations > 0) { h.decorations--; stripped++; }
+    });
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('⛈️ The storm strips decorations from ' + stripped + ' houses! Charge -15!');
+    feed.push({ viewer: null, text: '⛈️ Storm bite: 1 decoration blown off ' +
+      stripped + ' houses, crane charge -15 (growth and tiers safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.buildClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.gardenVotes = 0; D.marketVotes = 0; D.townMode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shelter = null;
+    D.shelterWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.stormBy = {}; D.stormVotes = 0;
+    D.lift = null; D.liftWins = 0; D.liftUsed = false;
+    D.goldenPending = 0; D.keyClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.buildAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { build: document.getElementById('d-build'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.build, '⚡ OUTAGE!', 'd-bad');
+    else set(dEls.build, D.charge >= 60 ? '🏗️ BUILD ' + D.charge + '!' : '🏗️ crane ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌻GARDEN ' + D.gardenVotes + '·🛒MARKET ' + D.marketVotes +
+      (D.townMode === 'garden' ? ' 🌻' : D.townMode === 'market' ? ' 🛒' : ''), D.townMode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⛈️ SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.lift) set(dEls.context, '🛗 LIFT ' + D.lift.count + '/3 →' + D.lift.target.slice(0, 8), 'd-ready');
+    else if (D.stormVotes > 0) set(dEls.context, '⛈️ STORM ' + D.stormVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🔑 KEY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🔑 golden shield up', 'd-ready');
+    else set(dEls.context, '🔑 key ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Citizen XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'BUILD') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.buildClaims++; awardXP(ev.viewer, 10);
+        var bHouse = addGrowth(ev.viewer, 15);
+        if (bHouse) { bHouse.craneUntil = Date.now() + 3500; addDecoration(ev.viewer); }
+        burst('🏗️');
+        feed.push({ viewer: null, text: '🏗️ BUILD SURGE — ' + name +
+          ' builds +15 growth' + (bHouse ? ' and a decoration' : ' (banked)') + ', city meter fills too!' });
+        setMoment('🏗️ BUILD SURGE! ' + name + '\'s house grows +15!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.buildAt[name] || 0) >= 5000) {
+        D.buildAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🏗️ charges the crane — ' +
+          (D.charge + 6) + '/60 (BUILD surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'GARDEN' || word === 'MARKET') {
+      var vside = word === 'GARDEN' ? 'garden' : 'market';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'garden') D.gardenVotes--; else if (prev === 'market') D.marketVotes--;
+        D.voters[name] = vside;
+        if (vside === 'garden') D.gardenVotes++; else D.marketVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'garden' ? '🌻 GARDEN' : '🛒 MARKET') +
+          ' — GARDEN ' + D.gardenVotes + ' · MARKET ' + D.marketVotes +
+          ' (first to 3 sets the town).' });
+        if (D.gardenVotes >= 3 || D.marketVotes >= 3) {
+          D.townMode = D.gardenVotes >= 3 ? 'garden' : 'market';
+          D.modeUntil = Date.now() + 45000;
+          D.gardenVotes = 0; D.marketVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.townMode === 'garden'
+            ? '🌻 GARDEN town for 45s — comments grow houses +2!'
+            : '🛒 MARKET town for 45s — every gift feeds the city meter +5 extra!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'STORM') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '⛈️ the sky is calm — no storm right now.' });
+      else if (!D.stormBy[name]) {
+        D.stormBy[name] = 1; D.stormVotes++;
+        if (D.stormVotes >= 3) startStorm(name);
+        else feed.push({ viewer: ev.viewer, text: '⛈️ STORM ' + D.stormVotes +
+          '/3 — the crowd is calling the storm in!' });
+      }
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.hazardUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.hazardUntil = 0; D.shelter = null; D.shelterWins++;
+          setMoment('⛈️ Sheltered! The storm passes over the town!');
+          feed.push({ viewer: null, text: '⛈️ SHELTER — chat shelters the town, +10 crane charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '⛈️ SHELTER ' + D.shelter.count + '/3 — shelter the town!' });
+      }
+    } else if (word === 'LIFT') {
+      if (D.lift && !D.lift.by[name]) {
+        D.lift.by[name] = 1; D.lift.count++;
+        D.lift.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.lift.count >= 3) {
+          var target = D.lift.target, voters = D.lift.voters;
+          D.lift = null; D.liftUsed = true; D.liftWins++;
+          var tHouse = state.houses[target];
+          var lifted = addGrowth({ name: target, photoUrl: tHouse ? tHouse.photoUrl : '' }, 20);
+          if (lifted) addDecoration({ name: target, photoUrl: '' });
+          burst('🛗');
+          feed.push({ viewer: null, text: '🛗 LIFT — chat comeback! ' +
+            voters.join(', ') + ' lift ' + target + '\'s house +20 growth and a decoration!' });
+          setMoment('🛗 LIFT! ' + target + '\'s house rises +20!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🛗 LIFT ' + D.lift.count + '/3 — lift ' + D.lift.target + '!' });
+      }
+    } else if (word === 'KEY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.keyClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var kHouse = addGrowth(ev.viewer, 10);
+        if (kHouse) kHouse.gold = true;
+        burst('🔑');
+        feed.push({ viewer: null, text: '🔑 ' + name +
+          ' claims the GOLDEN KEY — +10 growth, gold sign, and its shine shields the town from the next outage or storm.' });
+        setMoment('🔑 GOLDEN KEY! ' + name + ' takes the golden key!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic storm, hazard expiry, town-mode expiry, lift watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startStorm(null);
+    if (D.shelter && t >= D.hazardUntil) stormBite();
+    if (D.townMode && t >= D.modeUntil) { D.townMode = null; D.modeUntil = 0; }
+    if (D.lift && !state.houses[D.lift.target]) D.lift = null; // target moved out; re-evaluate
+    checkLift();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   function human() { state.lastHumanAt = now(); }
   TikLive.on('comment', function (ev) {
     human();
     state.totalComments++;
+    // depth words are intercepted BEFORE claim/growth (no plot claimed)
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['BUILD', 'GARDEN', 'MARKET', 'STORM', 'SHELTER', 'LIFT', 'KEY'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var isNew = !state.houses[ev.viewer.name];
     claimPlot(ev.viewer);
     if (!isNew && !state.cooldowns.check('comment:' + ev.viewer.name,
@@ -436,11 +729,14 @@
     }
     if (isNew) state.cooldowns.check('comment:' + ev.viewer.name,
       SETTINGS.commentCooldownMs);
-    addGrowth(ev.viewer, SETTINGS.growthPerComment);
-    feed.push({ viewer: ev.viewer, text: '💬 +' + SETTINGS.growthPerComment +
-      ' growth 🏠' });
-    setMoment('💬 ' + ev.viewer.name + '\'s house grows +' +
-      SETTINGS.growthPerComment + '!');
+    var perComment = SETTINGS.growthPerComment + (D.townMode === 'garden' ? 1 : 0); // depth GARDEN vote
+    addGrowth(ev.viewer, perComment);
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges crane
+    }
+    feed.push({ viewer: ev.viewer, text: '💬 +' + perComment +
+      ' growth 🏠' + (perComment > SETTINGS.growthPerComment ? ' (GARDEN!)' : '') });
+    setMoment('💬 ' + ev.viewer.name + '\'s house grows +' + perComment + '!');
     renderAll();
   });
   TikLive.on('like', function (ev) {
@@ -454,6 +750,7 @@
     if (batches <= 0) { renderAll(); return; }
     state.likeRemainder[name] -= batches * SETTINGS.likesPerGrowth;
     addGrowth(ev.viewer, batches);
+    addCharge(Math.min(10, batches)); // depth: likes charge crane
     feed.push({ viewer: ev.viewer, text: '❤️ likes — +' + batches + ' growth 🏠' });
     setMoment('❤️ ' + name + '\'s likes grow their house +' + batches + '!');
     renderAll();
@@ -485,6 +782,21 @@
         ' growth 🏠' });
       setMoment('🎁 ' + ev.viewer.name + '\'s house grows +' + amount + '!');
     }
+    // depth: MARKET vote, gifts charge crane, earn XP, drop golden keys
+    if (D.townMode === 'market') {
+      state.cityGrowth += 5;
+      feed.push({ viewer: null, text: '🛒 MARKET town — gift feeds the city meter +5 extra!' });
+      checkCityGoal();
+    }
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🔑 Every 5th gift drops a GOLDEN KEY — first KEY takes it (+10 growth, gold sign, shield).' });
+    }
+    renderDepth();
     renderAll(); save();
   });
   TikLive.on('share', function (ev) {
@@ -498,6 +810,7 @@
     setMoment('🔁 ' + ev.viewer.name + ' shares — house grows +' +
       SETTINGS.shareGrowth + '!');
     TikLive.audio.pop();
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge crane
     renderAll();
   });
   TikLive.on('follow', function (ev) {
@@ -533,6 +846,7 @@
     }
     TikLive.audio.chaChing();
     burst('🏡');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge crane
     renderAll();
   });
   TikLive.on('join', function (ev) {
@@ -1172,7 +1486,27 @@
         tallest: top ? top.name : null,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        bannerQueue: state.bannerQueue.length,
+        charge: D.charge, buildClaims: D.buildClaims, overflows: D.overflows,
+        gardenVotes: D.gardenVotes, marketVotes: D.marketVotes, townMode: D.townMode,
+        modeRemainingMs: D.townMode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        shelter: D.shelter ? D.shelter.count : null,
+        shelterWins: D.shelterWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        stormVotes: D.stormVotes,
+        lift: D.lift ? D.lift.count : null,
+        liftTarget: D.lift ? D.lift.target : null,
+        liftWins: D.liftWins, liftUsed: D.liftUsed,
+        goldenPending: D.goldenPending, keyClaims: D.keyClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1182,6 +1516,7 @@
       $('vt-tier-banner').classList.add('hidden');
       $('vt-last').textContent = '🏘️ No tier-ups yet — gifts grow houses fastest, big gifts jump a tier!';
       store.clear();
+      resetDepthAll();
       seedAiResidents();
       setMoment('🏠 Comment, like, follow or gift — your house appears in town!');
       renderAll();
@@ -1195,7 +1530,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "vt-scene", "cta": "vt-cta", "board": "vt-leaderboard", "colors": ["#f472b6", "#fbbf24", "#38bdf8", "#4ade80", "#a78bfa"], "shape": "balloon", "scale": 554, "combo": "🏠 GROWTH STREAK", "prompt": "💬 Type anything to <b>claim your house</b> — comments grow it!<small>🎁 small +10 · medium +30 + decoration · large +100 TIER JUMP with crane + fireworks</small>", "teach": ["💬 Type anything — your house appears in town", "🏠 Comments grow it: shanty to cottage to tower…", "🎯 Everyone fills the city goal = parade / lights / rush hour!"], "giftText": {"small": "🏠 {name}: +10 GROWTH!", "medium": "🎀 {name}: +30 + a decoration!", "large": "🏗️ {name}: TIER JUMP +100!!"}, "socialText": {"share": "🏠 {name}: +5 growth!", "follow": "✨ {name} starts at Cottage, gold sign!"},hero:function(s){return ['🎯 GROWTH TO CITY GOAL',Math.max(0,s.nextGoal-s.cityGrowth),'','🏘️ '+s.houseCount+' houses · tallest: '+(s.tallest||'—')+' · goals hit: '+s.eventsFired]},tension:function(s){var left=s.nextGoal-s.cityGrowth;if(left>0&&left<=15)return '🎯 ONLY '+left+' GROWTH TO THE CITY EVENT!';var hs=s.houses.slice().sort(function(a,b){return b.growth-a.growth});if(hs.length>1&&hs[0].growth-hs[1].growth<=5&&hs[0].growth>20)return '🏙️ TALLEST RACE: '+hs[0].name+' vs '+hs[1].name+' — '+Math.abs(hs[0].growth-hs[1].growth)+' apart!';return null},recap:function(p,s){if(p.eventsFired<s.eventsFired)return '🎉 RECAP: City goal reached — event #'+s.eventsFired+'! '+s.houseCount+' houses · tallest '+(s.tallest||'—')+' · next goal '+s.nextGoal;if(p.lastTierUp&&s.lastTierUp&&JSON.stringify(p.lastTierUp)!==JSON.stringify(s.lastTierUp))return '🏠 RECAP: '+(s.lastTierUp.name||'A house')+' tiered up! Tallest now '+(s.tallest||'—');return null}};
+  var C = {"scene": "vt-scene", "cta": "vt-cta", "board": "vt-leaderboard", "colors": ["#f472b6", "#fbbf24", "#38bdf8", "#4ade80", "#a78bfa"], "shape": "balloon", "scale": 554, "combo": "🏠 GROWTH STREAK", "prompt": "💬 Type anything to <b>claim your house</b> — comments grow it!<small>🎁 small +10 · medium +30 + decoration · large +100 TIER JUMP · 🏗️ BUILD at 60-99 · 🌻GARDEN/🛒MARKET vote · ⛈️STORM—SHELTER x3 · 🔑KEY every 5 gifts</small>", "teach": ["💬 Type anything — your house appears in town", "🏠 Comments grow it: shanty to cottage to tower…", "🎯 Everyone fills the city goal = parade / lights / rush hour!"], "giftText": {"small": "🏠 {name}: +10 GROWTH!", "medium": "🎀 {name}: +30 + a decoration!", "large": "🏗️ {name}: TIER JUMP +100!!"}, "socialText": {"share": "🏠 {name}: +5 growth!", "follow": "✨ {name} starts at Cottage, gold sign!"},hero:function(s){return ['🎯 GROWTH TO CITY GOAL',Math.max(0,s.nextGoal-s.cityGrowth),'','🏘️ '+s.houseCount+' houses · tallest: '+(s.tallest||'—')+' · goals hit: '+s.eventsFired]},tension:function(s){var left=s.nextGoal-s.cityGrowth;if(left>0&&left<=15)return '🎯 ONLY '+left+' GROWTH TO THE CITY EVENT!';var hs=s.houses.slice().sort(function(a,b){return b.growth-a.growth});if(hs.length>1&&hs[0].growth-hs[1].growth<=5&&hs[0].growth>20)return '🏙️ TALLEST RACE: '+hs[0].name+' vs '+hs[1].name+' — '+Math.abs(hs[0].growth-hs[1].growth)+' apart!';return null},recap:function(p,s){if(p.eventsFired<s.eventsFired)return '🎉 RECAP: City goal reached — event #'+s.eventsFired+'! '+s.houseCount+' houses · tallest '+(s.tallest||'—')+' · next goal '+s.nextGoal;if(p.lastTierUp&&s.lastTierUp&&JSON.stringify(p.lastTierUp)!==JSON.stringify(s.lastTierUp))return '🏠 RECAP: '+(s.lastTierUp.name||'A house')+' tiered up! Tallest now '+(s.tallest||'—');return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

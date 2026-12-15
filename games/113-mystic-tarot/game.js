@@ -959,6 +959,7 @@
     }
     render();
     save();
+    if (typeof checkComeback === 'function') checkComeback(); // depth STARLIGHT watch
     return pos;
   }
 
@@ -1005,6 +1006,7 @@
     state.lastEvent = 'card:' + card.name + ':' + cur.viewer.name;
     setStatus(card.emoji + ' ' + card.name + ' — ' + card.meaning);
     artBurst('star', 16, 200 + (cur.revealed - 1) * 160, 640);
+    if (depthDelta().revealEnergy) addEnergy(depthDelta().revealEnergy); // depth DUSK linger
     TikLive.audio.beep(620 + cur.revealed * 90, 220);
     TikLive.audio.pop();
     nodReader();
@@ -1055,6 +1057,7 @@
     }
     state.current = null;
     state.phase = 'idle';
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth STARLIGHT re-arms per reading
     $('mt-verdict').classList.add('hidden');
     save();
     if (state.queue.length) {
@@ -1073,11 +1076,11 @@
     if (state.phase === 'shuffle') {
       state.phase = 'dealing';
       revealNextCard();
-      state.nextAt = now() + SETTINGS.flipMs;
+      state.nextAt = now() + SETTINGS.flipMs * depthDelta().flipMult; // depth DAWN/DUSK pace
     } else if (state.phase === 'dealing') {
       if (state.current && state.current.revealed < state.current.cards.length) {
         revealNextCard();
-        state.nextAt = now() + SETTINGS.flipMs;
+        state.nextAt = now() + SETTINGS.flipMs * depthDelta().flipMult; // depth DAWN/DUSK pace
       } else {
         showVerdict();
       }
@@ -1193,16 +1196,336 @@
     render(); save();
   }
 
+  /* ---- DEPTH PASS (bespoke mystic-tarot; queue/readings/gifts
+     unchanged): AURA charge — AURA pumps (+6, 5s per-viewer gate),
+     plain chat (+3, 5s gate), gifts (+6/+10/+14 by tier), likes
+     (+1 per 10), shares/follows (+5) raise it; at 60-99 AURA claims
+     it for the claimer: queued = move up 2 queue spots (never past
+     a VIP at the front unless VIP yourself), current reader = heart
+     stamp on their reading, anyone else = +40 candle energy. At 100
+     unspent an AURA BURST: candle energy -40 floored (keeps at
+     least min(energy,20), never wiped) + next card delayed 3s;
+     queue, cards, heart stamps and queued paid gifts are safe.
+     DAWN vs DUSK mood vote, first to 3 distinct, switchable, 45s
+     (dawn: cards flip x0.55 pace, queue moves fast; dusk: flips
+     x1.7 linger, each reveal feeds +8 candle energy). ECLIPSE
+     hazard: 3 distinct chanting ECLIPSE (or periodic, ~50s, while
+     a reading is on the table) vs CANDLE x3 distinct in 8s (+10
+     charge, +15 energy) or it bites (charge -15 floored at 0,
+     energy -30 floored keeping min(energy,10), next card delayed
+     4s). STARLIGHT x3 comeback: opens when 4+ wait in queue, for
+     the tail of the queue — STARLIGHT x3 distinct lifts the tail
+     up 2 spots (never past a front VIP), once per reading, re-armed
+     when a reading finishes. A golden AMULET to claim every 5
+     gifts (AMULET: +25 candle energy + shield vs the next aura
+     burst / eclipse bite). Candle Circle XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive)
+     and are intercepted BEFORE the 🔮/? join check — no depth word
+     contains 🔮 or ends in ?, so a depth word never joins the
+     queue, asks a question or floats a star; "aura?" or "🔮 AURA"
+     are ordinary asks and join like any question. Inactive
+     CANDLE/STARLIGHT/AMULET are no-ops with no XP. ---- */
+  var CREW_KEY = '113-mystic-tarot-crew';
+  var D = { charge: 0, auraClaims: 0, overflows: 0, overflowUntil: 0,
+    dawnVotes: 0, duskVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, candle: null,
+    candleWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, amuletClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, auraAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['New Soul', 'Candle Keeper', 'Star Reader', 'Moon Seer', 'Grand Oracle'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the candle circle.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { flipMult: 1, revealEnergy: 0 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'dawn') { d.flipMult = 0.55; }
+    else if (D.mode === 'dusk') { d.flipMult = 1.7; d.revealEnergy = 8; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ text: '🪬 The golden amulet shield absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function delayNextCard(ms) {
+    if (state.phase === 'shuffle' || state.phase === 'dealing')
+      state.nextAt = Math.max(state.nextAt, now()) + ms;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ text: '✨💨 Aura hit 100 unspent — AURA BURST!' });
+      if (!consumeShield('aura burst')) {
+        state.energy = Math.max(Math.min(state.energy, 20), state.energy - 40);
+        delayNextCard(3000);
+        setBanner('✨ AURA BURST! The candles gutter — claim AURA at 60-99!');
+        feed.push({ text: '✨ Aura burst: candle energy -40 floored (never wiped), next card delayed. Queue, cards, heart stamps and queued paid gifts safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  // Move a queued entry up `spots`, never past a VIP holding the front
+  // (unless the entry is VIP itself). Returns spots actually moved.
+  function liftInQueue(idx, spots) {
+    var entry = state.queue[idx];
+    var target = Math.max(0, idx - spots);
+    if (target === 0 && idx > 0 && state.queue[0].vip && !entry.vip) target = 1;
+    if (target >= idx) return 0;
+    state.queue.splice(idx, 1);
+    state.queue.splice(target, 0, entry);
+    return idx - target;
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.queue.length < 4) return;
+    var tail = state.queue[state.queue.length - 1];
+    D.comeback = { by: {}, count: 0, voters: [], target: tail.viewer.name };
+    feed.push({ text: '🌠 ' + tail.viewer.name + ' waits at the tail of the queue — chat comeback: STARLIGHT x3 to lift them!' });
+    setStatus('🌠 STARLIGHT x3 to lift ' + tail.viewer.name + ' from the queue tail!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.candle = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🌑 ECLIPSE! The parlour goes dark — chat CANDLE x3 in 8s!');
+    feed.push({ text: '🌑 ECLIPSE' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: CANDLE x3 in 8s or the dark bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.candle = null; D.hazardWins++;
+    if (consumeShield('eclipse')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.energy = Math.max(Math.min(state.energy, 10), state.energy - 30);
+    delayNextCard(4000);
+    setStatus('🌑 The eclipse bites — aura -15, candle energy guttered (floored)!');
+    feed.push({ text: '🌑 Eclipse bite: aura -15, candle energy -30 floored (never wiped), next card delayed. Queue, cards and queued paid gifts safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.auraClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.dawnVotes = 0; D.duskVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.candle = null;
+    D.candleWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.amuletClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.auraAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { aura: document.getElementById('d-aura'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.aura, '✨ AURA BURST!', 'd-bad');
+    else set(dEls.aura, D.charge >= 60 ? '✨ AURA ' + D.charge + '!' : '✨ aura ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌅DAWN ' + D.dawnVotes + '·🌆DUSK ' + D.duskVotes +
+      (D.mode === 'dawn' ? ' 🌅' : D.mode === 'dusk' ? ' 🌆' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🕯️ CANDLE ' + (D.candle ? D.candle.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🌠 STARLIGHT ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌑 ECLIPSE ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🪬 AMULET ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪬 amulet shield up', 'd-ready');
+    else set(dEls.context, '🪬 amulet ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Candle Circle XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'AURA') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.auraClaims++; awardXP(ev.viewer, 10);
+        var idx = queueIndexOf(name);
+        var moved = idx !== -1 ? liftInQueue(idx, 2) : 0;
+        if (moved > 0) {
+          feed.push({ text: '✨ AURA! ' + name + ' claims the aura and rises ' + moved +
+            ' spot' + (moved > 1 ? 's' : '') + ' in the queue, to #' + (queueIndexOf(name) + 1) + '!' });
+          setStatus('✨ AURA! ' + name + ' floats up the queue to #' + (queueIndexOf(name) + 1) + '!');
+        } else if (isCurrent(name) && !state.current.heartStamped) {
+          state.current.heartStamped = true; state.heartStamps++;
+          flareCandles();
+          feed.push({ text: '✨ AURA! ' + name + ' claims the aura — 💜 heart stamp on their own reading!' });
+          setStatus('✨ AURA! ' + name + '’s reading is heart-stamped! 💜');
+        } else {
+          feed.push({ text: '✨ AURA! ' + name + ' claims the aura for the table — +40 candle energy!' });
+          setStatus('✨ AURA! ' + name + ' pours aura into the candles!');
+          addEnergy(40);
+        }
+        starBurst(10);
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      } else if (Date.now() - (D.auraAt[name] || 0) >= 5000) {
+        D.auraAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '✨ stirs the aura — ' +
+          (D.charge + 6) + '/60 (AURA claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'DAWN' || word === 'DUSK') {
+      var vside = word === 'DAWN' ? 'dawn' : 'dusk';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'dawn') D.dawnVotes--; else if (prev === 'dusk') D.duskVotes--;
+        D.voters[name] = vside;
+        if (vside === 'dawn') D.dawnVotes++; else D.duskVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'dawn' ? '🌅 DAWN' : '🌆 DUSK') +
+          ' — DAWN ' + D.dawnVotes + ' · DUSK ' + D.duskVotes +
+          ' (first to 3 sets the parlour mood).' });
+        if (D.dawnVotes >= 3 || D.duskVotes >= 3) {
+          D.mode = D.dawnVotes >= 3 ? 'dawn' : 'dusk';
+          D.modeUntil = Date.now() + 45000;
+          D.dawnVotes = 0; D.duskVotes = 0; D.voters = {};
+          feed.push({ text: D.mode === 'dawn'
+            ? '🌅 DAWN mood for 45s — cards flip fast, the queue flows!'
+            : '🌆 DUSK mood for 45s — cards linger, each reveal feeds the candles +8!' });
+          render();
+        }
+      }
+    } else if (word === 'ECLIPSE') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🌑 the candles hold — no eclipse right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌑 ECLIPSE ' + D.chantVotes +
+          '/3 — the candlelight thins…' });
+      }
+    } else if (word === 'CANDLE') {
+      if (Date.now() < D.hazardUntil && D.candle && !D.candle.by[name]) {
+        D.candle.by[name] = 1; D.candle.count++;
+        awardXP(ev.viewer, 5);
+        if (D.candle.count >= 3) {
+          D.hazardUntil = 0; D.candle = null; D.candleWins++;
+          setStatus('🕯️ CANDLE — chat relights the parlour, reading on!');
+          feed.push({ text: '🕯️ CANDLE — chat relights the parlour, +10 aura, +15 candle energy.' });
+          flareCandles();
+          addEnergy(15);
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ CANDLE ' + D.candle.count + '/3 — relight the parlour!' });
+      }
+    } else if (word === 'STARLIGHT') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          var tidx = queueIndexOf(target);
+          var lifted = tidx !== -1 ? liftInQueue(tidx, 2) : 0;
+          starBurst(12);
+          feed.push({ text: '🌠 STARLIGHT — chat comeback! ' +
+            voters.join(', ') + ' lift ' + target + ' from the queue tail' +
+            (lifted > 0 ? ' up ' + lifted + ' spot' + (lifted > 1 ? 's' : '') +
+              ', to #' + (queueIndexOf(target) + 1) + '!' : '!') });
+          setStatus('🌠 STARLIGHT! ' + target + ' rises from the tail of the queue!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🌠 STARLIGHT ' + D.comeback.count + '/3 — keep shining…' });
+      }
+    } else if (word === 'AMULET') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.amuletClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        starBurst(10);
+        feed.push({ text: '🪬 ' + name + ' claims the golden AMULET — +25 candle energy, and ' +
+          'its shine shields the parlour from the next aura burst or eclipse.' });
+        setStatus('🪬 AMULET! ' + name + ' takes the golden amulet!');
+        TikLive.audio.fanfare();
+        addEnergy(25);
+        render();
+        checkComeback();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ text: '🪬 A golden AMULET glints on the velvet — chat: AMULET to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic eclipse, hazard expiry, mood expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase !== 'idle' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.candle && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE the 🔮/? join check
+    // (none contains 🔮 or ends in ?), so a depth word never joins
+    // the queue or asks a question
+    if (['AURA', 'DAWN', 'DUSK', 'ECLIPSE', 'CANDLE', 'STARLIGHT', 'AMULET'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim();
     var asks = text.indexOf('🔮') !== -1 || /[?？]\s*$/.test(text);
     if (asks) {
       state.lastEvent = 'ask:' + viewer.name;
+      var wasIn = isCurrent(viewer.name) || queueIndexOf(viewer.name) !== -1;
       joinQueue(viewer, text, {});
+      if (!wasIn) awardXP(ev.viewer, 2); // depth candle-circle XP
     } else {
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) { // depth: plain chat raises aura
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       // Ordinary comments float as stars; they never interrupt.
       if (state.cooldowns.check('star:' + viewer.name, SETTINGS.commentCooldownMs)) {
         floatingStar(viewer.name, '✨');
@@ -1214,6 +1537,7 @@
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise aura
     if (state.current) state.current.likes += batch;
     addEnergy(batch * SETTINGS.energyPerLike);
     render();
@@ -1225,6 +1549,7 @@
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     rememberViewer(ev.viewer);
+    depthGift(ev); // depth: gifts raise aura, earn XP, drop amulets
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
     render();
   });
@@ -1234,6 +1559,7 @@
     state.lastEvent = 'follow:' + viewer.name;
     floatingStar(viewer.name, '💜');
     feed.push({ viewer: viewer, text: '➕ followed — welcome pull!' });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise aura
     TikLive.audio.pop();
     if (SETTINGS.welcomePullOnFollow && !isCurrent(viewer.name) &&
         queueIndexOf(viewer.name) === -1) {
@@ -1249,6 +1575,7 @@
     state.lastEvent = 'share:' + viewer.name;
     starBurst(18, '🔁 ' + viewer.name + ' shared — a starburst over the table!');
     feed.push({ viewer: viewer, text: '🔁 shared — ✨ starburst' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise aura
     TikLive.audio.pop();
     addEnergy(SETTINGS.shareEnergy);
     render();
@@ -1408,6 +1735,7 @@
       ? '🏆 Reading of the hour: ' + state.best.name + ' · ❤️ ' +
         TikLive.fmtNum(state.best.likes) + ' likes during their reading'
       : '🏆 Reading of the hour: waiting for the first reading…';
+    if (typeof renderDepth === 'function') renderDepth();
   }
 
   function updateTensionAttractPrompt() {
@@ -1428,13 +1756,13 @@
     tEl.style.display = msg ? 'block' : 'none';
     var cta = $('mt-cta');
     if (state.phase === 'idle' && !state.queue.length)
-      cta.innerHTML = '🔮 Comment <b>🔮</b> or ask a question — your reading starts right away!';
+      cta.innerHTML = '🔮 Comment <b>🔮</b> or ask a question · ✨ AURA claims aura 60-99 · 🌅 DAWN/🌆 DUSK vote · 🪬 AMULET golden claim';
     else if (state.phase === 'verdict')
-      cta.innerHTML = '📸 Screenshot the verdict! · 🔮 type 🔮 to join the queue';
+      cta.innerHTML = '📸 Screenshot the verdict! · 🔮 type 🔮 to join · ✨ AURA 60-99 · 🌠 STARLIGHT lifts the queue tail';
     else if (state.queue.length >= 3)
-      cta.innerHTML = '👑 Medium gift = VIP queue jump · large = jump + 5-card spread';
+      cta.innerHTML = '👑 Medium gift = VIP jump · large = jump + 5 cards · 🌠 STARLIGHT x3 lifts the tail · 🪬 AMULET';
     else
-      cta.innerHTML = '💬 🔮 or a question = join the queue · ❤️ likes = candle energy · ➕ follow = welcome pull · 🔁 share = starburst';
+      cta.innerHTML = '💬 🔮/question = join · ❤️ likes = candle energy · ✨ AURA 60-99 · 🌅 DAWN/🌆 DUSK · 🌑 ECLIPSE vs 🕯️ CANDLE';
     var attract = $('mt-attract');
     if (state.phase === 'idle' && !state.queue.length && !state.current) {
       attract.style.display = 'flex';
@@ -1503,6 +1831,7 @@
     settings: SETTINGS,
     reset: function () {
       state = freshState();
+      if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh table)
       store.clear();
       $('mt-verdict').classList.add('hidden');
       renderIdle();
@@ -1534,7 +1863,25 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, auraClaims: D.auraClaims, overflows: D.overflows,
+        dawnVotes: D.dawnVotes, duskVotes: D.duskVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, candle: D.candle ? D.candle.count : null,
+        candleWins: D.candleWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, amuletClaims: D.amuletClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

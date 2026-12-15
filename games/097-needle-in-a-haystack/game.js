@@ -229,6 +229,9 @@
     setLast(null, '🌾 Round ' + state.round + ' — a fresh haystack! Comment a square like <b>B4</b> to search it.');
     feed.push({ viewer: null, text: '🌾 Round ' + state.round + ' — needle hidden somewhere in A1–' +
       zoneName(cellCount() - 1) + '!' });
+    if (typeof D !== 'undefined' && D) { // depth: LANTERN re-arms per round
+      D.lantern = null; D.lanternUsed = false; renderDepth();
+    }
     renderAll(); save();
     // Paid gifts sent during the ceremony apply now — never dropped.
     var queued = state.pendingGifts.splice(0, state.pendingGifts.length);
@@ -247,6 +250,8 @@
     if (found && finderViewer) {
       state.finder = { name: finderViewer.name, zone: zoneName(state.needle), how: how };
       state.finds[finderViewer.name] = (state.finds[finderViewer.name] || 0) + 1;
+      if (['Farmhand 🤖', 'Streamer', 'The wind'].indexOf(finderViewer.name) === -1)
+        awardXP(finderViewer, 25); // depth: finder bonus
     }
     var hero = found ? finderViewer : null;
     $('nh-banner').className = found ? 'found' : 'expired';
@@ -331,6 +336,9 @@
     setHintStrip(warmth(d) + ' Last search: <b>' + zoneName(idx) + '</b> by ' +
       TikLive.escapeHtml(ev.viewer.name) + '. Type <b>HINT</b> for a clue!');
     TikLive.audio.beep(d <= 2 ? 880 : 440, 110);
+    if (ev.viewer.name !== 'Farmhand 🤖' && ev.viewer.name !== 'Streamer') {
+      awardXP(ev.viewer, 2); addCharge(2); // depth: searching raises the glint
+    }
     renderAll();
   }
   function giveHint(viewer, sourceLabel) {
@@ -341,7 +349,15 @@
     var left = nc < halfC, top = nr < halfR;
     state.hintCells = {};
     var label;
-    if (SETTINGS.hintAccuracy === 'half') {
+    if (typeof modeActive === 'function' && modeActive('sift')) {
+      // depth SIFT tactic: precise 2x2 patch instead of the quadrant
+      var c0 = Math.floor(nc / 2) * 2, r0 = Math.floor(nr / 2) * 2;
+      for (var sr = r0; sr < r0 + 2; sr++)
+        for (var sc = c0; sc < c0 + 2; sc++)
+          state.hintCells[sr * SETTINGS.gridCols + sc] = true;
+      label = 'the glowing 2×2 patch (' + COLS[c0] + '–' + COLS[c0 + 1] +
+        ', rows ' + (r0 + 1) + '–' + (r0 + 2) + ')';
+    } else if (SETTINGS.hintAccuracy === 'half') {
       for (var i = 0; i < cellCount(); i++) {
         if ((i % SETTINGS.gridCols < halfC) === left) state.hintCells[i] = true;
       }
@@ -365,21 +381,25 @@
     renderAll();
   }
   function windGust(viewer) {
-    var open = [];
-    state.cells.forEach(function (c, i) { if (!c.searched) open.push(i); });
-    if (!open.length) return;
-    var idx = open[Math.floor(rng() * open.length)];
-    state.cells[idx] = { searched: true, by: viewer ? viewer.name : 'Wind' };
-    state.lastEvent = { actor: viewer ? viewer.name : 'Wind', action: 'wind', zone: zoneName(idx) };
-    if (idx === state.needle) {
-      renderAll();
-      endRound(true, viewer ? rememberViewer({ viewer: viewer }) : null,
-        'when a wind gust cleared ' + zoneName(idx));
-      return;
+    // depth RAKE tactic: a gust clears 2 patches instead of 1
+    var patches = (typeof depthDeltaObj === 'function') ? depthDeltaObj().gustPatches : 1;
+    for (var p = 0; p < patches; p++) {
+      var open = [];
+      state.cells.forEach(function (c, i) { if (!c.searched) open.push(i); });
+      if (!open.length) return;
+      var idx = open[Math.floor(rng() * open.length)];
+      state.cells[idx] = { searched: true, by: viewer ? viewer.name : 'Wind' };
+      state.lastEvent = { actor: viewer ? viewer.name : 'Wind', action: 'wind', zone: zoneName(idx) };
+      if (idx === state.needle) {
+        renderAll();
+        endRound(true, viewer ? rememberViewer({ viewer: viewer }) : null,
+          'when a wind gust cleared ' + zoneName(idx));
+        return;
+      }
+      feed.push({ viewer: viewer, text: '🌬️ wind gust clears ' + zoneName(idx) + ' — no needle there!' });
+      setHintStrip('🌬️ ' + SETTINGS.likesPerGust + ' likes! A wind gust cleared <b>' +
+        zoneName(idx) + '</b> — just hay. Keep tapping ❤️');
     }
-    feed.push({ viewer: viewer, text: '🌬️ wind gust clears ' + zoneName(idx) + ' — no needle there!' });
-    setHintStrip('🌬️ ' + SETTINGS.likesPerGust + ' likes! A wind gust cleared <b>' +
-      zoneName(idx) + '</b> — just hay. Keep tapping ❤️');
     TikLive.audio.beep(660, 140);
     renderAll();
   }
@@ -482,6 +502,322 @@
     renderAll(); save();
   }
 
+  /* ---- DEPTH PASS (bespoke needle-in-a-haystack; round loop
+     unchanged): Glint charge — likes (+1 per 10), plain chat (+3,
+     5s per-viewer gate), successful guesses (+2), HINT asks (+2)
+     and MAGNET pumps (+6, 5s) raise the glint, gifts (+6/+10/+14
+     by tier), shares and follows (+5) too; at 60-99 MAGNET claims
+     it: the magnet sweeps 3 random unsearched squares clear for
+     the claimer (finding the needle crowns them) and adds +10s to
+     the round timer. At 100 unspent a HAY AVALANCHE re-covers up
+     to 4 searched squares, floored so at least half the searched
+     squares always stay searched — progress is never wiped.
+     RAKE vs SIFT tactic vote, first to 3 distinct, switchable,
+     45s (rake: wind gusts clear 2 patches and guess cooldown
+     halves 1500->750ms; sift: hints glow a precise 2x2 patch,
+     4 cells, instead of the 3x3 quadrant). GOAT hazard: 3
+     distinct viewers chanting GOAT (or the periodic armed herd,
+     3+ viewers) vs FENCE x3 distinct in 8s (+10 charge) or the
+     goats trample: charge -15 and up to 3 searched squares
+     re-covered, same half-searched floor. LANTERN x3 comeback:
+     once half the grid (18/36) is searched with the needle still
+     hidden, LANTERN x3 distinct lights the quadrant hint, clears
+     2 squares for the third lighter and adds +15s — once per
+     round, re-armed each new haystack. A GOLDEN FORK to claim
+     (FORK: shield vs the next avalanche/trample + a quadrant
+     hint) every 5 gifts. Farmhand XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive)
+     and are intercepted BEFORE coordinate/HINT handling, so a
+     depth word never searches a square or asks a hint by itself;
+     inactive FENCE/LANTERN/FORK are no-ops with no XP. ---- */
+  var FARM_KEY = '097-needle-in-a-haystack-farmhands';
+  var D = { charge: 0, magnetClaims: 0, overflows: 0, overflowUntil: 0,
+    lastAvalancheRecovered: 0,
+    rakeVotes: 0, siftVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, fence: null,
+    fenceWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    lantern: null, lanternWins: 0, lanternUsed: false,
+    goldenPending: 0, forkClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, magnetAt: {} };
+  try { var savedFans = JSON.parse(localStorage.getItem(FARM_KEY) || '{}');
+    if (savedFans && typeof savedFans === 'object') D.fans = savedFans; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Hay Hand', 'Searcher', 'Fork Pro', 'Needle Hunter', 'Haystack Legend'];
+  function saveFans() { try { localStorage.setItem(FARM_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name || typeof D === 'undefined' || !D) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' on the farm.' }); }
+    saveFans();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function modeActive(m) {
+    return typeof D !== 'undefined' && D && D.mode === m && Date.now() < D.modeUntil;
+  }
+  // Depth deltas hooked into the real search mechanics.
+  function depthDeltaObj() {
+    return { gustPatches: modeActive('rake') ? 2 : 1,
+      hintCells: modeActive('sift') ? 4 : 9,
+      guessCooldownMs: modeActive('rake')
+        ? Math.round(SETTINGS.guessCooldownMs / 2) : SETTINGS.guessCooldownMs };
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🍴 The golden fork shields the haystack from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Re-cover up to maxN searched squares, floored: at least half the
+  // searched squares always stay searched (needle cell never touched).
+  function recoverSquares(maxN) {
+    var searchedIdx = [];
+    state.cells.forEach(function (c, i) { if (c.searched && i !== state.needle) searchedIdx.push(i); });
+    var n = Math.min(maxN, Math.floor(searchedIdx.length / 2));
+    for (var k = 0; k < n; k++) {
+      var pick = Math.floor(rng() * searchedIdx.length);
+      var idx = searchedIdx.splice(pick, 1)[0];
+      state.cells[idx] = { searched: false, by: null };
+    }
+    return n;
+  }
+  // Clear n random unsearched squares for a viewer; finding the
+  // needle crowns them, exactly like a guess/UFO/wind find.
+  function clearPatches(viewer, n, how) {
+    var cleared = 0;
+    for (var k = 0; k < n; k++) {
+      var open = [];
+      state.cells.forEach(function (c, i) { if (!c.searched) open.push(i); });
+      if (!open.length) break;
+      var idx = open[Math.floor(rng() * open.length)];
+      state.cells[idx] = { searched: true, by: viewer.name };
+      credit(viewer.name, 1);
+      cleared++;
+      state.lastEvent = { actor: viewer.name, action: 'depth-clear', zone: zoneName(idx) };
+      if (idx === state.needle) {
+        renderAll();
+        endRound(true, rememberViewer({ viewer: viewer }), how + ' ' + zoneName(idx));
+        return cleared;
+      }
+    }
+    renderAll();
+    return cleared;
+  }
+  function addCharge(n) {
+    if (n <= 0 || typeof D === 'undefined' || !D) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      if (state.phase === 'search') {
+        feed.push({ viewer: null, text: '🌾💨 Glint hit 100 unspent — HAY AVALANCHE!' });
+        if (!consumeShield('hay avalanche')) {
+          D.lastAvalancheRecovered = recoverSquares(4);
+          setHintStrip('🌾💨 HAY AVALANCHE! ' + D.lastAvalancheRecovered +
+            ' searched square(s) buried again — claim <b>MAGNET</b> at 60-99!');
+          feed.push({ viewer: null, text: '🌾💨 Avalanche re-covered ' +
+            D.lastAvalancheRecovered + ' searched square(s) (half the search always survives).' });
+          TikLive.audio.thud();
+          burst('🌾');
+          renderAll();
+        }
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkLantern() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.lantern || D.lanternUsed || state.phase !== 'search') return;
+    if (searchedCount() < Math.ceil(cellCount() / 2)) return;
+    D.lantern = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🏮 Half the hay searched and the needle still hides — ' +
+      'chat comeback: LANTERN x3 for a hint, 2 cleared squares and +15s!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.fence = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setHintStrip('🐐 GOATS in the haystack! Chat <b>FENCE</b> x3 in 8s!');
+    feed.push({ viewer: null, text: '🐐 GOAT HERD' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: FENCE x3 in 8s or they trample the search!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.fence = null; D.hazardWins++;
+    if (consumeShield('goat trample')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var recovered = recoverSquares(3);
+    setHintStrip('🐐 The goats trampled the haystack — glint -15, ' + recovered + ' square(s) buried!');
+    feed.push({ viewer: null, text: '🐐 Goat trample: glint -15, ' + recovered +
+      ' searched square(s) re-covered (half the search always survives).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.magnetClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.lastAvalancheRecovered = 0;
+    D.rakeVotes = 0; D.siftVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.fence = null;
+    D.fenceWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.lantern = null; D.lanternWins = 0; D.lanternUsed = false;
+    D.goldenPending = 0; D.forkClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.magnetAt = {};
+    try { localStorage.removeItem(FARM_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { magnet: document.getElementById('d-magnet'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.magnet, '🌾💨 AVALANCHE!', 'd-bad');
+    else set(dEls.magnet, D.charge >= 60 ? '🧲 MAGNET ' + D.charge + '!' : '🧲 glint ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌾RAKE ' + D.rakeVotes + '·🔍SIFT ' + D.siftVotes +
+      (modeActive('rake') ? ' 🌾' : modeActive('sift') ? ' 🔍' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐐 FENCE ' + (D.fence ? D.fence.count : 0) + '/3', 'd-bad');
+    else if (D.lantern) set(dEls.context, '🏮 LANTERN ' + D.lantern.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🐐 GOAT ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🍴 FORK ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🍴 golden shield up', 'd-ready');
+    else set(dEls.context, '🍴 fork ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Farmhand XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'MAGNET') {
+      if (D.charge >= 60 && state.phase === 'search') {
+        D.charge = 0; D.magnetClaims++; awardXP(ev.viewer, 10);
+        state.roundEndsAt += 10000;
+        burst('🧲');
+        feed.push({ viewer: null, text: '🧲 MAGNET! ' + name +
+          ' claims the glint — magnet sweeps 3 squares clear, +10s on the clock!' });
+        setHintStrip('🧲 <b>' + TikLive.escapeHtml(name) +
+          '</b> claimed the MAGNET — 3 squares swept, +10s!');
+        TikLive.audio.fanfare();
+        clearPatches(ev.viewer, 3, 'when their magnet swept');
+      } else if (D.charge < 60 && Date.now() - (D.magnetAt[name] || 0) >= 5000) {
+        D.magnetAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🧲 raises the glint — ' +
+          (D.charge + 6) + '/60 (MAGNET claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'RAKE' || word === 'SIFT') {
+      var vside = word === 'RAKE' ? 'rake' : 'sift';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'rake') D.rakeVotes--; else if (prev === 'sift') D.siftVotes--;
+        D.voters[name] = vside;
+        if (vside === 'rake') D.rakeVotes++; else D.siftVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'rake' ? '🌾 RAKE' : '🔍 SIFT') +
+          ' — RAKE ' + D.rakeVotes + ' · SIFT ' + D.siftVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.rakeVotes >= 3 || D.siftVotes >= 3) {
+          D.mode = D.rakeVotes >= 3 ? 'rake' : 'sift';
+          D.modeUntil = Date.now() + 45000;
+          D.rakeVotes = 0; D.siftVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'rake'
+            ? '🌾 RAKE tactic for 45s — wind gusts clear 2 patches, guess cooldown halved!'
+            : '🔍 SIFT tactic for 45s — hints glow a precise 2×2 patch!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'GOAT') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐐 the fence is mended — no goats right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🐐 GOAT ' + D.chantVotes +
+          '/3 — the herd is gathering!' });
+      }
+    } else if (word === 'FENCE') {
+      if (Date.now() < D.hazardUntil && D.fence && !D.fence.by[name]) {
+        D.fence.by[name] = 1; D.fence.count++;
+        awardXP(ev.viewer, 5);
+        if (D.fence.count >= 3) {
+          D.hazardUntil = 0; D.fence = null; D.fenceWins++;
+          setHintStrip('🚧 Fence mended — goats out, search on!');
+          feed.push({ viewer: null, text: '🚧 FENCE — chat mends the fence, +10 glint charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🚧 FENCE ' + D.fence.count + '/3 — mend it!' });
+      }
+    } else if (word === 'LANTERN') {
+      if (D.lantern && state.phase === 'search' && !D.lantern.by[name]) {
+        D.lantern.by[name] = 1; D.lantern.count++;
+        D.lantern.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.lantern.count >= 3) {
+          var voters = D.lantern.voters;
+          D.lantern = null; D.lanternUsed = true; D.lanternWins++;
+          state.roundEndsAt += 15000;
+          burst('🏮');
+          feed.push({ viewer: null, text: '🏮 LANTERN — chat comeback! ' +
+            voters.join(', ') + ' light the haystack: quadrant hint, 2 squares cleared, +15s!' });
+          setHintStrip('🏮 LANTERN lit — hint glowing, +15s, 2 squares cleared!');
+          TikLive.audio.fanfare();
+          giveHint(ev.viewer, 'lantern');
+          clearPatches(ev.viewer, 2, 'when the lantern light swept');
+        } else feed.push({ viewer: ev.viewer, text: '🏮 LANTERN ' + D.lantern.count + '/3 — light the haystack!' });
+      }
+    } else if (word === 'FORK') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.forkClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        burst('🍴');
+        feed.push({ viewer: null, text: '🍴 ' + name +
+          ' claims the GOLDEN FORK — its shine shields the haystack from the next avalanche or goat trample, plus a quadrant hint!' });
+        setHintStrip('🍴 GOLDEN FORK! <b>' + TikLive.escapeHtml(name) + '</b> takes the golden fork!');
+        TikLive.audio.fanfare();
+        if (state.phase === 'search') giveHint(ev.viewer, 'golden fork');
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🍴 A GOLDEN FORK gleams in the hay — chat: FORK to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 8 : 5);
+    addCharge(tier === 'large' ? 14 : tier === 'medium' ? 10 : 6);
+    checkLantern();
+  }
+  renderDepth();
+  // depth: periodic goat herd, hazard expiry, tactic expiry, lantern watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(state.viewers).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.fence && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkLantern();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ rendering
   function renderGrid() {
     var t = now();
@@ -540,13 +876,18 @@
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     rememberViewer(ev);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE coordinate/HINT handling
+    if (['MAGNET', 'RAKE', 'SIFT', 'GOAT', 'FENCE', 'LANTERN', 'FORK'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var text = String(ev.text || '').trim();
     var m = text.toUpperCase().match(new RegExp('\\b([' + COLS + '])\\s*-?\\s*([1-' +
       SETTINGS.gridRows + '])\\b'));
     if (m) {
       var idx = (Number(m[2]) - 1) * SETTINGS.gridCols + COLS.indexOf(m[1]);
       if (state.phase === 'search' &&
-          !state.cooldowns.check('guess:' + ev.viewer.name, SETTINGS.guessCooldownMs)) {
+          !state.cooldowns.check('guess:' + ev.viewer.name, depthDeltaObj().guessCooldownMs)) {
         feed.push({ viewer: ev.viewer, text: '⏳ guess cooldown — one search per ' +
           Math.round(SETTINGS.guessCooldownMs / 1000) + 's!' });
         return;
@@ -560,8 +901,12 @@
         feed.push({ viewer: ev.viewer, text: '⏳ hint cooldown — keep searching!' });
         return;
       }
+      awardXP(ev.viewer, 1); addCharge(2); // depth: asking raises the glint
       giveHint(ev.viewer, ev.viewer.name + ' asked');
       return;
+    }
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat raises the glint
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
     }
     if (state.cooldowns.check('cheer:' + ev.viewer.name, 3000)) {
       feed.push({ viewer: ev.viewer, text: '🌾 cheers the searchers on — comment a square like C5!' });
@@ -576,11 +921,13 @@
       state.pendingLikes -= SETTINGS.likesPerGust;
       if (state.phase === 'search') windGust(ev.viewer);
     }
+    addCharge(Math.floor(n / 10)); // depth: likes raise the glint
     renderAll();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     applyGift(ev);
+    depthGift(ev, TikLive.tier(ev.coins)); // depth: gifts raise the glint, earn XP, drop golden forks
   });
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
@@ -590,6 +937,7 @@
     feed.push({ viewer: ev.viewer, text: '🔁 shared — hay rain over the farm! 🌾' });
     setHintStrip('🔁 <b>' + TikLive.escapeHtml(ev.viewer.name) +
       '</b> shared the stream — hay rain! Comment a square to search!');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise the glint
     TikLive.audio.pop();
     renderAll();
   });
@@ -603,6 +951,7 @@
     } else {
       feed.push({ viewer: ev.viewer, text: '➕ followed the farm! 🌾' });
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise the glint
     TikLive.audio.chaChing();
     renderAll();
   });
@@ -1309,13 +1658,36 @@
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
         totalFollows: state.totalFollows, totalJoins: state.totalJoins,
-        totalGuesses: state.totalGuesses
+        totalGuesses: state.totalGuesses,
+        roundRemainingMs: state.phase === 'search'
+          ? Math.max(0, state.roundEndsAt - Date.now()) : 0,
+        hintCellCount: Object.keys(state.hintCells).length,
+        charge: D.charge, magnetClaims: D.magnetClaims, overflows: D.overflows,
+        lastAvalancheRecovered: D.lastAvalancheRecovered,
+        rakeVotes: D.rakeVotes, siftVotes: D.siftVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDeltaObj(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        fence: D.fence ? D.fence.count : null,
+        fenceWins: D.fenceWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        lantern: D.lantern ? D.lantern.count : null,
+        lanternWins: D.lanternWins, lanternUsed: D.lanternUsed,
+        goldenPending: D.goldenPending, forkClaims: D.forkClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        farmXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFarmhand: (function () { var tp = topFan();
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     },
     reset: function () {
       rngState = SETTINGS.needleSeed;
       state = freshState();
       store.clear();
+      if (typeof D !== 'undefined' && D) resetDepthAll();
       newRound(true);
     }
   });

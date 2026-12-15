@@ -70,6 +70,45 @@ number, army count, last ruler, ruler-progress bar, territories-held
 leaderboard (with soldier/tank/plane counts) and the war feed. The
 last battle result is pinned above the columns.
 
+## Depth pass (chat systems; map/session loop unchanged)
+
+One 48px strip under the header (scene unchanged at 951px). No
+round change was added: the session timer, final war, dice battles,
+rebellion bonus, ruler ceremony and new-map re-landing work exactly
+as before; drum charge, war mode, golden banners and shield carry
+across maps. Depth words are exact-match and intercepted before the
+country-land/march comment path, so a depth word from a new viewer
+never lands an army or marches itself (only a successful DRUM/BANNER
+benefit lands one as an independent army); inactive
+RALLY/REINFORCE/BANNER are no-ops. Bot armies never charge the drum
+or earn XP.
+
+- **🥁 War drum / DRUM surge** — DRUM pumps +6 (5s per viewer);
+  likes +1 per 10-like batch (capped +10 per like event), plain chat
+  that lands/marches +3 (5s gate), gifts +6/+10/+14 by tier,
+  share/follow +5. At 60–99 DRUM claims a surge: the claimer rallies
+  +25 soldiers and a tank. At 100 unspent a mutiny trims every army
+  by 8 soldiers, floored at 5 — territories, tanks and planes are
+  never touched and no army is deleted.
+- **⚡ BLITZ vs 🧱 FORTIFY war vote** — first to 3 distinct voters,
+  switchable, 45s. Blitz: a landed comment march also rallies +3
+  soldiers. Fortify: every gift brings +5 extra soldiers.
+- **🏳️ Desertion vs RALLY x3** — 3 distinct DESERTION chants (or
+  periodic, crew 3+) vs RALLY x3 distinct in 8s (+10 drum); expiry
+  bites: every army −6 soldiers floored at 5, drum −15, land safe.
+- **🆘 REINFORCE x3 comeback** — with 3+ human armies and the
+  weakest human army (fewest territories, then fewest soldiers) 60+
+  soldiers behind the strongest, REINFORCE x3 distinct reinforces
+  the locked weakest army +30 soldiers and a tank. Once per map: it
+  re-arms when a fresh map loads.
+- **🚩 Golden banner** — every 5 gifts; BANNER claims +20 soldiers
+  and a shield vs the next mutiny or desertion bite.
+- **🏆 General XP** — ranks Recruit → Soldier → Sergeant → Captain
+  → General, persisted in localStorage.
+
+Proof: `node tests/depth-089.mjs` (48 checks), screenshots
+`tests/screenshots/depth/089-*.png`.
+
 ## Edge cases
 
 - **Spam** — march rate limit per viewer, battle cooldown per army,

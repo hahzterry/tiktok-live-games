@@ -24,6 +24,28 @@ joins you to it) — a paid gift always does something. Flip
 `defaultGiftSide` to `'left'`/`'right'` to change that. Gifts sent
 between rounds bank a drop into the next round's opening.
 
+## Depth systems
+
+- **🌀 Spin charge / `SPIRAL`** — likes (+1 per 10), plain chat (+3,
+  5s gate), `SPIRAL` pumps (+6), gifts (+6/+10/+14), follows/shares
+  (+5) charge it. Claim `SPIRAL` at 60–99: your side's ball drops 2
+  floors (banked to the next duel between rounds) + shield. At 100
+  unspent the leader slips back 2 floors, floored at the halfway
+  checkpoint/top (tie: both slip 1).
+- **🛢️ `GREASE` vs 📌 `SPIKES` vote** — first to 3 distinct viewers,
+  switchable, 45s. Grease: small gifts drop +1 extra floor. Spikes:
+  medium steals push the rival up 2 floors.
+- **🌬️ Tower wobble** — `WOBBLE` x3 distinct (or periodic, 3+ side
+  members) vs `STEADY` x3 in 8s (+10 charge); expiry slips the leader
+  2 (checkpoint-floored) and costs 15 charge.
+- **🪜 `LADDER` x3 comeback** — a side trailing by 3+ floors locks in;
+  3 distinct `LADDER` drops it 2 floors. Once per round, re-arms next.
+- **🟡 Golden orb** — every 5 gifts, `ORB` claims it: your side drops
+  1 floor + shield. A shield blocks one slip/wobble bite.
+- **🏆 Helix Crew XP** — contributors earn XP/ranks (persisted in
+  localStorage). Depth words never join a side; an unjoined claimer
+  backs the trailing side without joining.
+
 ## Input → action table
 
 | Input | Effect | Notes |

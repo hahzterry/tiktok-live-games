@@ -33,6 +33,49 @@ Unjoined likers' likes also count for the trailing side (likers
 don't auto-join). Pushes sent during the round-end recap are banked
 and fire when the next round starts.
 
+## Depth pass (2026-12-15)
+
+Bespoke systems on one compact 48px depth strip below the header
+(scene height unchanged at 966px); all depth words are exact-match
+(case-insensitive) and intercepted before the A/B join path, so they
+never join a side or push by themselves — only a successful
+HEAVE/GLOVE benefit auto-backs the trailing side, and inactive
+BRACE/RALLY/GLOVE are no-ops (no XP):
+
+- **Magma pressure / HEAVE** — likes (+1 per 10), plain chat (+3,
+  5s per-viewer gate), HEAVE pumps (+6, 5s), gifts (+6/+10/+14 by
+  tier), shares and follows (+5) raise the magma. At 60–99, **HEAVE**
+  claims it: the claimer's side shoves +6 units at once. At 100
+  unspent a **lava surge** shoves the leading champ back 8 units
+  toward centre, floored at centre — scores and push power are
+  never wiped.
+- **SURGE vs ANCHOR vote** — first to 3 distinct voters (switchable)
+  sets the tactic for 45s: SURGE gives every viewer push +1 bonus
+  unit; ANCHOR pauses the centre decay (0.25 → 0/s).
+- **QUAKE / BRACE** — 3 distinct viewers chanting **QUAKE** (or the
+  periodic armed quake with 3+ sided viewers) starts an 8s hazard;
+  **BRACE** x3 distinct holds the platform (+10 magma), or expiry
+  bites: magma −15 (floored) and the meter halved toward centre.
+- **RALLY comeback** — a side trailing by 16+ units (half the edge)
+  opens **RALLY** x3 distinct: the locked trailing side shoves +8.
+  Once per round, re-armed each round.
+- **Golden glove** — every 5 gifts a golden glove drops; **GLOVE**
+  claims it for a +5 shove and a shield against the next lava
+  surge or quake bite.
+- **Push Crew XP ranks** — Pusher / Shove Crew / Bruiser / Titan /
+  Lava Legend (0/10/25/50/100 XP), persisted in localStorage
+  (`098-push-battle-fans`); reset clears them.
+
+Proof: `node tests/depth-098.mjs` — 50/50 (idle/strip geometry,
+inactive no-ops, normal A/B/gift/like/share/follow flow, vote
+deltas, 59/60/99/100 boundaries with setback floor, quake brace +
+expiry, glove + shield, rally re-arm per round, XP persistence,
+flood, 0 pageerrors), screenshots
+`tests/screenshots/depth/098-{idle,busy,phone}.png` vision-read.
+Weak spots: magma has no decay; periodic quake is armed but not
+waited out in the test; engine legend/MVP cards transiently cover
+the scene top in floods (pre-existing).
+
 ## Input → action table
 
 | Input | Effect | Magnitude / cooldown |

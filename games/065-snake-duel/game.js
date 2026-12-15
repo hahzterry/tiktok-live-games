@@ -257,6 +257,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       totalComments: state.totalComments, totalShares: state.totalShares,
       totalFollows: state.totalFollows, totalJoins: state.totalJoins };
     state = freshState();
+    resetSessionDepth(); // depth: fresh venom/vote/eagle/rally/egg/shield each duel (crew XP persists)
     state.supporters = keepSupporters;
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
     for (var i = 0; i < SETTINGS.ambientOrbs; i++) spawnOrb(null, false);
@@ -940,6 +941,247 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ' — ' + state.wins.B + ', supporters are back!' });
   }
 
+
+  /* ---- DEPTH PASS (bespoke snake duel): VENOM — STRIKE taps the fangs
+     (+6 venom, 5s per-viewer) and normal chat/likes/gifts/shares/follows
+     also charge it; at 60-99 STRIKE is a fang strike for the claimer's
+     snake (+20 pts, +2 length, speed boost, 4-orb burst), at 100 unspent
+     the VENOM OVERFLOWS (leading snake -10 pts, sheds 3 segments, its top
+     supporter -10 pts). FANG vs COIL vote, first to 3, switchable, 45s
+     (fang: gifts +5 venom and +5 supporter pts; coil: likes charge venom
+     double). Stadium EAGLE hazard (periodic, also chat-spotted EAGLE once
+     3+ snake crew stand) vs DIVE x3 distinct in 8s (+10 venom) or the
+     eagle scatters the leading snake (-12 pts, -2 length, top supporter
+     -10 pts). RALLY x3 comeback: once a side trails by 15+ pts, chat
+     rallies it (+15 pts, +2 length, speed boost), once per duel. A GOLDEN
+     EGG to claim (EGG: golden orb at your snake + crown, +20 supporter
+     pts, shield vs the next overflow/eagle penalty) every 5 gifts. Snake
+     Crew XP ranks persisted in localStorage. All depth words exact-match,
+     no-op while a round/duel celebration banner is up (break/duel-end). ---- */
+  var CREW_KEY = '065-snake-duel-crew';
+  var D = { venom: 0, strikeClaims: 0, overflows: 0, overflowUntil: 0,
+    fangVotes: 0, coilVotes: 0, mode: null, modeUntil: 0, voters: {},
+    eagles: 0, lastEagleAt: 0, hazardUntil: 0, dive: null, diveWins: 0, eagleWins: 0,
+    nextEagleAt: Date.now() + 50000, eagleCallers: {},
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, eggClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, strikeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Hatchling', 'Scale Polisher', 'Fang Trainer', 'Venom Keeper', 'Serpent Master'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Snake Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'break' && state.phase !== 'duel-end'; }
+  function pool(side) { return state.scores[side] + state.banked[side]; }
+  function leaderSide() { return pool('A') >= pool('B') ? 'A' : 'B'; }
+  function topSupporterOf(side) {
+    var names = sideMembers(side);
+    if (!names.length) return null;
+    names.sort(function (a, b) { return state.supporters[b].points - state.supporters[a].points; });
+    return names[0];
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🥚 The golden egg shields the arena from the ' + reason + ' — both snakes hold.' });
+    renderDepth();
+    return true;
+  }
+  // Penalty on the leading snake: pool points, shed segments, top supporter.
+  function penalizeLeader(pts, shrink) {
+    var side = leaderSide();
+    var fromScores = Math.min(state.scores[side], pts);
+    state.scores[side] -= fromScores;
+    state.banked[side] = Math.max(0, state.banked[side] - (pts - fromScores));
+    var sn = snakeOf(side);
+    sn.length = Math.max(5, sn.length - shrink);
+    var top = topSupporterOf(side);
+    if (top) state.supporters[top].points = Math.max(0, state.supporters[top].points - 10);
+    renderAll();
+    return side;
+  }
+  function addVenom(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.venom + n >= 100) {
+      D.venom = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🧪 The venom hit 100 unspent — it OVERFLOWS across the pitch!' });
+      if (!consumeShield('venom overflow')) {
+        var side = penalizeLeader(10, 3);
+        feed.push({ viewer: null, text: '🐍 ' + country(side).flag + ' ' + country(side).name +
+          ' slips in the venom — -10 pts, sheds 3 segments, top supporter -10.' });
+      }
+    } else D.venom += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.rally || D.rallyUsed) return;
+    if (Math.abs(pool('A') - pool('B')) < 15) return;
+    var target = pool('A') < pool('B') ? 'A' : 'B';
+    D.rally = { by: {}, count: 0, target: target };
+    feed.push({ viewer: null, text: '📣 ' + country(target).flag + ' ' + country(target).name +
+      ' trails by ' + Math.abs(pool('A') - pool('B')) + ' — chat: RALLY x3 to rally that snake!' });
+    renderDepth();
+  }
+  function startEagle(caller) {
+    var now = Date.now();
+    D.lastEagleAt = now; D.hazardUntil = now + 8000; D.eagles++;
+    D.nextEagleAt = now + 60000;
+    D.dive = { by: {}, count: 0 };
+    if (caller) D.eagleCallers[caller] = (D.eagleCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🦅 A stadium EAGLE swoops over the pitch' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: DIVE x3 in 8s or the leading snake scatters!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.venom = 0; D.overflowUntil = 0;
+    D.fangVotes = 0; D.coilVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.dive = null; D.nextEagleAt = Date.now() + 50000;
+    D.rally = null; D.rallyUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.strikeAt = {};
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.strikeClaims = 0; D.overflows = 0;
+    D.eagles = 0; D.lastEagleAt = 0; D.diveWins = 0; D.eagleWins = 0; D.eagleCallers = {};
+    D.rallyWins = 0; D.eggClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { venom: document.getElementById('d-venom'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.venom, '🧪 VENOM OVERFLOW!', 'd-bad');
+    else set(dEls.venom, D.venom >= 60 ? '🧪 STRIKE ' + D.venom + '!' : '🧪 venom ' + D.venom + '/60',
+      D.venom >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🦷FANG ' + D.fangVotes + '·🌀COIL ' + D.coilVotes +
+      (D.mode === 'fang' ? ' 🦷' : D.mode === 'coil' ? ' 🌀' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🦅 DIVE ' + (D.dive ? D.dive.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + country(D.rally.target).name.slice(0, 8) + ' ' + D.rally.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🥚 EGG ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🥚 golden shield up', 'd-ready');
+    else set(dEls.context, '🥚 egg ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Snake Crew XP', '');
+  }
+  // Depth words are exact-match only ("strike please" stays normal chat).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🏆 the snakes are celebrating — hold that word for the next round.' }); return; }
+    if (word === 'STRIKE') {
+      if (D.venom >= 60) {
+        D.venom = 0; D.strikeClaims++; awardXP(ev.viewer, 10);
+        var sup = ensureSupporter(ev, null);
+        var sn = snakeOf(sup.side);
+        sn.length += 2; sn.boostUntil = Date.now() + SETTINGS.speedBoostMs;
+        for (var i = 0; i < 4; i++) spawnOrb(sup.side, false);
+        feed.push({ viewer: null, text: '🧪 STRIKE — ' + name + '\'s ' + country(sup.side).flag + ' ' +
+          country(sup.side).name + ' snake fang-strikes: +20 pts, +2 length, speed boost, orb burst!' });
+        burst(['🧪', '🐍', '✨'], 7);
+        TikLive.audio.beep(880, 300);
+        addPoints(sup.side, 20, name);
+        renderAll();
+      } else if (Date.now() - (D.strikeAt[name] || 0) >= 5000) {
+        D.strikeAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🦷 taps the fangs — venom ' + (D.venom + 6) + '/60 (STRIKE lands at 60-99).' });
+        addVenom(6);
+      }
+    } else if (word === 'FANG' || word === 'COIL') {
+      var side = word === 'FANG' ? 'fang' : 'coil';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'fang') D.fangVotes--; else if (prev === 'coil') D.coilVotes--;
+        D.voters[name] = side;
+        if (side === 'fang') D.fangVotes++; else D.coilVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'fang' ? '🦷 FANG' : '🌀 COIL') +
+          ' — FANG ' + D.fangVotes + ' · COIL ' + D.coilVotes + ' (first to 3 sets the duel style).' });
+        if (D.fangVotes >= 3 || D.coilVotes >= 3) {
+          D.mode = D.fangVotes >= 3 ? 'fang' : 'coil';
+          D.modeUntil = Date.now() + 45000;
+          D.fangVotes = 0; D.coilVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'fang'
+            ? '🦷 FANG style for 45s — every gift charges +5 bonus venom and +5 supporter pts.'
+            : '🌀 COIL style for 45s — every like charges venom double, tight and patient.' });
+        }
+      }
+    } else if (word === 'EAGLE') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🦅 the stadium eagle is asleep — gather 3 snake crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastEagleAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🦅 the eagle circles back to its perch.' });
+      else startEagle(name);
+    } else if (word === 'DIVE') {
+      if (Date.now() < D.hazardUntil && D.dive && !D.dive.by[name]) {
+        D.dive.by[name] = 1; D.dive.count++;
+        awardXP(ev.viewer, 5);
+        if (D.dive.count >= 3) {
+          D.hazardUntil = 0; D.dive = null; D.diveWins++;
+          feed.push({ viewer: null, text: '🛡️ DIVE — both snakes dive under the eagle, pitch safe, +10 venom.' });
+          addVenom(10);
+        } else feed.push({ viewer: ev.viewer, text: '🦅 DIVE ' + D.dive.count + '/3 — dive, snakes!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var target = D.rally.target;
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          var rsn = snakeOf(target);
+          rsn.length += 2; rsn.boostUntil = Date.now() + SETTINGS.speedBoostMs;
+          feed.push({ viewer: null, text: '📣 RALLY — ' + country(target).flag + ' ' + country(target).name +
+            ' is rallied back into the duel: +15 pts, +2 length, speed boost!' });
+          burst(['📣', '✨', country(target).flag], 7);
+          addPoints(target, 15, null);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count + '/3 — rally ' +
+          country(D.rally.target).name + ' forward.' });
+      }
+    } else if (word === 'EGG') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.eggClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var esup = ensureSupporter(ev, null);
+        esup.points += 20;
+        var esn = snakeOf(esup.side);
+        esn.crownUntil = Date.now() + 8000;
+        spawnOrb(esup.side, true);
+        feed.push({ viewer: null, text: '🥚 ' + name + ' takes the GOLDEN EGG — a golden orb drops at the ' +
+          country(esup.side).flag + ' ' + country(esup.side).name + ' snake, crown on, +20 supporter pts, ' +
+          'and its shine shields the pitch from the next overflow or eagle.' });
+        burst(['🥚', '✨', '👑'], 8);
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+
   // ------------------------------------------------------------ events
   function parseSide(text) {
     var raw = String(text || '');
@@ -955,6 +1197,13 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['STRIKE', 'FANG', 'COIL', 'EAGLE', 'DIVE', 'RALLY', 'EGG'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addVenom(3); // depth: chat charges the venom
+    }
     var side = parseSide(ev.text);
     if (side) { ensureSupporter(ev, side); save(); return; }
     if (state.cooldowns.check('chat:' + ev.viewer.name, 5000)) {
@@ -964,6 +1213,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
+    if (depthActive()) addVenom(Math.min(D.mode === 'coil' ? 20 : 10,
+      Math.floor((ev.count || 1) / 20) * (D.mode === 'coil' ? 2 : 1))); // depth: likes charge venom (COIL doubles)
     var name = ev.viewer.name;
     var s = state.supporters[name];
     if (!s) return; // likes feed your snake once you have a side
@@ -982,6 +1233,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
     queueFx.push({
       run: function () {
         var tier = TikLive.tier(ev.coins);
+        if (depthActive()) { // depth: gifts charge venom, earn XP, raise golden eggs
+          if (tier === 'large') { awardXP(ev.viewer, 20); addVenom(14 + (D.mode === 'fang' ? 5 : 0)); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addVenom(10 + (D.mode === 'fang' ? 5 : 0)); }
+          else { awardXP(ev.viewer, 5); addVenom(6 + (D.mode === 'fang' ? 5 : 0)); }
+          if (D.mode === 'fang' && state.supporters[ev.viewer.name])
+            state.supporters[ev.viewer.name].points += 5; // depth: FANG gift supporter bonus
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '🥚 Every 5th gift raises a GOLDEN EGG — first EGG takes it (golden orb + shield).' });
+          }
+          renderDepth();
+        }
         var side = supporter.side;
         var c = country(side);
         var snake = snakeOf(side);
@@ -1021,10 +1285,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addVenom(5); } // depth: shares charge the venom
     freeOrb(ev, '🔁 shared —');
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addVenom(5); } // depth: follows charge the venom
     freeOrb(ev, '➕ followed —');
   });
   TikLive.on('join', function (ev) {
@@ -1062,6 +1328,22 @@ release:function(id){if(id&&api())api().release(id);}};})();
     feed.push({ viewer: null, text: '🤖 Bot feeder drops an orb for ' +
       country(side).flag + ' ' + country(side).name + ' — comment ' + side + ' to take over!' });
   }, SETTINGS.botFeedMs);
+  // depth: periodic eagle, hazard expiry, style-mode expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextEagleAt && now >= D.hazardUntil && now - D.lastEagleAt >= 20000) startEagle(null);
+    if (depthActive() && D.dive && now >= D.hazardUntil) {
+      D.dive = null; D.eagleWins++;
+      feed.push({ viewer: null, text: '🦅 The eagle scatters the leading snake — -12 pts, -2 length, top supporter -10.' });
+      if (!consumeShield('eagle swoop')) penalizeLeader(12, 2);
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
+  }, 250);
   setInterval(function () { save(); }, SETTINGS.saveIntervalMs);
 
   // ------------------------------------------------------------ boot
@@ -1269,15 +1551,37 @@ release:function(id){if(id&&api())api().release(id);}};})();
         botFeeds: state.botFeeds,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        supporterPoints: (function () { var o = {}; for (var n in state.supporters)
+          o[n] = state.supporters[n].points; return o; })(),
+        venom: D.venom, strikeClaims: D.strikeClaims, overflows: D.overflows,
+        fangVotes: D.fangVotes, coilVotes: D.coilVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        eagles: D.eagles, eagleActive: Date.now() < D.hazardUntil,
+        dive: D.dive ? D.dive.count : null,
+        diveWins: D.diveWins, eagleWins: D.eagleWins,
+        eagleInMs: Math.max(0, D.nextEagleAt - Date.now()),
+        topEagleCaller: (function () { var t = topOf(D.eagleCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rally: D.rally ? D.rally.count : null,
+        rallyTarget: D.rally ? D.rally.target : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, eggClaims: D.eggClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
       store.clear();
+      resetDepthAll();
       for (var j = 0; j < SETTINGS.ambientOrbs; j++) spawnOrb(null, false);
       hideBanner();
-      renderAll(); draw();
+      renderAll(); renderDepth(); draw();
     }
   });
 })();

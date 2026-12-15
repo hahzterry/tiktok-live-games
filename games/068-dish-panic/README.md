@@ -160,3 +160,33 @@ reactions); soapy sink with faucet stream, plate dirt that fades
 as you scrub, clean-plate stack, drawn clickable roaches,
 blackout vignette and a shaking scene for earthquakes — no
 external assets, works fully offline.
+
+## Depth pass (2026-12-15)
+
+Chat-driven depth layer on top of the shift loop; all words exact-match
+(case-insensitive), no-op outside the shift (setup/results guard), one
+48px strip between header and kitchen (scene unchanged at 512px):
+
+- **Suds charge** — chat (+3, 5s/viewer), likes, gifts, shares and
+  follows charge the sink suds; **SUDS** under 60 pumps the soap (+6),
+  at 60–99 it is a power scrub (current plate +40% scrub, scrub power
+  +0.8, boss mood +6), at 100 unspent the suds **overflow** (power
+  wiped, mood −10, plate re-dirtied −25%).
+- **FOAM vs STEAM vote** — first to 3, switchable, 45s: FOAM doubles
+  like suds charge, STEAM doubles share/follow suds charge.
+- **Grease slick hazard** — periodic (armed ~50s) or chat-spotted
+  **GREASE** once 3+ sink crew stand; **MOP** ×3 distinct in 8s mops
+  it (+10 suds), expiry bins the oldest waiting plate as failed.
+- **RALLY comeback** — once the conveyor piles 3+ deep (or 2+ plates
+  failed), **RALLY** ×3 distinct buys +8s on the shift clock and a
+  banked auto-rinse, once per shift.
+- **Golden sponge** — every 5 gifts drops one; **SPONGE** claims it
+  (priority helper credit, banked auto-rinse, shield absorbs the next
+  overflow/grease penalty).
+- **Sink Crew XP ranks** — Suds Rookie → Kitchen Legend, persisted in
+  localStorage (`068-dish-panic-crew`); a new shift resets depth and
+  keeps crew, full reset clears both.
+
+Proof: `node tests/depth-068.mjs` (41 checks) +
+`node tests/harness.mjs 068-dish-panic`; screenshots
+`tests/screenshots/depth/068-*.png`.

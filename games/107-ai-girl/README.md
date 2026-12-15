@@ -149,3 +149,40 @@ ceremony at 4 checks with both verdicts on the tally (seeded RNG).
   a full check is ~5 s here vs the prompt's 10–20 s live.
 - **Music**: no audio files ship (offline rule); synth blips, pops
   and fanfares only.
+
+## Depth pass (2026-12-15)
+
+One 48px depth strip between header and scene (scene height unchanged
+at 1458px; header tightened to reclaim the footprint). Depth words are
+exact-match commands intercepted before the chat strip, the `check me`
+free queue and template replies: Mia never speaks/reads them aloud,
+they never enter the chat strip as a comment or reply, and they never
+trigger a check by themselves. The verdict stays weighted chance only
+— depth never touches the verdict weight, RNG or streak.
+
+- **💖 Sparkle / CHARM** — CHARM pumps (+6, 5s per viewer); accepted
+  chat (+3, 5s gate), likes (+1 per 20, capped), gifts (+6/+10/+14 by
+  tier), shares/follows (+5) also charge it. At 60–99 CHARM claims it:
+  bonus heart burst and the claimer's check jumps to the front of the
+  free queue (a granted charm free check there if none pending; paid
+  FIFO is never reordered, paid checks still go first). At 100 unspent
+  an awkward silence: likes-to-kiss progress halved (floored at 0),
+  pending kiss lost — tally/streak/verdicts never taken.
+- **🍬 SWEET / 💅 SASSY tone vote** — first to 3 distinct, switchable,
+  45s. Sweet: sugary template replies, likes charge sparkle double.
+  Sassy: bold-but-kind replies, shares/follows charge double.
+- **📶 GLITCH vs 🔁 REBOOT** — 3 distinct GLITCH chants (or the
+  periodic armed glitch, 3+ admirers) freeze Mia's wifi; REBOOT x3
+  distinct in 8s fixes it (+10 sparkle) or it bites (sparkle −15
+  floored at 0, likes-to-kiss halved, pending kiss lost).
+- **🚀 BOOST x3 comeback** — with 4+ checks waiting, chat boosts the
+  free-queue waiter at the back to the front of the free queue, once
+  per type-of-the-hour ceremony cycle (re-armed at each ceremony).
+- **🌹 GOLDEN ROSE** every 5 gifts — ROSE claims it: shield vs the
+  next awkward-silence/glitch penalty, heart burst, pending free
+  check to the front.
+- **🏆 Admirer XP ranks** (New Face → Mia's Favourite) persisted in
+  localStorage (`107-ai-girl-crew`); reset clears them.
+
+Proof: `node tests/depth-107.mjs` (screenshots
+`tests/screenshots/depth/107-*.png`).

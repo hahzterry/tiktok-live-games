@@ -101,6 +101,77 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var TYPE_LABEL = { pimple: 'pimple', ingrown: 'ingrown hair', splinter: 'splinter', tick: 'tick' };
   var TYPE_EMOJI = { pimple: '🔴', ingrown: '🌀', splinter: '🪵', tick: '🕷️' };
 
+  /* ---- DEPTH PASS: SQUEEZE + perfect window, GENTLE/HARD vote,
+     BREAKOUT/CREAM comeback, MEGA cyst every 10th gift, staff ranks ---- */
+  var D = { gentleVotes: 0, hardVotes: 0, squeezes: 0, perfectPops: 0, nexts: 0,
+    breakout: null, breakouts: 0, creamWaves: 0, breakoutCooldownUntil: 0,
+    giftSeq: 0, megaPops: 0, staff: {}, rankUps: 0,
+    squeezeAt: {}, lastSqueeze: null };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Intern', 'Nurse', 'Doctor', 'Surgeon', 'Chief of Pops'];
+  var BREAKOUT_AT = 8, CREAM_NEED = 3, CREAM_PRESSURE = 35, MEGA_EVERY = 10;
+  var ctaEl = document.getElementById('pc-cta');
+  function treatment() { return D.hardVotes > D.gentleVotes ? 'hard' : 'gentle'; }
+  function squeezePower() { return treatment() === 'hard' ? 22 : 10; }
+  function perfectAt() { return treatment() === 'hard' ? 0.85 : 0.6; }
+  function nextMegaIn() { return MEGA_EVERY - (D.giftSeq % MEGA_EVERY); }
+  function megaOnScreen() {
+    for (var i = 0; i < state.spots.length; i++) if (state.spots[i].mega) return state.spots[i];
+    return null;
+  }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name || !amt) return;
+    var b = D.staff[viewer.name] || (D.staff[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) {
+      D.rankUps += b.rank - before;
+      feed.push({ viewer: viewer, text: '🩺 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' });
+    }
+  }
+  function topStaff() {
+    var best = null;
+    for (var n in D.staff) {
+      var b = D.staff[n];
+      if (!best || b.xp > best.xp) best = { name: n, xp: b.xp, rank: RANK_NAMES[b.rank] };
+    }
+    return best;
+  }
+  function updateBreakout() {
+    if (!D.breakout && state.spots.length >= BREAKOUT_AT && Date.now() >= D.breakoutCooldownUntil) {
+      D.breakout = { creams: 0, by: {} };
+      D.breakouts++;
+      feed.push({ viewer: null, text: '🧴 BREAKOUT! ' + state.spots.length + ' spots — comment CREAM x' + CREAM_NEED + ' to soothe them all!' });
+    } else if (D.breakout && state.spots.length < BREAKOUT_AT) {
+      D.breakout = null; // clinic back under control — comeback re-arms
+    }
+  }
+  var ctaCache = '';
+  function renderDepth() {
+    var set = function (id, txt, cls) {
+      var e = document.getElementById(id); if (!e) return;
+      if (e.textContent !== txt) e.textContent = txt;
+      e.className = 'd-chip' + (cls ? ' ' + cls : '');
+    };
+    var active = activeSpot();
+    var ripe = active && active.pressure / active.threshold >= perfectAt();
+    set('d-cream', D.breakout ? '🧴 BREAKOUT — CREAM ' + D.breakout.creams + '/' + CREAM_NEED
+      : '🧴 breakout at ' + BREAKOUT_AT, D.breakout ? 'd-bad' : '');
+    set('d-squeeze', '💥 SQUEEZE +' + squeezePower() + ' · 🤲' + D.gentleVotes + ' 💪' + D.hardVotes,
+      ripe ? 'd-ready' : '');
+    set('d-mega', megaOnScreen() ? '👑 MEGA CYST — pop it!'
+      : '👑 MEGA cyst in ' + nextMegaIn() + ' gifts', megaOnScreen() ? 'd-ready' : '');
+    var top = topStaff();
+    set('d-rank', top ? '🩺 ' + top.name + ' · ' + top.rank + ' · ' + top.xp + ' XP'
+      : '🩺 staff XP ranks', '');
+    var cta;
+    if (D.breakout) cta = '🧴 BREAKOUT! Comment CREAM (' + D.breakout.creams + '/' + CREAM_NEED + ') — soothing wave hits every spot!';
+    else if (megaOnScreen()) cta = '👑 MEGA CYST on the skin — comment SQUEEZE, tap it, likes help too!';
+    else if (ripe) cta = '💥 RIPE! Comment SQUEEZE now for a PERFECT POP!';
+    else cta = '💬 SQUEEZE squeeze • NEXT triage • GENTLE/HARD vote • 🎁 gift = named spot, 10th = 👑 MEGA';
+    if (cta !== ctaCache) { ctaCache = cta; if (ctaEl) ctaEl.textContent = cta; }
+  }
+
   // ------------------------------------------------------------ helpers
   function fmtTime(ms) {
     var s = Math.max(0, Math.ceil(ms / 1000));
@@ -117,7 +188,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function save() {
     store.save({
       spots: state.spots.map(function (s) {
-        return { id: s.id, type: s.type, viewer: s.viewer, x: s.x, y: s.y, size: s.size, pressure: s.pressure, threshold: s.threshold, priority: s.priority };
+        return { id: s.id, type: s.type, viewer: s.viewer, x: s.x, y: s.y, size: s.size, pressure: s.pressure, threshold: s.threshold, priority: s.priority, mega: !!s.mega };
       }),
       queue: state.queue,
       poppedTonight: state.poppedTonight,
@@ -153,7 +224,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       save();
       return false;
     }
-    var size = 0.8 + Math.random() * 0.6;
+    var size = spec.mega ? 1.5 : 0.8 + Math.random() * 0.6;
     var spot = {
       id: ++state.spotSeq,
       type: spec.type,
@@ -161,14 +232,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       x: pos.x, y: pos.y,
       size: Math.round(size * 100) / 100,
       pressure: 0,
-      threshold: Math.round(40 + size * 45), // bigger spots need more pressure
-      priority: !!spec.priority,
+      // bigger spots need more pressure; a MEGA cyst is a boss (x2.2)
+      threshold: Math.round((40 + size * 45) * (spec.mega ? 2.2 : 1)),
+      priority: !!spec.priority || !!spec.mega,
+      mega: !!spec.mega,
       createdAt: Date.now()
     };
     state.spots.push(spot);
-    if (spec.priority) state.activeId = spot.id;
-    feed.push({ viewer: spec.viewer, text: TYPE_EMOJI[spec.type] + ' a new ' + TYPE_LABEL[spec.type] + ' appeared — ' + spec.viewer.name + '\'s spot!' });
+    if (spot.priority) { state.activeId = spot.id; if (SETTINGS.toolMode === 'auto') state.tool = TOOL_FOR_TYPE[spot.type]; }
+    feed.push({ viewer: spec.viewer, text: spot.mega
+      ? '👑 MEGA CYST! ' + spec.viewer.name + '\'s spot is huge — pop it together!'
+      : TYPE_EMOJI[spec.type] + ' a new ' + TYPE_LABEL[spec.type] + ' appeared — ' + spec.viewer.name + '\'s spot!' });
     renderSpots();
+    if (spot.priority) renderActive();
     renderHud();
     save();
     return true;
@@ -210,6 +286,25 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     splatsEl.appendChild(splat);
     setTimeout(function () { if (splat.parentNode) splat.parentNode.removeChild(splat); }, 900);
     feed.push({ viewer: spot.viewer, text: '💥 POP! ' + spot.viewer.name + '\'s ' + TYPE_LABEL[spot.type] + ' is clear! ' });
+    // Depth: owner XP, MEGA bonus, SQUEEZE finisher + perfect-window bonus.
+    awardXP(spot.viewer, 5);
+    if (spot.mega) {
+      D.megaPops++;
+      awardXP(spot.viewer, 15);
+      feed.push({ viewer: spot.viewer, text: '👑 MEGA CYST DOWN! ' + spot.viewer.name + ' +15 XP — clinic legend!' });
+    }
+    if (D.lastSqueeze && D.lastSqueeze.spotId === spot.id && Date.now() - D.lastSqueeze.at < 3000) {
+      var finisher = TikLive.viewerFrom(D.lastSqueeze.name);
+      awardXP(finisher, 8);
+      if (D.lastSqueeze.ratio >= perfectAt()) {
+        D.perfectPops++;
+        awardXP(finisher, 7);
+        feed.push({ viewer: finisher, text: '🎯 PERFECT POP by ' + D.lastSqueeze.name + ' — squeezed it ripe! +15 XP' });
+      } else {
+        feed.push({ viewer: finisher, text: '💥 ' + D.lastSqueeze.name + ' landed the finishing squeeze! +8 XP' });
+      }
+      D.lastSqueeze = null;
+    }
     TikLive.audio.pop();
     TikLive.audio.chaChing();
     // Next priority spot (e.g. from a share) becomes active automatically.
@@ -324,6 +419,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     queueEl.textContent = '⏳ ' + state.queue.length + ' spot' + (state.queue.length === 1 ? '' : 's') + ' waiting in the queue' +
       (state.spots.length >= SETTINGS.maxSpotsOnScreen ? ' (screen full — max ' + SETTINGS.maxSpotsOnScreen + ')' : '');
+    updateBreakout();
+    renderDepth();
   }
 
   // ------------------------------------------------------------ events
@@ -340,10 +437,62 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
 
   TikLive.on('comment', function (ev) {
-    state.totalComments++;
     markEvent();
+    // Depth commands: exact word only, case-insensitive.
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    if (cmd === 'SQUEEZE' || cmd === 'NEXT' || cmd === 'GENTLE' || cmd === 'HARD' || cmd === 'CREAM') {
+      if (cmd === 'GENTLE' || cmd === 'HARD') {
+        if (cmd === 'GENTLE') D.gentleVotes++; else D.hardVotes++;
+        awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (cmd === 'GENTLE' ? '🤲 GENTLE' : '💪 HARD') +
+          ' vote — treatment is ' + treatment().toUpperCase() + ' (SQUEEZE +' + squeezePower() +
+          ', perfect at ' + Math.round(perfectAt() * 100) + '%+)' });
+      } else if (cmd === 'SQUEEZE') {
+        var spot = activeSpot();
+        if (!spot && state.spots.length) { spot = state.spots[0]; selectSpot(spot); } // triage: oldest first
+        var now = Date.now();
+        if (spot && now - (D.squeezeAt[ev.viewer.name] || 0) >= 1500) {
+          D.squeezeAt[ev.viewer.name] = now;
+          D.squeezes++;
+          awardXP(ev.viewer, 2);
+          D.lastSqueeze = { name: ev.viewer.name, spotId: spot.id, at: now, ratio: spot.pressure / spot.threshold };
+          feed.push({ viewer: ev.viewer, text: '💥 squeezed ' + spot.viewer.name + '\'s ' + TYPE_LABEL[spot.type] + ' (+' + squeezePower() + ')' });
+          TikLive.audio.thud();
+          addPressure(spot, squeezePower());
+        }
+      } else if (cmd === 'NEXT') {
+        if (state.spots.length > 1) {
+          var idx = 0;
+          for (var i = 0; i < state.spots.length; i++) if (state.spots[i].id === state.activeId) idx = i + 1;
+          var nxt = state.spots[idx % state.spots.length];
+          selectSpot(nxt);
+          D.nexts++;
+          awardXP(ev.viewer, 1);
+          feed.push({ viewer: ev.viewer, text: '⏭️ triage — next patient: ' + nxt.viewer.name + '\'s ' + TYPE_LABEL[nxt.type] });
+        }
+      } else if (cmd === 'CREAM') {
+        if (D.breakout && !D.breakout.by[ev.viewer.name]) {
+          D.breakout.by[ev.viewer.name] = 1;
+          D.breakout.creams++;
+          awardXP(ev.viewer, 5);
+          feed.push({ viewer: ev.viewer, text: '🧴 soothing cream ' + D.breakout.creams + '/' + CREAM_NEED + '…' });
+          if (D.breakout.creams >= CREAM_NEED) {
+            D.breakout = null;
+            D.creamWaves++;
+            D.breakoutCooldownUntil = Date.now() + 30000;
+            feed.push({ viewer: null, text: '🧴 SOOTHING WAVE! +' + CREAM_PRESSURE + ' pressure on every spot!' });
+            state.spots.slice().forEach(function (s) { addPressure(s, CREAM_PRESSURE); });
+          }
+        }
+      }
+      renderHud();
+      return;
+    }
+    state.totalComments++;
+    awardXP(ev.viewer, 1);
     // Waiting-room ticker: name shown, no gameplay effect.
     feed.push({ viewer: ev.viewer, text: '💬 ' + ev.text });
+    renderDepth();
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
@@ -354,15 +503,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     markEvent();
     var types = SETTINGS.spotTypeByTier[ev.tier] || SETTINGS.spotTypeByTier.small;
     var type = pick(types);
+    // Depth: staff XP by tier; every 10th gift plants a MEGA cyst.
+    D.giftSeq++;
+    var mega = D.giftSeq % MEGA_EVERY === 0;
+    awardXP(ev.viewer, ev.tier === 'large' ? 20 : ev.tier === 'medium' ? 10 : 5);
     queueFx.push({
       run: function () {
-        spawnSpot({ type: type, viewer: ev.viewer, priority: false });
+        spawnSpot({ type: type, viewer: ev.viewer, priority: false, mega: mega });
         TikLive.audio.chaChing();
       }
     });
+    renderDepth();
   });
   TikLive.on('follow', function (ev) {
     markEvent();
+    awardXP(ev.viewer, 3);
     queueFx.push({
       run: function () {
         spawnSpot({ type: SETTINGS.followSpotType, viewer: ev.viewer, priority: false });
@@ -372,6 +527,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     markEvent();
+    awardXP(ev.viewer, 3);
     queueFx.push({
       run: function () {
         spawnSpot({ type: 'pimple', viewer: ev.viewer, priority: true });
@@ -489,7 +645,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         spotsRemaining: state.spots.length,
         queued: state.queue.length,
         poppedTonight: state.poppedTonight,
-        activeSpot: active ? { name: active.viewer.name, type: active.type, pressure: Math.round(active.pressure), threshold: active.threshold, priority: active.priority } : null,
+        activeSpot: active ? { name: active.viewer.name, type: active.type, pressure: Math.round(active.pressure), threshold: active.threshold, priority: active.priority, mega: !!active.mega } : null,
+        spots: state.spots.map(function (s) {
+          return { name: s.viewer.name, type: s.type, pressure: Math.round(s.pressure), threshold: s.threshold, priority: s.priority, mega: !!s.mega };
+        }),
+        gentleVotes: D.gentleVotes, hardVotes: D.hardVotes, treatment: treatment(),
+        squeezePower: squeezePower(), perfectAt: perfectAt(),
+        squeezes: D.squeezes, perfectPops: D.perfectPops, nexts: D.nexts,
+        breakout: D.breakout ? { creams: D.breakout.creams } : null,
+        breakouts: D.breakouts, creamWaves: D.creamWaves,
+        giftSeq: D.giftSeq, nextMegaIn: nextMegaIn(), megaPops: D.megaPops,
+        staff: JSON.parse(JSON.stringify(D.staff)), topStaff: topStaff(), rankUps: D.rankUps,
         tool: state.tool,
         toolMode: SETTINGS.toolMode,
         timedMode: SETTINGS.timedMode,
@@ -514,6 +680,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalLikes = 0;
       state.totalGifts = 0;
       state.totalComments = 0;
+      D.gentleVotes = 0; D.hardVotes = 0; D.squeezes = 0; D.perfectPops = 0; D.nexts = 0;
+      D.breakout = null; D.breakouts = 0; D.creamWaves = 0; D.breakoutCooldownUntil = 0;
+      D.giftSeq = 0; D.megaPops = 0; D.staff = {}; D.rankUps = 0;
+      D.squeezeAt = {}; D.lastSqueeze = null; ctaCache = '';
       state.spotSeq = 0;
       state.celebrationAt = 0;
       state.lastEventAt = Date.now();
@@ -850,7 +1020,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         ctx.strokeStyle = press > 0.75 ? '#ef476f' : '#ffb703'; ctx.lineWidth = 11; ctx.lineCap = 'round'; ctx.stroke();
       }
       // name chip
-      var name = spot.viewer.name || '?';
+      var name = (spot.mega ? '👑 ' : '') + (spot.viewer.name || '?');
       ctx.font = '800 27px system-ui';
       var tw = Math.min(300, ctx.measureText(name).width + 102); // pass13: avatar disc slot
       var chipY = Math.min(y + r + 38, skin.y + skin.h - 96);

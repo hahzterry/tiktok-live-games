@@ -70,6 +70,42 @@ slips, waves) so the scene stays alive.
 - **Gift from anyone** — no join needed, so a paid gift always adds
   its ingredient, joined or not.
 
+## Depth pass (chat systems)
+
+One compact 48px strip under the header (scene unchanged at 866px)
+tracks the depth systems. All words are exact-match chat commands
+(the game had no pre-existing chat commands, so nothing collides);
+they are no-ops during the finished-slime showcase, and a fresh bowl
+resets them (Lab Crew XP persists).
+
+- **🫧 FIZZ pressure** — chat (+3), likes, gifts, shares and follows
+  charge the bowl; `FIZZ` taps it (+6, 5s per viewer) under 60, and
+  at 60–99 `FIZZ` pops the pressure: a free bonus **Fizz Crystal**
+  ingredient drops in for the claimer plus a stir boost. At 100
+  unspent the bowl **foams over**: the last ingredient is lost, the
+  slime goes flat and the stir boost is wiped.
+- **🌟 NEON vs 🫧 BOUNCE vote** — first to 3 (switchable) sets the
+  lab style for 45s: NEON makes the slime glowing and likes charge
+  fizz double; BOUNCE makes it bubbly and shares/follows charge
+  fizz double.
+- **☣️ ACID DRIP hazard** — periodic (and chat-spotted with `ACID`
+  once 3+ Lab Crew stand): `VENT` x3 distinct viewers in 8s vents
+  it (+10 fizz) or the acid curdles the slime and the last
+  ingredient is lost.
+- **🥄 STIR x3 comeback** — opens when 3+ ingredients queue up
+  waiting or a penalty knocks the bowl back; three distinct `STIR`s
+  rescue-stir for +20 fizz and a long stir boost, once per bowl.
+- **✨ GOLDEN GLOOP** — every 5th gift drops one; first `GLOOP`
+  claims a long stir boost plus a shield against the next foam-over
+  or acid drip.
+- **🏆 Lab Crew XP** — chat, votes, gifts, vents, stirs and claims
+  earn XP toward Goo Rookie → Stirrer → Slime Tech → Lab Captain →
+  Gloop Legend, persisted in `localStorage`
+  (`071-slime-lab-crew`).
+
+Proof: `node tests/depth-071.mjs` (43 assertions, screenshots in
+`tests/screenshots/depth/071-*.png`).
+
 ## Streamer controls
 
 Edit `SETTINGS` at the top of `game.js`: chemist choice

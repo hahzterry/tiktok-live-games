@@ -136,3 +136,28 @@
 #cr-bottom{padding-bottom:120px}
 #stage{display:flex;flex-direction:column}
 #cr-canvas-wrap{flex:1;min-height:0} /* PASS-5: scene fills dead bottom */
+
+/* DEPTH PASS: ONE compact strip (48px), single row, no scene shrink */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(69,26,3,.94),rgba(154,52,18,.94));
+  border:3px solid rgba(251,191,36,.85);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fde68a}
+
+/* depth compaction: reclaim the strip's height from header/hero spare, scene not shrunk */
+#cr-header{padding:8px 26px 2px}
+#cr-title{font-size:44px}
+#cr-hud{margin-top:7px}
+#cr-countdown{font-size:42px}
+.cr-hud-v{font-size:36px}
+#cr-theme-row{margin-top:7px}
+#cr-shift-bar{height:10px;margin-top:6px}
+.p2-hero{padding:5px 22px!important;margin-top:6px!important}
+.p2-hero-num{font-size:48px!important}
+.p2-hero-label{font-size:23px!important}
+.p2-hero-sub{font-size:23px!important}

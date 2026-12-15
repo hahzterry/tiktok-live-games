@@ -103,7 +103,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var feed = TikLive.feed(5);
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
-    addMeter(batch * SETTINGS.likeMeter, 'like');
+    addMeter(batch * SETTINGS.likeMeter * (D.mode === 'karaoke' ? 2 : 1), 'like'); // depth: KARAOKE likes x2
   });
   var board = TikLive.leaderboard(SETTINGS.leaderboardRows);
 
@@ -120,6 +120,104 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var verdictEl = document.getElementById('ls-verdict');
   var fxEl = document.getElementById('ls-fx');
   document.getElementById('ls-feed').appendChild(feed.root);
+  /* ---- DEPTH PASS (bespoke dating-show): CUPID SPARK charged by chat —
+     KISS at 60-99 fires Cupid's arrow (+15 match), 100 unspent is an
+     AWKWARD SILENCE (-12 match); CANDLE vs KARAOKE vibe vote, first to 3
+     (candlelit: meter decay slowed; karaoke: likes x2) for 45s; periodic
+     THE EX WALKS IN (also chat-summoned EX) draining the meter vs DOOR x3;
+     CHANCE x3 second-chance comeback when the meter fades to 20 or below;
+     a GOLDEN ROSE to claim (ROSE, +10 match) every 5 gifts; Cupid Crew XP
+     ranks persisted in localStorage. Meter bonuses earned between dates
+     are banked into the next date's starting meter. ---- */
+  var CREW_KEY = '040-love-stage-cupid-crew';
+  var D = { spark: 0, kisses: 0, awkward: 0, awkwardUntil: 0, banked: 0,
+    candleVotes: 0, karaokeVotes: 0, mode: null, modeUntil: 0, voters: {},
+    exs: 0, lastExAt: 0, hazardUntil: 0, door: null, doorWins: 0, exWins: 0,
+    nextExAt: Date.now() + 50000, exCallers: {},
+    chance: null, chanceSaves: 0, chanceUsed: false,
+    rosesPending: 0, rosesClaimed: 0, crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Audience Guest', 'Matchmaker', 'Cupid', 'Love Guru', 'Legend of Love'];
+  var RANK_SHORT = ['Guest', 'Maker', 'Cupid', 'Guru', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Cupid Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function addMatchBonus(n) {
+    if (state.phase === 'dating' || state.phase === 'intro') {
+      state.meter = Math.max(0, Math.min(100, state.meter + n)); renderHud();
+    } else D.banked = Math.max(0, Math.min(55, D.banked + n));
+  }
+  function checkComeback() {
+    if (D.chance || D.chanceUsed || state.phase !== 'dating' || state.meter > 20) return;
+    D.chance = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🥶 The spark is fading at ' + Math.round(state.meter) +
+      '% — chat: CHANCE x3 to give this couple a second chance (+12 match)!' });
+  }
+  function addSpark(n) {
+    if (D.spark + n >= 100) {
+      D.spark = 0; D.awkward++; D.awkwardUntil = Date.now() + 8000;
+      addMatchBonus(-12);
+      feed.push({ viewer: null, text: '🥶 AWKWARD SILENCE! The spark hit 100 unspent — crickets on stage, -12 match!' });
+      TikLive.audio.thud();
+      checkComeback();
+    } else D.spark += n;
+  }
+  function startEx(caller) {
+    var now = Date.now();
+    D.lastExAt = now; D.hazardUntil = now + 15000; D.exs++;
+    D.nextExAt = now + 60000;
+    D.door = { by: {}, count: 0 };
+    if (caller) D.exCallers[caller] = (D.exCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '😱 THE EX WALKS IN' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — the match meter is draining! Chat: DOOR x3 to show the ex the door!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthAll() {
+    D.spark = 0; D.kisses = 0; D.awkward = 0; D.awkwardUntil = 0; D.banked = 0;
+    D.candleVotes = 0; D.karaokeVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.exs = 0; D.lastExAt = 0; D.hazardUntil = 0; D.door = null; D.doorWins = 0; D.exWins = 0;
+    D.nextExAt = Date.now() + 50000; D.exCallers = {};
+    D.chance = null; D.chanceSaves = 0; D.chanceUsed = false;
+    D.rosesPending = 0; D.rosesClaimed = 0; D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { spark: document.getElementById('d-spark'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.awkwardUntil) set(dEls.spark, '🥶 AWKWARD!', 'd-bad');
+    else set(dEls.spark, D.spark >= 60 ? '💋 KISS ' + D.spark + '!' : '💘 spark ' + D.spark + '/60',
+      D.spark >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🕯️CANDLE ' + D.candleVotes + '·🎤KARA ' + D.karaokeVotes +
+      (D.mode === 'candle' ? ' 🕯️' : D.mode === 'karaoke' ? ' 🎤' : ''), D.mode ? 'd-ready' : '');
+    if (D.chance) set(dEls.context, '💞 CHANCE ' + D.chance.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🚪 DOOR ' + (D.door ? D.door.count : 0) + '/3', 'd-bad');
+    else if (D.rosesPending > 0) set(dEls.context, '🌹 ROSE ×' + D.rosesPending + '!', 'd-ready');
+    else set(dEls.context, '🌹 rose ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Cupid Crew XP', '');
+  }
+
 
   // ------------------------------------------------------------ helpers
   function audienceCount() { return Object.keys(state.audience).length; }
@@ -182,6 +280,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     return picked;
   }
   function startDate() {
+    if (state.volunteers.length < 2 &&
+        !(SETTINGS.npcDemoDaters && state.dateNumber === 0 && audienceCount() < 2)) {
+      state.phase = 'idle'; // depth fix: a lone volunteer stays queued, not consumed
+      statusEl.textContent = '💬 Type DATE to take a seat — we need two volunteers for the next date!';
+      renderHud(); renderDaters(); renderNextUp();
+      return;
+    }
     var picked = pickDaters();
     if (picked.length < 2) {
       state.phase = 'idle';
@@ -193,7 +298,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.daters = picked;
     state.dateNumber++;
     state.phase = 'intro';
-    state.meter = SETTINGS.matchStart;
+    state.meter = Math.min(85, SETTINGS.matchStart + D.banked); D.banked = 0; // depth: banked bonuses land
+    D.chance = null; D.chanceUsed = false; D.hazardUntil = 0; D.door = null;
+    D.nextExAt = Math.max(D.nextExAt, Date.now() + 25000); renderDepth();
     state.giftGainWindowAt = Date.now();
     state.giftGainThisWindow = 0;
     state.questionIdx = 0;
@@ -254,6 +361,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       subEl.textContent = a.name + ' and ' + b.name + ' scored ' + Math.round(state.meter) + '% — the seats are free for the next pair!';
       TikLive.audio.sad();
     }
+    awardXP(a, v === 'match' ? 15 : v === 'friends' ? 5 : 2); // depth: Cupid Crew
+    awardXP(b, v === 'match' ? 15 : v === 'friends' ? 5 : 2);
+    D.chance = null; D.hazardUntil = 0; D.door = null; renderDepth();
     // Finished daters cannot re-volunteer for the next two dates.
     [a, b].forEach(function (d) {
       if (d) state.blockedUntil[d.name] = state.dateNumber + SETTINGS.reVolunteerCooldownDates;
@@ -834,9 +944,84 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
 
   // ------------------------------------------------------------ events
+
+  // Depth words are exact-match only ("kiss please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'KISS') {
+      if (D.spark < 60) feed.push({ viewer: ev.viewer, text: '💘 spark at ' + D.spark + '/60 — comments, likes and gifts charge Cupid up!' });
+      else {
+        D.spark = 0; D.kisses++; awardXP(ev.viewer, 10); addMatchBonus(15);
+        burstHearts(10, '💋'); burst(540, 420, 40, 'heart'); floater('💋 KISS +15', 540, 380, '#ffd7ea'); excite();
+        feed.push({ viewer: null, text: '💋 CUPID STRIKES! ' + name + ' called the KISS — arrow lands, +15 match!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'CANDLE' || word === 'KARAOKE') {
+      var side = word === 'CANDLE' ? 'candle' : 'karaoke';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'candle') D.candleVotes--; else if (prev === 'karaoke') D.karaokeVotes--;
+        D.voters[name] = side;
+        if (side === 'candle') D.candleVotes++; else D.karaokeVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'candle' ? '🕯️ CANDLELIT' : '🎤 KARAOKE') +
+          ' vibe — CANDLE ' + D.candleVotes + ' · KARAOKE ' + D.karaokeVotes + ' (first to 3 sets the vibe!)' });
+        if (D.candleVotes >= 3 || D.karaokeVotes >= 3) {
+          D.mode = D.candleVotes >= 3 ? 'candle' : 'karaoke';
+          D.modeUntil = Date.now() + 45000;
+          D.candleVotes = 0; D.karaokeVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'candle'
+            ? '🕯️ CANDLELIT VIBE for 45s — the match meter decays slowly in the glow!'
+            : '🎤 KARAOKE VIBE for 45s — every like counts double, sing along!' });
+          burst(540, 400, 26, 'star'); excite(); TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'EX') {
+      if (state.phase !== 'dating' && state.phase !== 'intro')
+        feed.push({ viewer: ev.viewer, text: '😱 no date on stage — the ex has nobody to haunt!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastExAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '😱 the ex needs a breather — drama recharging!' });
+      else startEx(name);
+    } else if (word === 'DOOR') {
+      if (Date.now() < D.hazardUntil && D.door && !D.door.by[name]) {
+        D.door.by[name] = 1; D.door.count++;
+        awardXP(ev.viewer, 5);
+        if (D.door.count >= 3) {
+          D.hazardUntil = 0; D.door = null; D.doorWins++; addMatchBonus(5);
+          feed.push({ viewer: null, text: '🚪 SHOWN THE DOOR! The ex storms out — +5 match, back to romance!' });
+          burst(540, 420, 30, 'confetti'); excite(); TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🚪 DOOR ' + D.door.count + '/3 — show the ex out!' });
+      }
+    } else if (word === 'CHANCE') {
+      if (D.chance && !D.chance.by[name]) {
+        D.chance.by[name] = 1; D.chance.count++;
+        awardXP(ev.viewer, 10);
+        if (D.chance.count >= 3) {
+          D.chance = null; D.chanceSaves++; D.chanceUsed = true; addMatchBonus(12);
+          feed.push({ viewer: null, text: '💞 SECOND CHANCE! The audience believes in this couple — +12 match!' });
+          burstHearts(8, '💞'); burst(540, 420, 36, 'heart'); excite(); TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '💞 CHANCE ' + D.chance.count + '/3 — believe in them!' });
+      }
+    } else if (word === 'ROSE') {
+      if (D.rosesPending > 0) {
+        D.rosesPending--; D.rosesClaimed++;
+        awardXP(ev.viewer, 15); addMatchBonus(10);
+        roseShower(); burst(540, 440, 24, 'heart'); floater('🌹 GOLDEN ROSE +10', 540, 380, '#fde68a'); excite();
+        feed.push({ viewer: null, text: '🌹 ' + name + ' claimed the GOLDEN ROSE — +10 match and a shower of petals!' });
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     seatAudience(ev);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'KISS' || depthWord === 'CANDLE' || depthWord === 'KARAOKE' ||
+        depthWord === 'EX' || depthWord === 'DOOR' || depthWord === 'CHANCE' || depthWord === 'ROSE') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
     var isVolunteer = SETTINGS.volunteerWords.some(function (w) { return words.indexOf(w) !== -1; });
     if (isVolunteer) {
@@ -863,6 +1048,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       save();
       return;
     }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addSpark(3); renderDepth();
+    }
     // Other comments: sampled speech bubble above a random audience member.
     if (Math.random() < 0.35 && ev.text && ev.text.trim()) {
       state.speechBubble = { name: ev.viewer.name, text: ev.text.length > 28 ? ev.text.slice(0, 28) + '…' : ev.text, until: Date.now() + 4000 };
@@ -873,11 +1061,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addSpark(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes charge the spark
     likeMeter.add(n); burst(240+Math.random()*600, 820, Math.min(7,1+Math.ceil(n/6)), 'heart');
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addSpark(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addSpark(12); }
+    else { awardXP(ev.viewer, 5); addSpark(8); }
+    if (state.totalGifts % 5 === 0 && D.rosesPending < 3) {
+      D.rosesPending++;
+      feed.push({ viewer: null, text: '🌹 Every 5th gift drops a GOLDEN ROSE on stage — first ROSE claims +10 match!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'small') {
@@ -900,12 +1097,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addSpark(5); renderDepth();
     addMeter(SETTINGS.shareMeter, 'share');
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! +' + SETTINGS.shareMeter + ' match 💘' });
     save();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addSpark(8); renderDepth();
     seatAudience(ev);
     var a = state.audience[ev.viewer.name];
     if (a) a.wavingUntil = Date.now() + 5000;
@@ -922,6 +1121,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: pause date timer + freeze meter
     var now = Date.now();
+    // depth: periodic ex, hazard expiry, vibe expiry
+    if (state.phase === 'dating' && now >= D.nextExAt && now >= D.hazardUntil &&
+        now - D.lastExAt >= 20000) startEx(null);
+    if (D.door && now >= D.hazardUntil) {
+      D.door = null; D.exWins++; addMatchBonus(-10);
+      feed.push({ viewer: null, text: '💔 The ex got the last word — -10 match before security arrived!' });
+      checkComeback();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     if (state.phase === 'intro') {
       if (now >= state.phaseEndsAt) {
         state.phase = 'dating';
@@ -933,7 +1142,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     if (state.phase === 'dating') {
       // Slow decay so the audience must keep engaging.
-      state.meter = Math.max(0, state.meter - SETTINGS.decayPerSec * 0.25);
+      state.meter = Math.max(0, state.meter - SETTINGS.decayPerSec * 0.25 * (D.mode === 'candle' ? 0.375 : 1)
+        - (now < D.hazardUntil ? 0.25 : 0)); // depth: candlelit slows decay, the ex drains
+      checkComeback();
       if (now - state.lastQuestionAt >= questionIntervalMs()) showQuestion();
       if (now >= state.dateEndsAt) { endDate(); return; }
       renderHud();
@@ -952,7 +1163,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }, 250);
 
   // ------------------------------------------------------------ boot
-  renderHud(); renderDaters(); renderNextUp(); renderAudience(); renderWall();
+  renderHud(); renderDaters(); renderNextUp(); renderAudience(); renderWall(); renderDepth();
   requestAnimationFrame(function () { drawScene(Date.now()); });
   if (SETTINGS.npcDemoDaters) startDate();
 
@@ -987,7 +1198,22 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         lastVerdict: state.lastVerdict, lastVerdictMeter: state.lastVerdictMeter,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        meterExact: state.meter, spark: D.spark, kisses: D.kisses, awkward: D.awkward,
+        awkwardActive: Date.now() < D.awkwardUntil, banked: D.banked,
+        candleVotes: D.candleVotes, karaokeVotes: D.karaokeVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        exs: D.exs, exActive: Date.now() < D.hazardUntil,
+        exInMs: Math.max(0, D.nextExAt - Date.now()),
+        door: D.door ? D.door.count : 0, doorWins: D.doorWins, exWins: D.exWins,
+        chance: D.chance ? D.chance.count : null, chanceSaves: D.chanceSaves,
+        rosesPending: D.rosesPending, rosesClaimed: D.rosesClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topExCaller: (function () { var t = topOf(D.exCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1018,8 +1244,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       questionEl.classList.add('hidden');
       var lb = document.getElementById('ls-lb');
       if (lb && lb.parentNode) lb.parentNode.removeChild(lb);
+      resetDepthAll();
       store.clear();
-      renderHud(); renderDaters(); renderNextUp(); renderAudience(); renderWall();
+      renderHud(); renderDaters(); renderNextUp(); renderAudience(); renderWall(); renderDepth();
     }
   });
 })();
@@ -1038,10 +1265,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '💗 HEART WAVE', scale: [523,659,784,880,1047,1175,1319,1568], leaderVerb: 'are stealing the show',
   labels: { like: 'MATCH', share: '🔁 +5 MATCH', follow: '➕ +5 MATCH',
     giftSmall: '💗 +5 MATCH', giftMedium: '🎤 SERENADE +20', giftLarge: '🌹 ROSE SHOWER +40' },
-  prompts: ['💬 Type DATE to volunteer for a seat!', '❤️ Likes fill the match meter!',
-    '🎁 Gift = hearts · serenade · ROSE SHOWER 🌹', '🔁 Share +5 · ➕ Follow +5 match'],
+  prompts: ['💋 KISS at spark 60+ · 🚪 DOOR ×3 vs the ex · CANDLE/KARAOKE vote',
+    '💬 Type DATE to volunteer · 💋 KISS 60+ · 🚪 DOOR ×3',
+    '🎁 Gift = hearts · serenade · ROSE SHOWER 🌹',
+    '💞 CHANCE ×3 saves a fading date · 🌹 ROSE claims the golden rose'],
   attract: ['💬 Type DATE to volunteer for the date seats', '❤️ Audience likes fill the match meter',
-    '🎁 A big gift rains roses on the couple', '💘 High meter = a match made on stage!'],
+    '🎁 A big gift rains roses on the couple', '💘 High meter = a match made on stage!',
+    '💋 Charge the spark, then KISS at 60+ — 100 is awkward silence!'],
   focal: function (ev) { return [0.5, 0.46]; },
   commentLabel: function (ev) { var t = (ev.text || '').trim().toUpperCase();
     return (t === 'DATE' || t === 'ME') ? '💘 VOLUNTEERED!' : null; },

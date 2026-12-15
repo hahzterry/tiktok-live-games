@@ -62,7 +62,7 @@ faceMood=kind==='bad'?'danger':(power>=3?'wow':'joy');faceUntil=Date.now()+1250;
 function heroOf(s){if(!s.musicPlaying)return{key:'clown',label:'🤡 CLOWN ARRIVES IN',num:Math.ceil((s.clownRemainingMs||0)/1000),suffix:'s',sub:'Fill the music meter to restart the band!',pct:(s.musicMeter||0)/(s.musicMeterTarget||50)*100};
 return{key:'drums',label:'🥁 DRUMS TO THE EXIT',num:s.drumsRemaining||0,suffix:'',sub:(s.runsCompleted||0)+' runs cleared',pct:s.drumsTotal?(s.drumIndex||0)/s.drumsTotal*100:0};}
 function tensionOf(s){if(!s.musicPlaying&&(s.musicMeter||0)>=(s.musicMeterTarget||50)*.8)return'🎵 ALMOST RESTARTED — keep liking!';if(!s.musicPlaying)return'🤡 MUSIC STOPPED — fill the meter!';if(s.drumsRemaining===1)return'🚪 ONE DRUM TO THE EXIT!';if(s.lives===1)return'❤️ LAST LIFE!';return null;}
-function promptOf(s){return s.musicPlaying?'🎁 100+ coins stops the music • jump drum to drum!':'❤️ Likes + 💬 “music” restart the band — hurry!';}
+function promptOf(s){return s.musicPlaying?'💬 BOUNCE 60+ · LEAP/CREEP vote · HUSH vs ENCORE ×3 · NET ×3 saves a fall':'❤️ Likes + 💬 “music” / ENCORE ×3 restart the band — hurry!';}
 function eventFx(ev){if(ev.type==='gift')return(ev.coins||0)>=100?{text:'🤡 MUSIC STOPPED!',power:3,kind:'bad'}:{text:'🎵 BAND HELP!',power:1};if(ev.type==='like')return{text:'🎵 BEATS!',power:(ev.count||1)>=25?2:1};if(ev.type==='comment')return/music/i.test(ev.text||'')?{text:'🎵 MUSIC!',power:2}:{text:'📣',power:1};if(ev.type==='follow')return{text:'🎵 +BEATS!',power:1};if(ev.type==='share')return{text:'🎪 CROWD GROWS!',power:1};return null;}
 function rankOf(s){return'Drum '+(s.drumIndex||0)+' of '+(s.drumsTotal||0);}
 function moodOf(s){return!s.musicPlaying?'danger':s.drumsRemaining===1?'joy':'idle';}

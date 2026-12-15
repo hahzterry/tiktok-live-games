@@ -102,3 +102,34 @@
 #sc-meters,#sc-loud-title,#sc-loud,#sc-feed{display:none!important}
 #sc-bottom{padding-bottom:120px}
 #sc-status{display:none!important} /* PASS-5: CTA is the one prompt */
+
+/* DEPTH PASS: ONE compact strip (48px), single row, above hero/scene */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 20px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(30,27,75,.94),rgba(69,10,10,.94));
+  border:3px solid rgba(251,191,36,.75);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef3c7;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#b45309;border-color:#fde68a}
+
+/* depth compaction: reclaim strip height from header + hero, scene not shrunk (was 1334px) */
+#sc-header{padding-top:8px}
+#sc-title{font-size:42px}
+#sc-scoreboard{margin-top:8px}
+.sc-team-box{padding:6px 22px}
+.sc-team-name{font-size:34px}
+.sc-team-fans{font-size:21px}
+.sc-round-wins{font-size:24px}
+#sc-timer-box{padding:4px 26px}
+#sc-timer{font-size:46px}
+.p2-hero{padding:4px 22px 5px!important;margin-top:5px!important}
+.p2-hero-num{font-size:48px!important}
+.p2-hero-label{font-size:22px!important}
+.p2-hero-sub{font-size:22px!important}
+#sc-cta{height:92px!important;box-sizing:border-box;overflow:hidden} /* depth: prompt rotation must not resize scene */
+/* depth strip below hero (engine gift-legend pill overlays the strip above hero) */
+#sc-header{order:1}.p2-hero{order:2}#depth-strip{order:3}#sc-canvas-wrap{order:4}#sc-mid{order:5}#sc-bottom{order:6}
+#depth-strip{padding-left:252px} /* clear engine MOOD pill at idle */

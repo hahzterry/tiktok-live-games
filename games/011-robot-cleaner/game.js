@@ -64,7 +64,28 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     giftCooldownMs: 1000,        // 1s per-viewer cooldown on gifts
     winSeconds: 10,              // win screen length before the next floor
     initialSpots: 14,            // random dirt patches on a fresh floor
-    persistMs: 5 * 60 * 1000     // persist dirt count 5 min across reloads
+    persistMs: 5 * 60 * 1000,    // persist dirt count 5 min across reloads
+    // ---- depth pass ----
+    batteryDrainClean: 5.5,      // battery %/s while Robo is on dirt
+    batteryDrainMove: 2.5,         // battery %/s travelling
+    batteryLowAt: 35,            // DOCK votes open at/below this %
+    dockVotesNeeded: 3,          // distinct DOCK comments to send Robo home
+    dockChargeSeconds: 3.5,      // early (chat-called) charge
+    dockForcedSeconds: 7,        // battery hit 0: longer, no turbo
+    dockTurboSeconds: 12,        // fresh-battery turbo after a chat dock
+    dockTurboMult: 1.6,
+    likeChargePerLike: 0.02,     // likes trickle-charge Robo
+    aimSeconds: 15,              // AIM zone steer duration
+    aimCooldownMs: 8000,
+    goldenDirt: 30,              // golden spot size; vacuum it for +battery
+    goldenBatteryReward: 25,
+    goldenRespawnMs: 45000,
+    chainNeeded: 5,              // spot finishes chained -> SHINE RUSH
+    chainWindowMs: 6000,
+    shineRushSeconds: 10,        // all cleaning x2
+    shineRushMult: 2,
+    tugMomentumShare: 0.65,      // helper/saboteur credit share for momentum
+    tugMomentumMin: 60
   };
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startDirt = TikLive.goalTarget(1000); // pass14: host goal target (config 0 = default startDirt)
 
@@ -113,7 +134,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     totalGifts: 0,
     totalLikes: 0,
     cleanedTotal: 0,
-    wins: saved.wins || 0
+    wins: saved.wins || 0,
+    // ---- depth pass ----
+    battery: 100, dockState: 'idle', dockForced: false, chargeUntil: 0, chargeFrom: 100,
+    dockVoters: {}, dockVotes: 0, docks: 0, forcedDocks: 0, turboUntil: 0, lowWarned: false,
+    aimZone: null, aimBy: null, aimUntil: 0, aimAt: {}, aims: 0,
+    goldenCleaned: 0, nextGoldenAt: 0, stainCleanedByMop: 0, stainCleanedByVacuum: 0,
+    mopViewer: null, scrubberViewer: null, tugAdded: 0,
+    chain: 0, chainUntil: 0, bestChain: 0, rushUntil: 0, rushCount: 0, rushCooldownUntil: 0
   };
 
   var canvas = document.getElementById('rc-scene');
@@ -193,7 +221,70 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
   function cleanRate() {
     if (state.phase !== 'cleaning') return 0;
-    return SETTINGS.baseCleanPerSec + likeBoost();
+    var r = SETTINGS.baseCleanPerSec + likeBoost();
+    if (Date.now() < state.turboUntil) r *= SETTINGS.dockTurboMult;
+    if (tugMomentum() === 'clean') r *= 1.2;
+    return r;
+  }
+  // ---- depth pass helpers ----
+  var DOCK_POS = { x: 838, y: 1092 };
+  var TOOL_MULT = { // stain (mud) shrugs off vacuums, melts under the mop;
+    stain: { vacuum: 0.25, mini: 0.25, mop: 3, scrubber: 2, sparkle: 1 },
+    golden: { vacuum: 2.5, mini: 2.5, mop: 1, scrubber: 1.5, sparkle: 1 } // golden loves vacuums
+  };
+  function toolMult(kind, tool) {
+    if (kind === 'mud') return TOOL_MULT.stain[tool] || 1;
+    if (kind === 'golden') return TOOL_MULT.golden[tool] || 1;
+    return 1;
+  }
+  function rushMult() { return Date.now() < state.rushUntil ? SETTINGS.shineRushMult : 1; }
+  function tugTotals() {
+    var h = Object.values(state.helpers).reduce(function (a, b) { return a + b; }, 0);
+    var sab = Object.values(state.saboteurs).reduce(function (a, b) { return a + b; }, 0);
+    return { helpers: h, saboteurs: sab, total: h + sab,
+      cleanShare: h + sab > 0 ? h / (h + sab) : 0.5 };
+  }
+  function tugMomentum() {
+    var t = tugTotals();
+    if (t.total < SETTINGS.tugMomentumMin) return null;
+    if (t.cleanShare >= SETTINGS.tugMomentumShare) return 'clean';
+    if (t.cleanShare <= 1 - SETTINGS.tugMomentumShare) return 'dirt';
+    return null;
+  }
+  function topName(map) {
+    var ks = Object.keys(map);
+    if (!ks.length) return null;
+    return ks.sort(function (a, b) { return map[b] - map[a]; })[0];
+  }
+  function aimActive() { return state.aimZone && Date.now() < state.aimUntil; }
+  function zoneOf(x) {
+    var t = FLOOR.x + FLOOR.w / 3;
+    return x < t ? 'left' : x < t * 1 + FLOOR.w / 3 ? 'center' : 'right';
+  }
+  function breakChain() { state.chain = 0; }
+  function bumpChain() {
+    var now = Date.now();
+    state.chain = now < state.chainUntil ? state.chain + 1 : 1;
+    state.chainUntil = now + SETTINGS.chainWindowMs;
+    state.bestChain = Math.max(state.bestChain, state.chain);
+    if (state.chain >= SETTINGS.chainNeeded && now >= state.rushUntil && now >= state.rushCooldownUntil) {
+      state.rushUntil = now + SETTINGS.shineRushSeconds * 1000;
+      state.rushCooldownUntil = state.rushUntil + 20000;
+      state.rushCount++;
+      state.chain = 0;
+      callout('🌟 SHINE RUSH! ALL CLEANING x2!', true, 3200);
+      burst(state.robot.x, state.robot.y - 80, 46, ['#fde68a', '#a7f3d0', '#f9a8d4'], 460, 460, 'spark');
+      shake(6, 320); TikLive.audio.fanfare();
+    }
+  }
+  function startDock(forced) {
+    if (state.dockState !== 'idle' || state.phase !== 'cleaning') return;
+    state.dockState = 'toDock';
+    state.dockForced = forced;
+    if (forced) state.forcedDocks++;
+    callout(forced ? '🪫 BATTERY DEAD — CRAWLING TO DOCK!' : '⚡ DOCKING! Fresh battery = TURBO!', !forced, 3000);
+    feed.push({ viewer: null, text: forced ? '🪫 battery dead — forced dock, no turbo!' : '⚡ chat docked Robo — turbo incoming!' });
+    TikLive.audio.beep(forced ? 300 : 880, 180);
   }
   function randInFloor(margin) {
     return {
@@ -210,11 +301,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function spawnFloor(dirtTotal) {
     state.spots = [];
     cleanMarks = [];
+    var golden = dirtTotal >= 200 ? SETTINGS.goldenDirt : 0; // one golden spot carved from the total
     var weights = Array.from({ length: SETTINGS.initialSpots }, function () { return .7 + Math.random() * .6; });
     var sum = weights.reduce(function (total, weight) { return total + weight; }, 0);
-    weights.forEach(function (weight) { addSpot('dirt', dirtTotal * weight / sum); });
+    weights.forEach(function (weight) { addSpot('dirt', (dirtTotal - golden) * weight / sum); });
+    if (golden) addSpot('golden', golden);
+    state.nextGoldenAt = Date.now() + SETTINGS.goldenRespawnMs;
   }
-  function cleanSpotAt(x, y, radius, rate, dt, viewer) {
+  function cleanSpotAt(x, y, radius, rate, dt, viewer, tool) {
     // Clean the dirtiest spot within radius of (x, y); returns dirt cleaned.
     var best = null;
     for (var i = 0; i < state.spots.length; i++) {
@@ -223,7 +317,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       if (d < radius + s.r && (!best || s.amount > best.amount)) best = s;
     }
     if (!best) return 0;
-    var cleaned = Math.min(best.amount, rate * dt);
+    var cleaned = Math.min(best.amount, rate * dt * toolMult(best.kind, tool || 'vacuum') * rushMult());
+    if (best.kind === 'mud' && cleaned > 0) {
+      if (tool === 'mop') state.stainCleanedByMop += cleaned;
+      else if (tool === 'vacuum' || tool === 'mini') state.stainCleanedByVacuum += cleaned;
+    }
     best.amount -= cleaned;
     var now = Date.now();
     if (cleaned > 0 && (cleaned >= 5 || now - lastMarkAt > 110)) {
@@ -234,7 +332,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.cleanedTotal += cleaned;
     if (viewer) state.helpers[viewer.name] = (state.helpers[viewer.name] || 0) + cleaned;
     if (best.amount <= 0) {
-      floater(best.x, best.y - 40, '✨ CLEAN!', '#a7f3d0', 36);
+      bumpChain();
+      if (best.kind === 'golden') {
+        state.goldenCleaned++;
+        state.battery = Math.min(100, state.battery + SETTINGS.goldenBatteryReward);
+        if (state.battery > SETTINGS.batteryLowAt) { state.lowWarned = false; state.dockVoters = {}; state.dockVotes = 0; }
+        state.nextGoldenAt = Date.now() + SETTINGS.goldenRespawnMs;
+        if (viewer) state.helpers[viewer.name] = (state.helpers[viewer.name] || 0) + SETTINGS.goldenDirt;
+        callout('🌟 GOLDEN DIRT! +⚡' + SETTINGS.goldenBatteryReward + ' BATTERY!', true, 3000);
+        burst(best.x, best.y, 40, ['#fde68a', '#f59e0b', '#fff7ed'], 440, 460, 'spark');
+        TikLive.audio.chaChing();
+      }
+      floater(best.x, best.y - 40, best.kind === 'golden' ? '🌟 GOLD!' : '✨ CLEAN!', '#a7f3d0', 36);
       burst(best.x, best.y, 10, ['#fef9c3', '#a7f3d0', '#7dd3fc'], 220, 420, 'spark');
       if (best.kind === 'crumbs' && best.name) {
         feed.push({ viewer: best.viewer, text: '🍪 ' + best.name + '\'s crumbs collected!' });
@@ -253,6 +362,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       if (d < bestD) { bestD = d; best = s; }
     }
     return best;
+  }
+  function aimedSpot(x, y) { // AIM zone wins while active, else plain nearest
+    if (!aimActive()) return nearestSpot(x, y);
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < state.spots.length; i++) {
+      var sp = state.spots[i];
+      if (zoneOf(sp.x) !== state.aimZone) continue;
+      var d = Math.hypot(sp.x - x, sp.y - y);
+      if (d < bestD) { bestD = d; best = sp; }
+    }
+    return best || nearestSpot(x, y);
   }
   function moveToward(o, tx, ty, speed, dt) {
     var dx = tx - o.x, dy = ty - o.y;
@@ -284,6 +404,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     document.getElementById('rc-overlay-top').innerHTML =
       '<div class="rc-ov-head">TOP HELPERS</div><div class="rc-ov-row">' + TikLive.escapeHtml(topList(state.helpers, 3) || '—') + '</div>' +
       '<div class="rc-ov-head">TOP SABOTEURS</div><div class="rc-ov-row">' + TikLive.escapeHtml(topList(state.saboteurs, 3) || '—') + '</div>';
+    var tug = tugTotals();
+    document.getElementById('rc-overlay-top').innerHTML +=
+      '<div class="rc-ov-head">⚔️ TUG-OF-WAR</div><div class="rc-ov-row">🧹 Clean ' + Math.round(tug.cleanShare * 100) + '% vs 💩 Dirt ' + Math.round((1 - tug.cleanShare) * 100) + '%' +
+      (topName(state.helpers) ? ' • Clean Captain ' + TikLive.escapeHtml(topName(state.helpers)) : '') +
+      (topName(state.saboteurs) ? ' • Dirt Baron ' + TikLive.escapeHtml(topName(state.saboteurs)) : '') + '</div>';
     document.getElementById('rc-overlay-note').textContent = 'Next floor spawns in ' + SETTINGS.winSeconds + 's — 25% dirtier!';
     overlayEl.classList.remove('hidden');
     burst(540, 500, 90, ['#f59e0b', '#22d3ee', '#f472b6', '#34d399', '#fde68a'], 520, 700, 'rect');
@@ -307,6 +432,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.trashRainUntil = 0;
     state.falling = [];
     state.jammedUntil = 0;
+    state.battery = 100; state.dockState = 'idle'; state.dockVoters = {}; state.dockVotes = 0;
+    state.lowWarned = false; state.turboUntil = 0; state.aimZone = null; state.aimUntil = 0;
+    state.chain = 0; state.rushUntil = 0; state.tugAdded = 0;
+    state.mopViewer = null; state.scrubberViewer = null;
     spawnFloor(state.dirtTotal);
     overlayEl.classList.add('hidden');
     statusEl.textContent = 'Floor ' + state.round + ' — ' + TikLive.fmtNum(state.dirtTotal) + ' dirt to clean!';
@@ -327,16 +456,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     TikLive.audio.pop();
   }
   function doMud(viewer) {
-    var mudSpot = addSpot('mud', SETTINGS.mudDirt, null, viewer);
-    floater(mudSpot.x, mudSpot.y - 70, '+' + SETTINGS.mudDirt + ' MUD!', '#fca5a5', 48);
+    var mudDirt = Math.round(SETTINGS.mudDirt * (tugMomentum() === 'dirt' ? 1.25 : 1));
+    var mudSpot = addSpot('mud', mudDirt, null, viewer);
+    state.tugAdded += mudDirt;
+    floater(mudSpot.x, mudSpot.y - 70, '+' + mudDirt + ' 🍇 STAIN!', '#f0abfc', 48);
     burst(mudSpot.x, mudSpot.y, 26, ['#92400e', '#78350f', '#b45309'], 340, 780, 'dot');
-    shake(10, 380); breakStreak(); moodKind = 'worried'; moodUntil = Date.now() + 2600;
-    state.saboteurs[viewer.name] = (state.saboteurs[viewer.name] || 0) + SETTINGS.mudDirt;
-    feed.push({ viewer: viewer, text: '💩 MUD! +' + SETTINGS.mudDirt + ' dirt!' });
+    shake(10, 380); breakStreak(); breakChain(); moodKind = 'worried'; moodUntil = Date.now() + 2600;
+    state.saboteurs[viewer.name] = (state.saboteurs[viewer.name] || 0) + mudDirt;
+    feed.push({ viewer: viewer, text: '🍇 STAIN! +' + mudDirt + ' dirt — vacuum is slow on it, MOP it!' });
     TikLive.audio.thud();
   }
   function doMopCrew(viewer) {
     state.mopCrewUntil = Date.now() + SETTINGS.mopCrewSeconds * 1000;
+    state.mopViewer = viewer;
     state.mopX = FLOOR.x + 80;
     state.mopDir = 1;
     callout('🧹 MOP CREW INCOMING!', true); bumpStreak();
@@ -347,19 +479,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.trashRainUntil = Date.now() + SETTINGS.trashRainSeconds * 1000;
     state.trashNextAt = Date.now();
     callout(totalDirt() < state.dirtTotal * 0.2 ? '⚠️ WIN AT RISK — TRASH RAIN!' : '🗑️ TRASH RAIN!');
-    shake(6, 300); breakStreak(); moodKind = 'worried'; moodUntil = Date.now() + 3000;
+    shake(6, 300); breakStreak(); breakChain(); moodKind = 'worried'; moodUntil = Date.now() + 3000;
     feed.push({ viewer: viewer, text: '🗑️ TRASH RAIN for ' + SETTINGS.trashRainSeconds + 's!' });
     TikLive.audio.thud();
   }
   function doSockJam(viewer) {
     state.jammedUntil = Date.now() + SETTINGS.sockJamSeconds * 1000;
-    callout('🧦 SOCK JAM! ROBO IS STUCK!'); shake(12, 450); breakStreak();
+    callout('🧦 SOCK JAM! ROBO IS STUCK!'); shake(12, 450); breakStreak(); breakChain();
     floater(state.robot.x, state.robot.y - 220, '🧦 JAMMED!', '#fca5a5', 54);
     feed.push({ viewer: viewer, text: '🧦 SOCK JAM! Robot stuck for ' + SETTINGS.sockJamSeconds + 's!' });
     TikLive.audio.sad();
   }
   function doScrubber(viewer) {
     state.scrubberUntil = Date.now() + SETTINGS.scrubberSeconds * 1000;
+    state.scrubberViewer = viewer;
     state.scrubber.x = FLOOR.x + 120;
     state.scrubber.y = FLOOR.y + FLOOR.h / 2;
     callout('🧽 FLOOR SCRUBBER!!', true, 3000); shake(8, 400); bumpStreak();
@@ -373,6 +506,37 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     noteEvent();
     var now = Date.now();
     state.viewers[ev.viewer.name] = ev.viewer;
+    var cmd = String(ev.text || '').trim().toUpperCase().replace(/[!?.]+$/, '');
+    var aimMatch = cmd.match(/^AIM\s+(LEFT|CENTER|CENTRE|RIGHT)$/);
+    if (aimMatch || cmd === 'AIM') {
+      if (!aimMatch) { feed.push({ viewer: ev.viewer, text: '🎯 AIM LEFT, AIM CENTER or AIM RIGHT to steer Robo!' }); return; }
+      if (now - (state.aimAt[ev.viewer.name] || 0) < SETTINGS.aimCooldownMs) {
+        feed.push({ viewer: ev.viewer, text: '🎯 AIM on cooldown — Robo keeps the last zone!' }); return;
+      }
+      state.aimAt[ev.viewer.name] = now;
+      state.aimZone = aimMatch[1] === 'CENTRE' ? 'center' : aimMatch[1].toLowerCase();
+      state.aimBy = ev.viewer.name;
+      state.aimUntil = now + SETTINGS.aimSeconds * 1000;
+      state.aims++;
+      floater(state.robot.x, state.robot.y - 230, '🎯 AIM ' + state.aimZone.toUpperCase() + '!', '#7dd3fc', 44);
+      feed.push({ viewer: ev.viewer, text: '🎯 Robo steered ' + state.aimZone.toUpperCase() + ' for ' + SETTINGS.aimSeconds + 's!' });
+      TikLive.audio.beep(980, 110);
+      return;
+    }
+    if (cmd === 'DOCK') {
+      if (state.dockState !== 'idle') { feed.push({ viewer: ev.viewer, text: '⚡ Robo is already docking!' }); return; }
+      if (state.battery > SETTINGS.batteryLowAt) {
+        feed.push({ viewer: ev.viewer, text: '⚡ battery ' + Math.round(state.battery) + '% — DOCK opens at ' + SETTINGS.batteryLowAt + '%!' }); return;
+      }
+      if (state.dockVoters[ev.viewer.name]) { feed.push({ viewer: ev.viewer, text: '⚡ already voted DOCK (' + state.dockVotes + '/' + SETTINGS.dockVotesNeeded + ')' }); return; }
+      state.dockVoters[ev.viewer.name] = true;
+      state.dockVotes++;
+      floater(state.robot.x, state.robot.y - 230, '⚡ DOCK ' + state.dockVotes + '/' + SETTINGS.dockVotesNeeded, '#fde68a', 44);
+      feed.push({ viewer: ev.viewer, text: '⚡ DOCK vote ' + state.dockVotes + '/' + SETTINGS.dockVotesNeeded + '!' });
+      TikLive.audio.pop();
+      if (state.dockVotes >= SETTINGS.dockVotesNeeded) startDock(false);
+      return;
+    }
     var last = state.crumbsAt[ev.viewer.name] || 0;
     if (now - last < SETTINGS.crumbsCooldownMs) {
       feed.push({ viewer: ev.viewer, text: 'crumbs on cooldown — ' + Math.ceil((SETTINGS.crumbsCooldownMs - (now - last)) / 1000) + 's left 🍪' });
@@ -380,6 +544,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     state.crumbsAt[ev.viewer.name] = now;
     var crumbSpot = addSpot('crumbs', SETTINGS.crumbsDirt, ev.viewer.name, ev.viewer);
+    state.tugAdded += SETTINGS.crumbsDirt;
     floater(crumbSpot.x, crumbSpot.y - 66, '🍪 ' + ev.viewer.name, '#fde68a', 38);
     burst(crumbSpot.x, crumbSpot.y, 12, ['#d97706', '#fbbf24', '#fff7ed'], 240, 700, 'dot');
     feed.push({ viewer: ev.viewer, text: 'dropped a crumbs spot! 🍪' });
@@ -394,6 +559,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (Date.now() >= state.likePowerUntil) state.likePower = 0;
     state.likePower += n * SETTINGS.likeCleanPerLike;
     state.likePowerUntil = Date.now() + SETTINGS.likePowerWindowMs;
+    if (state.dockState === 'idle') {
+      state.battery = Math.min(100, state.battery + n * SETTINGS.likeChargePerLike);
+      if (state.battery > SETTINGS.batteryLowAt) { state.lowWarned = false; state.dockVoters = {}; state.dockVotes = 0; }
+    }
   });
   TikLive.on('gift', function (ev) {
     noteEvent();
@@ -431,7 +600,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     burst(state.robot.x, state.robot.y - 60, 22, ['#fef9c3', '#f9a8d4', '#a7f3d0'], 330, 460, 'spark');
     floater(state.robot.x, state.robot.y - 210, '✨ SPARKLE CLEAN', '#fef9c3', 42);
     // Sparkle clean burst: instantly clean dirt nearest the robot.
-    var cleaned = cleanSpotAt(state.robot.x, state.robot.y, 400, SETTINGS.followSparkleDirt, 1, ev.viewer);
+    var cleaned = cleanSpotAt(state.robot.x, state.robot.y, 400, SETTINGS.followSparkleDirt, 1, ev.viewer, 'sparkle');
     feed.push({ viewer: ev.viewer, text: 'followed — ✨ sparkle clean' + (cleaned > 0 ? '!' : ' (floor already spotless here)') });
     TikLive.audio.beep(1200, 150);
     checkWin();
@@ -460,12 +629,58 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           'Next floor spawns in ' + Math.max(0, Math.ceil((SETTINGS.winSeconds * 1000 - (now - state.wonAt)) / 1000)) + 's — 25% dirtier!';
         if (now - state.wonAt >= SETTINGS.winSeconds * 1000) nextFloor();
       } else {
-        // --- main robot: seek nearest dirt, clean on contact (jammed = stopped)
-        if (!isJammed()) {
-          var target = nearestSpot(state.robot.x, state.robot.y);
+        // --- depth: battery drain, low warning, forced dock, golden respawn
+        if (state.dockState === 'idle' && !isJammed()) {
+          var nearT = nearestSpot(state.robot.x, state.robot.y);
+          var onDirt = nearT && Math.hypot(nearT.x - state.robot.x, nearT.y - state.robot.y) < 100;
+          var realDt = Math.min(1, (now - (state._battAt || now)) / 1000); // wall-clock: battery is a real timer
+          state.battery = Math.max(0, state.battery - (onDirt ? SETTINGS.batteryDrainClean : SETTINGS.batteryDrainMove) * realDt);
+          if (state.battery <= SETTINGS.batteryLowAt && !state.lowWarned) {
+            state.lowWarned = true;
+            callout('⚡ LOW BATTERY ' + Math.round(state.battery) + '% — type DOCK x' + SETTINGS.dockVotesNeeded + '!', false, 3400);
+            TikLive.audio.sad();
+          }
+          if (state.battery <= 0) startDock(true);
+        }
+        if (!state.spots.some(function (sp) { return sp.kind === 'golden'; }) &&
+            now >= state.nextGoldenAt && totalDirt() > state.dirtTotal * 0.15) {
+          var gSpot = addSpot('golden', SETTINGS.goldenDirt);
+          state.nextGoldenAt = now + SETTINGS.goldenRespawnMs;
+          callout('🌟 GOLDEN DIRT appeared — vacuum it for +⚡!', true, 2800);
+          burst(gSpot.x, gSpot.y, 24, ['#fde68a', '#f59e0b'], 320, 460, 'spark');
+        }
+        state._battAt = now;
+        if (state.chain && now >= state.chainUntil) state.chain = 0;
+        // --- main robot: dock run / charge, else seek dirt (AIM zone first)
+        if (state.dockState === 'toDock' && !isJammed()) {
+          if (moveToward(state.robot, DOCK_POS.x, DOCK_POS.y, SETTINGS.robotSpeed * 1.25, dt)) {
+            state.dockState = 'charging';
+            state.chargeFrom = state.battery;
+            state.chargeUntil = now + (state.dockForced ? SETTINGS.dockForcedSeconds : SETTINGS.dockChargeSeconds) * 1000;
+            floater(state.robot.x, state.robot.y - 230, '⚡ CHARGING…', '#fde68a', 46);
+          }
+        } else if (state.dockState === 'charging') {
+          var chargeTotal = (state.dockForced ? SETTINGS.dockForcedSeconds : SETTINGS.dockChargeSeconds) * 1000;
+          var ck = 1 - Math.max(0, state.chargeUntil - now) / chargeTotal;
+          state.battery = state.chargeFrom + (100 - state.chargeFrom) * Math.min(1, ck);
+          if (now >= state.chargeUntil) {
+            state.battery = 100;
+            state.dockState = 'idle';
+            state.docks++;
+            state.dockVoters = {}; state.dockVotes = 0; state.lowWarned = false;
+            if (!state.dockForced) {
+              state.turboUntil = now + SETTINGS.dockTurboSeconds * 1000;
+              callout('⚡ FULL BATTERY — TURBO x' + SETTINGS.dockTurboMult + '!', true, 3000);
+            } else callout('⚡ CHARGED — back to work!', true, 2400);
+            burst(state.robot.x, state.robot.y - 60, 30, ['#fde68a', '#a7f3d0', '#7dd3fc'], 380, 460, 'spark');
+            TikLive.audio.chaChing();
+          }
+        } else if (!isJammed()) {
+          var target = aimedSpot(state.robot.x, state.robot.y);
           if (target) {
-            moveToward(state.robot, target.x, target.y, SETTINGS.robotSpeed, dt);
-            cleanSpotAt(state.robot.x, state.robot.y, 46, cleanRate(), dt, null);
+            var spd = SETTINGS.robotSpeed * (now < state.turboUntil ? 1.35 : 1);
+            moveToward(state.robot, target.x, target.y, spd, dt);
+            cleanSpotAt(state.robot.x, state.robot.y, 46, cleanRate(), dt, null, 'vacuum');
           } else {
             // no dirt: slow wander so it still looks alive
             if (!state.robot.target || Math.hypot(state.robot.target.x - state.robot.x, state.robot.target.y - state.robot.y) < 10) {
@@ -481,7 +696,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           var t = nearestSpot(m.x, m.y);
           if (t) {
             moveToward(m, t.x, t.y, SETTINGS.miniRobotSpeed, dt);
-            cleanSpotAt(m.x, m.y, 34, SETTINGS.miniRobotCleanPerSec, dt, m.viewer);
+            cleanSpotAt(m.x, m.y, 34, SETTINGS.miniRobotCleanPerSec, dt, m.viewer, 'mini');
           }
         });
         // --- mop crew: wide band sweeping back and forth
@@ -490,14 +705,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           if (state.mopX > FLOOR.x + FLOOR.w - 60) state.mopDir = -1;
           if (state.mopX < FLOOR.x + 60) state.mopDir = 1;
           var mopY = FLOOR.y + FLOOR.h / 2 + Math.sin(now / 700) * 180;
-          for (var mi = -1; mi <= 1; mi++) cleanSpotAt(state.mopX, mopY + mi * 70, 60, SETTINGS.mopCrewCleanPerSec, dt, null);
+          for (var mi = -1; mi <= 1; mi++) cleanSpotAt(state.mopX, mopY + mi * 70, 60, SETTINGS.mopCrewCleanPerSec, dt, state.mopViewer, 'mop');
         }
         // --- floor scrubber: big machine, huge radius
         if (now < state.scrubberUntil) {
           state.scrubber.x += 200 * dt;
           state.scrubber.y = FLOOR.y + FLOOR.h / 2 + Math.sin(state.scrubber.x / 160) * 260;
           state.scrubber.angle = Math.sin(now / 500) * 0.3;
-          cleanSpotAt(state.scrubber.x, state.scrubber.y, SETTINGS.scrubberRadius, SETTINGS.scrubberCleanPerSec, dt, null);
+          cleanSpotAt(state.scrubber.x, state.scrubber.y, SETTINGS.scrubberRadius, SETTINGS.scrubberCleanPerSec, dt, state.scrubberViewer, 'scrubber');
           if (state.scrubber.x > FLOOR.x + FLOOR.w - 80) state.scrubber.x = FLOOR.x + 80;
         }
         // --- trash rain: pieces fall, each landing adds a dirt spot
@@ -512,9 +727,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         state.falling = state.falling.filter(function (f) { return f.y < FLOOR.y + FLOOR.h - 30; });
         landed.forEach(function (f) {
           var ly = FLOOR.y + FLOOR.h - 60 - Math.random() * 120;
-          addSpot('trash', SETTINGS.trashPieceDirt, null, null, { x: f.x, y: ly });
+          var pieceDirt = Math.round(SETTINGS.trashPieceDirt * (tugMomentum() === 'dirt' ? 1.25 : 1));
+          addSpot('trash', pieceDirt, null, null, { x: f.x, y: ly });
+          state.tugAdded += pieceDirt;
           burst(f.x, ly, 8, ['#a8a29e', '#d6d3d1'], 190, 520, 'dot');
-          floater(f.x, ly - 56, '+' + SETTINGS.trashPieceDirt, '#fca5a5', 34);
+          floater(f.x, ly - 56, '+' + pieceDirt, '#fca5a5', 34);
         });
         if (landed.length) shake(4, 180);
         checkWin();
@@ -565,11 +782,38 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var rate = (isJammed() ? 0 : cleanRate()) + state.minis.length * SETTINGS.miniRobotCleanPerSec;
     if (now < state.mopCrewUntil) rate += SETTINGS.mopCrewCleanPerSec * 3;
     if (now < state.scrubberUntil) rate += SETTINGS.scrubberCleanPerSec;
+    updateDepthStrip(now);
     rateEl.textContent = 'Cleaning power: ' + (Math.round(rate * 10) / 10) + '/s' +
       (state.minis.length ? ' • 🤖x' + state.minis.length : '') +
       (Date.now() < state.mopCrewUntil ? ' • 🧹 mop crew' : '') +
       (Date.now() < state.scrubberUntil ? ' • 🧽 scrubber' : '') +
       (isTrashRaining() ? ' • 🗑️ trash rain!' : '');
+  }
+
+  var dBattery = document.getElementById('d-battery'), dAim = document.getElementById('d-aim'),
+      dGold = document.getElementById('d-gold'), dTug = document.getElementById('d-tug'),
+      dCombo = document.getElementById('d-combo');
+  function updateDepthStrip(now) {
+    var batt = Math.round(state.battery);
+    dBattery.textContent = state.dockState === 'charging' ? '⚡ CHARGING ' + batt + '%' :
+      state.dockState === 'toDock' ? '⚡ DOCKING…' :
+      now < state.turboUntil ? '⚡ TURBO ' + Math.ceil((state.turboUntil - now) / 1000) + 's' :
+      '⚡ ' + batt + '%' + (batt <= SETTINGS.batteryLowAt ? ' — DOCK ' + state.dockVotes + '/' + SETTINGS.dockVotesNeeded : '');
+    dBattery.className = 'd-chip' + (batt <= SETTINGS.batteryLowAt && state.dockState === 'idle' ? ' d-bad' :
+      now < state.turboUntil || state.dockState !== 'idle' ? ' d-ready' : '');
+    dAim.textContent = aimActive() ? '🎯 AIM ' + state.aimZone.toUpperCase() + ' ' + Math.ceil((state.aimUntil - now) / 1000) + 's' : '🎯 AIM ?';
+    dAim.className = 'd-chip' + (aimActive() ? ' d-ready' : '');
+    var golds = state.spots.filter(function (sp) { return sp.kind === 'golden'; }).length;
+    var stains = state.spots.filter(function (sp) { return sp.kind === 'mud'; }).length;
+    dGold.textContent = (golds ? '🌟 GOLD x' + golds : '🌟 gold…') + (stains ? ' · 🍇 stain MOP!' : '');
+    dGold.className = 'd-chip' + (golds ? ' d-ready' : stains ? ' d-bad' : '');
+    var tug = tugTotals(), mom = tugMomentum();
+    dTug.textContent = '⚔️ 🧹' + Math.round(tug.cleanShare * 100) + '% vs 💩' + Math.round((1 - tug.cleanShare) * 100) + '%' +
+      (mom === 'clean' ? ' +20%!' : mom === 'dirt' ? ' dirt+25%!' : '');
+    dTug.className = 'd-chip' + (mom ? ' d-ready' : '');
+    dCombo.textContent = now < state.rushUntil ? '🌟 SHINE RUSH x2 ' + Math.ceil((state.rushUntil - now) / 1000) + 's' :
+      '🔥 chain ' + state.chain + '/' + SETTINGS.chainNeeded;
+    dCombo.className = 'd-chip' + (now < state.rushUntil ? ' d-ready' : '');
   }
 
   // ------------------------------------------------------------ drawing
@@ -819,7 +1063,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ctx.lineTo(sp.x - radius * .75 + 8, sp.y + radius * .3 + 4); ctx.stroke();
       return;
     }
-    // dirt / mud: irregular splat with speckles, gloss and satellite droplets
+    if (sp.kind === 'golden') {
+      var gg = ctx.createRadialGradient(sp.x - radius * .3, sp.y - radius * .3, 4, sp.x, sp.y, radius * 1.25);
+      gg.addColorStop(0, '#fef9c3'); gg.addColorStop(.55, '#facc15'); gg.addColorStop(1, '#b45309');
+      ctx.fillStyle = gg; ell(sp.x, sp.y, radius * 1.05, radius * .72); ctx.fill();
+      ctx.strokeStyle = '#fff7ed'; ctx.lineWidth = 4; ctx.stroke();
+      for (var gs = 0; gs < 5; gs++) {
+        var ga = now / 600 + gs * 1.26;
+        sparkle(sp.x + Math.cos(ga) * radius * .95, sp.y - 14 + Math.sin(ga) * radius * .5, 15, '#fef08a', .95);
+      }
+      pill('🌟 GOLD +⚡', sp.x, sp.y + radius + 32, '#854d0e', '#fef9c3', 24);
+      return;
+    }
+    // dirt / mud(stain): irregular splat with speckles, gloss and satellite droplets
     var mud = sp.kind === 'mud';
     ctx.beginPath();
     for (var k = 0; k <= 12; k++) {
@@ -835,7 +1091,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     ctx.closePath();
     var dg = ctx.createRadialGradient(sp.x - radius * .3, sp.y - radius * .3, 4, sp.x, sp.y, radius * 1.2);
-    if (mud) { dg.addColorStop(0, '#8a5a33'); dg.addColorStop(.6, '#654321'); dg.addColorStop(1, '#40260f'); }
+    if (mud) { dg.addColorStop(0, '#c026d3'); dg.addColorStop(.6, '#86198f'); dg.addColorStop(1, '#4a044e'); } // grape-jam stain
     else { dg.addColorStop(0, '#b07a45'); dg.addColorStop(.6, '#8b5a2b'); dg.addColorStop(1, '#5f3a17'); }
     ctx.fillStyle = dg; ctx.fill();
     ctx.fillStyle = mud ? 'rgba(255,255,255,.28)' : 'rgba(255,235,200,.20)';
@@ -855,7 +1111,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         ell(bx, by, br, br * .75); ctx.stroke();
       }
     }
-    ctx.fillStyle = mud ? '#54350f' : '#7a4c20';
+    if (mud) pill('🍇 STAIN — MOP IT!', sp.x, sp.y + radius + 32, '#701a75', '#fae8ff', 23);
+    ctx.fillStyle = mud ? '#701a75' : '#7a4c20';
     for (var dr = 0; dr < 6; dr++) {
       var da = seeded(seed + 160 + dr) * Math.PI * 2;
       ell(sp.x + Math.cos(da) * radius * (1.05 + seeded(seed + dr) * .45),
@@ -1322,6 +1579,26 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     drawWall(now);
     drawFloor(now);
+    if (aimActive()) { // AIM zone band over the steered third
+      var zw = FLOOR.w / 3, zx = FLOOR.x + (state.aimZone === 'left' ? 0 : state.aimZone === 'center' ? zw : zw * 2);
+      ctx.fillStyle = 'rgba(56,189,248,.16)'; ctx.fillRect(zx, FLOOR.y, zw, FLOOR.h);
+      ctx.strokeStyle = 'rgba(2,132,199,.75)'; ctx.lineWidth = 5; ctx.setLineDash([18, 14]);
+      ctx.strokeRect(zx + 4, FLOOR.y + 4, zw - 8, FLOOR.h - 8); ctx.setLineDash([]);
+      pill('🎯 AIM ' + state.aimZone.toUpperCase() + (state.aimBy ? ' — ' + String(state.aimBy).slice(0, 10) : ''), zx + zw / 2, FLOOR.y + 44, '#075985', '#e0f2fe', 27);
+    }
+    // charging dock pad, bottom-right of the floor
+    ctx.fillStyle = 'rgba(70,45,20,.28)'; ell(DOCK_POS.x, DOCK_POS.y + 34, 96, 26); ctx.fill();
+    ctx.fillStyle = state.dockState === 'charging' ? '#facc15' : '#334155';
+    ell(DOCK_POS.x, DOCK_POS.y + 26, 88, 34); ctx.fill();
+    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.fillStyle = '#1e293b'; rr(DOCK_POS.x - 112, DOCK_POS.y - 96, 58, 118, 14); ctx.fill();
+    ctx.fillStyle = state.dockState === 'charging' ? '#fde047' : '#475569';
+    ctx.font = '900 44px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('⚡', DOCK_POS.x - 83, DOCK_POS.y - 38);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '900 19px system-ui, sans-serif';
+    ctx.fillText('DOCK', DOCK_POS.x - 83, DOCK_POS.y - 8); ctx.textAlign = 'left';
+    if (state.dockState === 'charging' && !motion.matches)
+      for (var cs = 0; cs < 4; cs++) sparkle(DOCK_POS.x - 60 + cs * 42, DOCK_POS.y - 70 - ((now / 500 + cs * .3) % 1) * 60, 14, '#fde68a', .9);
     // wet clean tracks where dirt is lifted
     cleanMarks = cleanMarks.filter(function (mark) { return now - mark.at < 1800; });
     cleanMarks.forEach(function (mark) {
@@ -1384,8 +1661,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         squash: Date.now() < squashUntil ? Math.sin((squashUntil - Date.now()) / 420 * Math.PI) : 0,
         lean: Math.max(-0.09, Math.min(0.09, Math.cos(state.robot.angle) * 0.07)),
         flip: Math.cos(state.robot.angle) < 0 ? -1 : 1,
-        name: isJammed() ? '🧦 JAMMED!' : 'ROBO',
-        pillBg: isJammed() ? '#b91c1c' : '#7c2d12'
+        name: isJammed() ? '🧦 JAMMED!' : state.dockState === 'charging' ? '⚡ CHARGING ' + Math.round(state.battery) + '%' : state.dockState === 'toDock' ? '⚡ DOCKING' : 'ROBO ⚡' + Math.round(state.battery) + '%',
+        pillBg: isJammed() ? '#b91c1c' : state.battery <= SETTINGS.batteryLowAt && state.dockState === 'idle' ? '#b91c1c' : '#7c2d12'
       });
       // cleaning sparkles + like hearts around the hero
       if (!isJammed() && !motion.matches) {
@@ -1498,7 +1775,24 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         smallGiftCount: state.smallGiftCount, medGiftCount: state.medGiftCount, largeGiftCount: state.largeGiftCount,
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
         cleanedTotal: Math.round(state.cleanedTotal), wins: state.wins,
-        viewersJoined: Object.keys(state.viewers).length
+        viewersJoined: Object.keys(state.viewers).length,
+        battery: Math.round(state.battery * 10) / 10, dockState: state.dockState,
+        dockVotes: state.dockVotes, docks: state.docks, forcedDocks: state.forcedDocks,
+        turbo: Date.now() < state.turboUntil, lowBattery: state.battery <= SETTINGS.batteryLowAt,
+        aimZone: aimActive() ? state.aimZone : null, aimBy: state.aimBy, aims: state.aims,
+        aimTargetX: (function () { var t = aimedSpot(state.robot.x, state.robot.y); return t ? Math.round(t.x) : null; })(),
+        robotX: Math.round(state.robot.x), robotY: Math.round(state.robot.y),
+        goldenSpots: state.spots.filter(function (sp) { return sp.kind === 'golden'; }).length,
+        stains: state.spots.filter(function (sp) { return sp.kind === 'mud'; }).length,
+        goldenCleaned: state.goldenCleaned,
+        stainMopMult: TOOL_MULT.stain.mop, stainVacuumMult: TOOL_MULT.stain.vacuum,
+        goldenVacuumMult: TOOL_MULT.golden.vacuum,
+        stainCleanedByMop: Math.round(state.stainCleanedByMop),
+        tugCleanShare: Math.round(tugTotals().cleanShare * 100) / 100,
+        tugMomentum: tugMomentum(), tugAdded: state.tugAdded,
+        cleanCaptain: topName(state.helpers), dirtBaron: topName(state.saboteurs),
+        chain: state.chain, bestChain: state.bestChain,
+        shineRush: Date.now() < state.rushUntil, rushCount: state.rushCount
       };
     },
     reset: function () {
@@ -1526,6 +1820,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.viewers = {};
       state.totalGifts = 0;
       state.totalLikes = 0;
+      state.battery = 100; state.dockState = 'idle'; state.dockForced = false;
+      state.dockVoters = {}; state.dockVotes = 0; state.docks = 0; state.forcedDocks = 0;
+      state.turboUntil = 0; state.lowWarned = false;
+      state.aimZone = null; state.aimBy = null; state.aimUntil = 0; state.aimAt = {}; state.aims = 0;
+      state.goldenCleaned = 0; state.stainCleanedByMop = 0; state.stainCleanedByVacuum = 0;
+      state.mopViewer = null; state.scrubberViewer = null; state.tugAdded = 0;
+      state.chain = 0; state.bestChain = 0; state.rushUntil = 0; state.rushCount = 0; state.rushCooldownUntil = 0;
       state.robot = { x: 540, y: 480, angle: 0, target: null };
       overlayEl.classList.add('hidden');
       store.clear();

@@ -17,6 +17,38 @@ and reads the message out loud.
   **Share** — a bottle with a "SHARED THE LIVE" ribbon.
   **Join** — welcome only.
 
+## Depth systems (exact-word commands, case-insensitive)
+
+Commands are actions, not bottles — they don't join the queue. Any other
+comment still becomes a bottle exactly as before.
+
+- **🌊 TIDE / 🏖️ CALM vote** — each vote counts; the leading side sets
+  the pace. TIDE leading: auto-open every **10s**, opened bottle shows
+  8s. CALM leading: auto-open every **30s**, bottle shows 18s (linger
+  and read). Tied/no votes: default 20s / 12s. Voters +2 XP.
+- **🍾 POP (tide charge)** — charge builds: comment bottle +4, golden
+  gift +18, follow/share bottle +8, each like-sparkle (10 likes) +2.
+  At **70–99 charge** with a bottle waiting, comment **POP** to pop the
+  next bottle open immediately (+10 sparkle, popper +10 XP, charge
+  spent). Below 70 or with an empty queue it's a no-op. Letting charge
+  hit **100** wastes it: **FOAM-OVER** resets charge to 0 and halves
+  the sparkle.
+- **🏴‍☠️ DIG (buried treasure)** — every **15 bottles** washed up
+  (15, 30, 45…) buries a treasure chest in the sand (pending chests
+  stack). First **DIG** claims one: +20 sparkle, digger +15 XP.
+  DIG with nothing buried is a no-op.
+- **⛈️ SHELTER (storm)** — when **8+ bottles** are waiting a storm
+  rolls in for 45s. **SHELTER** from 3 different viewers drives it off
+  (+15 sparkle, each shelterer +5 XP; repeat SHELTER from the same
+  viewer doesn't count). If the timer runs out the storm scatters the
+  queue (regular bottles reverse order, golden stay in front) and
+  wipes the sparkle. Re-arms once the queue drops below 8.
+- **🐚 Beachcomber ranks/XP** — helping earns XP: comment bottle +1,
+  vote +2, follow/share +3, gift +5 (10 at 100+ coins, 20 at 500+),
+  SHELTER +5, POP +10, DIG +15. Ranks: Drifter (0), Shell Seeker
+  (10), Tide Walker (25), Bottle Keeper (50), Lighthouse Legend
+  (100). Top beachcomber shows in the depth strip under the HUD.
+
 ## The loop
 
 Comment → bottle washes up → waits in the queue along the bottom edge →

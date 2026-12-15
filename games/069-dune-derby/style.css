@@ -142,3 +142,22 @@
   radial-gradient(rgba(255,251,235,.22) 2.2px, transparent 3px),
   linear-gradient(180deg, #7c2d12 0%, #c2410c 26%, #f59e0b 52%, #92400e 100%);
   background-size: auto, auto, 46px 46px, auto; }
+
+/* DEPTH PASS: one 48px strip between header and scene (scene not shrunk
+   at 1006px; header/CTA tightened to reclaim the footprint) */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(69,26,3,.96),rgba(146,64,14,.96));
+  border:3px solid rgba(251,191,36,.9);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fffbeb;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fde68a;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#dd-header{padding-top:6px}
+#dd-title{font-size:46px}
+#dd-hud{margin-top:6px}
+.dd-hud-box{padding:5px 14px}
+.dd-hud-v{font-size:30px}
+#dd-cta{font-size:24px!important;padding:10px 16px!important}

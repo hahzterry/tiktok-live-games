@@ -27,6 +27,42 @@ milestones (25/50/75%) fire honk waves, and convoy speed scales
 with the meter. On-screen cars cap at 20; the rest stay in the
 roster list.
 
+## Depth pass (2026-12-15)
+
+Bespoke systems on one 48px strip between header and scene (scene
+1014px, not shrunk); all depth words exact-match and no-op during
+the reception finale; fizz/vote/jam/escort/bouquet/shield reset each
+new route, crew XP persists.
+
+- **Champagne FIZZ / POP** — comments (+3, 5s/viewer), likes
+  (+1/20, cap 10), gifts (+6/10/14), share/follow (+5) charge the
+  bottle; `POP` under 60 shakes it (+6, joins the convoy). At
+  60–99 `POP` bursts the cork: +4 party, honk wave, popper's car
+  surges 2 spots forward. At 100 unspent it **FIZZES OUT**: −5 party.
+- **SERENADE vs PARADE vote** — first to 3, switchable, 45s.
+  SERENADE: gifts +2 bonus party. PARADE: share/follow +2 party
+  and re-comments move 2 spots instead of 1.
+- **TRAFFIC JAM vs DETOUR** — periodic (~50s, 3+ real cars) or
+  chat-summoned `JAM` (20s cooldown); `DETOUR` x3 distinct in 8s
+  dodges it (+10 fizz), expiry costs −5 party and shuffles the
+  front real car back 3 spots.
+- **ESCORT comeback** — once 6+ real cars roll, `ESCORT` x3
+  distinct brings the back 3 real cars to the front of the convoy
+  (+3 party), once per route.
+- **GOLDEN BOUQUET / CATCH** — every 5th gift tosses one; first
+  `CATCH` puts their decorated car at the convoy front and gains
+  a shield vs the next fizz-out/jam penalty.
+- **Convoy Crew ranks** — XP for comments/votes/gifts/shares/
+  follows/depth plays; Guest → Usher → Attendant → Best Mate →
+  Toastmaster, persisted in localStorage.
+
+Proof: `node tests/depth-055.mjs` 43/43, harness PASS,
+screenshots `tests/screenshots/depth/055-*.png` vision-read
+(1080x1920 + 390x844). Weak: engine legend/MVP/prompt/recap cover
+strip center/scene in floods (pre-existing), fizz has no decay,
+periodic jam armed not waited out, ESCORT stays open if cars
+leave the back.
+
 ## The loop
 
 Party points fill the current stage; excess carries into the next

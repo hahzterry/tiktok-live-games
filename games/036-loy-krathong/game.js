@@ -86,6 +86,108 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
   var topBoard = TikLive.leaderboard(SETTINGS.leaderboardRows);
+  /* ---- DEPTH PASS (bespoke, festival-respectful): MOONLIGHT meter charged
+     by chat — WISH at 60-99 grants every collector +20 coins and a lantern,
+     100 unspent rolls in river MIST (collectors -10 coins, slowed, krathongs
+     hurry away); LOTUS vs MARIGOLD krathong-style vote (+5 coins/catch vs
+     +25% collector speed); periodic monsoon GUST (also chat-summoned) vs
+     SHELTER x3; RELAUNCH x3 comeback for collectors trailing the leader by
+     60+; a GOLDEN BLOOM to claim (BLOOM, +60 coins) every 5 gifts; River
+     Crew XP ranks persisted in localStorage. ---- */
+  var CREW_KEY = '036-loy-krathong-river-crew';
+  var D = { moon: 0, wishes: 0, mists: 0, mistUntil: 0,
+    lotusVotes: 0, marigoldVotes: 0, mode: null, voters: {},
+    gusts: 0, lastGustAt: 0, gustUntil: 0, shelter: null, shelterWins: 0,
+    calmUntil: 0, nextGustAt: Date.now() + 50000,
+    relaunch: null, relaunchSaves: 0, relaunchUsed: false,
+    bloomsPending: 0, bloomsClaimed: 0, crew: {}, gustCallers: {}, rankUps: 0 };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['River Guest', 'Krathong Maker', 'Lantern Keeper', 'Festival Guide', 'Moonlit Legend'];
+  var RANK_SHORT = ['Guest', 'Maker', 'Keeper', 'Guide', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the River Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function eachCollector(fn) { state.collectors.forEach(function (c) { if (!c.npc) fn(c); }); }
+  function addMoon(n) {
+    if (D.moon + n >= 100) { // gamble: WISH at 60-99 or the mist rolls in
+      D.moon = 0; D.mists++; D.mistUntil = Date.now() + 12000;
+      eachCollector(function (c) { c.coins = Math.max(0, c.coins - 10); });
+      feed.push({ viewer: null, text: '🌫️ RIVER MIST! The moonlight hit 100 unspent — candles gutter, every collector -10 coins and slowed while krathongs hurry away!' });
+      TikLive.audio.thud();
+      checkComeback();
+    } else D.moon += n;
+  }
+  function checkComeback() {
+    if (D.relaunch || D.relaunchUsed) return;
+    var lead = leader();
+    if (!lead || lead.coins < 60) return;
+    var trailers = [];
+    eachCollector(function (c) { if (c.name !== lead.name && c.coins <= lead.coins - 60) trailers.push(c.name); });
+    if (!trailers.length) return;
+    D.relaunch = { by: {}, count: 0, names: trailers };
+    feed.push({ viewer: null, text: '🪷 ' + trailers.join(', ') + ' trail' + (trailers.length > 1 ? '' : 's') +
+      ' the leader by 60+ — chat: RELAUNCH x3 to float them a second krathong (+30 coins, lantern)!' });
+  }
+  function startGust(caller) {
+    var now = Date.now();
+    D.lastGustAt = now; D.gustUntil = now + 15000; D.gusts++;
+    D.nextGustAt = now + 60000;
+    D.shelter = { by: {}, count: 0 };
+    if (caller) D.gustCallers[caller] = (D.gustCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '💨 A monsoon GUST sweeps the river' + (caller ? ' (called by ' + caller + ')' : '') +
+      ' — krathongs race away, collectors slowed! Chat: SHELTER x3 to shield the candles!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthRound() {
+    D.moon = 0; D.mistUntil = 0;
+    D.lotusVotes = 0; D.marigoldVotes = 0; D.mode = null; D.voters = {};
+    D.gustUntil = 0; D.shelter = null; D.calmUntil = 0;
+    D.relaunch = null; D.relaunchUsed = false;
+  }
+  function resetDepthAll() {
+    resetDepthRound();
+    D.wishes = 0; D.mists = 0; D.gusts = 0; D.lastGustAt = 0; D.shelterWins = 0;
+    D.nextGustAt = Date.now() + 50000;
+    D.relaunchSaves = 0; D.bloomsPending = 0; D.bloomsClaimed = 0;
+    D.crew = {}; D.gustCallers = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { moon: document.getElementById('d-moon'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.mistUntil) set(dEls.moon, '🌫️ MIST!', 'd-bad');
+    else set(dEls.moon, D.moon >= 60 ? '🌕 WISH ' + D.moon + '!' : '🌕 moon ' + D.moon + '/60',
+      D.moon >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🪷LOTUS ' + D.lotusVotes + '·🌼MARI ' + D.marigoldVotes +
+      (D.mode === 'lotus' ? ' 🪷' : D.mode === 'marigold' ? ' 🌼' : ''), D.mode ? 'd-ready' : '');
+    if (D.relaunch) set(dEls.context, '🪷 RELAUNCH ' + D.relaunch.count + '/3!', 'd-ready');
+    else if (Date.now() < D.gustUntil) set(dEls.context,
+      '💨 SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.bloomsPending > 0) set(dEls.context, '🌸 BLOOM ×' + D.bloomsPending + '!', 'd-ready');
+    else set(dEls.context, '🌸 bloom ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 River Crew XP', '');
+  }
 
   var canvas = document.getElementById('lk-canvas');
   var ctx = canvas.getContext('2d');
@@ -165,6 +267,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function speedOf(c) {
     var s = SETTINGS.collectorSpeed[c.type];
     if (Date.now() < c.speedUntil) s *= c.speedMul;
+    if (!c.npc && D.mode === 'marigold') s *= 1.25; // depth: MARIGOLD vote
+    if (Date.now() < D.mistUntil) s *= 0.6;         // depth: river mist
+    if (Date.now() < D.gustUntil) s *= 0.75;        // depth: monsoon gust
     return s;
   }
   function nearestKrathong(c) {
@@ -180,7 +285,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var ix = state.krathongs.indexOf(k);
     if (ix === -1) return;
     state.krathongs.splice(ix, 1);
-    c.coins += k.coins;
+    var lotusBonus = (!c.npc && D.mode === 'lotus') ? 5 : 0; // depth: LOTUS vote
+    c.coins += k.coins + lotusBonus;
     c.catches++;
     c.carried++;
     if (!c.firstCatchAt) c.firstCatchAt = Date.now();
@@ -192,11 +298,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     burst(k.x, k.y, '#facc15', k.kind === 'large' ? 18 : 10, 'coin');
     burst(k.x, k.y, '#f9a8d4', 8, 'petal');
     burst(k.x, k.y + 14, '#bae6fd', 8, 'spark');
-    if (!c.npc) lkPop(k.x, k.y - 56, '+' + k.coins + ' 🪙', k.kind === 'large' ? '#facc15' : '#bae6fd', 30);
+    if (!c.npc) lkPop(k.x, k.y - 56, '+' + (k.coins + lotusBonus) + ' 🪙', k.kind === 'large' ? '#facc15' : '#bae6fd', 30);
     if (c.carried >= capacityOf(c)) {
       c.carried = 0;
       c.cooldownUntil = Date.now() + SETTINGS.catchCooldownMs;
     }
+    checkComeback();
     renderHud();
   }
   function burst(x, y, color, n, kind) {
@@ -261,6 +368,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.likeCounts = {};
     state.collectors.forEach(function (c) { c.coins = 0; c.catches = 0; c.carried = 0; c.firstCatchAt = 0; });
     state.totalCollected = 0; state.totalLost = 0;
+    resetDepthRound(); // depth: moon/vote/gust/relaunch reset; crew XP + blooms persist
     starOverlayEl.classList.add('hidden');
     feed.push({ viewer: null, text: '🪷 Round ' + state.round + ' begins — the river flows again! Comment SWIM / HOOK / BOAT!' });
     save();
@@ -291,6 +399,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         return { name: c.name + ' (' + c.type.toUpperCase() + ')', photoUrl: c.photoUrl, value: c.coins, color: c.color };
       });
     topBoard.render(rows);
+    renderDepth();
   }
   // ------------------------------------------------------------ canvas art
   // Presentation only: temple-fair river scene drawn from live state.
@@ -1166,7 +1275,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     for (var i = state.krathongs.length - 1; i >= 0; i--) {
       var k = state.krathongs[i];
       k.sway += k.swaySpeed * dt;
-      k.y += k.vy * dt;
+      var driftMul = (nowMs < D.gustUntil ? 1.6 : nowMs < D.calmUntil ? 0.6 : 1) *
+        (nowMs < D.mistUntil ? 1.3 : 1); // depth: gust races / shelter calms / mist hurries
+      k.y += k.vy * driftMul * dt;
+      if (nowMs < D.gustUntil) k.x += Math.sin(k.sway * 2) * 26 * dt;
       k.x += Math.sin(k.sway) * 12 * dt;
       if (currentBoost && nowMs < currentBoost.until) {
         k.x += (currentBoost.targetX - k.x) * 0.6 * dt;
@@ -1215,8 +1327,89 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("wish please" stays a normal comment)
+  // and bypass the collector-command cooldown; each has its own dedupe.
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var c = collectorOf(name);
+    if (!c) { c = spawnCollector(ev.viewer, 'swim'); burst(c.x, c.y, '#7dd3fc', 16, 'spark'); }
+    if (word === 'WISH') {
+      if (D.moon < 60) feed.push({ viewer: ev.viewer, text: '🌕 moonlight at ' + D.moon + '/60 — comments, likes and gifts charge the full moon!' });
+      else {
+        D.moon = 0; D.wishes++; awardXP(ev.viewer, 10);
+        eachCollector(function (cc) { cc.coins += 20;
+          cc.lanternUntil = Math.max(cc.lanternUntil, Date.now() + 15000); });
+        feed.push({ viewer: null, text: '🌕 FULL-MOON WISH! ' + name + ' made the wish — every collector +20 coins and a lantern for 15s. Thank you, river!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'LOTUS' || word === 'MARIGOLD') {
+      var side = word === 'LOTUS' ? 'lotus' : 'marigold';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'lotus') D.lotusVotes--; else if (prev === 'marigold') D.marigoldVotes--;
+        D.voters[name] = side;
+        if (side === 'lotus') D.lotusVotes++; else D.marigoldVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.lotusVotes > D.marigoldVotes ? 'lotus' : D.marigoldVotes > D.lotusVotes ? 'marigold' : null;
+        feed.push({ viewer: ev.viewer, text: (side === 'lotus' ? '🪷 LOTUS' : '🌼 MARIGOLD') +
+          ' krathongs — LOTUS ' + D.lotusVotes + ' · MARIGOLD ' + D.marigoldVotes +
+          (D.mode === 'lotus' ? ' (every catch +5 coins!)' : D.mode === 'marigold' ? ' (collectors +25% speed!)' : ' (tied — plain banana leaf)') });
+      }
+    } else if (word === 'GUST') {
+      if (Date.now() < D.gustUntil || Date.now() - D.lastGustAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '💨 the wind needs a breather — gusts recharging!' });
+      } else startGust(name);
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.gustUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.gustUntil = 0; D.shelter = null; D.shelterWins++;
+          D.calmUntil = Date.now() + 8000;
+          feed.push({ viewer: null, text: '🕯️ SHELTERED! Three pairs of hands shield the candles — the gust dies and the river calms!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ SHELTER ' + D.shelter.count + '/3 — shield the candles!' });
+      }
+    } else if (word === 'RELAUNCH') {
+      if (D.relaunch && !D.relaunch.by[name]) {
+        D.relaunch.by[name] = 1; D.relaunch.count++;
+        awardXP(ev.viewer, 10);
+        if (D.relaunch.count >= 3) {
+          var names = D.relaunch.names;
+          D.relaunch = null; D.relaunchSaves++; D.relaunchUsed = true;
+          names.forEach(function (n) {
+            var cc = collectorOf(n); if (!cc) return;
+            cc.coins += 30;
+            cc.lanternUntil = Math.max(cc.lanternUntil, Date.now() + 20000);
+            cc.speedMul = 1.5; cc.speedUntil = Date.now() + 8000;
+            if (cc.type !== 'hook') { cc.x = 440 + Math.random() * 200; cc.y = 520; }
+          });
+          feed.push({ viewer: null, text: '🪷 RELAUNCHED! ' + names.join(', ') + ' float a second krathong — +30 coins, lantern and a fair current!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🪷 RELAUNCH ' + D.relaunch.count + '/3 — one more pair of hands!' });
+      }
+    } else if (word === 'BLOOM') {
+      if (D.bloomsPending > 0) {
+        D.bloomsPending--; D.bloomsClaimed++;
+        c.coins += 60;
+        c.lanternUntil = Math.max(c.lanternUntil, Date.now() + 30000);
+        awardXP(ev.viewer, 15);
+        feed.push({ viewer: null, text: '🌸 ' + name + ' claimed the GOLDEN BLOOM — +60 coins and a lantern! The river provides.' });
+        TikLive.audio.chaChing();
+      }
+    }
+    checkComeback();
+    renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'WISH' || depthWord === 'LOTUS' || depthWord === 'MARIGOLD' ||
+        depthWord === 'GUST' || depthWord === 'SHELTER' || depthWord === 'RELAUNCH' || depthWord === 'BLOOM') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    if (cooldowns.check('moon:' + ev.viewer.name, 5000)) { awardXP(ev.viewer, 1); addMoon(3); }
     var text = (ev.text || '').trim().toUpperCase();
     var type = null;
     if (/\bSWIM\b/.test(text)) type = 'swim';
@@ -1230,6 +1423,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       lkPop(c.x, c.y - 110, (c.type === 'boat' ? '⛵ ' : c.type === 'hook' ? '🎣 ' : '🏊 ') + c.name + '!', '#bae6fd');
       feed.push({ viewer: ev.viewer, text: 'launched a ' + c.type.toUpperCase() + ' collector! ' + (type ? '' : '(default swimmer — try SWIM, HOOK or BOAT)') });
       TikLive.audio.pop();
+      checkComeback();
       renderHud(); save();
       return;
     }
@@ -1247,6 +1441,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addMoon(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addMoon(12); }
+    else { awardXP(ev.viewer, 5); addMoon(8); }
+    if (state.totalGifts % 5 === 0 && D.bloomsPending < 3) {
+      D.bloomsPending++;
+      feed.push({ viewer: null, text: '🌸 Every 5th gift blooms a GOLDEN LOTUS on the river — first BLOOM claims +60 coins!' });
+    }
+    renderDepth();
     var coins = SETTINGS.giftCoins[ev.tier] || SETTINGS.giftCoins.small;
     queueFx.push({
       run: function () {
@@ -1262,6 +1464,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addMoon(Math.min(25, Math.floor(n / 10))); // likes charge the moonlight
+    renderDepth();
     var c = collectorOf(ev.viewer.name);
     if (!c) return;
     // Each like nudges the liker's collector speed briefly.
@@ -1279,6 +1483,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
   });
   TikLive.on('share', function (ev) {
+    awardXP(ev.viewer, 3); addMoon(5); renderDepth();
     queueFx.push({
       run: function () {
         queueOrSpawn(ev.viewer.name, SETTINGS.giftCoins.small, 'small');
@@ -1289,6 +1494,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
   });
   TikLive.on('follow', function (ev) {
+    awardXP(ev.viewer, 5); addMoon(8); renderDepth();
     var c = collectorOf(ev.viewer.name);
     if (!c) c = spawnCollector(ev.viewer, 'swim');
     c.lanternUntil = Date.now() + SETTINGS.lanternMs;
@@ -1309,6 +1515,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ loop
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect freezes drift + timer
+    // depth: periodic monsoon gust + gust expiry
+    if (state.phase === 'river' && Date.now() >= D.nextGustAt && Date.now() >= D.gustUntil &&
+        Date.now() - D.lastGustAt >= 20000) startGust(null);
+    if (D.shelter && Date.now() >= D.gustUntil) {
+      D.shelter = null;
+      feed.push({ viewer: null, text: '💨 The gust blows itself out — candles relit, river steady again.' });
+    }
     if (state.phase === 'river' && Date.now() >= state.roundEndsAt) { endRound(); return; }
     if (state.phase === 'intermission' && Date.now() >= state.phaseEndsAt) { newRound(); return; }
     renderHud();
@@ -1352,15 +1565,32 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         krathongs: state.krathongs.length,
         queued: state.queue.length,
         collectors: state.collectors.length,
-        coins: state.collectors.filter(function (c) { return !c.npc; }).map(function (c) { return { name: c.name, type: c.type, coins: c.coins, catches: c.catches }; }),
+        coins: state.collectors.filter(function (c) { return !c.npc; }).map(function (c) { return { name: c.name, type: c.type, coins: c.coins, catches: c.catches, speed: Math.round(speedOf(c)) }; }),
         riverStar: state.riverStar, riverStarCoins: state.riverStarCoins,
         totalSpawned: state.totalSpawned, totalCollected: state.totalCollected, totalLost: state.totalLost,
-        totalComments: state.totalComments, totalLikes: state.totalLikes, totalGifts: state.totalGifts
+        totalComments: state.totalComments, totalLikes: state.totalLikes, totalGifts: state.totalGifts,
+        moon: D.moon, wishes: D.wishes, mists: D.mists, mistActive: Date.now() < D.mistUntil,
+        lotusVotes: D.lotusVotes, marigoldVotes: D.marigoldVotes, mode: D.mode,
+        gusts: D.gusts, gustActive: Date.now() < D.gustUntil,
+        gustInMs: Math.max(0, D.nextGustAt - Date.now()),
+        shelter: D.shelter ? D.shelter.count : 0, shelterWins: D.shelterWins,
+        relaunch: D.relaunch ? D.relaunch.count : null,
+        relaunchNames: D.relaunch ? D.relaunch.names.slice() : null, relaunchSaves: D.relaunchSaves,
+        bloomsPending: D.bloomsPending, bloomsClaimed: D.bloomsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topGustCaller: (function () { var t = topOf(D.gustCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps,
+        coinsByName: (function () { var m = {}; eachCollector(function (cc) { m[cc.name] = cc.coins; }); return m; })()
       };
     },
     reset: function () {
       state = freshState();
       spawnNPCs();
+      resetDepthAll();
+      cooldowns.reset();
       starOverlayEl.classList.add('hidden');
       store.clear();
       renderHud();
@@ -1382,10 +1612,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🏮 LANTERN WAVE', scale: [523,587,659,784,880,1047,1175,1319], leaderVerb: 'leads the river',
   labels: { like: 'CURRENT BOOST', share: '🔁 FREE KRATHONG', follow: '🏮 LANTERN +RADIUS',
     giftSmall: '🪷 KRATHONG 10🪙', giftMedium: '🕯️ KRATHONG 50🪙', giftLarge: '✨ GOLDEN 200🪙' },
-  prompts: ['💬 Type SWIM · HOOK · BOAT to collect!', '🎁 Gift floats a krathong full of coins!',
-    '❤️ Likes speed your collector up!', '➕ Follow = lantern, double catch radius'],
+  prompts: ['🌕 WISH 60+ · 💨 SHELTER ×3 · LOTUS/MARIGOLD vote',
+    '💬 SWIM · HOOK · BOAT · 🌕 WISH 60+ · 💨 SHELTER ×3', '🎁 Gift floats a krathong full of coins!',
+    '🪷 RELAUNCH ×3 saves trailers · 🌸 BLOOM claims the golden lotus'],
   attract: ['💬 Type SWIM, HOOK or BOAT to join the river', '🎁 Gifts float krathongs — catch them for coins',
-    '🚤 Boats carry 3, swimmers 1, hooks pull from the bank', '👑 Most coins at round end is crowned River Star'],
+    '🚤 Boats carry 3, swimmers 1, hooks pull from the bank', '👑 Most coins at round end is crowned River Star',
+    '🌕 Charge the moon, then WISH at 60+ — 100 brings river mist!'],
   focal: function (ev) { var t = (ev.text || '').toUpperCase();
     if (t.indexOf('BOAT') !== -1) return [0.5, 0.62]; if (t.indexOf('HOOK') !== -1) return [0.14, 0.5];
     return [0.5, 0.4]; },

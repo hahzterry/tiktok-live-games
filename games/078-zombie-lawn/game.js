@@ -259,6 +259,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.lastBreach = null;
     state.phase = 'planting';
     state.phaseEndsAt = Date.now() + SETTINGS.plantingMs;
+    if (typeof D !== 'undefined' && D) { // depth: RALLY re-arms each round
+      D.rally = null; D.rallyTarget = null; D.rallyUsed = false; renderDepth();
+    }
     $('zl-ceremony').classList.add('hidden');
     // AI defence so an empty lawn is alive from the first second.
     for (var i = 0; i < SETTINGS.aiPlantsAtStart; i++) {
@@ -478,9 +481,281 @@ release:function(id){if(id&&api())api().release(id);}};})();
     save();
   }
 
+  /* ---- DEPTH PASS (bespoke zombie-lawn): firefly BLOOM charge — BLOOM
+     tends the flowerbeds (+6, 5s per-viewer) and plain chat, likes,
+     gifts, shares and follows also gather fireflies; at 60-99 BLOOM
+     claims the MOONBLOOM for the claimer's side (gold basic unit,
+     +3 sun/horde — +5 under SUNNY — and +25 pts), at 100 unspent the
+     fireflies SCATTER (-3 sun and -3 horde banked). SUNNY vs FOGGY
+     weather vote, first to 3, switchable, 45s (sunny: shares/follows
+     charge double + richer claim; foggy: likes charge double).
+     MOLES hazard: 3 distinct viewers cry MOLES (or periodic once 3+
+     lawn crew stand) vs STOMP x3 distinct in 8s (+10 charge) or the
+     moles chew every plant for 15 HP and drain 2 sun/horde. RALLY x3
+     comeback: once a contributor trails the points leader by 50+,
+     chat rallies for them (gold basic unit, +30 pts, +2 energy),
+     once per round. A GOLDEN SEED to claim (SEED: gold corn cannon /
+     armoured zombie + shield vs the next scatter/mole chew) every 5
+     gifts. Lawn Crew XP ranks persisted in localStorage. All depth
+     words exact-match and none collide with PLANT/HERO/ZOMBIE; depth
+     is live in every phase; a new round re-arms RALLY only, crew and
+     charge persist. ---- */
+  var CREW_KEY = '078-zombie-lawn-crew';
+  var D = { bloom: 0, bloomClaims: 0, overflows: 0, overflowUntil: 0,
+    sunnyVotes: 0, foggyVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, stomp: null, stompWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, moleVoters: {}, moleCallers: {}, chewed: 0,
+    rally: null, rallyTarget: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, seedClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, bloomAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Seedling', 'Sprout Tender', 'Pea Captain', 'Lawn Warden', 'Brain Guardian'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Lawn Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🌰 The golden seed shields the lawn from the ' + reason + ' — the roots hold.' });
+    renderDepth();
+    return true;
+  }
+  function addBloom(n) {
+    if (n <= 0) return;
+    if (D.bloom + n >= 100) {
+      D.bloom = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '✨ The fireflies hit 100 unspent — they SCATTER into the fog!' });
+      if (!consumeShield('firefly scatter')) {
+        state.sun = Math.max(0, state.sun - 3);
+        state.horde = Math.max(0, state.horde - 3);
+        setMoment('✨ Fireflies scattered! -3 sun, -3 horde — claim BLOOM at 60-99!');
+        feed.push({ viewer: null, text: '✨ Scatter! Banked sun and horde each lose 3.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.bloom += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.rally || D.rallyUsed) return;
+    var names = Object.keys(state.contributions);
+    if (names.length < 2) return;
+    var leader = null, trailer = null;
+    names.forEach(function (n) {
+      var p = state.contributions[n].points;
+      if (!leader || p > state.contributions[leader].points) leader = n;
+      if (!trailer || p < state.contributions[trailer].points) trailer = n;
+    });
+    if (state.contributions[leader].points - state.contributions[trailer].points < 50) return;
+    D.rally = { by: {}, count: 0 };
+    D.rallyTarget = trailer;
+    feed.push({ viewer: null, text: '📣 ' + trailer + ' trails ' + leader +
+      ' on points — chat: RALLY x3 to field them a gold unit!' });
+    renderDepth();
+  }
+  function startMoles(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.stomp = { by: {}, count: 0 };
+    D.moleVoters = {};
+    if (caller) D.moleCallers[caller] = (D.moleCallers[caller] || 0) + 1;
+    setMoment('🕳️ MOLES under the lawn — chat STOMP x3 in 8s!');
+    feed.push({ viewer: null, text: '🕳️ MOLES are chewing the roots' +
+      (caller ? ' (called in by ' + caller + ')' : '') + ' — chat: STOMP x3 in 8s or every plant takes 15 HP!' });
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.bloom = 0; D.bloomClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.sunnyVotes = 0; D.foggyVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.stomp = null;
+    D.stompWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.moleVoters = {}; D.moleCallers = {}; D.chewed = 0;
+    D.rally = null; D.rallyTarget = null; D.rallyWins = 0; D.rallyUsed = false;
+    D.goldenPending = 0; D.seedClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.bloomAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { bloom: document.getElementById('d-bloom'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.bloom, '✨ SCATTERED!', 'd-bad');
+    else set(dEls.bloom, D.bloom >= 60 ? '🌸 BLOOM ' + D.bloom + '!' : '🌸 bloom ' + D.bloom + '/60',
+      D.bloom >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '☀️SUNNY ' + D.sunnyVotes + '·☁️FOGGY ' + D.foggyVotes +
+      (D.mode === 'sunny' ? ' ☀️' : D.mode === 'foggy' ? ' ☁️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🕳️ STOMP ' + (D.stomp ? D.stomp.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + D.rally.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🌰 SEED ×' + D.goldenPending + '!', 'd-ready');
+    else if (Object.keys(D.moleVoters).length > 0) set(dEls.context,
+      '🕳️ moles ' + Object.keys(D.moleVoters).length + '/3', '');
+    else if (D.shield) set(dEls.context, '🌰 golden shield up', 'd-ready');
+    else set(dEls.context, '🌰 seed ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Lawn Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'BLOOM') {
+      if (D.bloom >= 60) {
+        D.bloom = 0; D.bloomClaims++; awardXP(ev.viewer, 10);
+        var side = ensureSide(ev.viewer);
+        var energy = D.mode === 'sunny' ? 5 : 3;
+        if (side === 'hero') state.sun += energy; else state.horde += energy;
+        credit(ev.viewer, side, 25);
+        fieldUnit(ev.viewer, side, basicKind(side), true, 'moonbloom');
+        setMoment('🌸 MOONBLOOM! ' + name + ' claims the fireflies: gold unit, +' +
+          energy + (side === 'hero' ? ' sun' : ' horde') + '!');
+        feed.push({ viewer: null, text: '🌸 BLOOM — ' + name +
+          ' claims the MOONBLOOM for the ' + (side === 'hero' ? 'heroes' : 'villains') +
+          ': gold unit, +' + energy + ' energy, +25 pts!' });
+        TikLive.audio.chaChing(); burst('🌸');
+        renderAll(); save();
+      } else if (Date.now() - (D.bloomAt[name] || 0) >= 5000) {
+        D.bloomAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🌸 tends the flowerbeds — bloom ' + (D.bloom + 6) + '/60 (BLOOM claims at 60-99).' });
+        addBloom(6);
+      }
+    } else if (word === 'SUNNY' || word === 'FOGGY') {
+      var vside = word === 'SUNNY' ? 'sunny' : 'foggy';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'sunny') D.sunnyVotes--; else if (prev === 'foggy') D.foggyVotes--;
+        D.voters[name] = vside;
+        if (vside === 'sunny') D.sunnyVotes++; else D.foggyVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'sunny' ? '☀️ SUNNY' : '☁️ FOGGY') +
+          ' — SUNNY ' + D.sunnyVotes + ' · FOGGY ' + D.foggyVotes + ' (first to 3 sets the weather).' });
+        if (D.sunnyVotes >= 3 || D.foggyVotes >= 3) {
+          D.mode = D.sunnyVotes >= 3 ? 'sunny' : 'foggy';
+          D.modeUntil = Date.now() + 45000;
+          D.sunnyVotes = 0; D.foggyVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'sunny'
+            ? '☀️ SUNNY spell for 45s — shares/follows charge bloom double, BLOOM claims pay +5 energy.'
+            : '☁️ FOGGY spell for 45s — likes charge bloom double, fog thick on the lawn.' });
+        }
+      }
+    } else if (word === 'MOLES') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🕳️ the lawn is quiet — no moles right now.' });
+      else if (!D.moleVoters[name]) {
+        D.moleVoters[name] = 1;
+        var mv = Object.keys(D.moleVoters).length;
+        if (mv >= 3) startMoles(name);
+        else feed.push({ viewer: ev.viewer, text: '🕳️ MOLES ' + mv + '/3 — two more voices loose the moles!' });
+      }
+    } else if (word === 'STOMP') {
+      if (Date.now() < D.hazardUntil && D.stomp && !D.stomp.by[name]) {
+        D.stomp.by[name] = 1; D.stomp.count++;
+        awardXP(ev.viewer, 5);
+        if (D.stomp.count >= 3) {
+          D.hazardUntil = 0; D.stomp = null; D.stompWins++;
+          setMoment('👢 Moles stomped flat — the roots hold, +10 bloom!');
+          feed.push({ viewer: null, text: '👢 STOMP — the crew stamps the molehills flat, +10 bloom.' });
+          addBloom(10);
+        } else feed.push({ viewer: ev.viewer, text: '👢 STOMP ' + D.stomp.count + '/3 — stomp the molehills!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var target = D.rallyTarget;
+          D.rally = null; D.rallyTarget = null; D.rallyUsed = true; D.rallyWins++;
+          var tc = state.contributions[target];
+          if (tc) {
+            if (tc.side === 'hero') state.sun += 2; else state.horde += 2;
+            credit(tc.viewer, tc.side, 30);
+            fieldUnit(tc.viewer, tc.side, basicKind(tc.side), true, 'rally');
+          }
+          setMoment('📣 RALLY! ' + target + ' fields a gold unit: +30 pts, +2 energy!');
+          feed.push({ viewer: null, text: '📣 RALLY — chat lifts trailing ' + target +
+            ' with a gold unit, +30 pts and +2 energy!' });
+          TikLive.audio.fanfare(); burst('📣');
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count + '/3 — rally for ' + D.rallyTarget + '!' });
+      }
+    } else if (word === 'SEED') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.seedClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var sside = ensureSide(ev.viewer);
+        credit(ev.viewer, sside, 15);
+        fieldUnit(ev.viewer, sside, sside === 'hero' ? 'multi' : 'armoured', true, 'golden seed');
+        feed.push({ viewer: null, text: '🌰 ' + name + ' claims the GOLDEN SEED — gold ' +
+          (sside === 'hero' ? 'corn cannon' : 'armoured zombie') +
+          ', and its shine shields the lawn from the next scatter or mole chew.' });
+        setMoment('🌰 GOLDEN SEED! ' + name + ' plants gold!');
+        TikLive.audio.fanfare(); burst('🌰');
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic moles, hazard expiry, weather expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startMoles(null);
+    if (D.stomp && now >= D.hazardUntil) {
+      D.stomp = null; D.hazardWins++;
+      if (!consumeShield('mole chew')) {
+        var chewed = 0;
+        state.plants.forEach(function (p) { p.hp -= 15; chewed++; });
+        var dead = state.plants.filter(function (p) { return p.hp <= 0; }).length;
+        state.plants = state.plants.filter(function (p) { return p.hp > 0; });
+        state.plantsEaten += dead;
+        D.chewed += chewed;
+        state.sun = Math.max(0, state.sun - 2);
+        state.horde = Math.max(0, state.horde - 2);
+        setMoment('🕳️ Moles chew ' + chewed + ' plant' + (chewed === 1 ? '' : 's') +
+          ' for 15 HP — sun/horde -2!');
+        feed.push({ viewer: null, text: '🕳️ The moles tear through the roots — ' + chewed +
+          ' plants take 15 HP, banked sun/horde -2!' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['BLOOM', 'SUNNY', 'FOGGY', 'MOLES', 'STOMP', 'RALLY', 'SEED'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     var wantsVillain = SETTINGS.villainKeywords.some(function (k) {
       return words.indexOf(k) !== -1;
@@ -515,10 +790,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ? '💬 cheers for the ' +
         (state.sides[ev.viewer.name] === 'hero' ? 'heroes 🌻' : 'villains 🧟')
       : '💬 comment PLANT 🌻 or ZOMBIE 🧟 to pick a side!' });
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addBloom(3); // depth: chat gathers fireflies
+    }
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addBloom(Math.min(D.mode === 'foggy' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'foggy' ? 2 : 1))); // depth: likes gather fireflies (FOGGY doubles)
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerEnergy);
@@ -546,11 +826,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    // depth: gifts gather fireflies, earn XP, drop golden seeds
+    var gtier = TikLive.tier(ev.coins);
+    if (gtier === 'large') { awardXP(ev.viewer, 20); addBloom(14); }
+    else if (gtier === 'medium') { awardXP(ev.viewer, 8); addBloom(10); }
+    else { awardXP(ev.viewer, 5); addBloom(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🌰 Every 5th gift drops a GOLDEN SEED — first SEED takes it (gold unit + shield).' });
+    }
+    renderDepth();
     applyGift(ev);
+    checkRally();
   });
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addBloom(D.mode === 'sunny' ? 10 : 5); // depth: shares gather fireflies (SUNNY doubles)
     var side = ensureSide(ev.viewer);
     credit(ev.viewer, side, 10);
     fieldUnit(ev.viewer, side, basicKind(side), false, 'share');
@@ -558,6 +851,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addBloom(D.mode === 'sunny' ? 10 : 5); // depth: follows gather fireflies (SUNNY doubles)
     var side = ensureSide(ev.viewer);
     credit(ev.viewer, side, 10);
     if (state.followedThisRound[ev.viewer.name]) {
@@ -1447,11 +1741,32 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        bloom: D.bloom, bloomClaims: D.bloomClaims, overflows: D.overflows,
+        sunnyVotes: D.sunnyVotes, foggyVotes: D.foggyVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        stomp: D.stomp ? D.stomp.count : null,
+        stompWins: D.stompWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        moleVotes: Object.keys(D.moleVoters).length,
+        topMoleCaller: (function () { var t = topOf(D.moleCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        chewed: D.chewed,
+        rally: D.rally ? D.rally.count : null, rallyTarget: D.rallyTarget,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, seedClaims: D.seedClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       store.clear();
       setupRound();
     }

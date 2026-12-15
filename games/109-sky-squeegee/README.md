@@ -21,6 +21,29 @@ dirt back. Session score = facades cleaned + dirt added today.
 - **Streamer:** drag the squeegee (mouse/touch), arrow keys, `R` rain,
   `N` new facade. The auto-squeegee fallback sweeps unattended and
   streamer input pre-empts it for 5 s; gifts never trigger it.
+- **🫧 FOAM** — foam charge rises from plain chat, FOAM pumps, likes,
+  gifts, shares and follows; at 60–99 FOAM claims it: a foam cannon
+  rinses the whole facade and strips gum off the blade. At 100 unspent
+  a **foam flood** gums the blade 3 s and re-dirties, capped at the
+  facade's starting dirt (never dirtier than it loaded); queued paid
+  gifts are never touched.
+- **✨ POLISH / 💦 BLAST** — tactic vote, first to 3 distinct, 45 s:
+  polish = blade ×1.6, sabotage dirt ×0.7; blast = help gifts ×1.5
+  reach, blade ×0.85, sabotage dirt ×1.25.
+- **🌪️ DUST vs 🪟 SEAL** — 3 viewers chanting DUST (or a periodic dust
+  storm) vs SEAL ×3 in 8 s (+10 charge), else charge −15 and dust
+  re-dirties (capped at starting dirt).
+- **📣 SHINE** — when saboteurs knock a facade that was 35%+ clean back
+  down 20+ points (or 250+ dirt added while still ≤20% clean), SHINE
+  ×3 rinses the facade and strips gum, once per facade.
+- **🏅 GOLD** — every 5 gifts a golden squeegee appears; GOLD claims
+  it: shield vs the next foam flood/dust bite, a polish rinse, gum
+  stripped.
+- **🏆 Sky Crew XP** — Rookie → Glass Hand → Facade Pro → Tower Captain
+  → Sky Legend, persisted across reloads. Depth words exact-match and
+  are checked before steer/smudge handling; none collides with
+  MUD/PIGEON/SAND/GUM/HELP/SPONGE/WASH/RAIN, so they never steer a
+  gift and never leave a smudge.
 
 ## Judgment calls / defaults
 - **Opposite-job tiers:** help and sabotage items share the same value
@@ -48,3 +71,7 @@ emoji/CSS art, engine synth audio only, fully offline.
 pigeon and a gum sabotage, washer/share/like-rinse help, then three
 rain gifts clean the facade into the celebration and the next facade
 loads with queued gifts applied.
+`node tests/depth-109.mjs` — depth proof: FOAM claim/flood boundaries,
+POLISH/BLAST vote, DUST vs SEAL + expiry, SHINE comeback + re-arm,
+GOLD shield, crew XP persistence, core loop unchanged, screenshots in
+`tests/screenshots/depth/109-*.png`.

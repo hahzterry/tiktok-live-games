@@ -63,7 +63,7 @@
     state.likeAcc += batch;
     while (state.likeAcc >= SETTINGS.likesPerGolden) {
       state.likeAcc -= SETTINGS.likesPerGolden;
-      dropBlock({ viewer: state.lastLiker || TikLive.viewerFrom('Likes'), gold: true, fill: SETTINGS.goldenBlockFill, source: 'golden like block' });
+      dropBlock({ viewer: state.lastLiker || TikLive.viewerFrom('Likes'), gold: true, fill: D.mode === 'gold' ? 3 : SETTINGS.goldenBlockFill, source: 'golden like block' }); // depth: GOLD plan golden +3
     }
   });
 
@@ -83,6 +83,116 @@
   var celebrateEl = document.getElementById('bb-celebrate');
   document.getElementById('bb-feed').appendChild(feed.root);
   document.getElementById('bb-top').appendChild(board.root);
+
+  /* ---- DEPTH PASS (bespoke build site): MIXER pressure charged by chat —
+     POUR at 60-99 pours concrete (+8% fill), 100 unspent is a MIXER BURST
+     (-8% fill topples off); TOWER vs GOLD build-plan vote, first to 3
+     (tower: BIG blocks +3% fill; gold: golden blocks +3%, follow gold +2)
+     for 45s; periodic TREMOR (also chat-summoned QUAKE) vs BRACE x3 or
+     -10% topples; REBUILD x3 comeback (+10%) when a topple knocks the
+     pile 8%+ below its peak; a GOLDEN BRICK to claim (BRICK, +6%) every
+     5 gifts; Build Crew XP ranks persisted in localStorage. Fill bonuses
+     earned during the celebration are banked into the next box. ---- */
+  var CREW_KEY = '044-brick-box-build-crew';
+  var D = { mixer: 0, pours: 0, bursts: 0, burstUntil: 0, banked: 0, bankedBy: null,
+    towerVotes: 0, goldVotes: 0, mode: null, modeUntil: 0, voters: {},
+    quakes: 0, lastQuakeAt: 0, hazardUntil: 0, brace: null, braceWins: 0, quakeWins: 0,
+    nextQuakeAt: Date.now() + 50000, quakeCallers: {},
+    peak: 0, rebuild: null, rebuildSaves: 0, rebuildUsed: false,
+    bricksPending: 0, bricksClaimed: 0, crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Apprentice', 'Bricklayer', 'Foreman', 'Site Boss', 'Master Builder'];
+  var RANK_SHORT = ['Appr.', 'Brick', 'Fore', 'Boss', 'Master'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Build Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function reduceFill(n) {
+    state.fill = Math.max(0, state.fill - n);
+    var keep = Math.floor(state.fill / 5);
+    if (state.bands.length > keep) state.bands.splice(keep, state.bands.length - keep);
+    boxEl.classList.remove('wobble');
+    void boxEl.offsetWidth;
+    boxEl.classList.add('wobble');
+    renderPile(); renderHud();
+  }
+  function addFillBonus(n, viewer) {
+    if (state.phase === 'celebrating') {
+      D.banked = Math.max(0, Math.min(55, D.banked + n));
+      if (n > 0 && viewer) D.bankedBy = viewer;
+    } else if (n > 0) { applyFill(n, viewer || TikLive.viewerFrom('Crew')); renderHud(); }
+    else if (n < 0) reduceFill(-n);
+  }
+  function checkComeback() {
+    if (D.rebuild || D.rebuildUsed || state.phase !== 'building') return;
+    if (D.peak < 25 || state.fill > D.peak - 8) return;
+    D.rebuild = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🧱 The pile slumped to ' + Math.round(state.fill) +
+      '% from its ' + Math.round(D.peak) + '% peak — chat: REBUILD x3 to shore it back up (+10%)!' });
+  }
+  function addCharge(n) {
+    if (D.mixer + n >= 100) {
+      D.mixer = 0; D.bursts++; D.burstUntil = Date.now() + 8000;
+      addFillBonus(-8, null);
+      feed.push({ viewer: null, text: '💥 MIXER BURST! The pressure hit 100 unspent — concrete splatters and 8% topples off!' });
+      TikLive.audio.thud();
+      checkComeback();
+    } else D.mixer += n;
+  }
+  function startQuake(caller) {
+    var now = Date.now();
+    D.lastQuakeAt = now; D.hazardUntil = now + 15000; D.quakes++;
+    D.nextQuakeAt = now + 60000;
+    D.brace = { by: {}, count: 0 };
+    if (caller) D.quakeCallers[caller] = (D.quakeCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🫨 TREMOR' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — the pile is shaking! Chat: BRACE x3 or 10% topples off!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthAll() {
+    D.mixer = 0; D.pours = 0; D.bursts = 0; D.burstUntil = 0; D.banked = 0; D.bankedBy = null;
+    D.towerVotes = 0; D.goldVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.quakes = 0; D.lastQuakeAt = 0; D.hazardUntil = 0; D.brace = null; D.braceWins = 0; D.quakeWins = 0;
+    D.nextQuakeAt = Date.now() + 50000; D.quakeCallers = {};
+    D.peak = 0; D.rebuild = null; D.rebuildSaves = 0; D.rebuildUsed = false;
+    D.bricksPending = 0; D.bricksClaimed = 0; D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { mixer: document.getElementById('d-mixer'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.burstUntil) set(dEls.mixer, '💥 BURST!', 'd-bad');
+    else set(dEls.mixer, D.mixer >= 60 ? '🌀 POUR ' + D.mixer + '!' : '🌀 mixer ' + D.mixer + '/60',
+      D.mixer >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🏗️TOWER ' + D.towerVotes + '·⭐GOLD ' + D.goldVotes +
+      (D.mode === 'tower' ? ' 🏗️' : D.mode === 'gold' ? ' ⭐' : ''), D.mode ? 'd-ready' : '');
+    if (D.rebuild) set(dEls.context, '🧱 REBUILD ' + D.rebuild.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🫨 BRACE ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.bricksPending > 0) set(dEls.context, '🧱 BRICK ×' + D.bricksPending + '!', 'd-ready');
+    else set(dEls.context, '🧱 brick ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Build Crew XP', '');
+  }
 
   var PILE_MAX_H = SETTINGS.boxInnerHeightPx - SETTINGS.topLineYPx; // 950
   var BAND_H = Math.floor(PILE_MAX_H / 20); // one band per 5% fill
@@ -613,6 +723,7 @@
     }
     var before = state.fill;
     state.fill = Math.min(100, state.fill + n);
+    if (state.fill > D.peak) D.peak = state.fill; // depth: comeback peak
     // Add a pile band each time fill crosses a 5% boundary.
     var bandsBefore = Math.floor(before / 5);
     var bandsAfter = Math.floor(state.fill / 5);
@@ -648,6 +759,7 @@
     state.celebrationStartedAt = Date.now();
     state.celebrationEndsAt = state.celebrationStartedAt + SETTINGS.celebrationMs;
     pendingDrops = [];
+    D.hazardUntil = 0; D.brace = null; D.rebuild = null; renderDepth(); // depth: no tremor/comeback over the party
     document.getElementById('bb-celebrate-sub').textContent =
       'Completed by ' + viewer.name + ' — box #' + state.boxNumber + ' filled to the TOP line!';
     celebrateEl.classList.remove('hidden');
@@ -670,7 +782,16 @@
     state.lastWobbleBand = 0;
     celebrateEl.classList.add('hidden');
     document.getElementById('bb-status').textContent = '💬 Box #' + state.boxNumber + ' — comment anything to drop a block!';
+    D.peak = 0; D.rebuild = null; D.rebuildUsed = false; // depth: fresh box, fresh comeback
     renderPile(); renderHud(); save();
+    if (D.banked > 0) { // depth: bonuses banked during the celebration land now
+      var bankedAmt = D.banked, bankedBy = D.bankedBy;
+      D.banked = 0; D.bankedBy = null;
+      applyFill(bankedAmt, bankedBy || TikLive.viewerFrom('Crew'));
+      feed.push({ viewer: null, text: '🧱 Banked bonus lands: +' + bankedAmt + '% into the fresh box!' });
+      renderHud(); save();
+    }
+    renderDepth();
   }
   function builderBoost(viewer, pct) {
     // Large gift: the hero builds % of the box instantly, fast-forward style.
@@ -685,16 +806,96 @@
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("pour please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = viewerObj(ev);
+    if (word === 'POUR') {
+      if (D.mixer < 60) feed.push({ viewer: ev.viewer, text: '🌀 mixer at ' + D.mixer + '/60 — comments, likes and gifts build the pressure!' });
+      else {
+        D.mixer = 0; D.pours++; awardXP(ev.viewer, 10); addFillBonus(8, viewer);
+        heroTap(); setMood('happy', 1800);
+        dust(516, 14 + pileTopY(), 24, ['#d6d3d1', '#a8a29e', '#fde68a']);
+        feed.push({ viewer: null, text: '🌀 CONCRETE POUR! ' + name + ' called it — +8% fill sets hard!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'TOWER' || word === 'GOLD') {
+      var side = word === 'TOWER' ? 'tower' : 'gold';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'tower') D.towerVotes--; else if (prev === 'gold') D.goldVotes--;
+        D.voters[name] = side;
+        if (side === 'tower') D.towerVotes++; else D.goldVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'tower' ? '🏗️ TOWER' : '⭐ GOLD') +
+          ' plan — TOWER ' + D.towerVotes + ' · GOLD ' + D.goldVotes + ' (first to 3 sets the plan!)' });
+        if (D.towerVotes >= 3 || D.goldVotes >= 3) {
+          D.mode = D.towerVotes >= 3 ? 'tower' : 'gold';
+          D.modeUntil = Date.now() + 45000;
+          D.towerVotes = 0; D.goldVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'tower'
+            ? '🏗️ TOWER PLAN for 45s — BIG blocks fill +3%, stack it tall!'
+            : '⭐ GOLD PLAN for 45s — golden blocks fill +3%, follow gold +2!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'QUAKE') {
+      if (state.phase !== 'building' || state.fill < 10)
+        feed.push({ viewer: ev.viewer, text: '🫨 the pile is too low to tremble — build it up first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastQuakeAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🫨 the ground needs a breather — tremor recharging!' });
+      else startQuake(name);
+    } else if (word === 'BRACE') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++; addFillBonus(3, viewer);
+          feed.push({ viewer: null, text: '🫨 BRACED! The crew holds the pile steady — +3% as it settles!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🫨 BRACE ' + D.brace.count + '/3 — hold it steady!' });
+      }
+    } else if (word === 'REBUILD') {
+      if (D.rebuild && !D.rebuild.by[name]) {
+        D.rebuild.by[name] = 1; D.rebuild.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rebuild.count >= 3) {
+          D.rebuild = null; D.rebuildSaves++; D.rebuildUsed = true; addFillBonus(10, viewer);
+          feed.push({ viewer: null, text: '🧱 REBUILT! The crew shores the pile back up — +10% fill!' });
+          heroCheer(); TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🧱 REBUILD ' + D.rebuild.count + '/3 — shore it up!' });
+      }
+    } else if (word === 'BRICK') {
+      if (D.bricksPending > 0) {
+        D.bricksPending--; D.bricksClaimed++;
+        awardXP(ev.viewer, 15); addFillBonus(6, viewer);
+        confetti(18);
+        feed.push({ viewer: null, text: '🧱 ' + name + ' claimed the GOLDEN BRICK — +6% fill, solid gold!' });
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     if (!ev.text || !ev.text.trim()) return; // empty comments are ignored
     state.totalComments++;
     markHuman();
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'POUR' || depthWord === 'TOWER' || depthWord === 'GOLD' ||
+        depthWord === 'QUAKE' || depthWord === 'BRACE' || depthWord === 'REBUILD' || depthWord === 'BRICK') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var viewer = viewerObj(ev);
+    if (Date.now() - (D.chargeAt[viewer.name] || 0) >= 5000) {
+      D.chargeAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
     if (SETTINGS.bigWord && words.indexOf(SETTINGS.bigWord) !== -1) {
       if (bigCooldowns.check('big:' + viewer.name, SETTINGS.bigCooldownMs)) {
-        dropBlock({ viewer: viewer, big: true, fill: SETTINGS.bigBlockFill, source: 'BIG' });
-        feed.push({ viewer: viewer, text: '💬 BIG block! Double-size, +' + SETTINGS.bigBlockFill + '%!' });
+        var bigFill = D.mode === 'tower' ? 3 : SETTINGS.bigBlockFill; // depth: TOWER plan BIG +3
+        dropBlock({ viewer: viewer, big: true, fill: bigFill, source: 'BIG' });
+        feed.push({ viewer: viewer, text: '💬 BIG block! Double-size, +' + bigFill + '%!' });
       } else {
         dropBlock({ viewer: viewer, fill: SETTINGS.fillPerComment, source: 'comment' });
         feed.push({ viewer: viewer, text: '💬 BIG is on cooldown (1/min) — normal block dropped.' });
@@ -709,6 +910,7 @@
     state.totalLikes += n;
     state.lastLiker = viewerObj(ev);
     markHuman();
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes pressurise the mixer
     likeMeter.add(n);
     save();
   });
@@ -716,6 +918,14 @@
     state.totalGifts++;
     markHuman();
     var viewer = viewerObj(ev);
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+    else { awardXP(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.bricksPending < 3) {
+      D.bricksPending++;
+      feed.push({ viewer: null, text: '🧱 Every 5th gift drops a GOLDEN BRICK on site — first BRICK claims +6%!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'small') {
@@ -744,6 +954,7 @@
   TikLive.on('share', function (ev) {
     state.totalShares++;
     markHuman();
+    awardXP(ev.viewer, 3); addCharge(5); renderDepth();
     var viewer = viewerObj(ev);
     for (var i = 0; i < SETTINGS.shareBlocks; i++) {
       dropBlock({ viewer: viewer, fill: SETTINGS.fillPerComment, source: 'share' });
@@ -755,9 +966,10 @@
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     markHuman();
+    awardXP(ev.viewer, 5); addCharge(8); renderDepth();
     var viewer = viewerObj(ev);
     for (var i = 0; i < SETTINGS.followBlocks; i++) {
-      dropBlock({ viewer: viewer, gold: true, fill: SETTINGS.fillPerComment, source: 'follow' });
+      dropBlock({ viewer: viewer, gold: true, fill: D.mode === 'gold' ? 2 : SETTINGS.fillPerComment, source: 'follow' }); // depth: GOLD plan follow +2
     }
     setMood('wave', 2000);
     feed.push({ viewer: viewer, text: '➕ followed! +' + SETTINGS.followBlocks + ' GOLD blocks! ⭐' });
@@ -796,6 +1008,16 @@
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze physics, queue holds
     var now = Date.now();
+    // depth: periodic tremor, hazard expiry, plan expiry
+    if (state.phase === 'building' && state.fill >= 15 && now >= D.nextQuakeAt &&
+        now >= D.hazardUntil && now - D.lastQuakeAt >= 20000) startQuake(null);
+    if (D.brace && now >= D.hazardUntil) {
+      D.brace = null; D.quakeWins++; addFillBonus(-10, null);
+      feed.push({ viewer: null, text: '🫨 The tremor topples the pile — 10% crashes down!' });
+      checkComeback();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     // Drain the drop queue under the 5/sec cap.
     if (now - dropWindowStart >= 1000) { dropWindowStart = now; dropsThisSecond = 0; }
     while (pendingDrops.length && dropsThisSecond < SETTINGS.maxDropsPerSec && falling.length < SETTINGS.maxLiveBlocks) {
@@ -818,7 +1040,8 @@
 
   // ------------------------------------------------------------ boot
   restore();
-  renderPile(); renderHud();
+  D.peak = state.fill; // depth: restored pile is its own peak
+  renderPile(); renderHud(); renderDepth();
   document.getElementById('bb-status').textContent =
     state.fill > 0 ? '💬 Box #' + state.boxNumber + ' resumed at ' + Math.round(state.fill) + '% — comment anything to drop a block!'
     : '💬 Comment anything to drop a block — fill the box to the TOP line!';
@@ -851,7 +1074,22 @@
         falling: falling.length, queued: pendingDrops.length,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        fillExact: state.fill, mixer: D.mixer, pours: D.pours, bursts: D.bursts,
+        burstActive: Date.now() < D.burstUntil, banked: D.banked, peak: D.peak,
+        towerVotes: D.towerVotes, goldVotes: D.goldVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        quakes: D.quakes, quakeActive: Date.now() < D.hazardUntil,
+        quakeInMs: Math.max(0, D.nextQuakeAt - Date.now()),
+        brace: D.brace ? D.brace.count : 0, braceWins: D.braceWins, quakeWins: D.quakeWins,
+        rebuild: D.rebuild ? D.rebuild.count : null, rebuildSaves: D.rebuildSaves,
+        bricksPending: D.bricksPending, bricksClaimed: D.bricksClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topQuakeCaller: (function () { var t = topOf(D.quakeCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -875,8 +1113,9 @@
       state.likeAcc = 0;
       state.lastWobbleBand = 0;
       celebrateEl.classList.add('hidden');
+      resetDepthAll();
       store.clear();
-      renderPile(); renderHud();
+      renderPile(); renderHud(); renderDepth();
     }
   });
 })();

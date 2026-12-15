@@ -94,7 +94,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.likeAcc += batch;
     var gain = Math.floor(state.likeAcc / SETTINGS.likesPerPercent);
     state.likeAcc = state.likeAcc % SETTINGS.likesPerPercent;
-    if (gain > 0) addLampProgress(gain, state.lastLiker ? state.lastLiker.name : 'Likes');
+    if (gain > 0) addLampProgress(modeGain(gain), state.lastLiker ? state.lastLiker.name : 'Likes');
     state.sparkAcc += batch;
     while (state.sparkAcc >= SETTINGS.sparkBurstPerLikes) {
       state.sparkAcc -= SETTINGS.sparkBurstPerLikes;
@@ -116,6 +116,129 @@ release:function(id){if(id&&api())api().release(id);}};})();
   document.getElementById('mm-feed').appendChild(feed.root);
   document.getElementById('mm-top').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke manor): MOONLIGHT charged by chat — FLARE at
+     60-99 (+10% lamp, Warden blinded so the next catch is delayed), 100
+     unspent is a BLACKOUT (-8% lamp, Warden hastens); SNEAK vs BLAZE
+     first-to-3 vote for 45s (sneak: catches 1.5x slower, lamp gains
+     halved; blaze: gains x1.5, catches 0.65x); BAT SWARM periodic (also
+     chat-summoned BATS) vs HUSH x3 or the lamp dims -10%; REVIVE x3
+     comeback (returns a caught survivor / relights +10%) once per round
+     when a survivor is caught or the lamps slump 8%+ below peak; a
+     GOLDEN KEY to claim (KEY, +8% lamp +10s) every 5 gifts; Lamp Crew
+     XP ranks persisted in localStorage. Lamp bonuses earned during
+     results are banked into the next round. ---- */
+  var CREW_KEY = '046-midnight-manor-lamp-crew';
+  var D = { moon: 0, flares: 0, blackouts: 0, blackoutUntil: 0, blindedUntil: 0,
+    banked: 0, sneakVotes: 0, blazeVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, hush: null, hushWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, hazardCallers: {},
+    peak: 0, revive: null, reviveSaves: 0, reviveUsed: false,
+    keysPending: 0, keysClaimed: 0, crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Candlebearer', 'Lamp Tender', 'Night Watch', 'Warden-Bane', 'Dawn Keeper'];
+  var RANK_SHORT = ['Candle', 'Tender', 'Watch', 'Bane', 'Dawn'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Lamp Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function totalLamp() {
+    return state.lamps.reduce(function (a, l) { return a + (l.lit ? 100 : l.progress); }, 0);
+  }
+  function modeGain(n) { // depth vote effect on like/gift/follow lamp gains
+    if (D.mode === 'blaze') return Math.round(n * 1.5);
+    if (D.mode === 'sneak') return Math.floor(n * 0.5);
+    return n;
+  }
+  function dimLamp(n) {
+    if (state.phase === 'results') return;
+    var lamp = currentLamp();
+    if (lamp) lamp.progress = Math.max(0, lamp.progress - n);
+    renderAll();
+  }
+  function addLampBonus(n, viewer) {
+    if (state.phase === 'results') D.banked = Math.max(0, Math.min(55, D.banked + n));
+    else if (n > 0) addLampProgress(n, viewer ? viewer.name : null);
+    else if (n < 0) dimLamp(-n);
+  }
+  function checkComeback(force) {
+    if (D.revive || D.reviveUsed || state.phase === 'results') return;
+    if (!force && (D.peak < 25 || totalLamp() > D.peak - 8)) return;
+    D.revive = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🕯️ ' + (force
+      ? 'A survivor was caught — chat: REVIVE x3 to pull them back into the hall!'
+      : 'The lamps slumped to ' + Math.round(totalLamp()) + '% from their ' + Math.round(D.peak) +
+        '% peak — chat: REVIVE x3 to relight them (+10%)!') });
+  }
+  function addCharge(n) {
+    if (D.moon + n >= 100) {
+      D.moon = 0; D.blackouts++; D.blackoutUntil = Date.now() + 10000;
+      if (state.phase === 'playing') state.lastCatchAt -= 3000; // Warden hastens
+      dimLamp(8);
+      feed.push({ viewer: null, text: '🌑 BLACKOUT! The moonlight hit 100 unspent — a lamp dims (-8%) and the Warden hastens!' });
+      TikLive.audio.thud();
+      checkComeback(false);
+    } else D.moon += n;
+  }
+  function startHazard(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 12000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.hush = { by: {}, count: 0 };
+    if (caller) D.hazardCallers[caller] = (D.hazardCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🦇 BAT SWARM' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — wings fill the hall! Chat: HUSH x3 or a lamp dims!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthRound() {
+    D.sneakVotes = 0; D.blazeVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.hush = null; D.blackoutUntil = 0; D.blindedUntil = 0;
+    D.nextHazardAt = Date.now() + 50000;
+    D.revive = null; D.reviveUsed = false;
+  }
+  function resetDepthAll() {
+    D.moon = 0; D.flares = 0; D.blackouts = 0; D.banked = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.hushWins = 0; D.hazardWins = 0; D.hazardCallers = {};
+    D.peak = 0; D.reviveSaves = 0;
+    D.keysPending = 0; D.keysClaimed = 0; D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    resetDepthRound();
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { moon: document.getElementById('d-moon'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.blackoutUntil) set(dEls.moon, '🌑 BLACKOUT!', 'd-bad');
+    else set(dEls.moon, D.moon >= 60 ? '🌙 FLARE ' + D.moon + '!' : '🌙 moon ' + D.moon + '/60',
+      D.moon >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🐌SNEAK ' + D.sneakVotes + '·🔥BLAZE ' + D.blazeVotes +
+      (D.mode === 'sneak' ? ' 🐌' : D.mode === 'blaze' ? ' 🔥' : ''), D.mode ? 'd-ready' : '');
+    if (D.revive) set(dEls.context, '🕯️ REVIVE ' + D.revive.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🦇 HUSH ' + (D.hush ? D.hush.count : 0) + '/3', 'd-bad');
+    else if (D.keysPending > 0) set(dEls.context, '🔑 KEY ×' + D.keysPending + '!', 'd-ready');
+    else set(dEls.context, '🔑 key ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Lamp Crew XP', '');
+  }
+
   // ------------------------------------------------------------ helpers
   function viewerObj(ev) {
     var v = TikLive.viewerFrom(ev.viewer.name);
@@ -131,7 +254,14 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function allLampsLit() { return lampsLit() >= state.lamps.length; }
   function catchIntervalMs() {
     var scaled = SETTINGS.wardenBaseCatchMs * (1 - SETTINGS.wardenCatchScalePerLamp * lampsLit());
-    return Math.max(SETTINGS.wardenMinCatchMs, Math.round(scaled));
+    var base = Math.max(SETTINGS.wardenMinCatchMs, Math.round(scaled));
+    if (typeof D === 'undefined' || !D) return base;
+    // depth: SNEAK slows the Warden, BLAZE / bats / blackout hasten him
+    if (D.mode === 'sneak') base *= 1.5;
+    else if (D.mode === 'blaze') base *= 0.65;
+    if (Date.now() < D.hazardUntil) base *= 0.85;
+    if (Date.now() < D.blackoutUntil) base *= 0.6;
+    return Math.max(2000, Math.round(base));
   }
   function sparkBurst() {
     for (var bi = 0; bi < state.lamps.length; bi++) { var bp = lampPos(bi); burst(bp.x, bp.y - 20, 12, 'star', 1.05); }
@@ -204,6 +334,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       .slice(0, SETTINGS.leaderboardRows)
       .map(function (n) { return { name: n, photoUrl: '', value: Math.round(state.contributors[n]), color: TikLive.colorFor(n) }; });
     board.render(rows);
+    if (typeof D !== 'undefined' && D) renderDepth();
   }
   function save() {
     store.save({
@@ -261,6 +392,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
         if (state.phase === 'playing') escapeWin();
       }
     }
+    if (totalLamp() > D.peak) D.peak = totalLamp();
     renderAll(); save();
   }
   function lightOneLamp(contributorName) {
@@ -270,6 +402,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function startRound() {
     state.phase = 'playing';
+    D.nextHazardAt = Date.now() + 50000;
     state.roundEndsAt = Date.now() + armRoundMs();
     state.lastCatchAt = Date.now();
     statusEl.textContent = '🧛 Round #' + state.round + ' — light ' + state.lamps.length + ' Great Lamps and escape the Night Warden!';
@@ -280,6 +413,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function escapeWin() {
     if (state.phase === 'results') return;
+    D.hazardUntil = 0; D.hush = null; D.revive = null;
     state.phase = 'results';
     state.result = 'escape';
     state.resultReason = 'lamps';
@@ -301,6 +435,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function wardenWin(reason) {
     if (state.phase === 'results') return;
+    D.hazardUntil = 0; D.hush = null; D.revive = null;
     state.phase = 'results';
     state.result = 'warden';
     state.resultReason = reason;
@@ -335,6 +470,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.caught = [];
     state.phase = 'lobby';
     state.lobbyEndsAt = Date.now() + SETTINGS.lobbyMs;
+    resetDepthRound();
+    D.peak = 0;
+    if (D.banked > 0) { var bk = D.banked; D.banked = 0; addLampProgress(bk, null); }
     resultsEl.classList.add('hidden');
     statusEl.textContent = '💬 Round #' + state.round + ' lobby — comment anything to join as a survivor!';
     feed.push({ viewer: null, text: '🌙 Round #' + state.round + ' lobby open — survivors, take your places!' });
@@ -370,6 +508,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       else wardenWin('caught-all');
       return;
     }
+    checkComeback(true);
     renderAll(); save();
   }
   function boostSurvivor(name, ms, label) {
@@ -382,10 +521,100 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("flare please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = viewerObj(ev);
+    if (word === 'FLARE') {
+      if (D.moon < 60) feed.push({ viewer: ev.viewer, text: '🌙 moonlight at ' + D.moon + '/60 — comments, likes and gifts charge it!' });
+      else {
+        D.moon = 0; D.flares++; awardXP(ev.viewer, 10);
+        D.blindedUntil = Date.now() + 8000;
+        if (state.phase === 'playing') state.lastCatchAt = Date.now(); // blinded: catch delayed
+        addLampBonus(10, viewer);
+        sparkBurst();
+        feed.push({ viewer: null, text: '🌙 MOON FLARE! ' + name + ' called it — +10% lamp and the Warden is blinded!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'SNEAK' || word === 'BLAZE') {
+      var side = word === 'SNEAK' ? 'sneak' : 'blaze';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'sneak') D.sneakVotes--; else if (prev === 'blaze') D.blazeVotes--;
+        D.voters[name] = side;
+        if (side === 'sneak') D.sneakVotes++; else D.blazeVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'sneak' ? '🐌 SNEAK' : '🔥 BLAZE') +
+          ' — SNEAK ' + D.sneakVotes + ' · BLAZE ' + D.blazeVotes + ' (first to 3 sets the pace!)' });
+        if (D.sneakVotes >= 3 || D.blazeVotes >= 3) {
+          D.mode = D.sneakVotes >= 3 ? 'sneak' : 'blaze';
+          D.modeUntil = Date.now() + 45000;
+          D.sneakVotes = 0; D.blazeVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'sneak'
+            ? '🐌 SNEAK for 45s — the Warden prowls slower, but lamp gains are halved!'
+            : '🔥 BLAZE for 45s — lamp gains x1.5, but the Warden hunts faster!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'BATS') {
+      if (state.phase !== 'playing' || survivorCount() === 0)
+        feed.push({ viewer: ev.viewer, text: '🦇 the bats only swarm once the round is on — join and wait for the hunt!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 16000)
+        feed.push({ viewer: ev.viewer, text: '🦇 the bats need a breather — swarm recharging!' });
+      else startHazard(name);
+    } else if (word === 'HUSH') {
+      if (Date.now() < D.hazardUntil && D.hush && !D.hush.by[name]) {
+        D.hush.by[name] = 1; D.hush.count++;
+        awardXP(ev.viewer, 5);
+        if (D.hush.count >= 3) {
+          D.hazardUntil = 0; D.hush = null; D.hushWins++; addLampBonus(5, viewer);
+          feed.push({ viewer: null, text: '🦇 HUSHED! The hall goes silent and the bats scatter — +5% lamp!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🦇 HUSH ' + D.hush.count + '/3 — quiet… quiet…' });
+      }
+    } else if (word === 'REVIVE') {
+      if (D.revive && !D.revive.by[name]) {
+        D.revive.by[name] = 1; D.revive.count++;
+        awardXP(ev.viewer, 10);
+        if (D.revive.count >= 3) {
+          D.revive = null; D.reviveSaves++; D.reviveUsed = true;
+          var back = state.caught.length ? state.caught.pop() : null;
+          if (back && !state.survivors[back]) {
+            state.survivors[back] = { viewer: TikLive.viewerFrom(back), candle: false, speedBoostUntil: 0, joinedAt: Date.now() };
+            if (state.survivorOrder.indexOf(back) === -1) state.survivorOrder.push(back);
+          }
+          addLampBonus(back ? 5 : 10, viewer);
+          feed.push({ viewer: null, text: back
+            ? '🕯️ REVIVED! ' + back + ' is pulled back into the hall — +5% lamp!'
+            : '🕯️ RELIT! The crew fans the flames back up — +10% lamp!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ REVIVE ' + D.revive.count + '/3 — bring them back!' });
+      }
+    } else if (word === 'KEY') {
+      if (D.keysPending > 0) {
+        D.keysPending--; D.keysClaimed++;
+        awardXP(ev.viewer, 15); addLampBonus(8, viewer);
+        if (state.phase === 'playing') state.roundEndsAt += 10000;
+        sparkBurst();
+        feed.push({ viewer: null, text: '🔑 ' + name + ' claimed the GOLDEN KEY — +8% lamp and +10s on the clock!' });
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); renderAll(); save();
+  }
   TikLive.on('comment', function (ev) {
     if (!ev.text || !ev.text.trim()) return;
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'FLARE' || depthWord === 'SNEAK' || depthWord === 'BLAZE' ||
+        depthWord === 'BATS' || depthWord === 'HUSH' || depthWord === 'REVIVE' || depthWord === 'KEY') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var viewer = viewerObj(ev);
+    if (Date.now() - (D.chargeAt[viewer.name] || 0) >= 5000) {
+      D.chargeAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); renderDepth();
+    }
     var isSurvivor = !!state.survivors[viewer.name];
     if (!isSurvivor) {
       var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
@@ -406,12 +635,21 @@ release:function(id){if(id&&api())api().release(id);}};})();
     var n = ev.count || 1;
     state.totalLikes += n;
     state.lastLiker = viewerObj(ev);
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes charge moonlight
     likeMeter.add(n);
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var viewer = viewerObj(ev);
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+    else { awardXP(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.keysPending < 3) {
+      D.keysPending++;
+      feed.push({ viewer: null, text: '🔑 Every 5th gift drops a GOLDEN KEY in the hall — first KEY claims +8% and +10s!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         // Sabotage gifts (off by default): summon the Warden closer, dim a lamp.
@@ -425,15 +663,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
           return;
         }
         if (ev.tier === 'small') {
-          addLampProgress(SETTINGS.smallGiftLamp, viewer.name);
-          feed.push({ viewer: viewer, text: '🎁 +' + SETTINGS.smallGiftLamp + '% lamp light!' });
+          addLampProgress(modeGain(SETTINGS.smallGiftLamp), viewer.name);
+          feed.push({ viewer: viewer, text: '🎁 +' + modeGain(SETTINGS.smallGiftLamp) + '% lamp light!' });
         } else if (ev.tier === 'medium') {
-          addLampProgress(SETTINGS.mediumGiftLamp, viewer.name);
+          addLampProgress(modeGain(SETTINGS.mediumGiftLamp), viewer.name);
           Object.keys(state.survivors).forEach(function (n) {
             state.survivors[n].speedBoostUntil = Math.max(state.survivors[n].speedBoostUntil, Date.now() + SETTINGS.mediumGiftSpeedBoostMs);
           });
           state.speedBoosts++;
-          feed.push({ viewer: viewer, text: '🎁 +' + SETTINGS.mediumGiftLamp + '% lamp + speed boost for every survivor! ⚡' });
+          feed.push({ viewer: viewer, text: '🎁 +' + modeGain(SETTINGS.mediumGiftLamp) + '% lamp + speed boost for every survivor! ⚡' });
         } else {
           if (SETTINGS.largeGiftLightsLamp) lightOneLamp(viewer.name);
           else addLampProgress(50, viewer.name);
@@ -446,6 +684,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(5); renderDepth();
     var viewer = viewerObj(ev);
     if (!boostSurvivor(viewer.name, SETTINGS.shareSpeedBoostMs,
         'shared the LIVE — +' + SETTINGS.shareSpeedBoostPercent + '% move speed for ' + Math.round(SETTINGS.shareSpeedBoostMs / 1000) + 's!')) {
@@ -455,9 +694,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(8); renderDepth();
     var viewer = viewerObj(ev);
     joinSurvivor(viewer, { candle: true });
-    addLampProgress(SETTINGS.followLampBoost, viewer.name);
+    addLampProgress(modeGain(SETTINGS.followLampBoost), viewer.name);
     renderAll(); save();
   });
   TikLive.on('join', function (ev) {
@@ -1060,6 +1300,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze, resume on reconnect
     var now = Date.now();
+    // depth: periodic bat swarm, hazard expiry, pace expiry
+    if (state.phase === 'playing' && survivorCount() > 0 && now >= D.nextHazardAt &&
+        now >= D.hazardUntil && now - D.lastHazardAt >= 16000) startHazard(null);
+    if (D.hush && now >= D.hazardUntil) {
+      D.hush = null; D.hazardWins++; dimLamp(10);
+      if (state.phase === 'playing') state.lastCatchAt -= 4000; // Warden hastens
+      feed.push({ viewer: null, text: '🦇 The bats snuff a lamp as they scatter — -10% and the Warden hastens!' });
+      checkComeback(false);
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     if (state.phase === 'lobby') {
       if (survivorCount() === 0) {
         // Ambient mode: lamps light slowly on their own while the room is
@@ -1093,7 +1344,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.roundsWon = Number(saved.roundsWon) || 0;
     state.roundsLost = Number(saved.roundsLost) || 0;
   })();
-  renderAll();
+  renderAll(); renderDepth();
   feed.push({ viewer: null, text: '🌙 Round #' + state.round + ' lobby — comment anything to join as a survivor!' });
 
   window.__tikliveDemoSequence = [
@@ -1126,7 +1377,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
         speedBoosts: state.speedBoosts,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        moon: D.moon, flares: D.flares, blackouts: D.blackouts,
+        blackoutActive: Date.now() < D.blackoutUntil, blindedActive: Date.now() < D.blindedUntil,
+        banked: D.banked, peak: Math.round(D.peak), totalLamp: Math.round(totalLamp()),
+        sneakVotes: D.sneakVotes, blazeVotes: D.blazeVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        catchIntervalMs: catchIntervalMs(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        hush: D.hush ? D.hush.count : 0, hushWins: D.hushWins, hazardWins: D.hazardWins,
+        revive: D.revive ? D.revive.count : null, reviveSaves: D.reviveSaves, reviveUsed: D.reviveUsed,
+        keysPending: D.keysPending, keysClaimed: D.keysClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topHazardCaller: (function () { var t = topOf(D.hazardCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1154,8 +1422,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
       state.sparkAcc = 0;
       state.lobbyEndsAt = Date.now() + SETTINGS.lobbyMs;
       resultsEl.classList.add('hidden');
+      resetDepthAll();
       store.clear();
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

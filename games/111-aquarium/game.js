@@ -257,7 +257,7 @@
       vx: (rng() < 0.5 ? -1 : 1) * (30 + rng() * 40), vy: 0,
       dir: 1, growth: 0, credit: credit || 0,
       timesEaten: 0, eats: 0, stage: 0,
-      respawnAt: 0, huntReadyAt: 0, trickUntil: 0, sparkleUntil: 0,
+      respawnAt: 0, huntReadyAt: 0, trickUntil: 0, sparkleUntil: 0, shieldUntil: 0, // depth golden shell
       squashAt: 0, idleAt: 0, nextIdleAt: 0, lookX: 1, lookY: 0,
       seed: rng() * 1000, target: null
     };
@@ -355,6 +355,7 @@
     if (after > before) onStageUp(fish, before, after);
   }
   function dropFood(n, why) {
+    n += (typeof depthDelta === 'function' ? depthDelta().pelletBonus : 0); // depth FEAST
     for (var i = 0; i < n; i++) {
       state.pellets.push({ x: 90 + rng() * 850, y: 120 + rng() * 60,
         vy: 26 + rng() * 30 });
@@ -397,6 +398,7 @@
       feed.push({ text: '👑 crowning skipped — no viewer fish yet' });
       return;
     }
+    if (typeof D !== 'undefined' && D) { D.comeback = null; } // depth: no RESCUE in ceremony
     state.phase = 'crowning';
     state.crownings++;
     state.ceremonyEndsAt = now() + SETTINGS.ceremonyMs;
@@ -431,6 +433,7 @@
     render();
   }
   function endCrowning() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth RESCUE re-arms per crowning cycle
     state.phase = 'swim';
     state.cycle++;
     $('aq-ceremony').classList.add('hidden');
@@ -449,9 +452,9 @@
     prey.x = 100 + rng() * 830;
     prey.y = 240 + rng() * 480;
     predator.eats++;
-    predator.huntReadyAt = now() + SETTINGS.huntCooldownMs;
+    predator.huntReadyAt = now() + SETTINGS.huntCooldownMs * (typeof depthDelta === 'function' ? depthDelta().huntCooldownMult : 1); // depth FEAST
     predator.target = null;
-    addCredit(predator, SETTINGS.eatGrowth, 'meal');
+    addCredit(predator, SETTINGS.eatGrowth + (typeof depthDelta === 'function' ? depthDelta().eatBonus : 0), 'meal'); // depth FEAST
     state.hunts++;
     state.lastEvent = 'eat:' + predator.name + '>' + prey.name;
     setStatus('🦈 GULP! ' + predator.name + ' ate ' + prey.name +
@@ -464,6 +467,7 @@
     addShake(11, 380); hitStopUntil = now() + 90;
     canvasFloat('GULP! +' + SETTINGS.eatGrowth, predator.x, predator.y - 80, '#fda4af', 44);
     bubbleBurst(10);
+    if (typeof checkComeback === 'function') checkComeback(); // depth RESCUE watch
     TikLive.audio.thud();
     TikLive.audio.beep(180, 320);
     render();
@@ -474,7 +478,8 @@
     var viewer = rememberViewer(g.viewer);
     state.gifters[viewer.name] = (state.gifters[viewer.name] || 0) + g.coins;
     var growth = SETTINGS.growthByTier[g.tier] +
-      Math.floor(g.coins / SETTINGS.growthPerCoins);
+      Math.floor(g.coins / SETTINGS.growthPerCoins) +
+      (typeof depthDelta === 'function' ? depthDelta().giftBonus : 0); // depth GROW
     var fish = ensureFish(viewer, 'gift');
     state.lastEvent = 'gift:' + g.tier + ':' + viewer.name;
     if (!fish) {
@@ -510,18 +515,339 @@
     save();
   }
 
+
+  /* ---- DEPTH PASS (bespoke aquarium; tank ecosystem unchanged):
+     Tide charge — plain chat (+3, 5s per-viewer gate) and SURGE pumps
+     (+6, 5s) raise it, gifts (+6/+10/+14 by tier), likes (+1 per 10),
+     shares and follows (+5) too; at 60-99 SURGE claims it: the
+     claimer's OWN fish gets +12 growth credit and a 6-pellet food
+     burst (an unjoined claimer auto-claims a fish first, exactly like
+     an unjoined gifter; over tank cap the credit banks on the waiting
+     entry, never dropped). At 100 unspent a WHIRLPOOL: pellets wash
+     away (floored at 0) and the biggest fish is spooked off hunting
+     for 10s — growth and banked credit are NEVER taken (paid growth
+     is untouchable; shark cap untouched).
+     GROW vs FEAST vote, first to 3 distinct, switchable, 45s (grow:
+     every gift +4 bonus growth; feast: food drops +4 pellets, meals
+     +4 growth, hunt cooldown halved).
+     NET hazard: 3 distinct viewers chanting NET (or the periodic
+     armed net, 50s, 2+ viewer fish) vs SNIP x3 distinct in 8s
+     (+10 charge) or it bites (charge -15 floored at 0, pellets
+     scooped, biggest fish spooked — growth/credit never taken).
+     RESCUE x3 comeback: opens when the smallest viewer fish trails
+     the biggest by 40+ growth (recently-eaten fish are the usual
+     target) — RESCUE x3 distinct gives it +15 growth credit and an
+     instant respawn, once per crowning cycle, re-armed each cycle.
+     A GOLDEN SHELL to claim (SHELL: claimer's fish — auto-claimed
+     like a gift if none — gets a 60s hunt shield: predators ignore
+     it entirely, plus +6 growth credit) every 5 gifts.
+     Tank Crew XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE the
+     comment handler's ensureFish/trick — critical here because any
+     first comment spawns a fish: a depth word never spawns a fish
+     and never triggers the flip trick by itself (only a successful
+     SURGE/SHELL benefit auto-claims, like a gift); inactive
+     SNIP/RESCUE/SHELL are no-ops with no XP. ---- */
+  var CREW_KEY = '111-aquarium-crew';
+  var D = { charge: 0, surgeClaims: 0, overflows: 0, overflowUntil: 0,
+    growVotes: 0, feastVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, snip: null,
+    snipWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, shellClaims: 0, giftsSeen: 0,
+    fans: {}, rankUps: 0, chatAt: {}, surgeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Fry', 'Swimmer', 'Reef Keeper', 'Captain', 'Tank Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the tank crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { giftBonus: 0, pelletBonus: 0, eatBonus: 0, huntCooldownMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'grow') { d.giftBonus = 4; }
+    else if (D.mode === 'feast') { d.pelletBonus = 4; d.eatBonus = 4; d.huntCooldownMult = 0.5; }
+    return d;
+  }
+  function spookBiggest() {
+    var big = biggestFish()[0];
+    if (big) big.huntReadyAt = Math.max(big.huntReadyAt, Date.now() + 10000);
+    return big;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      var washed = state.pellets.length;
+      state.pellets = [];
+      var big = spookBiggest();
+      setBanner('🌀 WHIRLPOOL! The tide hit 100 unspent!', 'frenzy');
+      setStatus('🌀 Whirlpool! ' + washed + ' pellets washed away' +
+        (big ? ', ' + big.name + ' spooked off hunting' : '') +
+        ' — claim SURGE at 60-99! Growth and banked credit safe.');
+      feed.push({ text: '🌀 WHIRLPOOL: tide 100 unspent — pellets washed, biggest fish spooked. Paid growth safe.' });
+      bubbleBurst(12);
+      TikLive.audio.sad();
+      render();
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'swim') return;
+    var list = biggestFish();
+    if (list.length < 2) return;
+    var smallest = list.slice().sort(function (a, b) {
+      return (a.growth - b.growth) || (b.timesEaten - a.timesEaten);
+    })[0];
+    if (list[0].growth - smallest.growth < 40) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: smallest.name };
+    feed.push({ text: '🛟 ' + smallest.name + ' trails ' + list[0].name +
+      ' by ' + Math.round(list[0].growth - smallest.growth) +
+      ' growth — chat comeback: RESCUE x3 for +15 growth!' });
+    setStatus('🛟 RESCUE x3 to lift ' + smallest.name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 50000;
+    D.snip = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🥅 A NET drops over the tank! Chat SNIP x3 in 8s!');
+    feed.push({ text: '🥅 NET' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SNIP x3 in 8s or it scoops the tank!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.snip = null; D.hazardWins++;
+    D.charge = Math.max(0, D.charge - 15);
+    var scooped = state.pellets.length;
+    state.pellets = [];
+    var big = spookBiggest();
+    setStatus('🥅 The net scoops — tide -15, ' + scooped + ' pellets gone' +
+      (big ? ', ' + big.name + ' spooked' : '') + '! Growth safe.');
+    feed.push({ text: '🥅 Net bite: tide -15 (floored at 0), pellets scooped, biggest fish spooked. Paid growth safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.surgeClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.growVotes = 0; D.feastVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.snip = null;
+    D.snipWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.shellClaims = 0; D.giftsSeen = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.surgeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { surge: document.getElementById('d-surge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.surge, '🌀 WHIRLPOOL!', 'd-bad');
+    else set(dEls.surge, D.charge >= 60 ? '🌊 SURGE ' + D.charge + '!' : '🌊 tide ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌱GROW ' + D.growVotes + '·🍽️FEAST ' + D.feastVotes +
+      (D.mode === 'grow' ? ' 🌱' : D.mode === 'feast' ? ' 🍽️' : ''), D.mode ? 'd-ready' : '');
+    var shielded = viewerFish().filter(function (f) { return f.shieldUntil > Date.now(); })[0];
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '✂️ SNIP ' + (D.snip ? D.snip.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🛟 RESCUE ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🥅 NET ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🐚 SHELL ×' + D.goldenPending + '!', 'd-ready');
+    else if (shielded) set(dEls.context, '🐚 ' + shielded.name.slice(0, 8) + ' shielded', 'd-ready');
+    else set(dEls.context, '🐚 shell ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Tank Crew XP', '');
+  }
+  // Benefit target: the claimer's own fish; an unjoined claimer
+  // auto-claims one exactly like an unjoined gifter. Over tank cap
+  // ensureFish queues them and the caller banks the credit instead.
+  function claimFish(ev) { return ensureFish(ev.viewer, 'depth'); }
+  function bankWaiting(name, amount) {
+    var w = state.waiting.filter(function (x) { return x.name === name; })[0];
+    if (w) w.credit += amount * (frenzyActive() ? 2 : 1);
+    return !!w;
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'SURGE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.surgeClaims++; awardXP(ev.viewer, 10);
+        var fish = claimFish(ev);
+        if (fish) { addCredit(fish, 12, 'surge'); fish.sparkleUntil = Date.now() + 2000; }
+        else bankWaiting(name, 12);
+        dropFood(6, 'SURGE');
+        bubbleBurst(10);
+        feed.push({ text: '🌊 SURGE! ' + name + ' claims the tide — ' +
+          (fish ? fish.name + ' +12 growth, food burst!' : 'growth banked until they swim in, food burst!') });
+        setStatus('🌊 SURGE! ' + name + ' rides the tide!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.surgeAt[name] || 0) >= 5000) {
+        D.surgeAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🌊 pumps the tide — ' +
+          (D.charge + 6) + '/60 (SURGE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'GROW' || word === 'FEAST') {
+      var vside = word === 'GROW' ? 'grow' : 'feast';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'grow') D.growVotes--; else if (prev === 'feast') D.feastVotes--;
+        D.voters[name] = vside;
+        if (vside === 'grow') D.growVotes++; else D.feastVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'grow' ? '🌱 GROW' : '🍽️ FEAST') +
+          ' — GROW ' + D.growVotes + ' · FEAST ' + D.feastVotes +
+          ' (first to 3 sets the current).' });
+        if (D.growVotes >= 3 || D.feastVotes >= 3) {
+          D.mode = D.growVotes >= 3 ? 'grow' : 'feast';
+          D.modeUntil = Date.now() + 45000;
+          D.growVotes = 0; D.feastVotes = 0; D.voters = {};
+          feed.push({ text: D.mode === 'grow'
+            ? '🌱 GROW current for 45s — every gift +4 bonus growth!'
+            : '🍽️ FEAST current for 45s — food drops +4 pellets, meals +4, hunt cooldown halved!' });
+          render();
+        }
+      }
+    } else if (word === 'NET') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🥅 the tank stays safe — no net right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🥅 NET ' + D.chantVotes +
+          '/3 — a shadow falls over the tank…' });
+      }
+    } else if (word === 'SNIP') {
+      if (Date.now() < D.hazardUntil && D.snip && !D.snip.by[name]) {
+        D.snip.by[name] = 1; D.snip.count++;
+        awardXP(ev.viewer, 5);
+        if (D.snip.count >= 3) {
+          D.hazardUntil = 0; D.snip = null; D.snipWins++;
+          setStatus('✂️ SNIP — the net is cut, tank is safe!');
+          feed.push({ text: '✂️ SNIP — chat cuts the net, +10 tide charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '✂️ SNIP ' + D.snip.count + '/3 — cut the net!' });
+      }
+    } else if (word === 'RESCUE') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = state.byName[D.comeback.target];
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          if (target) {
+            target.respawnAt = 0;
+            addCredit(target, 15, 'rescue');
+            target.sparkleUntil = Date.now() + 2200;
+          }
+          bubbleBurst(10);
+          feed.push({ text: '🛟 RESCUE — chat comeback! ' +
+            voters.join(', ') + ' lift ' + (target ? target.name : 'the smallest fish') +
+            ': +15 growth, back in the swim!' });
+          setStatus('🛟 RESCUE! The smallest fish finds a second wind!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🛟 RESCUE ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'SHELL') {
+      if (D.goldenPending > 0) {
+        var sfish = claimFish(ev);
+        if (!sfish && !state.waiting.some(function (x) { return x.name === name; })) return;
+        D.goldenPending--; D.shellClaims++;
+        awardXP(ev.viewer, 15);
+        if (sfish) {
+          sfish.shieldUntil = Date.now() + 60000;
+          addCredit(sfish, 6, 'golden shell');
+          sfish.sparkleUntil = Date.now() + 2200;
+        } else bankWaiting(name, 6);
+        bubbleBurst(10);
+        feed.push({ text: '🐚 ' + name +
+          ' claims the GOLDEN SHELL — ' + (sfish ? sfish.name +
+          ' is shielded from hunters for 60s, +6 growth!' :
+          'growth banked until they swim in!') });
+        setStatus('🐚 GOLDEN SHELL! ' + name + ' takes the golden shell!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ text: '🐚 A GOLDEN SHELL glints on the sand — chat: SHELL to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic net, hazard expiry, mode expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'swim' && viewerFish().length >= 2 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.snip && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE ensureFish/trick, so a
+    // depth word never spawns a fish or triggers the flip by itself
+    if (['SURGE', 'GROW', 'FEAST', 'NET', 'SNIP', 'RESCUE', 'SHELL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim().toLowerCase();
     var hadFish = !!state.byName[viewer.name];
     var fish = ensureFish(viewer, 'comment');
     if (text === 'fish' || text === 'me') {
+      if (!hadFish && fish) awardXP(viewer, 2); // depth crew XP
       state.lastEvent = 'claim:' + viewer.name;
       if (hadFish) setStatus('🐠 ' + viewer.name + ' already has a fish — gift to grow it!');
       feed.push({ viewer: viewer, text: '💬 ' + text + ' — fish claimed' });
     } else if (fish && hadFish) {
+      // Plain chat raises tide charge (5s per-viewer gate) + crew XP.
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) {
+        D.chatAt[viewer.name] = Date.now(); awardXP(viewer, 1); addCharge(3);
+      }
       // Later comments: a trick, once per cooldown.
       if (state.cooldowns.check('trick:' + viewer.name, SETTINGS.trickCooldownMs)) {
         fish.trickUntil = now() + 1400;
@@ -535,12 +861,16 @@
         feed.push({ viewer: viewer, text: '💬 ' + (ev.text || '').slice(0, 42) });
       }
     } else {
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) {
+        D.chatAt[viewer.name] = Date.now(); awardXP(viewer, 1); addCharge(3);
+      }
       feed.push({ viewer: viewer, text: '💬 ' + (ev.text || '').slice(0, 42) });
     }
     render();
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise tide charge
     state.likeProgress += batch;
     while (state.likeProgress >= SETTINGS.likesPerFoodDrop) {
       state.likeProgress -= SETTINGS.likesPerFoodDrop;
@@ -558,12 +888,14 @@
     rememberViewer(ev.viewer);
     // Unjoined gifters auto-claim a fish in applyGift; FIFO, no drops.
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
+    depthGift(ev); // depth: gifts raise tide, earn XP, drop golden shells
     render();
   });
   TikLive.on('follow', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalFollows++;
     var hadFish = !!state.byName[viewer.name];
+    awardXP(viewer, 5); addCharge(5); // depth: follows raise tide charge
     var fish = ensureFish(viewer, 'follow');
     state.lastEvent = 'follow:' + viewer.name;
     if (fish) {
@@ -579,6 +911,7 @@
   TikLive.on('share', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalShares++;
+    awardXP(viewer, 3); addCharge(5); // depth: shares raise tide charge
     ensureFish(viewer, 'share');
     state.lastEvent = 'share:' + viewer.name;
     dropFood(SETTINGS.pelletsPerShare, viewer.name + ' shared');
@@ -611,6 +944,7 @@
   }
   function resetTank() {
     state = freshState();
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP
     store.clear();
     seedAmbient();
     $('aq-ceremony').classList.add('hidden');
@@ -651,6 +985,7 @@
     var best = null, bd = 1e9;
     state.fish.forEach(function (f) {
       if (f === predator || f.respawnAt > now()) return;
+      if (f.shieldUntil > now()) return; // depth golden shell: hunters ignore
       if (ps - stageOf(f) < SETTINGS.huntStageGap) return;
       var d = (f.x - predator.x) * (f.x - predator.x) +
               (f.y - predator.y) * (f.y - predator.y);
@@ -1971,6 +2306,7 @@
     });
     if (order.join('|') !== prevBoardOrder.join('|')) prevBoardOrder = order;
     updateTensionAndPrompt(rows);
+    if (typeof renderDepth === 'function') renderDepth(); // depth strip
   }
   function updateTensionAndPrompt(rows) {
     var tEl = $('aq-tension');
@@ -1993,10 +2329,10 @@
     tEl.style.display = msg ? 'block' : 'none';
     // Persistent action prompt rotates with game state.
     var cta = $('aq-cta');
-    if (frenzyActive()) cta.textContent = '🍽️ FRENZY: every gift grows your fish DOUBLE — gift now!';
-    else if (state.phase === 'crowning') cta.textContent = '👑 Crown awarded! Gift to grow biggest before the next crowning!';
-    else if (!viewerFish().length) cta.textContent = '💬 Comment “fish” to claim YOUR fish — then gifts grow it to a shark!';
-    else cta.textContent = '💬 “fish” = claim · 🎁 gifts grow YOU · ❤️ 100 likes = food · 🔁 share = food burst · ➕ follow = sparkle';
+    if (frenzyActive()) cta.textContent = '🍽️ FRENZY: gifts grow DOUBLE — gift now! 🌊 SURGE claims tide 60-99 · 🐚 SHELL shield';
+    else if (state.phase === 'crowning') cta.textContent = '👑 Crown awarded! Gift to grow biggest · 🌊 SURGE tide · 🌱 GROW / 🍽️ FEAST vote';
+    else if (!viewerFish().length) cta.textContent = '💬 “fish” = claim YOUR fish · 🌊 SURGE tide 60-99 · 🐚 SHELL shield · ✂️ SNIP the NET';
+    else cta.textContent = '💬 “fish” claim · 🎁 gifts grow YOU · 🌊 SURGE 60-99 · 🌱 GROW/🍽️ FEAST · 🥅 NET vs ✂️ SNIP · 🛟 RESCUE · 🐚 SHELL';
     // Attract teaching card while nobody has claimed a fish.
     var attract = $('aq-attract');
     if (!viewerFish().length && state.phase === 'swim') {
@@ -2058,7 +2394,7 @@
       gifters: state.gifters,
       fish: viewerFish().map(function (f) {
         return { name: f.name, photoUrl: f.photoUrl, growth: f.growth,
-          credit: f.credit, timesEaten: f.timesEaten, eats: f.eats };
+          credit: f.credit, timesEaten: f.timesEaten, eats: f.eats, shield: f.shieldUntil > now() }; // depth
       })
     });
   }
@@ -2085,6 +2421,7 @@
       f.timesEaten = sf.timesEaten || 0;
       f.eats = sf.eats || 0;
       f.stage = stageOf(f);
+      if (sf.shield) f.shieldUntil = now() + 60000; // depth golden shell restored
       rememberViewer({ name: sf.name, photoUrl: sf.photoUrl || '' });
     });
     setStatus('🐠 Welcome back — ' + viewerFish().length +
@@ -2123,8 +2460,30 @@
           return { name: f.name, stage: SETTINGS.stages[stageOf(f)].id,
             growth: Math.round(f.growth), credit: Math.round(f.credit),
             eats: f.eats, timesEaten: f.timesEaten,
+            shield: f.shieldUntil > now(),
+            huntReadyInMs: Math.max(0, f.huntReadyAt - now()),
             respawning: f.respawnAt > now() };
         }),
+        tricks: state.tricks,
+        charge: D.charge, surgeClaims: D.surgeClaims, overflows: D.overflows,
+        growVotes: D.growVotes, feastVotes: D.feastVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, snip: D.snip ? D.snip.count : null,
+        snipWins: D.snipWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, shellClaims: D.shellClaims,
+        giftsSeen: D.giftsSeen,
+        shieldedFish: viewerFish().filter(function (f) {
+          return f.shieldUntil > Date.now(); }).map(function (f) { return f.name; }),
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan(),
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,

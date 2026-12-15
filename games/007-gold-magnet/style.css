@@ -137,3 +137,32 @@
 /* PASS-5: empty helpers/saboteurs leaderboard strips + feed out; prompt lifted */
 #strips,#feed-wrap{display:none!important}
 #prompt{margin-bottom:130px}
+
+/* ==== DEPTH PASS: strip in HUD header (scene top stays 366, chat zone clear) ==== */
+#topbar{padding:12px 34px 0}
+#counter-label{font-size:24px;padding:4px 26px}
+#coins-big{font-size:78px}
+#vault-line{font-size:24px}
+#progress-track{height:24px;margin-top:8px}
+#status-line{font-size:24px;margin-top:6px}
+#depth-strip{margin:8px auto 0;max-width:1012px;background:linear-gradient(170deg,rgba(69,26,3,.92),rgba(36,18,8,.94));
+  border:3px solid rgba(251,191,36,.85);border-radius:20px;padding:7px 10px 6px;
+  box-shadow:0 10px 28px rgba(60,10,60,.45)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.d-chip{font-size:21px;font-weight:900;color:#fef3c7;background:rgba(255,255,255,.13);
+  border:2px solid rgba(253,230,138,.4);border-radius:999px;padding:2px 10px;white-space:nowrap}
+.d-chip.d-ready{color:#451a03;background:#facc15;border-color:#fff;animation:p2prompt 1s ease-in-out infinite}
+.d-chip.d-hot{color:#fff;background:#dc2626;border-color:#fecaca;animation:p2prompt .6s ease-in-out infinite}
+.d-cmds{text-align:center;font-size:21px;font-weight:700;color:#fde68a;margin-top:5px;white-space:nowrap}
+.d-cmds b{color:#fde047}
+#prompt{font-size:26px;padding:9px 28px}
+/* depth strip fit: 2 chip rows must clear scene top (366) */
+#topbar{padding-top:10px}
+#counter-label{font-size:22px}
+#coins-big{font-size:66px}
+#vault-line{font-size:22px}
+#progress-track{height:20px;margin-top:6px}
+#status-line{font-size:22px;margin-top:5px}
+#depth-strip{margin-top:7px;padding:6px 8px 5px}
+.d-chip{font-size:19px;padding:2px 8px}
+.d-cmds{font-size:19px;margin-top:4px}

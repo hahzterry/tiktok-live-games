@@ -449,7 +449,7 @@
     if (!state.queue.length) { el.queue.classList.add('hidden'); return; }
     el.queue.classList.remove('hidden');
     el.queueList.textContent = state.queue.slice(0, 4).map(function (q) {
-      return REQ_ICON[q.type] + ' ' + q.name +
+      return (q.golden ? '⭐' : '') + REQ_ICON[q.type] + ' ' + q.name +
         (q.dedicate ? ' 💌' + q.dedicate : '');
     }).join('  →  ') + (state.queue.length > 4 ? '  +' + (state.queue.length - 4) : '');
   }
@@ -462,14 +462,21 @@
         { emotion: 'relaxed', action: 'shrug' });
       return false;
     }
-    state.queue.push({ type: type, name: name, at: now(), genre: genre,
-      dedicate: dedicate, songTitle: songTitle });
-    renderQueue(); pumpQueue();
+    var entry = { type: type, name: name, at: now(), genre: genre,
+      dedicate: dedicate, songTitle: songTitle };
+    if (depth.banked &&
+        depth.banked.name.toLowerCase() === String(name).toLowerCase()) {
+      entry.golden = true; depth.banked = null;
+      state.queue.unshift(entry);
+    } else state.queue.push(entry);
+    renderQueue(); checkComeback(); pumpQueue(); checkComeback();
     return true;
   }
   function pumpQueue() {
     if (!state.queue.length || state.vote || state.poll) return;
-    if (now() - state.lastPerformAt < SETTINGS.queueGapMs) return;
+    if (depth.hazardActive) return; // steam leak pauses performances
+    if (now() - state.lastPerformAt <
+        SETTINGS.queueGapMs * depthDelta().queueGapMult) return;
     var q = state.queue.shift();
     state.lastPerformAt = now();
     renderQueue();
@@ -480,7 +487,7 @@
     }
     else if (q.type === 'solo') castSolo(q.genre || 'mochi', q.name, q.duet);
     else ({ dance: doDance, joke: doJoke, fortune: doFortune, order: doOrder })[q.type](q.name);
-    storyTick(1);
+    storyTick(1); checkComeback();
   }
   // ---- setlist voting (every Nth song request)
   function maybeVoteOrSong(name, dedicate) {
@@ -745,7 +752,7 @@
     }
     walkins.push({ name: viewer.name, img: img, kind: kind,
       x: 190 + (walkins.length % 5) * 128, tx: 410 + (walkins.length % 5) * 128 + Math.random() * 30,
-      y: 1438 + (walkins.length % 2) * 24,
+      y: 1484 + (walkins.length % 2) * 24,
       born: now(), hue: ['#db2777', '#7c3aed', '#0891b2', '#d97706'][hashOf(viewer.name) % 4] });
   }
   // ---- cast banter / story beats when idle
@@ -1003,6 +1010,289 @@
       { emotion: 'happy', action: 'heart', pri: 2 });
     hearts(540, 900, 12); addHype(4); sfx('gift');
   }
+
+  // ---- pass 5 depth: froth charge / show-mood vote / steam-leak hazard /
+  // refill comeback / golden bean + shield / backstage crew XP.
+  // Distinct from existing systems: hype (points mult), star meter
+  // (encore), tip jar, combo, regulars levels/badges/streaks/CLAIM,
+  // setlist+poll votes, duet, spotlight. Crew XP is earned ONLY from
+  // depth verbs (backstage ranks), never from ordinary chat/gifts, so
+  // it does not duplicate regulars loyalty. Depth words are exact-match
+  // intercepted before feed/vote/mini/duet/command handling: they never
+  // queue a request, never enter the feed and are never read aloud.
+  // Words checked against SONG/DANCE/JOKE/FORTUNE/ORDER/GAME/POLL/
+  // SPOTLIGHT/HELP/CLAIM/THEME/SOLO/DUET/RAID/FINALE/PHOTO/BOARD/
+  // OUTFIT/SEASON and all 24 song titles (exact match only, so
+  // "SONG electric" still title-requests Electric Eclair).
+  var CREW_KEY = '122-starlight-cafe-crew';
+  var CREW_RANKS = [[0, 'Froth Rookie'], [10, 'Barista Buddy'],
+    [25, 'Stagehand'], [50, 'Show Runner'], [90, 'Café Producer']];
+  function crewRank(xp) { var r = CREW_RANKS[0][1];
+    CREW_RANKS.forEach(function (x) { if (xp >= x[0]) r = x[1]; }); return r; }
+  function loadCrew() {
+    try { return JSON.parse(window.localStorage.getItem(CREW_KEY) || '{}') || {}; }
+    catch (e) { return {}; }
+  }
+  var depth = null;
+  function freshDepth(keepCrew) {
+    return { charge: 0, frothClaims: 0, overflows: 0, shield: false,
+      shieldedPenalties: 0, goldenPending: 0, beanClaims: 0, giftsSeen: 0,
+      mode: null, modeUntil: 0, votes: { acoustic: 0, synth: 0 },
+      voters: {}, voteXp: {}, hazardActive: false, hazardUntil: 0,
+      hazardAt: now() + 45000, hazards: 0, hazardWins: 0, chant: {},
+      chantCount: 0, steady: {}, steadyCount: 0, steadyWins: 0,
+      hazardCooldownUntil: 0, comebackCount: null, comebackTarget: null,
+      comebackVoters: {}, comebackUsed: false, comebackWins: 0,
+      banked: null, crew: keepCrew ? depth.crew : loadCrew() };
+  }
+  depth = freshDepth(false);
+  function depthDelta() {
+    if (depth.mode === 'acoustic') return { starMult: 1.25, queueGapMult: 1.15 };
+    if (depth.mode === 'synth') return { starMult: 0.85, queueGapMult: 0.7 };
+    return { starMult: 1, queueGapMult: 1 };
+  }
+  function topCrew() {
+    var best = null;
+    Object.keys(depth.crew).forEach(function (k) {
+      var c = depth.crew[k]; if (!best || c.xp > best.xp) best = c; });
+    return best ? { name: best.name, xp: best.xp, rank: crewRank(best.xp) } : null;
+  }
+  function crewXP(name, pts) {
+    var key = String(name || 'Viewer').toLowerCase();
+    var c = depth.crew[key] || (depth.crew[key] = { name: name, xp: 0 });
+    var before = crewRank(c.xp);
+    c.xp += pts; c.name = name;
+    try { window.localStorage.setItem(CREW_KEY, JSON.stringify(depth.crew)); }
+    catch (e) { /* storage full/blocked: crew XP session-only */ }
+    if (crewRank(c.xp) !== before) {
+      addFloat(540, 760, '🎬 ' + name + ' · ' + crewRank(c.xp) + '!', '#a5f3fc', 40);
+      feed('🎬', name + ' backstage rank: ' + crewRank(c.xp));
+    }
+    renderDepth();
+    return c;
+  }
+  function renderDepth() {
+    var strip = document.getElementById('depth-strip');
+    if (!strip) return;
+    document.getElementById('d-froth').textContent =
+      '🥛 Froth ' + Math.round(depth.charge) + '/100' +
+      (depth.shield ? ' 🛡' : '');
+    document.getElementById('d-froth-fill').style.width =
+      Math.min(100, depth.charge) + '%';
+    strip.classList.toggle('hot', depth.charge >= 60 || depth.hazardActive);
+    var ctxText;
+    if (depth.hazardActive) ctxText = '💨 STEAM LEAK! VENT ×3 (' + depth.steadyCount + '/3) — queue paused!';
+    else if (depth.goldenPending > 0) ctxText =
+      '🫘 GOLDEN BEAN! Comment BEAN — shield + queue jump!';
+    else if (depth.comebackCount !== null) ctxText = '↩ REFILL ×3 (' +
+      depth.comebackCount + '/3) lifts ' + depth.comebackTarget + ' to front!';
+    else if (depth.charge >= 60) ctxText =
+      '🥛 FROTH READY! Comment FROTH before 100 boils over!';
+    else if (depth.mode) ctxText = (depth.mode === 'acoustic'
+      ? '🎻 ACOUSTIC set — star gains +25%, queue relaxed'
+      : '🎹 SYNTH set — queue 30% faster') + ' · ACOUSTIC/SYNTH vote';
+    else ctxText = 'FROTH@60 · ACOUSTIC/SYNTH · VENT · REFILL · BEAN';
+    document.getElementById('d-context').textContent = ctxText;
+    var top = topCrew();
+    document.getElementById('d-crew').textContent = top
+      ? '🎬 ' + top.name + ' · ' + top.rank : '';
+  }
+  function priorityFront(name, kind) {
+    var i = state.queue.findIndex(function (q) {
+      return q.name.toLowerCase() === String(name).toLowerCase(); });
+    if (i >= 0) {
+      var entry = state.queue.splice(i, 1)[0];
+      entry.golden = true; state.queue.unshift(entry); renderQueue();
+      return 'front';
+    }
+    depth.banked = { name: name, kind: kind };
+    return 'banked';
+  }
+  function boilOver() {
+    depth.overflows += 1; depth.charge = 0;
+    if (depth.shield) {
+      depth.shield = false; depth.shieldedPenalties += 1;
+      say('BOIL-OVER! But the golden bean shield absorbed it — star meter safe, café saved!',
+        { emotion: 'surprised', action: 'cheer', pri: 2 });
+      burst(540, 720, 60, ['#facc15', '#fff7cc', '#67e8f9'], ['star', 'circle']);
+    } else {
+      // floored penalty: star halved but never below 10 (queue, songs,
+      // tip jar, regulars and badges are never touched)
+      if (state.star > 10) state.star = Math.max(10, Math.floor(state.star / 2));
+      state.hype = Math.max(0, state.hype - 15);
+      state.hypeTier = hypeTierName();
+      say('BOIL-OVER! The froth hit 100 unclaimed — steam everywhere, star meter halved! Claim FROTH at 60 next time!',
+        { emotion: 'surprised', action: 'shrug', pri: 2 });
+      burst(300, 900, 70, ['#e0f2fe', '#ffffff', '#bae6fd'], ['circle', 'star']);
+      sfx('drum');
+    }
+    updateHud(); renderDepth();
+  }
+  function addCharge(n) {
+    if (!n || n <= 0) return;
+    depth.charge += n;
+    if (depth.charge >= 100) boilOver(); else renderDepth();
+  }
+  function frothWord(name) {
+    if (depth.charge < 60) { addCharge(6); return; } // pump the frother
+    depth.frothClaims += 1; depth.charge = 0;
+    crewXP(name, 10);
+    var where = priorityFront(name, 'froth');
+    if (state.duet) feedDuet(name, 25);
+    addStar(15);
+    say('FROTH RUSH! ' + name + ' claimed the froth — ' +
+      (where === 'front' ? 'their request jumps to the front of the queue!'
+        : 'their next request jumps the queue!') + ' Star meter surges!',
+      { emotion: 'happy', action: 'cheer', pri: 2 });
+    burst(540, 800, 80, ['#67e8f9', '#f9a8d4', '#facc15'], ['star', 'heart', 'circle']);
+    sfx('win'); storyTick(1); updateHud(); renderDepth();
+  }
+  function moodVote(name, side) {
+    var key = name.toLowerCase();
+    if (depth.voters[key] === side) return; // duplicate: no-op
+    if (depth.voters[key]) depth.votes[depth.voters[key]] -= 1; // switch
+    depth.voters[key] = side; depth.votes[side] += 1;
+    if (!depth.voteXp[key]) { depth.voteXp[key] = 1; crewXP(name, 2); }
+    if (depth.votes[side] >= 3) {
+      depth.mode = side; depth.modeUntil = now() + 45000;
+      depth.votes = { acoustic: 0, synth: 0 }; depth.voters = {}; depth.voteXp = {};
+      say(side === 'acoustic'
+        ? 'ACOUSTIC SET! Chat voted cozy — star gains +25% for 45 seconds, queue takes it easy!'
+        : 'SYNTH SET! Chat voted electric — requests perform 30% faster for 45 seconds!',
+        { emotion: 'surprised', action: 'dance', pri: 2 });
+      summon(side === 'acoustic' ? ['fern', 'hoot'] : ['bolt', 'mochi']);
+      burst(540, 760, 70, side === 'acoustic'
+        ? ['#fbcfe8', '#fde68a', '#fff'] : ['#22d3ee', '#f472b6', '#a5b4fc'],
+        ['note', 'star']);
+      sfx('win'); storyTick(1);
+    }
+    renderDepth();
+  }
+  function startHazard(source) {
+    if (depth.hazardActive) return;
+    depth.hazardActive = true; depth.hazardUntil = now() + 8000;
+    depth.steady = {}; depth.steadyCount = 0; depth.chant = {}; depth.chantCount = 0;
+    depth.hazards += 1;
+    summon(['mochi']);
+    say('STEAM LEAK! The espresso machine is hissing — comment VENT, three of you, before it blows the queue pause longer!',
+      { who: 'MOCHI 🐱', emotion: 'surprised', action: 'point', pri: 3 });
+    burst(220, 900, 60, ['#e0f2fe', '#ffffff'], ['circle']);
+    sfx('drum'); renderDepth();
+  }
+  function endHazard() {
+    depth.hazardActive = false; depth.steady = {}; depth.steadyCount = 0;
+    depth.hazardCooldownUntil = now() + 15000;
+    depth.hazardAt = now() + 50000;
+    renderDepth();
+  }
+  function hissWord(name) {
+    if (depth.hazardActive || now() < depth.hazardCooldownUntil) return;
+    var key = name.toLowerCase();
+    if (depth.chant[key]) return;
+    depth.chant[key] = 1; depth.chantCount += 1;
+    if (depth.chantCount >= 3) startHazard('chant'); else renderDepth();
+  }
+  function ventWord(name) {
+    if (!depth.hazardActive) return;
+    var key = name.toLowerCase();
+    if (depth.steady[key]) return;
+    depth.steady[key] = 1; depth.steadyCount += 1;
+    crewXP(name, 5);
+    if (depth.steadyCount >= 3) {
+      depth.steadyWins += 1; endHazard();
+      if (state.queue.length) { state.queue[0].golden = true; renderQueue(); }
+      say('VENTED! Steam leak sealed by chat — queue rolling again, front request goes golden!',
+        { emotion: 'happy', action: 'cheer', pri: 2 });
+      burst(300, 860, 70, ['#67e8f9', '#facc15', '#fff'], ['star', 'circle']);
+      sfx('win'); storyTick(1);
+      addCharge(10); // sealing steam feeds the frother (can trip boil-over)
+      pumpQueue();
+    } else renderDepth();
+  }
+  function checkComeback() {
+    if (depth.comebackUsed && state.queue.length === 0) depth.comebackUsed = false;
+    if (depth.comebackCount !== null &&
+        !state.queue.some(function (q) { return q.name === depth.comebackTarget; })) {
+      depth.comebackCount = null; depth.comebackTarget = null; depth.comebackVoters = {};
+    }
+    if (depth.comebackCount === 0 && state.queue.length >= 4) {
+      depth.comebackTarget = state.queue[state.queue.length - 1].name;
+    }
+    if (!depth.comebackUsed && depth.comebackCount === null &&
+        state.queue.length >= 4) {
+      depth.comebackCount = 0;
+      depth.comebackTarget = state.queue[state.queue.length - 1].name;
+      depth.comebackVoters = {};
+      feed('↩', 'REFILL ×3 lifts ' + depth.comebackTarget + ' to the front!');
+    }
+    renderDepth();
+  }
+  function refillWord(name) {
+    if (depth.comebackCount === null) return;
+    var key = name.toLowerCase();
+    if (depth.comebackVoters[key]) return;
+    depth.comebackVoters[key] = 1; depth.comebackCount += 1;
+    crewXP(name, 10);
+    if (depth.comebackCount >= 3) {
+      var target = depth.comebackTarget;
+      depth.comebackCount = null; depth.comebackTarget = null;
+      depth.comebackVoters = {}; depth.comebackUsed = true;
+      depth.comebackWins += 1;
+      priorityFront(target, 'refill');
+      say('REFILL! Chat lifted ' + target + ' from the back of the queue straight to the front — café kindness!',
+        { emotion: 'happy', action: 'heart', pri: 2 });
+      hearts(540, 860, 18); sfx('win'); storyTick(1);
+    }
+    renderDepth();
+  }
+  function beanWord(name) {
+    if (depth.goldenPending <= 0) return;
+    depth.goldenPending -= 1; depth.beanClaims += 1;
+    depth.shield = true;
+    crewXP(name, 15);
+    var where = priorityFront(name, 'bean');
+    say('GOLDEN BEAN claimed by ' + name + '! Boil-over shield up, and ' +
+      (where === 'front' ? 'their request jumps to the front!'
+        : 'their next request jumps the queue!'),
+      { emotion: 'surprised', action: 'spin', pri: 2 });
+    burst(540, 780, 80, ['#facc15', '#fff7cc', '#f59e0b'], ['star', 'rect']);
+    sfx('win'); storyTick(1); renderDepth();
+  }
+  var DEPTH_WORDS = { froth: frothWord, acoustic: function (n) { moodVote(n, 'acoustic'); },
+    synth: function (n) { moodVote(n, 'synth'); }, hiss: hissWord,
+    vent: ventWord, refill: refillWord, bean: beanWord };
+  function depthIntercept(name, text) {
+    var m = String(text || '').trim().toLowerCase().match(
+      /^(froth|acoustic|synth|hiss|vent|refill|bean)[!.]*$/);
+    if (!m) return false;
+    DEPTH_WORDS[m[1]](name);
+    return true;
+  }
+  function depthTick() {
+    if (depth.mode && now() >= depth.modeUntil) {
+      depth.mode = null; depth.modeUntil = 0; renderDepth();
+    }
+    if (depth.hazardActive && now() >= depth.hazardUntil) {
+      depth.hazardWins += 1;
+      depth.charge = Math.max(0, depth.charge - 15);
+      state.hype = Math.max(0, state.hype - 15);
+      state.hypeTier = hypeTierName();
+      endHazard();
+      say('The steam leak blew itself out — froth and hype took the hit, queue is safe. VENT faster next time!',
+        { emotion: 'relaxed', action: 'shrug', pri: 2 });
+      updateHud(); pumpQueue();
+    } else if (!depth.hazardActive && now() >= depth.hazardAt) {
+      startHazard('periodic');
+    }
+    checkComeback();
+    // VIP banner shifts right while a left-column card is up
+    if (!el.vip.classList.contains('hidden')) {
+      el.vip.classList.toggle('sc-vip-side',
+        !!(state.vote || state.poll || state.mini || state.boardUntil ||
+           state.helpUntil));
+    }
+  }
+
   // ---- countdown shows: photo mode + grand finale
   function startCountdown(kind, who) {
     if (state.countdown) return;
@@ -1052,6 +1342,7 @@
       var av = avatar(); if (av && av.setCamera) av.setCamera('idle');
     } else {
       state.finaleCount += 1; save();
+      depth.comebackUsed = false; checkComeback(); // new rush after finale
       say('GRAND FINALE! Whole band, whole chat, one giant chorus — thank you for tonight, café family!',
         { emotion: 'happy', action: 'dance', pri: 3 });
       startEncore();
@@ -1136,7 +1427,8 @@
   }
   function addStar(amount) {
     if (encoreActive()) return;
-    state.star = Math.min(SETTINGS.starGoal, state.star + amount);
+    state.star = Math.min(SETTINGS.starGoal,
+      state.star + amount * depthDelta().starMult);
     if (state.star >= SETTINGS.starGoal) startEncore();
     updateHud();
   }
@@ -1166,11 +1458,13 @@
     if (text.length < 2 && !(/^[0-9]$/.test(text) && (state.vote || state.mini || state.poll))) return;
     var viewer = viewerOf(ev);
     state.comments += 1;
-    feed(viewer.name, text);
     if (state.recentChatters.indexOf(viewer.name) < 0) {
       state.recentChatters.push(viewer.name);
       if (state.recentChatters.length > 24) state.recentChatters.shift();
     }
+    if (depthIntercept(viewer.name, text)) { updateHud(); return; }
+    feed(viewer.name, text);
+    addCharge(3);
     addHype(3);
     loyalty(viewer.name, 1, true);
     var low = text.toLowerCase();
@@ -1276,6 +1570,7 @@
 
   var likeMeter = TikLive.createLikeMeter(800, function (batch) {
     state.likes += batch;
+    addCharge(Math.floor(batch / 10));
     addHype(Math.min(6, batch * 0.03));
     if (state.duet) feedDuet(null, Math.min(4, batch * 0.04));
     addStar(batch * SETTINGS.starPerLike);
@@ -1291,6 +1586,14 @@
     var coins = ev.coins || 0;
     var giftName = ev.giftName || 'a gift';
     state.gifts += 1;
+    depth.giftsSeen += 1;
+    addCharge(coins >= 500 ? 14 : coins >= 100 ? 10 : 6);
+    if (depth.giftsSeen % 5 === 0) {
+      depth.goldenPending += 1;
+      addFloat(540, 640, '🫘 GOLDEN BEAN! Comment BEAN!', '#fde68a', 44);
+      feed('🫘', 'Golden bean dropped — comment BEAN!');
+      renderDepth();
+    }
     var combo = giftCombo(viewer.name);
     loyalty(viewer.name, Math.max(2, Math.round(coins / 20)), true);
     var regG = state.regulars[viewer.name.toLowerCase()];
@@ -1338,6 +1641,7 @@
   function ambientJoin(ev, kind) {
     var viewer = viewerOf(ev);
     state.joins += 1;
+    addCharge(kind === 'join' ? 1 : 5);
     var reg = loyalty(viewer.name, kind === 'join' ? 1 : 8, true); streakTouch(viewer.name);
     reg.visits += kind === 'join' ? 1 : 0;
     walkIn(viewer, kind);
@@ -1935,6 +2239,7 @@
         state.lastBanterAt = now(); banter();
       }
       if (state.combo >= 2 && now() - state.lastGiftAt > SETTINGS.comboWindowMs) updateHud();
+      depthTick();
     }
     requestAnimationFrame(frame);
   }
@@ -1976,7 +2281,15 @@
     ['comment', 'Jay', 'SONG FOR Maya'],
     ['comment', 'Kim', 'SPOTLIGHT'],
     ['comment', 'Rin', 'CLAIM'],
-    ['comment', 'Theo', 'GAME chain time']
+    ['comment', 'Theo', 'GAME chain time'],
+    ['comment', 'Maya', 'ACOUSTIC'],
+    ['comment', 'Leo', 'SYNTH'],
+    ['comment', 'Zahra', 'ACOUSTIC'],
+    ['comment', 'Kenji', 'FROTH'],
+    ['comment', 'Priya', 'HISS'],
+    ['comment', 'Sam', 'VENT'],
+    ['comment', 'Noor', 'BEAN'],
+    ['comment', 'Ben', 'REFILL']
   ];
   var params = new URLSearchParams(window.location.search);
   if (params.get('sim') === '1') {
@@ -2051,13 +2364,39 @@
         helpActive: !!state.helpUntil, chainBest: state.chainBest,
         chain: state.mini && state.mini.kind === 'chain' ? state.mini.chain : null,
         badges: Object.keys(state.regulars).reduce(function (n, k) {
-          return n + ((state.regulars[k].badges || []).length); }, 0)
+          return n + ((state.regulars[k].badges || []).length); }, 0),
+        charge: Math.round(depth.charge), frothClaims: depth.frothClaims,
+        overflows: depth.overflows, shield: depth.shield,
+        shieldedPenalties: depth.shieldedPenalties,
+        goldenPending: depth.goldenPending, beanClaims: depth.beanClaims,
+        giftsSeen: depth.giftsSeen, mode: depth.mode,
+        modeRemainingMs: depth.mode ? Math.max(0, depth.modeUntil - now()) : 0,
+        acousticVotes: depth.votes.acoustic, synthVotes: depth.votes.synth,
+        depthDelta: depthDelta(), hazardActive: depth.hazardActive,
+        hazards: depth.hazards, hazardWins: depth.hazardWins,
+        chantCount: depth.chantCount,
+        steadyCount: depth.hazardActive ? depth.steadyCount : null,
+        steadyWins: depth.steadyWins,
+        hazardInMs: depth.hazardActive ? 0 : Math.max(0, depth.hazardAt - now()),
+        comeback: depth.comebackCount, comebackTarget: depth.comebackTarget,
+        comebackUsed: depth.comebackUsed, comebackWins: depth.comebackWins,
+        banked: depth.banked ? depth.banked.name : null,
+        queueNames: state.queue.map(function (q) { return q.name; }),
+        queueDetail: state.queue.map(function (q) {
+          return { name: q.name, type: q.type, golden: !!q.golden }; }),
+        crewXP: Object.keys(depth.crew).reduce(function (o, k) {
+          o[depth.crew[k].name] = { xp: depth.crew[k].xp,
+            rank: CREW_RANKS.reduce(function (r, x, i) {
+              return depth.crew[k].xp >= x[0] ? i : r; }, 0) };
+          return o; }, {}),
+        topCrew: topCrew()
       };
     },
     reset: function () {
       state.songs = 0; state.dances = 0; state.gifts = 0; state.likes = 0;
       state.joins = 0; state.comments = 0; state.star = 0; state.encoreUntil = 0;
       state.queue = []; state.vote = null; state.duet = null; state.mini = null;
+      state.lastPerformAt = 0;
       state.poll = null; state.countdown = null; soloSpot = null;
       el.board.classList.add('hidden'); el.cd.classList.add('hidden');
       el.photo.classList.add('hidden');
@@ -2070,6 +2409,9 @@
       el.mini.classList.add('hidden'); renderQueue(); storyTick(0);
       cast.forEach(function (c) { c.liveUntil = 0; });
       speechQueue = []; el.vip.classList.add('hidden');
+      depth = freshDepth(false); depth.crew = {};
+      try { window.localStorage.removeItem(CREW_KEY); } catch (e) {}
+      renderDepth();
       renderCast(); updateHud();
       say('Fresh stage, fresh sparkles! Comment SONG, DANCE, JOKE, FORTUNE or ORDER!',
         { emotion: 'happy', action: 'wave', pri: 2 });
@@ -2077,6 +2419,7 @@
   });
 
   renderCast();
+  renderDepth();
   autoEvent();
   if (state.accessory && state.unlocked.indexOf(state.accessory) >= 0) {
     wearAccessory(state.accessory, null);

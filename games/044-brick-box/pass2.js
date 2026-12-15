@@ -17,9 +17,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
   skin:'#8d5524', outfit:'#f97316', hat:'#facc15', accessory:'hardhat', badge:'🧱',
   idle:{amp:5,freq:5,sway:false}, ambient:{glyph:'·',color:'#ffffff',rise:-0.4,drift:0.6},
   sfx:{type:'square',base:164,notes:[1,1.5,2,2.5],slide:false},
-  action:'💬 Any comment drops a <b>block</b> — fill the box!',
-  teach:['🧱 Fill the glass box to the TOP line — together!','💬 Comment = your block drops • comment <b>BIG</b> = double block','🎁 Large gift = builder boost +10% instantly!'],
+  action:'💬 Comment = <b>block</b> · 🌀 <b>POUR</b> at mixer 60+!',
+  teach:['🧱 Fill the glass box to the TOP line — together!','💬 Comment = block • <b>BIG</b> = double • 🌀 <b>POUR</b> at mixer 60+ (100 = burst!)','🫨 <b>BRACE</b> ×3 vs tremor • <b>REBUILD</b> ×3 comeback • 🧱 <b>BRICK</b> claims the golden brick'],
   label:function(ev){
+    var dw=String(ev.text||'').trim().toUpperCase();
+    if(dw==='POUR')return{text:'🌀 POUR!',side:0,power:4};
+    if(dw==='TOWER'||dw==='GOLD')return{text:'🗳️ '+(dw==='TOWER'?'🏗️ TOWER':'⭐ GOLD')+' PLAN!',side:0,power:2};
+    if(dw==='QUAKE')return{text:'🫨 TREMOR!',side:0,power:4};
+    if(dw==='BRACE')return{text:'🫨 BRACE!',side:0,power:3};
+    if(dw==='REBUILD')return{text:'🧱 REBUILD!',side:0,power:3};
+    if(dw==='BRICK')return{text:'🧱 GOLDEN BRICK!',side:0,power:4};
     var big=/\bBIG\b/i.test(ev.text||'');
     if(ev.type==='gift')return{text:ev.tier==='large'?'🏗️ BUILDER BOOST +10%!':ev.tier==='medium'?'🏗️ CRANE DROP ×5!':'🧱 ×3 BLOCKS!',side:0,power:ev.tier==='large'?5:ev.tier==='medium'?4:3};
     if(ev.type==='like')return{text:'❤️ GOLD BLOCK FUEL!',side:0,power:1};

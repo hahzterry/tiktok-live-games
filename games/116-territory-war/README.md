@@ -40,6 +40,35 @@ victory). Lobby → war → results ceremony → next round, looping.
   attacks keep the front moving in a quiet room — any viewer event
   pre-empts bots, gifts never trigger them.
 
+## Depth pass (chat systems)
+- **💣 BARRAGE artillery charge:** BARRAGE pumps (+6), battle cries/chat
+  (+3), gifts (+6/+10/+14), likes (+1/10), follows/shares (+5) raise it.
+  At 60–99 BARRAGE claims it for the claimer's country: frontier paint +
+  shield + capital repair 15 + queued bonus squad (unenlisted claimer
+  auto-enlists the weakest country, like a gift). At 100 unspent a
+  **SUPPLY COLLAPSE** checks the leader — shield stripped, weakest held
+  capital −12 HP floored at 20 (never flips, queued paid attacks safe).
+- **⚡ BLITZ / 🧱 ENTRENCH doctrine vote:** first to 3 distinct, switchable,
+  45 s. Blitz = units travel ×0.7 but paint ×0.85; Entrench = travel ×1.3
+  but paint ×1.2 and fort damage ×1.3.
+- **⛔ BLOCKADE hazard:** 3 distinct chanting BLOCKADE (or periodic in war)
+  vs **🚚 CONVOY** ×3 distinct in 8 s (+10 charge, weakest country shielded
+  + repaired) or it bites (charge −15, leader shield stripped, leader
+  capital −8 floored at 20).
+- **📦 RESUPPLY comeback:** opens in war when the weakest country trails
+  the leader by 7+ points; RESUPPLY ×3 distinct pays it frontier paint +
+  shield + capital repair 20 + queued tank, once per round, re-armed each
+  round.
+- **🪂 Golden AIRDROP** every 5 gifts: AIRDROP claims paint + shield +
+  repair 10 + queued squad for the claimer's country, plus an airdrop
+  shield vs the next supply collapse/blockade bite.
+- **🎖️ War Room XP ranks** (Recruit → Field Marshal) in the one 48px depth
+  strip under the country cards; XP persists in localStorage, Reset clears.
+  Depth words exact-match before country parsing and match no country
+  alias, so they never enlist/switch/battle-cry by themselves.
+- Proof: `node tests/depth-116.mjs` (46 checks), screenshots
+  `tests/screenshots/depth/116-*.png`. Scene height unchanged 1470px.
+
 ## Judgment calls / defaults
 - Join format (not stated): name + flag + number all accepted, per
   the prompt's suggested default; `joinFormats` can disable any.

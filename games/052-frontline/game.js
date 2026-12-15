@@ -68,6 +68,235 @@ release:function(id){if(id&&api())api().release(id);}};})();
   document.getElementById('fl-feed').appendChild(feed.root);
   document.getElementById('fl-leaderboard').appendChild(board.root);
 
+
+  /* ---- DEPTH PASS (bespoke frontline): ARTILLERY charge — SALVO calls
+     coordinates (+6, 5s per-viewer) and normal comments/likes/gifts also
+     charge it; at 60-99 SALVO fires a barrage (+8 to the caller's team),
+     at 100 unspent it MISFIRES (-6 to the team that pushed it over).
+     ASSAULT vs FORTIFY vote, first to 3, switchable, 45s (assault: comment
+     fire +2; fortify: likes 10/pt and share/follow +8). Periodic MORTAR
+     BARRAGE (also chat-summoned MORTAR) vs SANDBAG x3 distinct in 12s
+     (+4 to the sandbaggers' majority team) or the leading team takes -6.
+     RALLY x3 comeback (+10) for a team trailing by 15+, once per round.
+     A GOLDEN MEDAL to claim (MEDAL, +8 and a shield vs the next penalty)
+     every 5 gifts. Frontline XP ranks persisted in localStorage. All depth
+     words exact-match, no-op in victory. ---- */
+  var CREW_KEY = '052-frontline-crew';
+  var D = { artillery: 0, salvos: 0, misfires: 0, misfireUntil: 0,
+    assaultVotes: 0, fortifyVotes: 0, mode: null, modeUntil: 0, voters: {},
+    mortars: 0, lastMortarAt: 0, hazardUntil: 0, sandbag: null, sandbagWins: 0, mortarWins: 0,
+    nextMortarAt: Date.now() + 50000, mortarCallers: {},
+    rally: null, rallyWins: 0, rallyUsed: false,
+    medalsPending: 0, medalsClaimed: 0, giftsSeen: 0,
+    shields: { red: false, blue: false }, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, salvoAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Private', 'Corporal', 'Sergeant', 'Captain'];
+  var RANK_SHORT = ['Recruit', 'Pvt', 'Cpl', 'Sgt', 'Capt'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🎖️ ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + ' of the Frontline!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'victory'; }
+  function applyPenalty(team, n, reason) {
+    if (!team || n <= 0 || state.phase === 'victory') return 0;
+    if (D.shields[team]) {
+      D.shields[team] = false; D.shieldedPenalties++;
+      feed.push({ viewer: null, text: '🎖️ The golden medal shield absorbs the ' + reason + ' — ' + teamLabel(team) + ' holds!' });
+      renderAll(); renderDepth(); return 0;
+    }
+    var lost = Math.min(n, state.score[team]);
+    state.score[team] -= lost;
+    checkComeback();
+    renderAll(); renderDepth();
+    return lost;
+  }
+  function checkComeback() {
+    if (state.phase === 'victory') { D.rally = null; return; }
+    var leader = state.score.red === state.score.blue ? null :
+      (state.score.red > state.score.blue ? 'red' : 'blue');
+    var deficit = Math.abs(state.score.red - state.score.blue);
+    if (D.rally) {
+      if (!leader || leader === D.rally.team || deficit < 10) D.rally = null;
+      return;
+    }
+    if (D.rallyUsed || !leader || deficit < 15 || state.score[leader] < 20) return;
+    var trailing = leader === 'red' ? 'blue' : 'red';
+    D.rally = { team: trailing, by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🚩 ' + teamLabel(trailing) + ' trails by ' + deficit +
+      ' — ' + teamLabel(trailing) + ' chat: RALLY x3 for +10 comeback points!' });
+  }
+  function addCharge(n, team) {
+    if (!depthActive() || n <= 0) return;
+    if (D.artillery + n >= 100) {
+      D.artillery = 0; D.misfires++; D.misfireUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '💥 MISFIRE! The artillery hit 100 unspent — friendly fire on ' + teamLabel(team) + ' (-6)!' });
+      banner('💥 ARTILLERY MISFIRE! ' + teamLabel(team) + ' -6');
+      TikLive.audio.thud();
+      applyPenalty(team, 6, 'misfire');
+    } else D.artillery += n;
+    renderDepth();
+  }
+  function startMortar(caller) {
+    var now = Date.now();
+    D.lastMortarAt = now; D.hazardUntil = now + 12000; D.mortars++;
+    D.nextMortarAt = now + 60000;
+    D.sandbag = { by: {}, count: 0, teams: { red: 0, blue: 0 } };
+    if (caller) D.mortarCallers[caller] = (D.mortarCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '💣 MORTAR BARRAGE incoming' + (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SANDBAG x3 in 12s or the leading team takes -6!' });
+    banner('💣 MORTAR BARRAGE — SANDBAG x3!');
+    TikLive.audio.thud();
+    renderDepth();
+  }
+  function resetRoundDepth() {
+    D.artillery = 0; D.misfireUntil = 0;
+    D.assaultVotes = 0; D.fortifyVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.sandbag = null; D.nextMortarAt = Date.now() + 50000;
+    D.rally = null; D.rallyUsed = false;
+    D.medalsPending = 0; D.shields = { red: false, blue: false };
+    D.chargeAt = {}; D.salvoAt = {};
+  }
+  function resetDepthAll() {
+    resetRoundDepth();
+    D.salvos = 0; D.misfires = 0;
+    D.mortars = 0; D.lastMortarAt = 0; D.sandbagWins = 0; D.mortarWins = 0; D.mortarCallers = {};
+    D.rallyWins = 0; D.medalsClaimed = 0; D.giftsSeen = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { artillery: document.getElementById('d-artillery'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.misfireUntil) set(dEls.artillery, '💥 MISFIRE!', 'd-bad');
+    else set(dEls.artillery, D.artillery >= 60 ? '💥 SALVO ' + D.artillery + '!' : '💥 artillery ' + D.artillery + '/60',
+      D.artillery >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚔️ASSAULT ' + D.assaultVotes + '·🛡️FORTIFY ' + D.fortifyVotes +
+      (D.mode === 'assault' ? ' ⚔️' : D.mode === 'fortify' ? ' 🛡️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '💣 SANDBAG ' + (D.sandbag ? D.sandbag.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '🚩 RALLY ' + D.rally.count + '/3 ' + teamLabel(D.rally.team) + '!', 'd-ready');
+    else if (D.medalsPending > 0) set(dEls.context, '🎖️ MEDAL ×' + D.medalsPending + '!', 'd-ready');
+    else if (D.shields.red || D.shields.blue) set(dEls.context,
+      '🎖️ shield ' + (D.shields.red ? '🔴' : '') + (D.shields.blue ? '🔵' : ''), 'd-ready');
+    else set(dEls.context, '🎖️ medal ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Frontline XP', '');
+  }
+  function ensureDepthTeam(ev, forcedTeam) {
+    var p = state.players[ev.viewer.name];
+    if (p) return p;
+    return joinTeam(ev, forcedTeam || smallerTeam(), 'comment');
+  }
+  // Depth words are exact-match only ("salvo please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '💬 next round starts soon — hold that order!' }); return; }
+    if (word === 'SALVO') {
+      var sp = ensureDepthTeam(ev);
+      if (D.artillery >= 60) {
+        D.artillery = 0; D.salvos++; awardXP(ev.viewer, 10);
+        feed.push({ viewer: null, text: '💥 SALVO! ' + name + ' fires the artillery — +8 for ' + teamLabel(sp.team) + '!' });
+        banner('💥 SALVO! +8 ' + teamLabel(sp.team));
+        burst('💥', 6); TikLive.audio.fanfare();
+        addPoints(name, sp.team, 8, 'salvo');
+      } else if (Date.now() - (D.salvoAt[name] || 0) >= 5000) {
+        D.salvoAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🎯 calls in coordinates — artillery ' + (D.artillery + 6) + '/60 (SALVO fires at 60-99!)' });
+        addCharge(6, sp.team);
+      }
+    } else if (word === 'ASSAULT' || word === 'FORTIFY') {
+      var side = word === 'ASSAULT' ? 'assault' : 'fortify';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'assault') D.assaultVotes--; else if (prev === 'fortify') D.fortifyVotes--;
+        D.voters[name] = side;
+        if (side === 'assault') D.assaultVotes++; else D.fortifyVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'assault' ? '⚔️ ASSAULT' : '🛡️ FORTIFY') +
+          ' — ASSAULT ' + D.assaultVotes + ' · FORTIFY ' + D.fortifyVotes + ' (first to 3 sets the orders!)' });
+        if (D.assaultVotes >= 3 || D.fortifyVotes >= 3) {
+          D.mode = D.assaultVotes >= 3 ? 'assault' : 'fortify';
+          D.modeUntil = Date.now() + 45000;
+          D.assaultVotes = 0; D.fortifyVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'assault'
+            ? '⚔️ ASSAULT ORDERS for 45s — every comment fires +2!'
+            : '🛡️ FORTIFY ORDERS for 45s — likes 10/pt, share/follow +8!' });
+          banner(D.mode === 'assault' ? '⚔️ ASSAULT! Comments +2' : '🛡️ FORTIFY! Support +');
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'MORTAR') {
+      if (state.score.red + state.score.blue < 10)
+        feed.push({ viewer: ev.viewer, text: '💣 the square is too quiet for a mortar barrage — score first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastMortarAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '💣 the mortar crew needs a breather — recharging!' });
+      else startMortar(name);
+    } else if (word === 'SANDBAG') {
+      if (Date.now() < D.hazardUntil && D.sandbag && !D.sandbag.by[name]) {
+        var bp = ensureDepthTeam(ev);
+        D.sandbag.by[name] = 1; D.sandbag.count++; D.sandbag.teams[bp.team]++;
+        awardXP(ev.viewer, 5);
+        if (D.sandbag.count >= 3) {
+          var winTeam = D.sandbag.teams.red >= D.sandbag.teams.blue ? 'red' : 'blue';
+          D.hazardUntil = 0; D.sandbag = null; D.sandbagWins++;
+          feed.push({ viewer: null, text: '🧱 SANDBAGGED! The barrage breaks on the sandbags — +4 for ' + teamLabel(winTeam) + '!' });
+          banner('🧱 SANDBAGGED! +4 ' + teamLabel(winTeam));
+          TikLive.audio.pop();
+          addPoints(name, winTeam, 4, 'sandbag');
+        } else feed.push({ viewer: ev.viewer, text: '🧱 SANDBAG ' + D.sandbag.count + '/3 — stack them higher!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        var rp = state.players[name];
+        if (!rp) rp = joinTeam(ev, D.rally.team, 'comment');
+        if (rp.team === D.rally.team) {
+          D.rally.by[name] = 1; D.rally.count++;
+          awardXP(ev.viewer, 10);
+          if (D.rally.count >= 3) {
+            var rallyTeam = D.rally.team;
+            D.rally = null; D.rallyUsed = true; D.rallyWins++;
+            feed.push({ viewer: null, text: '🚩 RALLY! ' + teamLabel(rallyTeam) + ' surges back — +10 comeback points!' });
+            banner('🚩 RALLY! +10 ' + teamLabel(rallyTeam));
+            burst('🚩', 6); TikLive.audio.fanfare();
+            addPoints(name, rallyTeam, 10, 'rally');
+          } else feed.push({ viewer: ev.viewer, text: '🚩 RALLY ' + D.rally.count + '/3 — hold the line!' });
+        }
+      }
+    } else if (word === 'MEDAL') {
+      if (D.medalsPending > 0) {
+        var mp = ensureDepthTeam(ev);
+        D.medalsPending--; D.medalsClaimed++; D.shields[mp.team] = true;
+        awardXP(ev.viewer, 15);
+        burst('🎖️', 5);
+        feed.push({ viewer: null, text: '🎖️ ' + name + ' claimed the GOLDEN MEDAL — +8 for ' + teamLabel(mp.team) + ' and a shield vs the next penalty!' });
+        banner('🎖️ GOLDEN MEDAL! +8 ' + teamLabel(mp.team));
+        TikLive.audio.chaChing();
+        addPoints(name, mp.team, 8, 'medal');
+      }
+    }
+    renderDepth(); renderAll();
+  }
+
   function freshState() {
     return {
       phase: 'pick',               // pick | battle | sudden-death | victory
@@ -168,13 +397,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.score[team] += n;
     if (state.phase === 'sudden-death') { endRound(team); return; }
     if (state.score[team] >= SETTINGS.targetScore) { endRound(team); return; }
-    renderAll();
+    checkComeback(); // depth: RALLY opens/closes with the deficit
+    renderAll(); renderDepth();
   }
 
   function endRound(winner) {
     if (state.phase === 'victory') return;
     state.phase = 'victory';
     state.winner = winner;
+    D.hazardUntil = 0; D.sandbag = null; D.rally = null; // depth: no hazard/comeback into victory
     state.sessionWins[winner]++;
     state.victoryEndsAt = Date.now() + SETTINGS.victoryMs;
     els['victory-title'].textContent = SETTINGS.teams[winner].name + ' WINS ROUND ' + state.roundNumber + '!';
@@ -207,6 +438,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
     // Viewers who don't re-pick stay on their last team; round points reset.
     state.playerOrder.forEach(function (n) { state.players[n].points = 0; });
+    resetRoundDepth(); // depth: fresh artillery/vote/hazard/rally/medal/shield each round (crew persists)
     els.victory.classList.add('hidden');
     feed.push({ viewer: null, text: '🚩 Round ' + round + ' — pick your flag: A/1 Red, B/2 Blue!' });
     renderAll(); save();
@@ -284,7 +516,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     });
     board.render(rows);
   }
-  function renderAll() { renderHud(); renderSides(); renderLeaderboard(); }
+  function renderAll() { renderHud(); renderSides(); renderLeaderboard(); renderDepth(); }
 
   // ------------------------------------------------------------ events
   function teamFromText(text) {
@@ -295,6 +527,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'SALVO' || depthWord === 'ASSAULT' || depthWord === 'FORTIFY' ||
+        depthWord === 'MORTAR' || depthWord === 'SANDBAG' || depthWord === 'RALLY' || depthWord === 'MEDAL') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var team = teamFromText(ev.text);
     var p = state.players[ev.viewer.name];
     if (team) {
@@ -304,7 +542,11 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
     if (p && cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
       TikLive.audio.beep(740, 60); // gunfire pop
-      addPoints(ev.viewer.name, p.team, SETTINGS.commentPoints, 'comment');
+      // depth: ASSAULT orders double comment fire
+      addPoints(ev.viewer.name, p.team, D.mode === 'assault' ? SETTINGS.commentPoints * 2 : SETTINGS.commentPoints, 'comment');
+    }
+    if (p && depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3, p.team); // depth: comments charge artillery
     }
     renderAll();
   });
@@ -313,13 +555,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalLikes += n;
     var p = state.players[ev.viewer.name];
     if (!p) p = joinTeam(ev, smallerTeam(), 'like');
+    var perPoint = D.mode === 'fortify' ? 10 : SETTINGS.likesPerPoint; // depth: FORTIFY likes
     state.likeRemainder[p.team] += n;
-    var gain = Math.floor(state.likeRemainder[p.team] / SETTINGS.likesPerPoint);
+    var gain = Math.floor(state.likeRemainder[p.team] / perPoint);
     if (gain > 0) {
-      state.likeRemainder[p.team] -= gain * SETTINGS.likesPerPoint;
+      state.likeRemainder[p.team] -= gain * perPoint;
       feed.push({ viewer: ev.viewer, text: '❤️ likes score +' + gain + ' for ' + teamLabel(p.team) + '!' });
       addPoints(ev.viewer.name, p.team, gain, 'like');
     }
+    if (depthActive()) addCharge(Math.min(25, Math.floor(n / 10)), p.team); // depth: likes charge artillery
     renderAll();
   });
   TikLive.on('gift', function (ev) {
@@ -329,6 +573,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
       if (!p) p = joinTeam(ev, smallerTeam(), 'gift');
       var tier = TikLive.tier(ev.coins);
       var m = SETTINGS.giftMachines[tier];
+      if (depthActive()) { // depth: gifts charge artillery, earn XP, drop medals
+        if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(18, p.team); }
+        else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12, p.team); }
+        else { awardXP(ev.viewer, 5); addCharge(8, p.team); }
+        D.giftsSeen++;
+        if (D.giftsSeen % 5 === 0 && D.medalsPending < 3) {
+          D.medalsPending++;
+          feed.push({ viewer: null, text: '🎖️ Every 5th gift drops a GOLDEN MEDAL — first MEDAL claims +8 + shield!' });
+        }
+        renderDepth();
+      }
       showMachine(tier, p.team, ev.viewer.name);
       feed.push({ viewer: ev.viewer, text: '🎁 ' + m.emoji + ' ' + m.machine +
         ' strike for ' + teamLabel(p.team) + ' +' + m.points + '!' });
@@ -341,20 +596,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalShares++;
     var p = state.players[ev.viewer.name];
     if (!p) p = joinTeam(ev, smallerTeam(), 'share');
-    feed.push({ viewer: ev.viewer, text: '🔁 reinforcement marches in! +' + SETTINGS.sharePoints +
+    var sharePts = D.mode === 'fortify' ? 8 : SETTINGS.sharePoints; // depth: FORTIFY support
+    feed.push({ viewer: ev.viewer, text: '🔁 reinforcement marches in! +' + sharePts +
       ' for ' + teamLabel(p.team) + '!' });
     burst('🪖', 3);
-    addPoints(ev.viewer.name, p.team, SETTINGS.sharePoints, 'share');
+    if (depthActive()) awardXP(ev.viewer, 3);
+    addPoints(ev.viewer.name, p.team, sharePts, 'share');
     renderAll();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     var p = state.players[ev.viewer.name];
     if (!p) p = joinTeam(ev, smallerTeam(), 'follow');
+    var followPts = D.mode === 'fortify' ? 8 : SETTINGS.followPoints; // depth: FORTIFY support
     feed.push({ viewer: ev.viewer, text: '➕ followed and enlists with ' + teamLabel(p.team) +
-      ' +' + SETTINGS.followPoints + '!' });
+      ' +' + followPts + '!' });
     TikLive.audio.pop();
-    addPoints(ev.viewer.name, p.team, SETTINGS.followPoints, 'follow');
+    if (depthActive()) awardXP(ev.viewer, 5);
+    addPoints(ev.viewer.name, p.team, followPts, 'follow');
     renderAll();
   });
   TikLive.on('join', function (ev) {
@@ -389,6 +648,20 @@ release:function(id){if(id&&api())api().release(id);}};})();
     } else if (state.phase === 'victory' && now >= state.victoryEndsAt) {
       nextRound();
     }
+    // depth: periodic mortar barrage, hazard expiry, orders expiry
+    if (state.phase === 'battle' && realPlayers().length >= 2 &&
+        state.score.red + state.score.blue >= 20 && now >= D.nextMortarAt &&
+        now >= D.hazardUntil && now - D.lastMortarAt >= 20000) startMortar(null);
+    if (D.sandbag && now >= D.hazardUntil) {
+      D.sandbag = null; D.mortarWins++;
+      var mortarLeader = state.score.red >= state.score.blue ? 'red' : 'blue';
+      feed.push({ viewer: null, text: '💣 The mortar barrage lands on ' + teamLabel(mortarLeader) + ' — -6!' });
+      banner('💣 MORTARS LAND! ' + teamLabel(mortarLeader) + ' -6');
+      TikLive.audio.thud();
+      applyPenalty(mortarLeader, 6, 'mortar barrage');
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     renderHud();
   }, 250);
 
@@ -970,11 +1243,32 @@ release:function(id){if(id&&api())api().release(id);}};})();
         mvpRed: mvpOf('red'), mvpBlue: mvpOf('blue'),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, barracksJoins: state.barracksJoins
+        totalFollows: state.totalFollows, barracksJoins: state.barracksJoins,
+        artillery: D.artillery, salvos: D.salvos, misfires: D.misfires,
+        misfireActive: Date.now() < D.misfireUntil,
+        assaultVotes: D.assaultVotes, fortifyVotes: D.fortifyVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        mortars: D.mortars, mortarActive: Date.now() < D.hazardUntil,
+        sandbag: D.sandbag ? D.sandbag.count : null,
+        sandbagWins: D.sandbagWins, mortarWins: D.mortarWins,
+        mortarInMs: Math.max(0, D.nextMortarAt - Date.now()),
+        topMortarCaller: (function () { var t = topOf(D.mortarCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rally: D.rally ? D.rally.count : null, rallyTeam: D.rally ? D.rally.team : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        medalsPending: D.medalsPending, medalsClaimed: D.medalsClaimed, giftsSeen: D.giftsSeen,
+        shields: { red: D.shields.red, blue: D.shields.blue },
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank, rankName: RANK_NAMES[D.crew[n].rank] }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       cooldowns.reset();
       els.victory.classList.add('hidden');
       els.banner.classList.add('hidden');

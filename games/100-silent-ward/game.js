@@ -235,6 +235,7 @@
     state.summoners = {};
     state.hunt = { active: false, endsAt: 0, energy: 0, summoner: null };
     state.outcome = null;
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth: BREATHE re-arms per run
     $('sw-ceremony').classList.add('hidden');
     $('sw-scene').classList.remove('hunting');
     feed.push({ viewer: null, text: '🏥 Run #' + state.runNumber +
@@ -438,7 +439,8 @@
       setMoment('👂 ' + ev.viewer.name + '\'s gift — he whispers somewhere close…');
       TikLive.audio.beep(196, 420);
     } else if (ev.kind === 'appear') {
-      state.nerve -= SETTINGS.appearNerveDamage;
+      var appearDmg = depthDelta().appearDamage; // depth: SNEAK/SPRINT
+      state.nerve -= appearDmg;
       state.threatSpike = 30;
       flashSummoner(ev.viewer, 'made him APPEAR!');
       if (SETTINGS.jumpScareEnabled) showKiller('appear', 950);
@@ -449,7 +451,7 @@
         setTimeout(function () { w2.classList.add('hidden'); }, 1600);
       }
       feed.push({ viewer: ev.viewer, text: '😱 HE APPEARS behind the party! Nerve -' +
-        SETTINGS.appearNerveDamage + '.' });
+        appearDmg + '.' });
       setMoment('😱 ' + ev.viewer.name + ' summoned him — RIGHT BEHIND YOU!');
       TikLive.audio.thud();
       burst('😱');
@@ -534,6 +536,293 @@
   function ensureRunning() {
     if (state.phase === 'intro') startRun();
   }
+
+  /* ---- DEPTH PASS (bespoke silent-ward; escape loop unchanged):
+     Candlelight charge — likes (+1 per 10), plain chat (+3, 5s
+     per-viewer gate) and CANDLE pumps (+6, 5s) raise it, gifts
+     (+6/+10/+14 by killer kind), shares and follows (+5) too; at
+     60-99 CANDLE claims it: nerve +30, threat spike cleared, and
+     +15 room progress while walking (+20 hunt energy in a hunt);
+     the claimer joins the party. At 100 unspent a BLACKOUT: nerve
+     -20 (floored at 10), room progress halved, threat spike +25 —
+     hits and cleared rooms are never taken. SNEAK vs SPRINT tactic
+     vote, first to 3 distinct, switchable, 45s (sneak: walk x0.75,
+     nerve regen x2, appear damage 25->12; sprint: walk x1.4, nerve
+     regen x0.5, appear damage 30, RUN energy 30->45). DARKNESS
+     hazard: 3 distinct viewers chanting DARKNESS (or the periodic
+     armed darkness, party 3+) vs RELIGHT x3 distinct in 8s (+10
+     charge) or it bites (nerve -15 floored at 10, charge -15,
+     progress halved). BREATHE x3 comeback: at 1 hit left BREATHE
+     x3 distinct restores +1 hit and +40 nerve (+20 hunt energy) —
+     once per run, re-armed at each run start. A GOLDEN KEY to
+     claim (KEY: shield vs the next blackout/darkness bite, nerve
+     +20, killer revealed 2.5s, claimer joins) every 5 gifts. Ward
+     Crew XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE the
+     ESCAPE/RUN join and LEFT/RIGHT vote paths, so a depth word
+     never joins or votes by itself (only a successful CANDLE/KEY
+     benefit joins the party); inactive RELIGHT/BREATHE/KEY are
+     no-ops with no XP. This game has no read-aloud/speech, so no
+     depth word is ever spoken. ---- */
+  var CREW_KEY = '100-silent-ward-crew';
+  var D = { charge: 0, candleClaims: 0, overflows: 0, overflowUntil: 0,
+    sneakVotes: 0, sprintVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, relight: null,
+    relightWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, keyClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, candleAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Survivor', 'Lantern Bearer', 'Ward Runner', 'Night Guide', 'Dawn Walker'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the ward crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  // Depth tactic deltas applied to the real walk/nerve/RUN numbers.
+  function depthDelta() {
+    var d = { walkMult: 1, nerveRegenMult: 1,
+      appearDamage: SETTINGS.appearNerveDamage, runEnergy: SETTINGS.runEnergy };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'sneak') { d.walkMult = 0.75; d.nerveRegenMult = 2; d.appearDamage = 12; }
+    else if (D.mode === 'sprint') { d.walkMult = 1.4; d.nerveRegenMult = 0.5;
+      d.appearDamage = 30; d.runEnergy = 45; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🗝️ The golden key shields the party from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🕯️💨 Candlelight hit 100 unspent — BLACKOUT!' });
+      if (!consumeShield('blackout')) {
+        state.nerve = Math.max(10, state.nerve - 20);
+        if (state.phase === 'walk') state.progress = Math.floor(state.progress / 2);
+        state.threatSpike = Math.max(state.threatSpike, 25);
+        setMoment('🌑 BLACKOUT! Nerve -20, progress halved — claim CANDLE at 60-99!');
+        feed.push({ viewer: null, text: '🌑 Blackout: nerve -20 (floored at 10), room progress halved, threat spikes (hits and rooms safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'walk' && state.phase !== 'fork') return;
+    if (state.hits > 1) return;
+    D.comeback = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '😮‍💨 One hit left — chat comeback: BREATHE x3 to restore a hit and steady the party!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.relight = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🌑 DARKNESS swallows the ward! Chat RELIGHT x3 in 8s!');
+    feed.push({ viewer: null, text: '🌑 DARKNESS' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: RELIGHT x3 in 8s or the dark bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.relight = null; D.hazardWins++;
+    if (consumeShield('darkness')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.nerve = Math.max(10, state.nerve - 15);
+    if (state.phase === 'walk') state.progress = Math.floor(state.progress / 2);
+    setMoment('🌑 The darkness bites — nerve -15, candlelight -15, progress halved!');
+    feed.push({ viewer: null, text: '🌑 Darkness bite: nerve -15 (floored at 10), candlelight -15, room progress halved (hits and rooms safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.candleClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.sneakVotes = 0; D.sprintVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.relight = null;
+    D.relightWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.keyClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.candleAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { candle: document.getElementById('d-candle'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.candle, '🌑 BLACKOUT!', 'd-bad');
+    else set(dEls.candle, D.charge >= 60 ? '🕯️ CANDLE ' + D.charge + '!' : '🕯️ candle ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🤫SNEAK ' + D.sneakVotes + '·🏃SPRINT ' + D.sprintVotes +
+      (D.mode === 'sneak' ? ' 🤫' : D.mode === 'sprint' ? ' 🏃' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🔦 RELIGHT ' + (D.relight ? D.relight.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '😮‍💨 BREATHE ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌑 DARKNESS ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🗝️ KEY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🗝️ golden shield up', 'd-ready');
+    else set(dEls.context, '🗝️ key ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Ward XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'CANDLE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.candleClaims++; awardXP(ev.viewer, 10);
+        ensureRunning();
+        joinParty(ev.viewer, false);
+        addHelper(name, 5);
+        state.nerve = Math.min(SETTINGS.nerveMax, state.nerve + 30);
+        state.threatSpike = 0;
+        if (state.hunt.active) state.hunt.energy += 20;
+        else if (state.phase === 'walk') state.progress = Math.min(100, state.progress + 15);
+        burst('🕯️');
+        feed.push({ viewer: null, text: '🕯️ CANDLE! ' + name +
+          ' claims the candlelight — nerve +30, threat cleared, the party hurries on!' });
+        setMoment('🕯️ CANDLE! ' + name + ' lights the way — nerve steadied!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.candleAt[name] || 0) >= 5000) {
+        D.candleAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🕯️ tends the candle — ' +
+          (D.charge + 6) + '/60 (CANDLE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SNEAK' || word === 'SPRINT') {
+      var vside = word === 'SNEAK' ? 'sneak' : 'sprint';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'sneak') D.sneakVotes--; else if (prev === 'sprint') D.sprintVotes--;
+        D.voters[name] = vside;
+        if (vside === 'sneak') D.sneakVotes++; else D.sprintVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'sneak' ? '🤫 SNEAK' : '🏃 SPRINT') +
+          ' — SNEAK ' + D.sneakVotes + ' · SPRINT ' + D.sprintVotes +
+          ' (first to 3 sets the pace).' });
+        if (D.sneakVotes >= 3 || D.sprintVotes >= 3) {
+          D.mode = D.sneakVotes >= 3 ? 'sneak' : 'sprint';
+          D.modeUntil = Date.now() + 45000;
+          D.sneakVotes = 0; D.sprintVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'sneak'
+            ? '🤫 SNEAK pace for 45s — slower steps, nerve recovers twice as fast, appearances sting less!'
+            : '🏃 SPRINT pace for 45s — faster rooms and RUN energy, but nerve recovers slowly!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'DARKNESS') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌑 the candles hold — no darkness right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌑 DARKNESS ' + D.chantVotes +
+          '/3 — the ward lights gutter…' });
+      }
+    } else if (word === 'RELIGHT') {
+      if (Date.now() < D.hazardUntil && D.relight && !D.relight.by[name]) {
+        D.relight.by[name] = 1; D.relight.count++;
+        awardXP(ev.viewer, 5);
+        if (D.relight.count >= 3) {
+          D.hazardUntil = 0; D.relight = null; D.relightWins++;
+          setMoment('🔦 RELIGHT — the ward lights flare back!');
+          feed.push({ viewer: null, text: '🔦 RELIGHT — chat relights the ward, +10 candlelight.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🔦 RELIGHT ' + D.relight.count + '/3 — push back the dark!' });
+      }
+    } else if (word === 'BREATHE') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          state.hits = Math.min(SETTINGS.hitsToCatch, state.hits + 1);
+          state.nerve = Math.min(SETTINGS.nerveMax, state.nerve + 40);
+          if (state.hunt.active) state.hunt.energy += 20;
+          burst('😮‍💨');
+          feed.push({ viewer: null, text: '😮‍💨 BREATHE — chat comeback! ' +
+            voters.join(', ') + ' steady the party: +1 hit, nerve +40!' });
+          setMoment('😮‍💨 BREATHE! The party finds its second wind!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '😮‍💨 BREATHE ' + D.comeback.count + '/3 — steady now…' });
+      }
+    } else if (word === 'KEY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.keyClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        ensureRunning();
+        joinParty(ev.viewer, false);
+        addHelper(name, 5);
+        state.nerve = Math.min(SETTINGS.nerveMax, state.nerve + 20);
+        state.revealUntil = Date.now() + 2500;
+        burst('🗝️');
+        feed.push({ viewer: null, text: '🗝️ ' + name +
+          ' claims the GOLDEN KEY — nerve +20, the killer is revealed, and its shine shields the party from the next blackout or darkness.' });
+        setMoment('🗝️ GOLDEN KEY! ' + name + ' takes the golden key!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, kind) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🗝️ A GOLDEN KEY glints in the corridor — chat: KEY to claim it!' });
+    }
+    awardXP(ev.viewer, kind === 'whisper' ? 5 : kind === 'appear' ? 8 : 20);
+    addCharge(kind === 'whisper' ? 6 : kind === 'appear' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic darkness, hazard expiry, tactic expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(state.party).length >= 3 &&
+        (state.phase === 'walk' || state.phase === 'fork') &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.relight && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
 
   // ------------------------------------------------------------ rendering
   function renderHud() {
@@ -639,11 +928,17 @@
       }
     }
     if (state.hunt.active) state.hunt.energy += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise candlelight
     renderAll();
   });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var name = ev.viewer.name;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE the ESCAPE/RUN join + LEFT/RIGHT vote paths
+    if (['CANDLE', 'SNEAK', 'SPRINT', 'DARKNESS', 'RELIGHT', 'BREATHE', 'KEY'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     var isJoin = SETTINGS.joinKeywords.some(function (k) {
       return words.indexOf(k) !== -1;
@@ -652,9 +947,10 @@
       ensureRunning();
       var isNew = joinParty(ev.viewer, false);
       if (words.indexOf('run') !== -1 && state.hunt.active) {
-        state.hunt.energy += SETTINGS.runEnergy;
+        var runE = depthDelta().runEnergy; // depth: SPRINT pace
+        state.hunt.energy += runE;
         feed.push({ viewer: ev.viewer, text: '🏃 RUN! Hunt energy +' +
-          SETTINGS.runEnergy + ' (' + state.hunt.energy + '/' +
+          runE + ' (' + state.hunt.energy + '/' +
           SETTINGS.huntEnergyNeeded + ')' });
       } else if (isNew) {
         feed.push({ viewer: ev.viewer, text: '🔦 joined the escape party!' });
@@ -694,6 +990,9 @@
       renderAll();
       return;
     }
+    if (Date.now() - (D.chatAt[name] || 0) >= 5000) { // depth: chat raises candlelight
+      D.chatAt[name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     if (state.cooldowns.check('cheer:' + name, 3000)) {
       feed.push({ viewer: ev.viewer, text: state.party[name]
         ? '🤫 whispers encouragement…' : '🏥 type ESCAPE to join the party!' });
@@ -712,6 +1011,7 @@
       : TikLive.tier(ev.coins) === 'large' ? 'attack'
       : TikLive.tier(ev.coins) === 'medium' ? 'appear' : 'whisper';
     enqueueKiller(ev.viewer, kind, ev.coins);
+    depthGift(ev, kind); // depth: gifts raise candlelight, earn XP, drop golden keys
     TikLive.audio.chaChing();
     renderAll(); save();
   });
@@ -723,6 +1023,7 @@
     feed.push({ viewer: ev.viewer, text: '🔦 shared — flashlight flickers, the killer is revealed!' });
     setMoment('🔦 ' + ev.viewer.name + '\'s share reveals him — threat ' +
       threat() + '%!');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise candlelight
     TikLive.audio.pop();
     renderAll();
   });
@@ -732,6 +1033,7 @@
     joinParty(ev.viewer, true);
     feed.push({ viewer: ev.viewer, text: '🏮 followed — survivor joins with a lantern! Light grows.' });
     setMoment('🏮 ' + ev.viewer.name + ' brings a lantern — the beam widens!');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise candlelight
     TikLive.audio.chaChing();
     renderAll();
   });
@@ -788,11 +1090,11 @@
         startRun(); // unattended fallback: the ward never stalls
       }
     } else if (state.phase === 'walk') {
-      var speed = state.hunt.active ? 1.3 : 1;
+      var speed = (state.hunt.active ? 1.3 : 1) * depthDelta().walkMult; // depth pace
       state.progress += (dt / SETTINGS.walkMs) * 100 * speed;
       var lanternCount = Object.keys(state.lanterns).length;
       state.nerve = Math.min(SETTINGS.nerveMax,
-        state.nerve + dt * 0.002 * (1 + lanternCount * 0.25));
+        state.nerve + dt * 0.002 * (1 + lanternCount * 0.25) * depthDelta().nerveRegenMult);
       if (state.progress >= 100) openFork();
     } else if (state.phase === 'fork') {
       if (state.lockAt && t >= state.lockAt) {
@@ -879,7 +1181,25 @@
         bestRooms: state.bestRooms, lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, candleClaims: D.candleClaims, overflows: D.overflows,
+        sneakVotes: D.sneakVotes, sprintVotes: D.sprintVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        relight: D.relight ? D.relight.count : null,
+        relightWins: D.relightWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, keyClaims: D.keyClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: (function () { var tp = topFan();
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     },
     reset: function () {
@@ -894,6 +1214,7 @@
       setMoment('🎭 Small gift = whisper · medium = he appears · large = attack · biggest = HUNT!');
       $('sw-last').textContent = '🏥 Flee room by room — vote LEFT or RIGHT at every fork, watch for the light under the safe door!';
       store.clear();
+      if (typeof D !== 'undefined' && D) resetDepthAll();
       renderAll();
     }
   });

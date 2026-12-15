@@ -29,6 +29,33 @@ all five is a campaign win.
   boost. **Join** — welcome only; voting and gifting are the ways in
   (no separate join keyword, per the prompt).
 
+## Depth systems (exact-word commands, case-insensitive)
+
+The depth strip in the HUD header tracks all five live:
+
+- **💦 HOSE charge (sweet spot 60–99).** Every gift pumps the hose +20
+  (help or zombie). At 60+ with a zombie on screen, comment `HOSE`:
+  every zombie is soaked for 15 HP and pushed back 250px, charge spent.
+  Let it hit 100 unspent and it **backdrafts**: charge lost, rescuer
+  −8 HP. `HOSE` below 60 or with no zombies is a no-op (charge kept).
+- **🧗 CLIMB vs 🛡️ GUARD tug.** Comment `CLIMB` or `GUARD` to take a
+  side (one stance per viewer; commenting the other side switches you).
+  CLIMB leading = climb speed ×1.5. GUARD leading = +2 armour per zombie
+  hit but climb ×0.8. Tied = no buff.
+- **🆘 Trapped survivor (buried milestone).** Every 6th gift buries a
+  survivor in the rubble for 45s (further milestones queue as pending).
+  First `RESCUE` frees them: +20 HP and +2 barricade blocks. Expired =
+  buried deeper, counted lost. `RESCUE` with nobody trapped is a no-op.
+- **👑 Elite DOUSE.** A large-gift elite zombie (types 11–15) can be
+  soaked: 3 distinct viewers comment `DOUSE` = elite −30 HP (repeatable
+  for another soaking; same viewer twice in one soaking doesn't count).
+  `DOUSE` with no elite is a no-op.
+- **🎖️ Crew XP & ranks.** Normal comment/join +1, first CLIMB/GUARD +2
+  (switch +1), upgrade vote +2, follow/share +3, DOUSE +5, gift
+  +5/+10/+20 by tier, HOSE +10, RESCUE +15. Ranks: Volunteer 0,
+  Runner 10, Firefighter 30, Captain 60, Chief 100. Top crew member
+  shows in the strip. Normal comments still shout out as before.
+
 ## The run
 
 The rescuer auto-climbs (8s per floor by default) and auto-attacks the

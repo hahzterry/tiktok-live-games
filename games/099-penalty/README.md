@@ -71,6 +71,60 @@ timer, early-clinch on/off, kick spacing, goal chances per tier,
 free-kick rules, momentum rate/boost, bot idle delay, ceremony
 length.
 
+## Depth pass (chat systems on top of the shootout)
+
+One 48px strip between header and scene (scene height unchanged at
+898px) shows the roar, the tactic vote, the live context
+(laser/rally/golden ball/shield) and the top fan. All depth words
+are exact-match (case-insensitive) and intercepted **before** the
+`RED`/`BLUE`/`KICK` path, so a depth word never declares a side,
+queues a kick or chants by itself; only a successful `TOPBIN`/`GOLD`
+benefit auto-declares the side with fewer kicks taken+queued, like
+a gift. Inactive `SHADE`/`RALLY`/`GOLD` are no-ops (no XP).
+
+- **Spot roar / `TOPBIN`** — likes (+1 per 10), plain chat (+3, 5s
+  per-viewer gate), `TOPBIN` pumps (+6, 5s gate), gifts
+  (+6/+10/+14 by tier) and shares/follows (+5) raise the roar. At
+  60–99, `TOPBIN` claims it: the claimer's side kicks at **+20%
+  goal chance for 15s**, roar spent, claimer +10 XP. At 100
+  unspent the **keeper reads the room**: crowd momentum is wiped
+  and the leading side (goals, then kicks taken+queued) kicks at
+  **−15% for 10s** — goals, kicks taken and the queue are never
+  removed.
+- **`POWER` vs `GLOVES` tactic vote** — first to 3 distinct voters,
+  switchable, lasts 45s. `POWER`: every kick **+10%** goal chance.
+  `GLOVES`: every kick **−10%** (keeper inspired). Voters +2 XP.
+  Depth deltas stack with momentum and are clamped to 5–99% per
+  kick; the kicker card shows the depth delta.
+- **`LASER` hazard / `SHADE` counter** — 3 distinct viewers
+  chanting `LASER` (or the periodic armed laser every ~50s once
+  3+ fans have declared) puts a laser pointer in the striker's
+  eyes: `SHADE` x3 distinct within 8s shades it out (+10 roar,
+  shaders +5 XP), otherwise it bites — roar −15 (floored),
+  momentum likes halved and any charged momentum lost. 20s chant
+  cooldown after each laser.
+- **`RALLY` comeback** — a side trailing by 2+ goals opens
+  `RALLY` x3 distinct, locked on the trailing side: **+20% goal
+  chance for 20s** plus a free 45% rally kick for the third
+  rallier (ralliers +10 XP). Once per shootout, re-armed at the
+  next shootout.
+- **Golden ball / `GOLD`** — every 5 gifts a golden ball appears;
+  `GOLD` claims it: a free **70% golden kick** for the claimer's
+  side, +15 XP, and a **shield** that absorbs the next
+  keeper-reads-the-room or laser bite.
+- **Fan XP ranks** — chat 1, vote 2, share 3, follow/shade 5,
+  gift 5/8/20 by tier, `TOPBIN`/`RALLY` 10, `GOLD` 15. Ranks Fan →
+  Spot Regular (10) → Penalty Pro (25) → Top-Bin Artist (50) →
+  Shootout Legend (100), persisted in `localStorage`
+  (`099-penalty-fans`); reset clears them.
+
+Proof: `node tests/depth-099.mjs` (42 checks: idle/geometry,
+inactive no-ops, normal declare/kick flow exact, vote switch +
+deltas, roar 59/60/99/100 boundaries, laser chant/shade/cooldown/
+expiry bite, golden ball + shielded overflow, rally lock + re-arm
+across shootouts, XP persistence across reload, flood, 0
+pageerrors; screenshots `tests/screenshots/depth/099-*.png`).
+
 ## Edge cases
 
 - **Spam** — kicks play one at a time from a FIFO queue with a

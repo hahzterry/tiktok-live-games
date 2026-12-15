@@ -336,7 +336,10 @@
     state.killer = null;
     state.runStartedAt = now();
     state.lastProgressAt = now();
-    state.nextAutoHopAt = now() + SETTINGS.autoHopMs;
+    state.nextAutoHopAt = now() + depthAutoHopMs();
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false;
+      D.sabThisRun = 0; D.helpThisRun = 0; D.honk = null; D.hazardUntil = 0;
+      D.chantBy = {}; D.chantVotes = 0; } // depth BOOST re-arms per run
     $('cc-ceremony').classList.add('hidden');
     $('cc-ceremony').classList.remove('dead');
     setBanner('🐔 RUN #' + state.runNumber + ' — WHY DID THE CHICKEN CROSS?');
@@ -351,6 +354,8 @@
     render();
   }
   function endRun(won, cause, killer) {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.honk = null;
+      D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth: no rush-hour bite in ceremony
     state.phase = 'ceremony';
     state.outcome = won ? 'far-side' : cause;
     state.killer = killer || null;
@@ -544,10 +549,329 @@
     save();
   }
 
+  /* ---- DEPTH PASS (bespoke chicken-cross; gift help/sabotage core
+     unchanged): CLUCK charge — CLUCK pumps (+6, 5s per-viewer gate),
+     go-cheers/plain chat (+3, 5s gate), gifts (+6/+10/+14 by tier),
+     likes (+1 per 10), follows/shares (+5) raise it; at 60-99 CLUCK
+     claims it: a queued +2-lane helper flight for the claimer (the
+     queue carries over runs, so even a ceremony claim still pays)
+     and the eagle clock resets. At 100 unspent a FEATHER FRENZY
+     knocks the chicken back 2 lanes, floored at its last 5-lane
+     checkpoint (never below it, never ends the run, queued paid
+     flights/cars/hops safe; a flying/ceremony chicken loses no
+     lanes). DASH vs CREEP pace vote, first to 3 distinct,
+     switchable, 45s (dash: autopilot hops x0.6 cadence but traffic
+     x1.25 and the eagle x0.8 sooner; creep: hops x1.5 cadence but
+     traffic x0.75 and the eagle x1.5 later). RUSH HOUR hazard: 3
+     distinct chanting RUSH (or the periodic rush hour during a run)
+     makes traffic x1.5 vs HONK x3 distinct in 8s (+10 charge, a
+     free hop queued) or it bites (charge -15, knockback 1 lane
+     checkpoint-floored). BOOST x3 comeback: opens once per run when
+     sabotage gifts this run reach 2 and outnumber help gifts — the
+     chicken is trailing the saboteurs — BOOST x3 distinct queues a
+     +3-lane rescue flight, re-armed each new run. A golden CORN to
+     claim every 5 gifts (CORN: queued +1-lane flight plus a corn
+     shield vs the next feather frenzy / rush-hour bite). Crossing
+     Crew XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE the
+     go-cheer parsing — and no depth word (CLUCK/DASH/CREEP/RUSH/
+     HONK/BOOST/CORN) is 'go' or starts with 'go ' — so a depth word
+     never cheers by itself. Inactive HONK/BOOST/CORN are no-ops
+     with no XP. ---- */
+  var CREW_KEY = '118-chicken-cross-crew';
+  var D = { charge: 0, cluckClaims: 0, overflows: 0, overflowUntil: 0,
+    dashVotes: 0, creepVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, honk: null,
+    honkWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    sabThisRun: 0, helpThisRun: 0,
+    goldenPending: 0, cornClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, knockbackLanes: 0,
+    fans: {}, rankUps: 0, chatAt: {}, cluckAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Hatchling', 'Pecker', 'Crossing Guard', 'Road Runner', 'Golden Hen'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🎖️ ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the crossing crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { autoHopMult: 1, trafficMult: 1, eagleMult: 1 };
+    if (typeof D === 'undefined' || !D) return d;
+    if (D.mode && Date.now() < D.modeUntil) {
+      if (D.mode === 'dash') { d.autoHopMult = 0.6; d.trafficMult = 1.25; d.eagleMult = 0.8; }
+      else if (D.mode === 'creep') { d.autoHopMult = 1.5; d.trafficMult = 0.75; d.eagleMult = 1.5; }
+    }
+    if (Date.now() < D.hazardUntil) d.trafficMult *= 1.5; // rush hour
+    return d;
+  }
+  function depthAutoHopMs() { return SETTINGS.autoHopMs * depthDelta().autoHopMult; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🌽 The golden-corn shield absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function knockback(n) {
+    if (state.phase !== 'run' || state.flying) return 0;
+    var checkpoint = Math.floor(state.distance / 5) * 5;
+    var next = Math.max(checkpoint, state.distance - n); // floored: checkpoint progress safe
+    var lost = state.distance - next;
+    state.distance = next;
+    D.knockbackLanes += lost;
+    state.hopAt = now();
+    state.landingGraceUntil = now() + 320;
+    state.lastProgressAt = now(); // a penalty never hands the eagle a kill
+    return lost;
+  }
+  function queueDepthFlight(viewer, lanes, label) {
+    rememberViewer(viewer, 'helper');
+    state.helpedCount++;
+    state.helpers[viewer.name] = (state.helpers[viewer.name] || 0) + lanes;
+    state.flightQueue.push({ lanes: lanes, by: viewer.name, mega: false });
+    state.lastProgressAt = now();
+    feed.push({ viewer: state.viewers[viewer.name],
+      text: label + ' flight queued (+' + lanes + ' lanes)' });
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🪶💨 Cluck charge hit 100 unspent — FEATHER FRENZY!' });
+      if (!consumeShield('feather frenzy')) {
+        var lost = knockback(2);
+        setBanner('🪶 FEATHER FRENZY! Knocked back ' + lost +
+          ' lane' + (lost === 1 ? '' : 's') + ' — claim CLUCK at 60-99!', 'danger');
+        feed.push({ viewer: null, text: '🪶 Feather frenzy: chicken knocked back ' + lost +
+          ' lanes, floored at its 5-lane checkpoint (never ends the run). Queued paid flights/cars/hops safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed || state.phase !== 'run') return;
+    if (D.sabThisRun < 2 || D.sabThisRun <= D.helpThisRun) return;
+    D.comeback = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🚀 Saboteurs lead ' + D.sabThisRun + '-' + D.helpThisRun +
+      ' this run — chat comeback: BOOST x3 to rescue the chicken!' });
+    setStatus('🚀 BOOST x3 — saboteurs are winning, rescue the chicken!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.honk = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🚗💨 RUSH HOUR! Traffic x1.5 — chat HONK x3 in 8s!');
+    feed.push({ viewer: null, text: '🚗💨 RUSH HOUR' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — traffic x1.5, chat: HONK x3 in 8s or rush hour bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.honk = null; D.hazardWins++;
+    if (consumeShield('rush hour')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var lost = knockback(1);
+    setStatus('🚗 Rush hour bites — charge -15, knocked back ' + lost + ' lane (checkpoint-floored)!');
+    feed.push({ viewer: null, text: '🚗 Rush-hour bite: cluck charge -15, chicken knocked back ' +
+      lost + ' lanes floored at its checkpoint. Queued paid flights/cars/hops safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.cluckClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.dashVotes = 0; D.creepVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.honk = null;
+    D.honkWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.sabThisRun = 0; D.helpThisRun = 0;
+    D.goldenPending = 0; D.cornClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.knockbackLanes = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.cluckAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { cluck: document.getElementById('d-cluck'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.cluck, '🪶 FEATHER FRENZY!', 'd-bad');
+    else set(dEls.cluck, D.charge >= 60 ? '🐔 CLUCK ' + D.charge + '!' : '🐔 cluck ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '💨DASH ' + D.dashVotes + '·🐢CREEP ' + D.creepVotes +
+      (D.mode === 'dash' ? ' 💨' : D.mode === 'creep' ? ' 🐢' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '📯 HONK ' + (D.honk ? D.honk.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🚀 BOOST ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🚗 RUSH ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🌽 CORN ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🌽 corn shield up', 'd-ready');
+    else set(dEls.context, '🌽 corn ' + (D.giftsSeen % 5) + '/5 · RUSH x3', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Crossing Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = rememberViewer(ev.viewer);
+    state.lastEvent = 'depth:' + word.toLowerCase() + ':' + name;
+    if (word === 'CLUCK') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.cluckClaims++; awardXP(ev.viewer, 10);
+        queueDepthFlight(viewer, 2, '🐔 CLUCK!');
+        confetti(10, ['🐔', '🪶', '⭐']);
+        feed.push({ viewer: null, text: '🐔 CLUCK! ' + name +
+          ' claims the cluck charge — +2-lane flight queued, eagle clock reset!' });
+        setStatus('🐔 CLUCK! ' + name + ' sends the chicken flying +2 lanes!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.cluckAt[name] || 0) >= 5000) {
+        D.cluckAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🐔 pumps the cluck charge — ' +
+          (D.charge + 6) + '/60 (CLUCK claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'DASH' || word === 'CREEP') {
+      var vside = word === 'DASH' ? 'dash' : 'creep';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'dash') D.dashVotes--; else if (prev === 'creep') D.creepVotes--;
+        D.voters[name] = vside;
+        if (vside === 'dash') D.dashVotes++; else D.creepVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'dash' ? '💨 DASH' : '🐢 CREEP') +
+          ' — DASH ' + D.dashVotes + ' · CREEP ' + D.creepVotes +
+          ' (first to 3 sets the pace).' });
+        if (D.dashVotes >= 3 || D.creepVotes >= 3) {
+          D.mode = D.dashVotes >= 3 ? 'dash' : 'creep';
+          D.modeUntil = Date.now() + 45000;
+          D.dashVotes = 0; D.creepVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'dash'
+            ? '💨 DASH pace for 45s — autopilot hops faster, but traffic x1.25 and the eagle comes sooner!'
+            : '🐢 CREEP pace for 45s — autopilot hops slower, but traffic x0.75 and the eagle waits longer!' });
+          render();
+        }
+      }
+    } else if (word === 'RUSH') {
+      if (state.phase === 'ceremony' || Date.now() < D.hazardUntil ||
+          Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🚗 traffic flows on — no rush hour right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🚗 RUSH ' + D.chantVotes +
+          '/3 — the traffic builds…' });
+      }
+    } else if (word === 'HONK') {
+      if (Date.now() < D.hazardUntil && D.honk && !D.honk.by[name]) {
+        D.honk.by[name] = 1; D.honk.count++;
+        awardXP(ev.viewer, 5);
+        if (D.honk.count >= 3) {
+          D.hazardUntil = 0; D.honk = null; D.honkWins++;
+          state.pendingHops.push('honk');
+          setStatus('📯 HONK HONK — chat scares rush hour off!');
+          feed.push({ viewer: null, text: '📯 HONK — chat breaks rush hour: +10 cluck charge, a free hop queued.' });
+          addCharge(10);
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '📯 HONK ' + D.honk.count + '/3 — break rush hour!' });
+      }
+    } else if (word === 'BOOST') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          queueDepthFlight(viewer, 3, '🚀 BOOST!');
+          confetti(12, ['🚀', '🪶', '⭐']);
+          feed.push({ viewer: null, text: '🚀 BOOST — chat comeback! ' +
+            voters.join(', ') + ' rescue the trailing chicken: +3-lane flight queued!' });
+          setStatus('🚀 BOOST! Chat rescues the chicken with a +3-lane flight!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🚀 BOOST ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'CORN') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.cornClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        queueDepthFlight(viewer, 1, '🌽 CORN!');
+        confetti(12, ['🌽', '🪶', '⭐']);
+        feed.push({ viewer: null, text: '🌽 ' + name +
+          ' claims the golden CORN — +1-lane flight queued, and its husk shields the chicken from the next feather frenzy or rush hour.' });
+        setStatus('🌽 CORN! ' + name + ' takes the golden corn!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthChat(ev) {
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) {
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
+  }
+  function depthGift(ev) {
+    var tier = ev.tier || TikLive.tier(ev.coins);
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🌽 A golden CORN drops by the road — chat: CORN to claim it!' });
+    }
+    if (giftSide(tier, ev.coins || 0).side === 'sabotage') D.sabThisRun++;
+    else D.helpThisRun++;
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic rush hour, hazard expiry, pace expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'run' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.honk && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE the go-cheer parsing
+    // (none is 'go' or starts with 'go '), so a depth word never cheers
+    if (['CLUCK', 'DASH', 'CREEP', 'RUSH', 'HONK', 'BOOST', 'CORN'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim().toLowerCase();
     if (text === 'go' || text.indexOf('go ') === 0 || text === 'go go go') {
       state.cheers++;
@@ -555,15 +879,18 @@
       floatingText('🪶 GO! ' + viewer.name);
       if (state.cheers % 5 === 0) confetti(10, ['🪶', '📣']);
       feed.push({ viewer: viewer, text: '📣 GO GO GO!' });
+      depthChat(ev); // depth: cheers raise cluck charge
       TikLive.audio.pop();
     } else {
       state.lastEvent = 'comment:' + viewer.name;
+      depthChat(ev); // depth: chat raises cluck charge
       feed.push({ viewer: viewer, text: '💬 ' + (ev.text || '').slice(0, 42) });
     }
     render();
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise cluck charge
     state.likeProgress += batch;
     while (state.likeProgress >= SETTINGS.likeHopEvery) {
       state.likeProgress -= SETTINGS.likeHopEvery;
@@ -579,6 +906,7 @@
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop golden corn
     rememberViewer(ev.viewer); // unjoined gifters register on the strip
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
     render();
@@ -590,6 +918,7 @@
     state.lastEvent = 'follow:' + viewer.name;
     floatingText('💖 ' + viewer.name);
     feed.push({ viewer: viewer, text: '➕ followed — heart for the chicken' });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise cluck charge
     TikLive.audio.chaChing();
     render();
   });
@@ -600,6 +929,7 @@
     state.pendingHops.push('share:' + viewer.name);
     setMoment('🔁 ' + viewer.name + ' shared — free hop!');
     feed.push({ viewer: viewer, text: '🔁 shared — hop earned' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise cluck charge
     TikLive.audio.pop();
     render();
   });
@@ -664,7 +994,7 @@
       } else {
         hopForward('autopilot-dodge');
       }
-      state.nextAutoHopAt = t + SETTINGS.autoHopMs;
+      state.nextAutoHopAt = t + depthAutoHopMs();
       return;
     }
     if (t < state.nextAutoHopAt) return;
@@ -689,7 +1019,7 @@
       return;
     }
     hopForward('autopilot');
-    state.nextAutoHopAt = t + SETTINGS.autoHopMs;
+    state.nextAutoHopAt = t + depthAutoHopMs();
   }
 
   // ------------------------------------------------------------ drawing
@@ -1394,7 +1724,7 @@
     }
     // eagle shadow circles as the idle deadline nears
     var idleFor = t - state.lastProgressAt;
-    if (state.phase === 'run' && !state.flying && idleFor > SETTINGS.eagleMs - 4500) {
+    if (state.phase === 'run' && !state.flying && idleFor > SETTINGS.eagleMs * depthDelta().eagleMult - 4500) {
       var ea = t / 420, ex2 = cx + Math.cos(ea) * 190, ey2 = cy - 150 + Math.sin(ea) * 42;
       ctx.fillStyle = 'rgba(30,20,10,.4)';
       ctx.save(); ctx.translate(ex2, ey2); ctx.rotate(Math.sin(ea) * 0.5);
@@ -1499,11 +1829,12 @@
       prevBoardOrder[pair[0]] = rows.map(function (r) { return r.name; });
     });
     updateTensionAttractPrompt();
+    if (typeof renderDepth === 'function') renderDepth();
   }
   function updateTensionAttractPrompt() {
     var msg = '';
     if (state.phase === 'run') {
-      var idleLeft = SETTINGS.eagleMs - (now() - state.lastProgressAt);
+      var idleLeft = SETTINGS.eagleMs * depthDelta().eagleMult - (now() - state.lastProgressAt);
       var carNear = state.sabotageCars.filter(function (c) {
         return c.lane === state.distance && Math.abs(c.x - state.chickenX) < 3;
       })[0];
@@ -1522,11 +1853,11 @@
     tEl.style.display = msg ? 'block' : 'none';
     var cta = $('cc-cta');
     if (state.phase === 'ceremony')
-      cta.innerHTML = '🐔 New chicken soon — pick a side: 🪽 help it fly or 🚗 send a car!';
+      cta.innerHTML = '🐔 New chicken soon — 🪽 fly it or 🚗 car it · 💬 CLUCK/DASH/CREEP';
     else if (state.sabotageCars.length)
-      cta.innerHTML = '🚗 Sabotage car live! ❤️ likes / 🔁 share = hop · 🎁 medium+ = fly it out!';
+      cta.innerHTML = '🚗 Car live! ❤️/🔁 hop · 🎁 med+ fly · 💬 CLUCK 60+ · HONK rush';
     else
-      cta.innerHTML = '🎁 small = named sabotage car · 🎁 medium/large = fly forward · ❤️ likes hop · 💬 “go” cheers';
+      cta.innerHTML = '🎁 small=car · med+=fly · ❤️ hop · 💬 go cheers · CLUCK/DASH/CREEP';
     var attract = $('cc-attract');
     if (state.phase === 'run' && !state.strip.length && state.distance === 0) {
       attract.style.display = 'flex';
@@ -1549,7 +1880,7 @@
       if (lane.type === 'road' || lane.type === 'river') {
         var arr = lane.type === 'road' ? lane.cars : lane.logs;
         for (var j = 0; j < arr.length; j++) {
-          arr[j] += lane.dir * lane.speed * (lane.type === 'road' ? ramp : 1) * dt;
+          arr[j] += lane.dir * lane.speed * (lane.type === 'road' ? ramp * depthDelta().trafficMult : 1) * dt; // depth DASH/CREEP/RUSH
           if (arr[j] > COLS + 2) arr[j] -= COLS + 4;
           if (arr[j] < -2) arr[j] += COLS + 4;
         }
@@ -1574,7 +1905,7 @@
     }
     // named sabotage cars
     state.sabotageCars = state.sabotageCars.filter(function (car) {
-      car.x += car.dir * car.speed * dt;
+      car.x += car.dir * car.speed * depthDelta().trafficMult * dt; // depth DASH/CREEP/RUSH
       return car.x > -2.4 && car.x < COLS + 1.4;
     });
     while (state.sabotageCars.length < SETTINGS.sabotageCarCap &&
@@ -1617,7 +1948,7 @@
       }
       return;
     }
-    if (t - state.lastProgressAt >= SETTINGS.eagleMs) {
+    if (t - state.lastProgressAt >= SETTINGS.eagleMs * depthDelta().eagleMult) { // depth DASH/CREEP
       endRun(false, 'eagle', null);
     }
   }
@@ -1708,6 +2039,7 @@
     settings: SETTINGS,
     reset: function () {
       state = freshState();
+      if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh crossing)
       store.clear();
       $('cc-ceremony').classList.add('hidden');
       renderStrip();
@@ -1741,6 +2073,22 @@
         killer: state.killer,
         contributors: state.strip.map(function (s) { return s.name; }),
         lastEvent: state.lastEvent,
+        charge: D.charge, cluckClaims: D.cluckClaims, overflows: D.overflows,
+        dashVotes: D.dashVotes, creepVotes: D.creepVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        honk: D.honk ? D.honk.count : null, honkWins: D.honkWins,
+        hazardWins: D.hazardWins, chantVotes: D.chantVotes,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackUsed: D.comebackUsed, comebackWins: D.comebackWins,
+        sabThisRun: D.sabThisRun, helpThisRun: D.helpThisRun,
+        goldenPending: D.goldenPending, cornClaims: D.cornClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties, knockbackLanes: D.knockbackLanes,
+        flightQueueLanes: state.flightQueue.reduce(function (a, f) { return a + f.lanes; }, 0),
+        depthDelta: depthDelta(),
+        fanXP: JSON.parse(JSON.stringify(D.fans)), topFan: topFan(),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
         totalFollows: state.totalFollows, totalJoins: state.totalJoins

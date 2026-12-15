@@ -16,10 +16,40 @@ sleigh while the chat keeps adding more.
   - **Large gift** — fireworks celebration 🎆 (visual + sound only).
 - **❤️ Like** — small suction pulse toward the nearest presents: one pulse
   per 10 likes, each pulse collects 15 presents (likes are batched).
-- **💬 Comment** — no gameplay effect; the commenter's name rides on a
-  floating present.
+- **💬 Comment** — the commenter's name rides on a floating present, plus
+  the depth commands below (**UNWRAP / JINGLE / BOO / NICE / NAUGHTY**).
 - **Follow** — one-off burst of +25 presents. **Share** — small burst of
   +10 presents. **Join** — welcome only.
+
+## Depth systems
+
+- **✨ Golden Present** — every 1,000 presents *added* buries a Golden
+  Present in the pile (glowing, on-canvas pill). First viewer to comment
+  **UNWRAP** within 45 s instantly collects +500 from the pile (+15 Elf
+  XP); unclaimed, it sinks. Extra thresholds queue as pending goldens.
+- **🔔 Jingle Charge** — help builds charge (small/medium/large gift
+  +8/+14/+22, likes/follow/share/comments trickle; decays 0.5/s). Comment
+  **JINGLE** at 70+ for ×2 collecting for 20 s (+10 XP). Jingling early
+  wastes 15 charge; letting charge hit 100 **tangles the ribbons** —
+  collecting halved for 8 s.
+- **💚 The Grinch** — when the pile tops 3,000 he sneaks onto the workshop
+  roof with an empty sack. Comment **BOO** ×3 within 35 s to drive him off
+  (he drops +300 collected, booers +5 XP); too slow and he steals 15% of
+  the pile (cap 1,000). 90 s cooldown between raids.
+- **😇/😈 NICE vs NAUGHTY vote** — comment **NICE** or **NAUGHTY** (one
+  live vote per viewer, 60 s). NICE winning: collecting ×1.3. NAUGHTY
+  winning: gifts drop +30% presents. Tied = no buff.
+- **🧸 Elf ranks** — every kind of help earns Elf XP (comment 1, vote 2,
+  follow/share/small gift 5, medium 10, large 20, BOO 5, JINGLE 10,
+  UNWRAP 15, likes up to 5). Ranks: Toy Tester → Ribbon Tier (10) →
+  Penguin Wrangler (30) → Sleigh Loader (70) → Head Elf (150). Top elf
+  shows in the depth strip and the finale card; ranks persist across
+  fresh piles.
+
+All depth values are `SETTINGS` in `game.js` (`goldenEveryAdded`,
+`jingleAt`, `grinchPileAt`, `voteSeconds`, multipliers, …). Proof:
+`node tests/depth-016.mjs` (headless, screenshots
+`tests/screenshots/depth/016-*.png`).
 
 ## Game loop
 
@@ -70,7 +100,9 @@ numerically, never as DOM nodes. No unbounded DOM is created per gift.
 Edit the `SETTINGS` object at the top of `game.js`: present target
 (default 100,000), gift-to-present rate, helper durations, crane burst,
 like-pulse values, workshop upgrade list and costs, visible-present cap,
-spawn batch rate, finale length, mute (`TikLive.audio.setMuted(true)` from
+spawn batch rate, finale length, depth values (golden interval/window/
+bonus, jingle threshold/durations, grinch pile threshold/steal, vote
+window/multipliers), mute (`TikLive.audio.setMuted(true)` from
 the `?sim=1` panel), reset (`TikLive.registerGame` reset, or the Reset
 button in the `?sim=1` panel).
 

@@ -288,6 +288,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
 
   // ------------------------------------------------------------ shift flow
   function startShift() {
+    resetSessionDepth(); // depth: fresh ink/vote/pile/boost/passport/shield each shift (crew XP persists)
     state.phase = 'shift';
     state.phaseEndsAt = Date.now() + armRoundMs();
     state.score = 0; state.correct = 0; state.mistakes = 0; state.processed = 0;
@@ -431,6 +432,264 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.shiftsCompleted = saved.shiftsCompleted || 0;
   }
 
+
+  /* ---- DEPTH PASS (bespoke border-control): stamp-INK charge — INK taps
+     the ink pad (+6 ink, 5s per-viewer) and plain chat/likes/gifts/
+     shares/follows also charge it; at 60-99 INK is a GOLD STAMP for the
+     claimer (+2 pts, +3s on the shift clock, current traveller's papers
+     fully revealed, hype +1 — never an auto-stamp), at 100 unspent the
+     ink SPILLS (-1 pt, -2s). SWIFT vs CAREFUL vote, first to 3,
+     switchable, 45s (swift: shares/follows charge ink double; careful:
+     likes charge ink double). SUITCASE PILE hazard (periodic, also
+     chat-spotted PILE once 3+ booth crew stand) vs STACK x3 distinct in
+     8s (+10 ink) or the last traveller in the queue gives up and leaves.
+     BOOST x3 comeback: once the queue piles up 4+ deep (or the score
+     sinks to -2) chat boosts for +6s on the shift clock and hype +1,
+     once per shift. A GOLDEN PASSPORT to claim (PASSPORT: claimer jumps
+     to the front of the queue + shield vs the next spill/pile penalty)
+     every 5 gifts. Booth Crew XP ranks persisted in localStorage. All
+     depth words exact-match (no clash with ME/country/APPROVE/DENY),
+     no-op outside the shift (setup/results celebration guard); a new
+     shift resets depth, crew persists. ---- */
+  var CREW_KEY = '072-border-control-crew';
+  var D = { ink: 0, inkClaims: 0, overflows: 0, overflowUntil: 0,
+    swiftVotes: 0, carefulVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, stack: null, stackWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, pileCallers: {}, leftCount: 0, lastLeft: null,
+    boost: null, boostWins: 0, boostUsed: false,
+    goldenPending: 0, passportClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, inkAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Queue Rookie', 'Stamp Hand', 'Booth Pro', 'Checkpoint Captain', 'Golden Officer'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Booth Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'shift'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden passport shields the booth from the ' + reason + ' — the shift holds.' });
+    renderDepth();
+    return true;
+  }
+  function addInk(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.ink + n >= 100) {
+      D.ink = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🖋️ The ink hit 100 unspent — INK SPILL across the passport desk!' });
+      if (!consumeShield('ink spill')) {
+        state.score -= 1; state.phaseEndsAt -= 2000;
+        setMoment('🖋️ Ink spill! -1 pt, -2s — claim INK at 60-99 next time!');
+        feed.push({ viewer: null, text: '🖋️ Ink everywhere! -1 pt and -2s on the shift clock.' });
+        TikLive.audio.sad();
+        renderAll(); save();
+      }
+    } else D.ink += n;
+    renderDepth();
+  }
+  function checkBoost() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.boost || D.boostUsed) return;
+    if (state.queue.length < 4 && state.score > -2) return;
+    D.boost = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '📣 The queue is piling up — chat: BOOST x3 for +6s on the clock!' });
+    renderDepth();
+  }
+  function startPile(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.stack = { by: {}, count: 0 };
+    if (caller) D.pileCallers[caller] = (D.pileCallers[caller] || 0) + 1;
+    setMoment('🧳 SUITCASE PILE toppling — chat STACK x3 in 8s!');
+    feed.push({ viewer: null, text: '🧳 A SUITCASE PILE topples by the booth' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: STACK x3 in 8s or the last traveller in line gives up!' });
+    bcReact('search');
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.ink = 0; D.overflowUntil = 0;
+    D.swiftVotes = 0; D.carefulVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.stack = null; D.nextHazardAt = Date.now() + 50000;
+    D.boost = null; D.boostUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.inkAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.inkClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.stackWins = 0; D.hazardWins = 0; D.pileCallers = {};
+    D.leftCount = 0; D.lastLeft = null;
+    D.boostWins = 0; D.passportClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { ink: document.getElementById('d-ink'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.ink, '🖋️ INK SPILL!', 'd-bad');
+    else set(dEls.ink, D.ink >= 60 ? '🖋️ INK ' + D.ink + '!' : '🖋️ ink ' + D.ink + '/60',
+      D.ink >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '✈️SWIFT ' + D.swiftVotes + '·🔎CAREFUL ' + D.carefulVotes +
+      (D.mode === 'swift' ? ' ✈️' : D.mode === 'careful' ? ' 🔎' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🧳 STACK ' + (D.stack ? D.stack.count : 0) + '/3', 'd-bad');
+    else if (D.boost) set(dEls.context, '📣 BOOST ' + D.boost.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ PASSPORT ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ passport ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Booth Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🛂 no shift running — hold that word for the booth.' }); return; }
+    if (word === 'INK') {
+      if (D.ink >= 60) {
+        D.ink = 0; D.inkClaims++; awardXP(ev.viewer, 10);
+        state.score += 2; state.phaseEndsAt += 3000; state.hype++;
+        if (state.current) {
+          state.current.searched = true;
+          state.current.hint = state.current.status === 'wanted'
+            ? '🖋️ GOLD STAMP reveal: this traveller IS wanted! 🚨'
+            : state.current.status === 'legit'
+              ? '🖋️ GOLD STAMP reveal: papers are clean — legit! ✅'
+              : '🖋️ GOLD STAMP reveal: papers are ' + state.current.status + ' — deny! 🔎';
+        }
+        setMoment('🖋️ GOLD STAMP! ' + name + ' claims the ink: +2 pts, +3s, papers revealed!');
+        feed.push({ viewer: null, text: '🖋️ INK — ' + name +
+          ' lands the GOLD STAMP: +2 pts, +3s, and the papers glow with the truth (streamer still stamps)!' });
+        burst('🖋️', 10);
+        TikLive.audio.chaChing();
+        renderAll(); save();
+      } else if (Date.now() - (D.inkAt[name] || 0) >= 5000) {
+        D.inkAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🖋️ taps the ink pad — ink ' + (D.ink + 6) + '/60 (INK lands at 60-99).' });
+        addInk(6);
+      }
+    } else if (word === 'SWIFT' || word === 'CAREFUL') {
+      var side = word === 'SWIFT' ? 'swift' : 'careful';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'swift') D.swiftVotes--; else if (prev === 'careful') D.carefulVotes--;
+        D.voters[name] = side;
+        if (side === 'swift') D.swiftVotes++; else D.carefulVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'swift' ? '✈️ SWIFT' : '🔎 CAREFUL') +
+          ' — SWIFT ' + D.swiftVotes + ' · CAREFUL ' + D.carefulVotes + ' (first to 3 sets the booth style).' });
+        if (D.swiftVotes >= 3 || D.carefulVotes >= 3) {
+          D.mode = D.swiftVotes >= 3 ? 'swift' : 'careful';
+          D.modeUntil = Date.now() + 45000;
+          D.swiftVotes = 0; D.carefulVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'swift'
+            ? '✈️ SWIFT for 45s — every share/follow charges ink double, queue flying.'
+            : '🔎 CAREFUL for 45s — every like charges ink double, eyes on the papers.' });
+        }
+      }
+    } else if (word === 'PILE') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🧳 no pile in sight — gather 3 booth crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🧳 the suitcases stand neat — no pile right now.' });
+      else startPile(name);
+    } else if (word === 'STACK') {
+      if (Date.now() < D.hazardUntil && D.stack && !D.stack.by[name]) {
+        D.stack.by[name] = 1; D.stack.count++;
+        awardXP(ev.viewer, 5);
+        if (D.stack.count >= 3) {
+          D.hazardUntil = 0; D.stack = null; D.stackWins++;
+          setMoment('🧳 Suitcases stacked — queue safe, keep stamping!');
+          feed.push({ viewer: null, text: '🧳 STACK — crew restacks the suitcases, the queue stands, +10 ink.' });
+          addInk(10);
+        } else feed.push({ viewer: ev.viewer, text: '🧳 STACK ' + D.stack.count + '/3 — stack the suitcases!' });
+      }
+    } else if (word === 'BOOST') {
+      if (D.boost && !D.boost.by[name]) {
+        D.boost.by[name] = 1; D.boost.count++;
+        awardXP(ev.viewer, 10);
+        if (D.boost.count >= 3) {
+          D.boost = null; D.boostUsed = true; D.boostWins++;
+          state.phaseEndsAt += 6000; state.hype++;
+          setMoment('📣 BOOST! +6s on the shift clock — stamp, stamp, stamp!');
+          feed.push({ viewer: null, text: '📣 BOOST — chat buys +6s on the shift clock for the queued travellers!' });
+          burst('🎉', 10);
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '📣 BOOST ' + D.boost.count + '/3 — boost the booth!' });
+      }
+    } else if (word === 'PASSPORT') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.passportClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var where = inLine(name);
+        if (where === -1) joinQueue(ev, null, { vip: true });
+        else if (where !== 'current' && where > 0) {
+          var moved = state.queue.splice(where, 1)[0];
+          moved.vip = true;
+          state.queue.unshift(moved);
+          refreshDecoys();
+        }
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN PASSPORT — front of the queue, ' +
+          'and its shine shields the booth from the next ink spill or suitcase pile.' });
+        burst('✨', 11);
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic suitcase pile, hazard expiry, booth-style expiry, boost watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startPile(null);
+    if (depthActive() && D.stack && now >= D.hazardUntil) {
+      D.stack = null; D.hazardWins++;
+      if (!consumeShield('suitcase pile')) {
+        if (state.queue.length) {
+          var left = state.queue.pop();
+          D.leftCount++; D.lastLeft = left.name;
+          setMoment('🧳 The pile topples — ' + left.name + ' gives up and leaves the queue!');
+          feed.push({ viewer: null, text: '🧳 The suitcase pile topples — ' + left.name +
+            ' at the back of the queue gives up and leaves!' });
+          refreshDecoys();
+        } else {
+          state.score -= 1;
+          feed.push({ viewer: null, text: '🧳 The suitcase pile topples over the desk — -1 pt!' });
+        }
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkBoost();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   function countryFromText(text) {
     var lower = ' ' + String(text || '').toLowerCase() + ' ';
@@ -444,6 +703,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['INK', 'SWIFT', 'CAREFUL', 'PILE', 'STACK', 'BOOST', 'PASSPORT'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     if (words.indexOf('approve') !== -1 || words.indexOf('deny') !== -1) {
       var verdict = words.indexOf('approve') !== -1 ? 'approve' : 'deny';
@@ -461,11 +724,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
       joinQueue(ev, country);
       return;
     }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addInk(3); // depth: plain chat charges the ink
+    }
     feed.push({ viewer: ev.viewer, text: '💬 watches the booth — comment ME to line up! 🛂' });
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addInk(Math.min(D.mode === 'careful' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'careful' ? 2 : 1))); // depth: likes charge ink (CAREFUL doubles)
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerOvertime);
     if (batches > 0) {
@@ -492,6 +760,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
       (state.gifters[ev.viewer.name] = { name: ev.viewer.name, photoUrl: ev.viewer.photoUrl || '', coins: 0, gifts: 0 });
     g.coins += ev.coins || 0;
     g.gifts++;
+    if (depthActive()) { // depth: gifts charge ink, earn XP, drop golden passports
+      if (tier === 'large') { awardXP(ev.viewer, 20); addInk(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addInk(10); }
+      else { awardXP(ev.viewer, 5); addInk(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN PASSPORT — first PASSPORT takes it (front of queue + shield).' });
+      }
+      renderDepth();
+    }
     var t = state.current;
     if (tier === 'small') {
       // Tip: papers glow, revealing one hint about the current traveller.
@@ -554,6 +833,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addInk(D.mode === 'swift' ? 10 : 5); } // depth: shares charge ink (SWIFT doubles)
     var where = inLine(ev.viewer.name);
     if (where === -1) {
       joinQueue(ev, null);
@@ -571,6 +851,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addInk(D.mode === 'swift' ? 10 : 5); } // depth: follows charge ink (SWIFT doubles)
     if (inLine(ev.viewer.name) === -1) joinQueue(ev, null);
     else feed.push({ viewer: ev.viewer, text: '➕ followed — already in line!' });
     renderAll();
@@ -1275,12 +1556,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
         lastStamp: state.lastStamp, results: state.results,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        timeLeftSec: Math.max(0, Math.ceil((state.phaseEndsAt - Date.now()) / 1000)),
+        ink: D.ink, inkClaims: D.inkClaims, overflows: D.overflows,
+        swiftVotes: D.swiftVotes, carefulVotes: D.carefulVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        stack: D.stack ? D.stack.count : null,
+        stackWins: D.stackWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topPileCaller: (function () { var t = topOf(D.pileCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        leftCount: D.leftCount, lastLeft: D.lastLeft,
+        boost: D.boost ? D.boost.count : null,
+        boostWins: D.boostWins, boostUsed: D.boostUsed,
+        goldenPending: D.goldenPending, passportClaims: D.passportClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       var best = state.bestScore;
       state = freshState();
+      resetDepthAll();
       state.bestScore = best;
       $('bc-results').classList.add('hidden');
       $('bc-alarm').classList.add('hidden');

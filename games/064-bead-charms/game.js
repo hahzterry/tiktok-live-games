@@ -276,7 +276,7 @@
     var entry = state.current;
     $('bc-shine').classList.add('hidden');
     state.gallery.push({ name: entry.viewer.name, shape: entry.shape,
-      cells: entry.cells, auto: entry.auto });
+      cells: entry.cells, auto: entry.auto, glitter: !!entry.glitter });
     state.charmsFinished++;
     if (!entry.auto) state.sessionCharms++;
     feed.push({ viewer: entry.viewer, text: '🖼️ ' + SHAPES[entry.shape].icon + ' ' +
@@ -302,6 +302,7 @@
   }
   function newSession() {
     refreshGoal14(); /*pass14 goal*/
+    resetSessionDepth(); // depth: fresh sparkle/vote/paw/thread/bead/shield each gallery wall (crew XP persists)
     $('bc-session').classList.add('hidden');
     state.gallery = [];
     state.sessionCharms = 0;
@@ -535,6 +536,245 @@
     }
   }
 
+  /* ---- DEPTH PASS (bespoke bead charms): SPARKLE (glitter dust) — TWEEZE
+     taps the tweezers (+6 sparkle, 5s per-viewer) and normal chat/likes/
+     gifts/shares/follows also charge it; at 60-99 TWEEZE is a tweezer
+     flurry (+24 beads placed, current charm glittered, +15 supporter pts
+     for the claimer), at 100 unspent the BEADS SPILL (-16 placed beads).
+     PASTEL vs NEON finish vote, first to 3, switchable, 45s (pastel: likes
+     charge sparkle double; neon: gifts +5 sparkle and +5 supporter pts).
+     Studio-cat PAW hazard (periodic, also chat-spotted PAW once 3+ bead
+     crew stand) vs SHOO x3 distinct in 8s (+10 sparkle) or the paw scatters
+     -20 placed beads and knocks the top supporter -10 pts. THREAD x3
+     comeback: once 4+ viewers wait in the queue, the back-of-the-line
+     viewer is threaded to the front (+20 supporter pts), once per gallery
+     session. A GOLDEN BEAD to claim (BEAD: front of the queue with a star
+     charm, +20 supporter pts, shield vs the next spill/paw penalty) every
+     5 gifts. Bead Crew XP ranks persisted in localStorage. All depth words
+     exact-match (never "me"), no-op while the gallery celebrates. ---- */
+  var CREW_KEY = '064-bead-charms-crew';
+  var D = { sparkle: 0, tweezeClaims: 0, spills: 0, spillUntil: 0,
+    pastelVotes: 0, neonVotes: 0, mode: null, modeUntil: 0, voters: {},
+    paws: 0, lastPawAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, pawWins: 0,
+    nextPawAt: Date.now() + 50000, pawCallers: {},
+    thread: null, threadWins: 0, threadUsed: false,
+    goldenPending: 0, beadClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, tweezeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Bead Sorter', 'Pegboard Hand', 'Tweezer Pro', 'Glitter Artist', 'Charm Master'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Bead Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'session-complete'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden bead shields the pegboard from the ' + reason + ' — every bead holds.' });
+    renderDepth();
+    return true;
+  }
+  function scatterBeads(n) {
+    if (state.current && state.phase === 'making') {
+      state.current.placed = Math.max(0, state.current.placed - n);
+      drawBoard(); renderHud(); renderSide();
+    }
+  }
+  function addSparkle(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.sparkle + n >= 100) {
+      D.sparkle = 0; D.spills++; D.spillUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🫙 The sparkle hit 100 unspent — the bead jar spills across the table!' });
+      if (!consumeShield('bead spill')) {
+        scatterBeads(16);
+        feed.push({ viewer: null, text: '🧵 Beads bounce off the pegboard — 16 placed beads scattered.' });
+      }
+    } else D.sparkle += n;
+    renderDepth();
+  }
+  function realQueued() { return state.queue.filter(function (e) { return !e.auto; }); }
+  function checkThread() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.thread || D.threadUsed) return;
+    var waiting = realQueued();
+    if (waiting.length < 4) return;
+    var target = waiting[waiting.length - 1].viewer.name;
+    D.thread = { by: {}, count: 0, target: target };
+    feed.push({ viewer: null, text: '🧵 ' + target + ' waits at the back of a ' + waiting.length +
+      '-viewer queue — chat: THREAD x3 to thread them to the front!' });
+    renderDepth();
+  }
+  function startPaw(caller) {
+    var now = Date.now();
+    D.lastPawAt = now; D.hazardUntil = now + 8000; D.paws++;
+    D.nextPawAt = now + 60000;
+    D.shoo = { by: {}, count: 0 };
+    if (caller) D.pawCallers[caller] = (D.pawCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🐾 The studio cat lifts a PAW over the pegboard' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: SHOO x3 in 8s or beads scatter!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.sparkle = 0; D.spillUntil = 0;
+    D.pastelVotes = 0; D.neonVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.shoo = null; D.nextPawAt = Date.now() + 50000;
+    D.thread = null; D.threadUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.tweezeAt = {};
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.tweezeClaims = 0; D.spills = 0;
+    D.paws = 0; D.lastPawAt = 0; D.shooWins = 0; D.pawWins = 0; D.pawCallers = {};
+    D.threadWins = 0; D.beadClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { sparkle: document.getElementById('d-sparkle'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.spillUntil) set(dEls.sparkle, '🫙 BEAD SPILL!', 'd-bad');
+    else set(dEls.sparkle, D.sparkle >= 60 ? '✨ TWEEZE ' + D.sparkle + '!' : '✨ sparkle ' + D.sparkle + '/60',
+      D.sparkle >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌸PASTEL ' + D.pastelVotes + '·💡NEON ' + D.neonVotes +
+      (D.mode === 'pastel' ? ' 🌸' : D.mode === 'neon' ? ' 💡' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐾 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.thread) set(dEls.context, '🧵 THREAD ' + D.thread.target.slice(0, 8) + ' ' + D.thread.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🏆 BEAD ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '🏆 bead ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Bead Crew XP', '');
+  }
+  // Depth words are exact-match only ("tweeze please" stays normal chat).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🖼️ the gallery is celebrating — hold that word for the next wall.' }); return; }
+    if (word === 'TWEEZE') {
+      if (D.sparkle >= 60) {
+        D.sparkle = 0; D.tweezeClaims++; awardXP(ev.viewer, 10);
+        addSupport(name, viewerObj(ev), 15);
+        if (state.current) state.current.glitter = true;
+        feed.push({ viewer: null, text: '✨ TWEEZE — ' + name + ' tweezer-flurries 24 beads onto the pegboard' +
+          (state.current ? ' and glitters ' + state.current.viewer.name + '\'s charm' : '') + ', +15 supporter pts.' });
+        burst(['✨', '🌸', '✨'], 7);
+        TikLive.audio.beep(880, 300);
+        placeBeads(24);
+        renderAll();
+      } else if (Date.now() - (D.tweezeAt[name] || 0) >= 5000) {
+        D.tweezeAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🥢 taps the tweezers — sparkle ' + (D.sparkle + 6) + '/60 (TWEEZE flurries at 60-99).' });
+        addSparkle(6);
+      }
+    } else if (word === 'PASTEL' || word === 'NEON') {
+      var side = word === 'PASTEL' ? 'pastel' : 'neon';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'pastel') D.pastelVotes--; else if (prev === 'neon') D.neonVotes--;
+        D.voters[name] = side;
+        if (side === 'pastel') D.pastelVotes++; else D.neonVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'pastel' ? '🌸 PASTEL' : '💡 NEON') +
+          ' — PASTEL ' + D.pastelVotes + ' · NEON ' + D.neonVotes + ' (first to 3 sets the bead finish).' });
+        if (D.pastelVotes >= 3 || D.neonVotes >= 3) {
+          D.mode = D.pastelVotes >= 3 ? 'pastel' : 'neon';
+          D.modeUntil = Date.now() + 45000;
+          D.pastelVotes = 0; D.neonVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'pastel'
+            ? '🌸 PASTEL finish for 45s — every like charges sparkle double, soft and sweet.'
+            : '💡 NEON finish for 45s — every gift charges +5 bonus sparkle and +5 supporter pts.' });
+        }
+      }
+    } else if (word === 'PAW') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🐾 the studio cat is asleep — gather 3 bead crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastPawAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐾 the cat settles back onto its cushion.' });
+      else startPaw(name);
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          feed.push({ viewer: null, text: '🛡️ SHOO — the studio cat hops down, pegboard safe, +10 sparkle.' });
+          addSparkle(10);
+        } else feed.push({ viewer: ev.viewer, text: '🐾 SHOO ' + D.shoo.count + '/3 — shoo the cat!' });
+      }
+    } else if (word === 'THREAD') {
+      if (D.thread && !D.thread.by[name]) {
+        D.thread.by[name] = 1; D.thread.count++;
+        awardXP(ev.viewer, 10);
+        if (D.thread.count >= 3) {
+          var target = D.thread.target;
+          D.thread = null; D.threadUsed = true; D.threadWins++;
+          var idx = findQueued(target);
+          if (idx === -1) { // target already started/finished: thread the new back of line
+            var waiting = realQueued();
+            if (waiting.length) { target = waiting[waiting.length - 1].viewer.name; idx = findQueued(target); }
+          }
+          if (idx !== -1) {
+            var entry = state.queue.splice(idx, 1)[0];
+            state.queue.unshift(entry);
+          }
+          addSupport(target, TikLive.viewerFrom(target), 20);
+          feed.push({ viewer: null, text: '🧵 THREAD — ' + target + ' is threaded from the back of the queue to the front, +20 supporter pts!' });
+          burst(['🧵', '✨', '🌸'], 7);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🧵 THREAD ' + D.thread.count + '/3 — thread ' + D.thread.target + ' forward.' });
+      }
+    } else if (word === 'BEAD') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.beadClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        addSupport(name, viewerObj(ev), 20);
+        if (state.current && !state.current.auto && state.current.viewer.name === name) {
+          state.current.glitter = true;
+          feed.push({ viewer: null, text: '🏆 ' + name + ' takes the GOLDEN BEAD — their charm glitters on the pegboard, +20 supporter pts, and its shine shields the board from the next spill or paw.' });
+        } else {
+          var qIdx = findQueued(name);
+          var beadEntry;
+          if (qIdx !== -1) {
+            beadEntry = state.queue.splice(qIdx, 1)[0];
+            beadEntry.shape = 'star'; beadEntry.cells = glyphCells(beadEntry); beadEntry.placed = 0;
+            tryPhotoPattern(beadEntry);
+          } else {
+            beadEntry = makeEntry(viewerObj(ev), 'star', { giftTier: 'golden' });
+          }
+          beadEntry.glitter = true;
+          state.queue.unshift(beadEntry);
+          feed.push({ viewer: null, text: '🏆 ' + name + ' takes the GOLDEN BEAD — front of the queue with a ⭐ star charm, +20 supporter pts, and its shine shields the board from the next spill or paw.' });
+          maybeStartNext();
+        }
+        burst(['🏆', '✨', '⭐'], 8);
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+
   // ------------------------------------------------------------ events
   var likeMeter = TikLive.createLikeMeter(600, function (batch) {
     var extra = Math.min(SETTINGS.likeBeadsCap, Math.round(batch * SETTINGS.likeBeadsPerLike));
@@ -545,6 +785,13 @@
   });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['TWEEZE', 'PASTEL', 'NEON', 'PAW', 'SHOO', 'THREAD', 'BEAD'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addSparkle(3); // depth: chat charges the sparkle
+    }
     var text = String(ev.text || '').trim().toLowerCase();
     if (text === SETTINGS.joinKeyword || text.indexOf(SETTINGS.joinKeyword + ' ') === 0) {
       joinQueue(ev, '"me"');
@@ -555,6 +802,8 @@
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
+    if (depthActive()) addSparkle(Math.min(D.mode === 'pastel' ? 20 : 10,
+      Math.floor((ev.count || 1) / 20) * (D.mode === 'pastel' ? 2 : 1))); // depth: likes charge sparkle (PASTEL doubles)
     addSupport(ev.viewer.name, viewerObj(ev), Math.ceil((ev.count || 1) / 10));
     likeMeter.add(ev.count || 1);
   });
@@ -565,7 +814,19 @@
         var tier = TikLive.tier(ev.coins);
         var shape = SETTINGS.giftShapes[tier];
         var name = ev.viewer.name;
-        addSupport(name, viewerObj(ev), tier === 'small' ? 10 : tier === 'medium' ? 30 : 80);
+        if (depthActive()) { // depth: gifts charge sparkle, earn XP, raise golden beads
+          if (tier === 'large') { awardXP(ev.viewer, 20); addSparkle(14 + (D.mode === 'neon' ? 5 : 0)); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addSparkle(10 + (D.mode === 'neon' ? 5 : 0)); }
+          else { awardXP(ev.viewer, 5); addSparkle(6 + (D.mode === 'neon' ? 5 : 0)); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '🏆 Every 5th gift raises a GOLDEN BEAD — first BEAD takes it (front + shield).' });
+          }
+          renderDepth();
+        }
+        addSupport(name, viewerObj(ev), (tier === 'small' ? 10 : tier === 'medium' ? 30 : 80) +
+          (depthActive() && D.mode === 'neon' ? 5 : 0)); // depth: NEON gift supporter bonus
         // Already on the pegboard? Upgrade the live charm's shape.
         if (state.current && !state.current.auto && state.current.viewer.name === name) {
           var placed = state.current.placed;
@@ -609,6 +870,7 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addSparkle(5); } // depth: shares charge the sparkle
     addSupport(ev.viewer.name, viewerObj(ev), 5);
     if (!joinQueue(ev, 'share')) {
       feed.push({ viewer: ev.viewer, text: '🔁 shared the studio — thank you! 🌸' });
@@ -616,6 +878,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addSparkle(5); } // depth: follows charge the sparkle
     addSupport(ev.viewer.name, viewerObj(ev), 5);
     if (!joinQueue(ev, 'follow')) {
       feed.push({ viewer: ev.viewer, text: '➕ followed the studio — welcome! 🌸' });
@@ -635,6 +898,32 @@
     else if (state.phase === 'session-complete' && now >= state.phaseEndsAt) newSession();
     else if (state.phase === 'making') placeBeads(SETTINGS.beadsPerTick);
   }, SETTINGS.tickMs);
+  // depth: periodic cat paw, hazard expiry, finish-mode expiry, thread watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextPawAt && now >= D.hazardUntil && now - D.lastPawAt >= 20000) startPaw(null);
+    if (depthActive() && D.shoo && now >= D.hazardUntil) {
+      D.shoo = null; D.pawWins++;
+      feed.push({ viewer: null, text: '🐾 The studio cat bats the pegboard — 20 placed beads scatter, top supporter knocked -10 pts.' });
+      if (!consumeShield('cat paw')) {
+        scatterBeads(20);
+        var topSup = null;
+        for (var sn in state.supporters) {
+          if (!topSup || state.supporters[sn].points > state.supporters[topSup].points) topSup = sn;
+        }
+        if (topSup) {
+          state.supporters[topSup].points = Math.max(0, state.supporters[topSup].points - 10);
+          renderLeaderboard();
+        }
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkThread();
+    renderDepth();
+  }, 250);
   setInterval(function () { save(); }, SETTINGS.saveIntervalMs);
 
   // ------------------------------------------------------------ canvas art
@@ -1265,6 +1554,37 @@
       bcPill(692, 874, 'comment me!', '#f472b6');
     }
 
+    // ---- depth visuals: cat paw alert, golden bead, thread call, glitter ----
+    // Drawn in the floor gap under the pegboard (scene top strip is covered
+    // by the DOM board/side panel and engine legend/MVP pills).
+    if (typeof D !== 'undefined' && D) {
+      if (Date.now() < D.hazardUntil) {
+        var pawX = 318 + Math.sin(t / 240) * 20;
+        bcEll(pawX, 672, 30, 23, '#f59e0b');
+        [[-34, -16], [-12, -26], [12, -26], [34, -16]].forEach(function (o) {
+          bcEll(pawX + o[0], 672 + o[1], 11, 14, '#f59e0b');
+          bcEll(pawX + o[0], 672 + o[1] + 3, 6, 8, '#f9a8d4');
+        });
+        bcEll(pawX, 678, 17, 12, '#f9a8d4');
+        bcPill(572, 668, '🐾 SHOO x3!', '#e11d48');
+      } else if (D.goldenPending > 0) {
+        var gy = 668 + Math.sin(t / 420) * 5;
+        bcCirc(348, gy, 19, '#f59e0b');
+        bcCirc(341, gy - 7, 6, '#fff7ed');
+        bcCirc(348, gy, 6, 'rgba(124,45,18,.45)');
+        bcPill(572, 668, '🏆 BEAD = golden bead!', '#f59e0b');
+      } else if (D.thread) {
+        bcPill(516, 668, '🧵 THREAD x3 for ' + D.thread.target.slice(0, 10) + '!', '#38bdf8');
+      } else if (D.shield) {
+        bcCirc(348, 668, 15, 'rgba(251,191,36,.85)');
+        bcCirc(343, 662, 5, '#fff7ed');
+        bcPill(572, 668, '✨ golden shield up', '#f59e0b');
+      }
+      if (state.current && state.current.glitter && state.phase === 'making' && Math.random() < 0.3) {
+        bcSpawn('sparkle', 320, 360, 2, 420);
+      }
+    }
+
     // ---- particles ----
     bcParts = bcParts.filter(function (p) { return p.life > 0; });
     bcParts.forEach(function (p) {
@@ -1298,7 +1618,7 @@
   // ------------------------------------------------------------ boot
   restore();
   startNext();
-  renderAll();
+  renderAll(); renderDepth();
   feed.push({ viewer: null, text: '🧵 Welcome to the bead studio! Comment "me", follow or share for a free charm 🌸' });
 
   var demoPhoto = 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -1491,20 +1811,45 @@
         current: state.current ? {
           name: state.current.viewer.name, shape: state.current.shape,
           placed: state.current.placed, total: state.current.cells.length,
-          auto: state.current.auto, photoSampled: state.current.photoSampled
+          auto: state.current.auto, photoSampled: state.current.photoSampled,
+          glitter: !!state.current.glitter
         } : null,
         queue: state.queue.map(function (e) {
-          return { name: e.viewer.name, shape: e.shape, giftTier: e.giftTier };
+          return { name: e.viewer.name, shape: e.shape, giftTier: e.giftTier,
+            auto: e.auto, glitter: !!e.glitter };
         }),
         queueCount: state.queue.length,
-        gallery: state.gallery.map(function (g) { return { name: g.name, shape: g.shape }; }),
+        gallery: state.gallery.map(function (g) {
+          return { name: g.name, shape: g.shape, glitter: !!g.glitter };
+        }),
         galleryCount: state.gallery.length,
         sessionCharms: state.sessionCharms, galleryTarget: SETTINGS.galleryTarget,
         sessionsCompleted: state.sessionsCompleted,
         charmsFinished: state.charmsFinished,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        supporters: (function () { var o = {}; for (var n in state.supporters)
+          o[n] = state.supporters[n].points; return o; })(),
+        sparkle: D.sparkle, tweezeClaims: D.tweezeClaims, spills: D.spills,
+        pastelVotes: D.pastelVotes, neonVotes: D.neonVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        paws: D.paws, pawActive: Date.now() < D.hazardUntil,
+        shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, pawWins: D.pawWins,
+        pawInMs: Math.max(0, D.nextPawAt - Date.now()),
+        topPawCaller: (function () { var t = topOf(D.pawCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        thread: D.thread ? D.thread.count : null,
+        threadTarget: D.thread ? D.thread.target : null,
+        threadWins: D.threadWins, threadUsed: D.threadUsed,
+        goldenPending: D.goldenPending, beadClaims: D.beadClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
@@ -1512,8 +1857,9 @@
       $('bc-session').classList.add('hidden');
       $('bc-shine').classList.add('hidden');
       store.clear();
+      resetDepthAll();
       startNext();
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

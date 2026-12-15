@@ -73,3 +73,33 @@ regrow gift (counter rises by the configured amount, capped at the
 starting total), a mower gift, a tractor gift, share (wildflowers),
 follow (cutting burst), and a second flag comment. The harness asserts
 game state changes after the sequence.
+
+## Depth pass (chat-command systems)
+
+A command strip above the CTA shows live state for five added systems;
+every command comment still plants/repositions your flag:
+
+- **🎯 AIM LEFT / CENTER / RIGHT** — majority vote (15s window, tie goes to
+  the latest call) fences the trimmer's sweep into that third of the meadow
+  and boosts hand cutting (base + likes) by +25%. Your flag plants in the
+  zone you called. Per-viewer 4s cooldown.
+- **🌧️ RAIN / ☀️ SUN weather tug** — 3 distinct RAIN votes summon a 20s
+  shower: grass regrows +400/s (can outpace the trimmer — the counter
+  rises) and machines bog down to 70% in the mud. 3 distinct SUN votes
+  clear rain; 3 SUN in clear weather trigger a 20s HEATWAVE: hand cutting
+  +40% and regrow gifts wilt to half. Repeat voters never double-count.
+- **✨ Golden patch DIG** — every 25,000 blades cut, a golden patch glints
+  in the meadow for 25s. 5 distinct viewers typing DIG unearth it:
+  −5,000 blades instantly. Un-dug patches sink (counted as missed).
+- **👑 Crew ranks** — points from gifts (20/40), follows (5), DIG (3, +10
+  for the unearther), AIM/weather votes (2), flags and likes (1, cooldowns)
+  promote Sprout 🌱 → Trimmer ✂️ (10) → Mower Captain 🚜 (30) → Meadow
+  Legend 👑 (70). Rank recolours your flag pennant, shows in the win
+  screen, and scales the follow burst (+500 per tier).
+- **🌸 Bloom seed bank** — shares are no longer cosmetic: each banks a
+  seed, and 8 seeds bloom — −4,000 blades plus a 20s Bloom Shield that
+  fizzles regrow gifts (and rain regrowth) without spending their cooldown.
+
+Tuning lives in `SETTINGS` (`aimBoost`, `weatherVotes`, `rainRegrowPerSec`,
+`patchEveryCut`, `bloomSeeds`, …). Depth proof: `node tests/depth-009.mjs`
+(25 checks; screenshots in `tests/screenshots/depth/009-*.png`).

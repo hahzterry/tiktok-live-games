@@ -101,7 +101,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     stormBringers: {},          // viewer name -> windows spawned
     giftedViewers: {},          // viewer name -> true (for the MORE rule)
     moreUsedThisRound: {},      // viewer name -> true
-    latestGifter: null
+    latestGifter: null,
+    bonusScore: 0               // depth: golden-error bonus on top of closed+rounds
   };
   var store = TikLive.createStore(SETTINGS.gameId);
   var feed = TikLive.feed(5);
@@ -125,7 +126,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   document.getElementById('es-feed').appendChild(feed.root);
 
   // ------------------------------------------------------------ helpers
-  function score() { return state.totalClosed + state.roundsSurvived; }
+  function score() { return state.totalClosed + state.roundsSurvived + state.bonusScore; }
   function fmtTime(ms) {
     var s = Math.max(0, Math.ceil(ms / 1000));
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -134,7 +135,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     return SETTINGS.errorMessages[Math.floor(Math.random() * SETTINGS.errorMessages.length)];
   }
   function ambientInterval() {
-    return Math.round(SETTINGS.ambientIntervalMs * Math.pow(SETTINGS.ambientRampPerRound, state.round - 1));
+    var base = Math.round(SETTINGS.ambientIntervalMs * Math.pow(SETTINGS.ambientRampPerRound, state.round - 1));
+    return D.mode === 'shield' ? base * 2 : base; // depth: SHIELD vote slows the drip
   }
   function ding() {
     var now = Date.now();
@@ -151,6 +153,240 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
   }
 
+
+  // ------------------------------------------------------------ DEPTH PASS
+  // Bespoke depth for the antagonist loop (chat floods, streamer closes):
+  //  GLITCH meter charged by chat action; exact GLITCH at 60-99 unleashes a
+  //  4-window wave, hitting 100 unspent REBOOTS the desktop (wipes up to 6
+  //  oldest windows + the queue). CHAOS/SHIELD mode vote (3 votes switch:
+  //  CHAOS = +1 window per gift, SHIELD = ambient drip halved + GLITCH wave
+  //  halved). Periodic VIRUS hazard (also unleashed by exact VIRUS) spawns a
+  //  virus window every 2.5s for 15s unless ANTIVIRUS x3 distinct stops it;
+  //  expiry drops a boss. RESTORE x3 comeback: after a reboot it respawns 3
+  //  wiped windows, after game over it revives the round with 10s. Every 5th
+  //  gift drops a GOLDEN error (close it: +5s, +4 bonus score). Storm Crew
+  //  XP/ranks from actions, persisted in localStorage. Keywords are exact-
+  //  word only and never collide with the existing MORE comment rule.
+  var CREW_KEY = '037-error-storm-storm-crew';
+  var RANKS = [[0, 'Script Kiddie'], [10, 'Popup Pusher'], [25, 'Glitch Gremlin'],
+    [50, 'Virus Baron'], [100, 'Storm Overlord']];
+  var D = {
+    glitch: 0, glitches: 0, reboots: 0,
+    mode: null, chaosVotes: 0, shieldVotes: 0, voted: {}, modeSwitches: 0,
+    hazardActive: false, hazardRemainingMs: 0, virusSpawnInMs: 0,
+    antivirusViewers: {}, hazards: 0, antivirusWins: 0, hazardExpiries: 0,
+    hazardInMs: 35000, hazardCooldownUntil: 0, virusCallers: {},
+    restore: null, restores: 0,
+    goldensSpawned: 0, goldensClosed: 0,
+    crew: {}
+  };
+  try { D.crew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}') || {}; } catch (e) { D.crew = {}; }
+  function rankFor(xp) {
+    var r = 0;
+    for (var i = 0; i < RANKS.length; i++) if (xp >= RANKS[i][0]) r = i;
+    return r;
+  }
+  function awardXp(name, xp) {
+    if (!name || !xp) return;
+    var c = D.crew[name] || (D.crew[name] = { xp: 0 });
+    c.xp += xp;
+    try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {}
+  }
+  function topCrew() {
+    var best = null;
+    Object.keys(D.crew).forEach(function (name) {
+      if (!best || D.crew[name].xp > best.xp) best = { name: name, xp: D.crew[name].xp };
+    });
+    if (best) { best.rank = rankFor(best.xp); best.rankName = RANKS[best.rank][1]; }
+    return best;
+  }
+  function chargeGlitch(n) {
+    if (!n || state.phase === 'over') return;
+    D.glitch += n;
+    if (D.glitch >= 100) rebootDesktop();
+  }
+  function rebootDesktop() {
+    D.glitch = 0;
+    D.reboots++;
+    state.queue = []; // queued spawns are lost progress too
+    var targets = state.windows.slice().sort(function (a, b) {
+      return (a.boss ? 2 : a.golden ? 1 : 0) - (b.boss ? 2 : b.golden ? 1 : 0);
+    }).slice(0, 6);
+    targets.forEach(function (win) { closeWindow(win, true); });
+    if (targets.length) {
+      D.restore = { kind: 'reboot', wiped: targets.length, count: 0, viewers: {}, remainingMs: 20000 };
+    }
+    feed.push({ viewer: null, text: '🔌 GLITCH OVERLOAD — desktop rebooted, ' + targets.length + ' errors wiped! RESTORE x3 brings 3 back!' });
+    TikLive.audio.sad();
+    renderHud();
+  }
+  function startHazard(viewer, force) {
+    if (D.hazardActive) return false;
+    if (!force && Date.now() < D.hazardCooldownUntil) return false;
+    ensureRound();
+    if (state.phase === 'over') return false;
+    D.hazardActive = true;
+    D.hazardRemainingMs = 15000;
+    D.virusSpawnInMs = 2500;
+    D.antivirusViewers = {};
+    D.hazards++;
+    if (viewer && viewer.name) {
+      D.virusCallers[viewer.name] = (D.virusCallers[viewer.name] || 0) + 1;
+      awardXp(viewer.name, 5);
+    }
+    spawnWindow({ viewer: viewer || { name: 'VIRUS', photoUrl: '' }, title: 'VIRUS!', message: 'A popup virus is loose! Chat ANTIVIRUS x3 to stop it!', source: 'virus' });
+    feed.push({ viewer: viewer, text: '🦠 POPUP VIRUS loose — ANTIVIRUS x3 within 15s or a BOSS drops!' });
+    TikLive.audio.beep(220, 220);
+    renderHud();
+    return true;
+  }
+  function endHazard(countered) {
+    D.hazardActive = false;
+    D.hazardInMs = 45000;
+    D.hazardCooldownUntil = Date.now() + 20000;
+    if (countered) {
+      D.antivirusWins++;
+      Object.keys(D.antivirusViewers).forEach(function (name) { awardXp(name, 5); });
+      feed.push({ viewer: null, text: '🛡️ ANTIVIRUS x3 — virus purged!' });
+      TikLive.audio.fanfare();
+    } else {
+      D.hazardExpiries++;
+      if (state.phase !== 'over') {
+        spawnWindow({ viewer: { name: 'VIRUS', photoUrl: '' }, title: 'BOSS ERROR', message: 'The virus matured into a boss error!', boss: true, source: 'virus' });
+      }
+      feed.push({ viewer: null, text: '🦠 Virus matured — BOSS ERROR dropped!' });
+      TikLive.audio.sad();
+    }
+    D.antivirusViewers = {};
+    renderHud();
+  }
+  function depthTick() {
+    // Runs inside the 100ms main loop (already paused/disconnect-gated).
+    if (D.restore) {
+      D.restore.remainingMs -= 100;
+      if (D.restore.remainingMs <= 0) D.restore = null;
+    }
+    if (D.hazardActive) {
+      D.hazardRemainingMs -= 100;
+      D.virusSpawnInMs -= 100;
+      if (D.hazardRemainingMs <= 0) { endHazard(false); return; }
+      if (D.virusSpawnInMs <= 0) {
+        D.virusSpawnInMs = 2500;
+        if (state.phase !== 'over') {
+          spawnWindow({ viewer: { name: 'VIRUS', photoUrl: '' }, title: 'VIRUS!', message: 'The popup virus copies itself!', source: 'virus' });
+        }
+      }
+    } else if (state.phase === 'playing') {
+      D.hazardInMs -= 100;
+      if (D.hazardInMs <= 0) startHazard(null, true);
+    }
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer && ev.viewer.name;
+    if (word === 'GLITCH') {
+      if (D.glitch < 60 || D.glitch > 99) return;
+      D.glitch = 0;
+      D.glitches++;
+      ensureRound();
+      var wave = D.mode === 'shield' ? 2 : 4;
+      for (var i = 0; i < wave; i++) {
+        spawnWindow({ viewer: ev.viewer, title: 'GLITCH!', message: name + ' unleashed a glitch wave!', source: 'glitch' });
+      }
+      awardXp(name, 10);
+      feed.push({ viewer: ev.viewer, text: '⚡ GLITCH wave — +' + wave + ' errors!' });
+      TikLive.audio.chaChing();
+    } else if (word === 'CHAOS' || word === 'SHIELD') {
+      var side = word.toLowerCase();
+      if (D.voted[name] === side) return;
+      if (!D.voted[name]) awardXp(name, 2);
+      if (D.voted[name] === 'chaos') D.chaosVotes--;
+      if (D.voted[name] === 'shield') D.shieldVotes--;
+      D.voted[name] = side;
+      if (side === 'chaos') D.chaosVotes++; else D.shieldVotes++;
+      var votes = side === 'chaos' ? D.chaosVotes : D.shieldVotes;
+      if (votes >= 3) {
+        D.mode = side;
+        D.modeSwitches++;
+        D.chaosVotes = 0; D.shieldVotes = 0; D.voted = {};
+        feed.push({ viewer: null, text: side === 'chaos'
+          ? '🌪️ CHAOS mode — every gift spawns +1 extra error!'
+          : '🛡️ SHIELD mode — ambient drip halved, GLITCH wave halved!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'VIRUS') {
+      startHazard(ev.viewer, false);
+      return; // startHazard renders
+    } else if (word === 'ANTIVIRUS') {
+      if (!D.hazardActive || D.antivirusViewers[name]) return;
+      D.antivirusViewers[name] = true;
+      if (Object.keys(D.antivirusViewers).length >= 3) { endHazard(true); return; }
+    } else if (word === 'RESTORE') {
+      if (!D.restore || D.restore.viewers[name]) return;
+      D.restore.viewers[name] = true;
+      D.restore.count++;
+      if (D.restore.count >= 3) {
+        var r = D.restore;
+        D.restore = null;
+        D.restores++;
+        Object.keys(r.viewers).forEach(function (n) { awardXp(n, 10); });
+        if (r.kind === 'over') {
+          state.phase = 'playing';
+          state.remainingMs = 10000;
+          state.lastAmbientAt = Date.now();
+          hideOverlay();
+          feed.push({ viewer: null, text: '💾 RESTORE x3 — round revived with 10s on the clock!' });
+        } else {
+          ensureRound();
+          var back = Math.min(3, r.wiped);
+          for (var j = 0; j < back; j++) {
+            spawnWindow({ viewer: ev.viewer, title: 'RESTORED', message: 'Restored from the reboot backup!', source: 'restore' });
+          }
+          feed.push({ viewer: null, text: '💾 RESTORE x3 — ' + back + ' wiped errors are back!' });
+        }
+        TikLive.audio.fanfare();
+      }
+    }
+    renderHud();
+  }
+  function updateDepthStrip() {
+    var g = document.getElementById('d-glitch');
+    if (!g) return;
+    g.textContent = '⚡ GLITCH ' + D.glitch + (D.glitch >= 60 ? ' READY!' : '/60');
+    g.className = 'd-chip' + (D.glitch >= 60 ? ' d-ready' : '');
+    document.getElementById('d-vote').textContent =
+      '🗳 ' + (D.mode ? D.mode.toUpperCase() + ' · ' : '') +
+      'CHAOS ' + D.chaosVotes + '/3 SHIELD ' + D.shieldVotes + '/3';
+    var ctx = document.getElementById('d-context');
+    if (D.hazardActive) {
+      ctx.textContent = '🦠 VIRUS! ANTIVIRUS ' + Object.keys(D.antivirusViewers).length + '/3';
+      ctx.className = 'd-chip d-bad';
+    } else if (D.restore) {
+      ctx.textContent = '💾 RESTORE ' + D.restore.count + '/3 (' + Math.ceil(D.restore.remainingMs / 1000) + 's)';
+      ctx.className = 'd-chip d-ready';
+    } else if (state.windows.some(function (w) { return w.golden; })) {
+      ctx.textContent = '🌟 GOLDEN open — close it for +5s!';
+      ctx.className = 'd-chip d-ready';
+    } else {
+      ctx.textContent = '🌟 golden ' + (state.totalGifts % 5) + '/5 · VIRUS ' +
+        Math.ceil(D.hazardInMs / 1000) + 's';
+      ctx.className = 'd-chip';
+    }
+    var top = topCrew();
+    document.getElementById('d-rank').textContent = top
+      ? '👑 ' + top.name + ' · ' + top.rankName + ' ' + top.xp + 'XP'
+      : '👑 Storm Crew: chat to earn XP';
+  }
+  function resetDepth() {
+    D.glitch = 0; D.glitches = 0; D.reboots = 0;
+    D.mode = null; D.chaosVotes = 0; D.shieldVotes = 0; D.voted = {}; D.modeSwitches = 0;
+    D.hazardActive = false; D.hazardRemainingMs = 0; D.antivirusViewers = {};
+    D.hazards = 0; D.antivirusWins = 0; D.hazardExpiries = 0;
+    D.hazardInMs = 35000; D.hazardCooldownUntil = 0; D.virusCallers = {};
+    D.restore = null; D.restores = 0;
+    D.goldensSpawned = 0; D.goldensClosed = 0;
+    D.crew = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
 
   // ------------------------------------------------------------ ART (presentation only)
   // Living wallpaper + streamer mascot + particle FX. No game state is
@@ -835,6 +1071,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       title: opts.title || 'Error',
       message: opts.message || pickMessage(),
       boss: !!opts.boss,
+      golden: !!opts.golden, // depth: golden error every 5th gift
       clicksLeft: opts.boss ? SETTINGS.bossClicks : 1,
       source: opts.source || 'gift',
       x: x, y: y, w: w, h: h,
@@ -843,7 +1080,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var el = document.createElement('div');
     var srcClass = String(win.source).indexOf('gift') === 0 ? 'gift'
       : win.source === 'comment:MORE' ? 'likes' : win.source;
-    el.className = 'es-window es-src-' + srcClass + (win.boss ? ' es-boss' : '');
+    el.className = 'es-window es-src-' + srcClass + (win.boss ? ' es-boss' : '') + (win.golden ? ' es-golden' : '');
     el.style.width = w + 'px';
     el.style.left = x + 'px';
     el.style.top = y + 'px';
@@ -858,6 +1095,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       '<div class="es-win-foot">' + (win.boss
         ? '<span class="es-boss-tag">👹 BOSS — <span class="es-boss-clicks">' + win.clicksLeft + ' clicks to close</span></span>' +
           '<span class="es-boss-pips">' + '<i></i>'.repeat(SETTINGS.bossClicks) + '</span>'
+        : win.golden
+        ? '<span class="es-golden-tag">🌟 GOLDEN — close for +5s &amp; bonus score!</span>'
         : '<span class="es-fake-btn es-fake-btn-ok">OK</span><span class="es-fake-btn">Cancel</span><span>Click ✕ to close</span>') + '</div>';
     win.el = el;
     win.closeBtn = el.querySelector('.es-close');
@@ -884,8 +1123,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     renderHud();
     return true;
   }
-  function closeWindow(win) {
-    if (win.boss && win.clicksLeft > 1) {
+  function closeWindow(win, force) {
+    if (win.boss && win.clicksLeft > 1 && !force) {
       win.clicksLeft--;
       var tag = win.el.querySelector('.es-boss-clicks');
       if (tag) tag.textContent = win.clicksLeft + ' clicks to close';
@@ -906,6 +1145,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     artOnClose(win);
     if (win.el && win.el.parentNode) win.el.parentNode.removeChild(win.el);
     state.totalClosed++;
+    if (win.golden && !force) { // depth: golden close pays time + bonus score
+      D.goldensClosed++;
+      state.bonusScore += 4;
+      if (state.phase === 'playing') state.remainingMs += 5000;
+      feed.push({ viewer: null, text: '🌟 Golden error closed — +5s and +4 bonus score!' });
+      TikLive.audio.fanfare();
+    }
     TikLive.audio.pop();
     // A freed slot lets the next queued spawn appear.
     while (state.windows.length < SETTINGS.maxWindows && state.queue.length) {
@@ -926,6 +1172,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!top) return false;
     closeWindow(top);
     return true;
+  };
+  // Depth test hooks (same spirit as __errorStormCloseOne): force the
+  // periodic hazard / its expiry / round expiry without waiting out timers.
+  window.__errorStormDepth = {
+    forceHazard: function () { return startHazard(null, true); },
+    expireHazard: function () { if (D.hazardActive) D.hazardRemainingMs = Math.min(D.hazardRemainingMs, 120); },
+    expireRound: function () { if (state.phase === 'playing') state.remainingMs = Math.min(state.remainingMs, 120); }
   };
   function clearAllWindows() {
     state.windows.forEach(function (win) {
@@ -970,6 +1223,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.lastAlarmSecond = -1;
     state.lastAmbientAt = Date.now();
     state.moreUsedThisRound = {};
+    if (fresh) D.restore = null; // a fresh start supersedes a pending RESTORE
     hideOverlay();
     feed.push({ viewer: null, text: '🌀 Round ' + state.round + ' — clear every error before the timer ends!' });
     TikLive.audio.beep(660, 120);
@@ -992,6 +1246,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
   function gameOver() {
     state.phase = 'over';
+    // depth: RESTORE x3 within 25s revives the round with 10s
+    D.restore = { kind: 'over', wiped: 0, count: 0, viewers: {}, remainingMs: 25000 };
     showOverlay('💥', 'GAME OVER — THE STORM WON',
       state.windows.length + ' error window' + (state.windows.length === 1 ? '' : 's') +
       ' still open when the timer hit zero. Rounds survived: ' + state.roundsSurvived +
@@ -1029,6 +1285,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       });
     topBoard.render(rows);
     artHud();
+    updateDepthStrip(); // depth strip rides the HUD render
   }
 
   // ------------------------------------------------------------ events
@@ -1051,6 +1308,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (ev.tier === 'large' && SETTINGS.bossEnabled) {
       spawnWindow({ viewer: ev.viewer, title: 'BOSS ERROR', message: 'The boss error has arrived. It takes ' + SETTINGS.bossClicks + ' clicks to close!', boss: true, source: 'gift:boss' });
     }
+    if (D.mode === 'chaos') { // depth: CHAOS vote = +1 error per gift
+      spawnWindow({ viewer: ev.viewer, title: 'Error', source: 'gift:chaos' });
+    }
+    if (state.totalGifts % 5 === 0) { // depth: golden error every 5th gift
+      D.goldensSpawned++;
+      spawnWindow({ viewer: ev.viewer, title: 'GOLDEN ERROR', message: 'A golden error! Close it for +5s and bonus score!', golden: true, source: 'golden' });
+      feed.push({ viewer: ev.viewer, text: '🌟 GOLDEN error dropped — close it for +5s!' });
+    }
+    awardXp(ev.viewer.name, ev.tier === 'large' ? 20 : ev.tier === 'medium' ? 8 : 5);
+    chargeGlitch(ev.tier === 'large' ? 18 : ev.tier === 'medium' ? 12 : 8);
     feed.push({ viewer: ev.viewer, text: '🎁 ' + (ev.tier === 'large' ? 'LARGE gift — ' + n + ' errors + a BOSS!' : ev.tier === 'medium' ? 'medium gift — ' + n + ' errors!' : 'gift — 1 error!') });
     TikLive.audio.chaChing();
     renderHud();
@@ -1060,6 +1327,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var n = ev.count || 1;
     state.totalLikes += n;
     state.likeSinceSpawn += n;
+    chargeGlitch(Math.floor(n / 20)); // depth: likes feed the GLITCH meter
     var now = Date.now();
     if (state.likeSinceSpawn >= SETTINGS.likeWindowEvery &&
         now - state.lastLikeSpawnAt >= SETTINGS.likeSpawnMinGapMs) {
@@ -1081,6 +1349,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       spawnWindow({ viewer: ev.viewer, title: 'Error', source: 'share' });
     }
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — +' + SETTINGS.shareWindows + ' errors!' });
+    awardXp(ev.viewer.name, 5);
+    chargeGlitch(8);
     renderHud();
     save();
   });
@@ -1092,12 +1362,23 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       spawnWindow({ viewer: ev.viewer, title: 'New follower!', message: 'A new follower joined the storm. Say hi!', source: 'follow' });
     }
     feed.push({ viewer: ev.viewer, text: '➕ followed — +1 "new follower" error!' });
+    awardXp(ev.viewer.name, 5);
+    chargeGlitch(8);
     TikLive.audio.pop();
     renderHud();
     save();
   });
   TikLive.on('comment', function (ev) {
-    if (!SETTINGS.commentMoreEnabled) return;
+    // depth: exact-word commands first (never collide with MORE below)
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'GLITCH' || depthWord === 'CHAOS' || depthWord === 'SHIELD' ||
+        depthWord === 'VIRUS' || depthWord === 'ANTIVIRUS' || depthWord === 'RESTORE') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    awardXp(ev.viewer.name, 1); // depth: normal chat earns XP + charges GLITCH
+    chargeGlitch(3);
+    if (!SETTINGS.commentMoreEnabled) { renderHud(); return; }
     var text = String(ev.text || '').toUpperCase();
     if (text.indexOf(SETTINGS.commentMoreWord) === -1) return;
     if (!state.giftedViewers[ev.viewer.name]) return;
@@ -1141,6 +1422,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         return;
       }
     }
+    depthTick(); // depth: VIRUS hazard / RESTORE window / periodic hazard
     // Ambient drip: 1 window per interval when idle (demo mode), and a
     // faster drip mid-round as the storm ramps. Ambient spawns never cause
     // a game over — the timer only runs inside a started round.
@@ -1214,6 +1496,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.giftedViewers = {};
     state.moreUsedThisRound = {};
     state.latestGifter = null;
+    state.bonusScore = 0;
+    resetDepth(); // depth: meter/vote/hazard/restore/goldens + crew XP cleared
     document.getElementById('es-pause').textContent = '⏸ PAUSE';
     store.clear();
     renderHud();
@@ -1241,7 +1525,35 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         score: score(),
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
         totalShares: state.totalShares, totalFollows: state.totalFollows,
-        stormBringers: bringers
+        stormBringers: bringers,
+        // depth state
+        glitch: D.glitch, glitches: D.glitches, reboots: D.reboots,
+        mode: D.mode, chaosVotes: D.chaosVotes, shieldVotes: D.shieldVotes,
+        modeSwitches: D.modeSwitches, ambientMs: ambientInterval(),
+        hazardActive: D.hazardActive,
+        antivirus: D.hazardActive ? Object.keys(D.antivirusViewers).length : null,
+        hazards: D.hazards, antivirusWins: D.antivirusWins,
+        hazardExpiries: D.hazardExpiries, hazardInMs: D.hazardInMs,
+        topVirusCaller: (function () {
+          var best = null;
+          Object.keys(D.virusCallers).forEach(function (name) {
+            if (!best || D.virusCallers[name] > best.count) best = { name: name, count: D.virusCallers[name] };
+          });
+          return best;
+        })(),
+        restore: D.restore ? D.restore.count : null,
+        restoreKind: D.restore ? D.restore.kind : null,
+        restores: D.restores,
+        goldensSpawned: D.goldensSpawned, goldensClosed: D.goldensClosed,
+        goldenOpen: state.windows.filter(function (w) { return w.golden; }).length,
+        bossOpen: state.windows.filter(function (w) { return w.boss; }).length,
+        bonusScore: state.bonusScore,
+        crew: Object.keys(D.crew).reduce(function (acc, name) {
+          var xp = D.crew[name].xp, r = rankFor(xp);
+          acc[name] = { xp: xp, rank: r, rankName: RANKS[r][1] };
+          return acc;
+        }, {}),
+        topCrew: topCrew()
       };
     },
     reset: reset
@@ -1262,12 +1574,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '💥 ERROR FLOOD', scale: [880,784,659,587,523,440,349,262], leaderVerb: 'brings the biggest storm',
   labels: { like: 'ERROR CHARGE', share: '🔁 +2 WINDOWS', follow: '➕ +1 WINDOW',
     giftSmall: '🪟 +1 ERROR', giftMedium: '🪟🪟🪟 +3 ERRORS', giftLarge: '👹 +5 + BOSS WINDOW!' },
-  prompts: ['🎁 Gift = flood the desktop with errors!', '❤️ 50 likes spawns another window!',
-    '🔁 Share +2 windows · ➕ Follow +1', '👹 Big gift = BOSS window, 3 clicks to close!'],
+  prompts: ['⚡ GLITCH at 60-99 = wave · ANTIVIRUS x3 stops VIRUS!',
+    '🎁 Gift = errors! 🌟 Every 5th gift = GOLDEN error!',
+    '🗳 Vote CHAOS or SHIELD — 3 votes switch the mode!',
+    '💾 RESTORE x3 revives · 👹 Big gift = BOSS window!'],
   attract: ['🎁 YOU are the villain — gifts spawn error windows', '🖱️ The streamer must click Close on every one',
     '👹 A big gift drops a BOSS window (3 clicks!)', '⏰ Windows left when time ends = game over for her'],
   focal: function (ev) { return [0.3 + Math.random() * 0.4, 0.3 + Math.random() * 0.3]; },
-  commentLabel: function (ev) { return (ev.text || '').toUpperCase().indexOf('MORE') !== -1 ? '💥 MORE ERRORS!' : null; },
+  commentLabel: function (ev) { var t = (ev.text || '').trim().toUpperCase();
+    if (t === 'GLITCH') return '⚡ GLITCH WAVE!';
+    if (t === 'VIRUS') return '🦠 VIRUS LOOSE!';
+    if (t === 'ANTIVIRUS') return '🛡️ ANTIVIRUS!';
+    if (t === 'RESTORE') return '💾 RESTORE!';
+    if (t === 'CHAOS' || t === 'SHIELD') return '🗳 ' + t + ' VOTE!';
+    return t.indexOf('MORE') !== -1 ? '💥 MORE ERRORS!' : null; },
   hero: function (s) { return { v: s.windowsOpen, danger: s.windowsOpen >= 8,
     sub: s.windowsOpen >= 8 ? '🚨 DESKTOP BURIED — close them all!' :
       s.totalClosed + ' windows closed so far' }; }, // pass7

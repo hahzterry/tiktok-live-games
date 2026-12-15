@@ -89,6 +89,38 @@ likes-per-step and like mode, bonk stun/cooldown, smoke duration,
 king turn interval range and look duration, caught penalty
 (reset/eliminate), crowns to win the match, bot thieves.
 
+## Depth pass (loot / heist plan / patrol / ladder / scepter / crew)
+
+Exact-word chat commands (none is a country name or `ME`), shown on the
+48px depth strip between header and scene:
+
+- **💰 LOOT / `SNATCH`** — plain chat (+3, 5s per viewer), likes
+  (+1 per 20, cap 10), gifts (+6/+10/+14 by tier), shares/follows (+5)
+  and `SNATCH` taps (+6, 5s) charge the loot sack. At 60–99 `SNATCH`
+  claims it: claimer shadow-dashes +2 steps past the king's gaze
+  (+3 under VEIL, +2 plus 4s smoke under DASH). At 100 unspent the
+  glinting loot trips the alarm — every thief drops back 1 step.
+- **🌫️ `VEIL` vs 💨 `DASH`** — heist-plan vote, first to 3, switchable,
+  45s. VEIL: shares/follows charge loot double, claim dashes +3.
+  DASH: likes charge loot double, claim also pops smoke.
+- **🚨 `PATROL` → 🫣 `HIDE`** — 3 distinct `PATROL` spotters (or a
+  periodic patrol once 3+ heist crew stand) march the guard patrol;
+  `HIDE` x3 distinct in 8s dodges it (+10 loot), else the patrol
+  grabs the leader back 3 steps.
+- **🪜 `LADDER`** — when a human thief trails the leader by 5+ steps,
+  `LADDER` x3 distinct boosts them +4 steps, once per round
+  (re-armed each new round).
+- **👑 `SCEPTER`** — every 5th gift drops a golden scepter; first
+  `SCEPTER` claims +1 step, a gold hood, and a shield vs the next
+  alarm/patrol penalty.
+- **🏆 Heist Crew XP** — Lookout → Pickpocket → Shadow Walker →
+  Master Thief → Crown Snatcher (0/10/25/50/100 XP), persisted in
+  localStorage (`079-throne-thief-crew`).
+
+Depth step rewards are shadow-dashes: they never trigger a catch and
+grant no steps during the crown celebration. Proof:
+`node tests/depth-079.mjs` (47 checks).
+
 ## How to test
 
 ```bash

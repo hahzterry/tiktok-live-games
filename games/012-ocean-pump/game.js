@@ -72,7 +72,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       { id: 'instant-drain', label: 'INSTANT DRAIN!', kind: 'drain', litres: 100000, weight: 3 },
       { id: 'golden-buoy', label: 'GOLDEN BUOY!', kind: 'cosmetic', seconds: 30, weight: 2 }
     ],
-    persistMs: 5 * 60 * 1000     // persist litres 5 min across reloads
+    persistMs: 5 * 60 * 1000,    // persist litres 5 min across reloads
+    // ---- depth pass systems ----
+    tideCycleSeconds: 90,        // LOW x1.5 (30s) -> TURNING x1.0 (30s) -> HIGH x0.6 (30s)
+    treasureThresholds: [0.75, 0.5, 0.25, 0.1], // fraction of start litres remaining
+    treasureSeconds: 45,         // DIG window before the chest sinks
+    treasureDrainFrac: 0.015,    // DIG bonus drain = 1.5% of start (150,000 L at 10M)
+    pressureVentAt: 75,          // VENT sweet spot starts here (100 = overheat)
+    pressureVentLitresPerPoint: 2000, // VENT burst = pressure x this (x1.5 in sweet spot)
+    overheatSeconds: 8,          // pressure 100: all pumps halved this long
+    weakSpotSeconds: 8,          // Kraken weak spot (EYE/TENTACLE/BELLY) rotates this fast
+    weakHitsNeeded: 3,           // correct weak-spot comments drive the Kraken off
+    weakMissLitres: 25000,       // wrong weak-spot guess splashes this back in
+    weakWinDrainLitres: 100000   // driving it off by weak spots drains this
   };
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startLitres = TikLive.goalTarget(10000000); // pass14: host goal target (config 0 = default startLitres)
 
@@ -123,7 +135,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     totalGifts: 0,
     totalLikes: 0,
     pumpedTotal: 0,
-    wins: saved.wins || 0
+    wins: saved.wins || 0,
+    // ---- depth pass ----
+    tideStartedAt: Date.now(),
+    treasure: null,              // {threshold, until} revealed chest awaiting DIG
+    treasureIdx: 0, treasurePending: 0, treasuresFound: 0, treasuresSunk: 0,
+    pressure: 0, overheatUntil: 0, overheats: 0, vents: 0, ventedLitres: 0,
+    crew: {}, rankUps: 0,        // name -> {xp, rank}; persists across coves
+    weakHits: 0, weakMisses: 0, weakWins: 0, weakAt: {} // per-viewer weak-guess cooldown
   };
 
   var canvas = document.getElementById('op-scene');
@@ -197,13 +216,161 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function likeBoost() {
     return Date.now() < state.likePowerUntil ? state.likePower : 0;
   }
+  // ---- depth: tide cycle (LOW x1.5 / TURNING x1.0 / HIGH x0.6) ----
+  function tide() {
+    var cyc = SETTINGS.tideCycleSeconds * 1000;
+    var el = ((Date.now() - state.tideStartedAt) % cyc + cyc) % cyc;
+    var third = cyc / 3, idx = Math.floor(el / third);
+    return { id: ['low','turning','high'][idx], label: ['LOW TIDE','TIDE TURNING','HIGH TIDE'][idx],
+      icon: ['🌊','🌓','🌕'][idx], mult: [1.5, 1.0, 0.6][idx],
+      secsLeft: Math.ceil((third - (el % third)) / 1000) };
+  }
+  function isOverheated() { return Date.now() < state.overheatUntil; }
   function pumpRate() {
     if (state.phase !== 'pumping') return 0;
     var rate = 0;
     if (!isJailed()) rate += SETTINGS.basePumpPerSec + likeBoost() * SETTINGS.likePumpLitresPerSec;
     var now = Date.now();
     state.pumps.forEach(function (p) { if (now < p.until) rate += p.rate; });
-    return rate;
+    return rate * tide().mult * (isOverheated() ? 0.5 : 1);
+  }
+  // ---- depth: crew ranks (XP from every action, persists across coves) ----
+  var RANKS = [
+    { name: 'Deckhand', icon: '🪢', xp: 0 }, { name: 'Sailor', icon: '⚓', xp: 10 },
+    { name: 'Bosun', icon: '🧭', xp: 30 }, { name: 'Captain', icon: '⭐', xp: 60 },
+    { name: 'Admiral', icon: '👑', xp: 120 }
+  ];
+  function awardXp(viewer, xp) {
+    if (!viewer || !viewer.name || xp <= 0) return;
+    var c = state.crew[viewer.name] || (state.crew[viewer.name] = { xp: 0, rank: 0 });
+    c.xp += xp;
+    var r = 0;
+    RANKS.forEach(function (rk, i) { if (c.xp >= rk.xp) r = i; });
+    if (r > c.rank) {
+      c.rank = r; state.rankUps++;
+      callout(RANKS[r].icon + ' ' + viewer.name + ' is now ' + RANKS[r].name.toUpperCase() + '!', true, 2800);
+      floater(540, 860, RANKS[r].icon + ' ' + RANKS[r].name + ' ' + viewer.name, '#fde68a', 44);
+      feed.push({ viewer: viewer, text: RANKS[r].icon + ' promoted to ' + RANKS[r].name + '! (' + c.xp + ' crew XP)' });
+      TikLive.audio.beep(1320, 180);
+    }
+  }
+  function topCrew() {
+    var best = null;
+    Object.keys(state.crew).forEach(function (n) {
+      if (!best || state.crew[n].xp > state.crew[best].xp) best = n;
+    });
+    return best ? { name: best, xp: state.crew[best].xp, rank: RANKS[state.crew[best].rank].name,
+      icon: RANKS[state.crew[best].rank].icon } : null;
+  }
+  // ---- depth: pump pressure (likes/gifts build it; VENT in the sweet spot) ----
+  function addPressure(n) {
+    if (state.phase !== 'pumping' || isOverheated()) return;
+    state.pressure = Math.min(100, state.pressure + n);
+    if (state.pressure >= 100) {
+      state.pressure = 0; state.overheats++;
+      state.overheatUntil = Date.now() + SETTINGS.overheatSeconds * 1000;
+      callout('♨️ PUMP OVERHEATED! HALF POWER ' + SETTINGS.overheatSeconds + 's — VENT at 75 next time!');
+      splash(540, 980, 44, ['#fff', '#fca5a5', '#bae6fd'], 460); shake(9, 450); breakStreak();
+      feed.push({ viewer: { name: 'Stream' }, text: '♨️ OVERHEAT! Pressure hit 100 unvented — pumps at half power for ' + SETTINGS.overheatSeconds + 's!' });
+      TikLive.audio.sad();
+    }
+  }
+  function doVent(viewer) {
+    if (state.pressure < SETTINGS.pressureVentAt) {
+      var wasted = Math.min(15, Math.round(state.pressure));
+      state.pressure = Math.max(0, state.pressure - 15);
+      feed.push({ viewer: viewer, text: '💨 vented too early at ' + Math.round(state.pressure + wasted) + ' pressure — wasted ' + wasted + '! Wait for ' + SETTINGS.pressureVentAt + '+' });
+      floater(540, 900, '💨 TOO EARLY!', '#fca5a5', 42);
+      return;
+    }
+    var p = Math.round(state.pressure);
+    var burst = Math.round(p * SETTINGS.pressureVentLitresPerPoint * 1.5); // sweet-spot x1.5
+    state.pressure = 0; state.vents++; state.ventedLitres += burst;
+    var drained = drainLitres(burst, viewer);
+    awardXp(viewer, 10); bumpStreak();
+    callout('💨 PERFECT VENT! -' + TikLive.fmtNum(drained) + ' L!', true, 3000);
+    floater(540, 820, '💨 -' + TikLive.fmtNum(drained) + ' L', '#a5f3fc', 56);
+    splash(540, 980, 56, ['#a5f3fc', '#fff', '#2dd4bf'], 560); shake(7, 380);
+    feed.push({ viewer: viewer, text: '💨 PERFECT VENT at ' + p + ' pressure! Burst drains -' + TikLive.fmtNum(drained) + ' litres!' });
+    TikLive.audio.chaChing();
+  }
+  // ---- depth: sunken treasure at depth milestones, claimed by DIG ----
+  function revealTreasure(threshold) {
+    state.treasure = { threshold: threshold, until: Date.now() + SETTINGS.treasureSeconds * 1000 };
+    callout('💰 TREASURE! Comment DIG!', true, 3400);
+    floater(760, 640, '💰 DIG!', '#fde68a', 58);
+    splash(760, 760, 40, ['#fde68a', '#bae6fd', '#fff'], 480);
+    feed.push({ viewer: { name: 'Stream' }, text: '💰 The falling water revealed a treasure chest! First to comment DIG claims it (' + SETTINGS.treasureSeconds + 's before it sinks)!' });
+    TikLive.audio.fanfare();
+  }
+  function checkTreasure() {
+    if (state.phase !== 'pumping' || state.litres <= 0) return;
+    while (state.treasureIdx < SETTINGS.treasureThresholds.length &&
+           state.litres <= SETTINGS.startLitres * SETTINGS.treasureThresholds[state.treasureIdx]) {
+      var th = SETTINGS.treasureThresholds[state.treasureIdx++];
+      if (state.treasure) state.treasurePending++;
+      else revealTreasure(th);
+    }
+  }
+  function nextTreasure() {
+    if (state.treasurePending > 0) {
+      state.treasurePending--;
+      revealTreasure(SETTINGS.treasureThresholds[Math.max(0, state.treasureIdx - 1)]);
+    }
+  }
+  function doDig(viewer) {
+    if (!state.treasure) {
+      feed.push({ viewer: viewer, text: 'no chest showing — DIG when the water reveals one 💰' });
+      return;
+    }
+    state.treasure = null; state.treasuresFound++;
+    var bonus = Math.round(SETTINGS.startLitres * SETTINGS.treasureDrainFrac);
+    var drained = drainLitres(bonus, viewer);
+    awardXp(viewer, 15); bumpStreak();
+    state.buoys.push({ name: viewer.name, viewer: viewer, x: 760, golden: true, bornAt: Date.now() });
+    if (state.buoys.length > 12) state.buoys.shift();
+    callout('💰 ' + viewer.name + ' DUG UP THE TREASURE! -' + TikLive.fmtNum(drained) + ' L', true, 3200);
+    floater(760, 600, '💰 -' + TikLive.fmtNum(drained) + ' L', '#fde68a', 54);
+    splash(760, 760, 60, ['#fde68a', '#f9a8d4', '#fff'], 560);
+    feed.push({ viewer: viewer, text: '💰 TREASURE! Dug up the chest: -' + TikLive.fmtNum(drained) + ' litres + a golden buoy!' });
+    TikLive.audio.chaChing();
+    nextTreasure();
+  }
+  // ---- depth: Kraken weak spot (EYE / TENTACLE / BELLY rotates) ----
+  var WEAK_SPOTS = ['EYE', 'TENTACLE', 'BELLY'];
+  function weakSpot() {
+    if (!state.kraken) return null;
+    var idx = Math.floor((Date.now() - state.kraken.surfacedAt) / (SETTINGS.weakSpotSeconds * 1000)) % 3;
+    return WEAK_SPOTS[idx];
+  }
+  function doWeakGuess(viewer, word) {
+    var now = Date.now();
+    if (now - (state.weakAt[viewer.name] || 0) < 5000) {
+      feed.push({ viewer: viewer, text: 'your harpoon arm is tired — 5s between weak-spot shots 🎯' });
+      return;
+    }
+    state.weakAt[viewer.name] = now;
+    if (word === weakSpot()) {
+      state.weakHits++; awardXp(viewer, 8);
+      state.kraken.until += 5000; // a hit buys the crew time
+      floater(540, 520, '🎯 WEAK SPOT HIT ' + state.weakHits + '/' + SETTINGS.weakHitsNeeded + '!', '#fde68a', 54);
+      splash(540, 700, 44, ['#fda4af', '#bae6fd', '#fff'], 520); shake(9, 420); bumpStreak();
+      feed.push({ viewer: viewer, text: '🎯 ' + word + ' HIT! (' + state.weakHits + '/' + SETTINGS.weakHitsNeeded + ') Kraken reeling, +5s on the clock!' });
+      TikLive.audio.beep(1500, 200);
+      if (state.weakHits >= SETTINGS.weakHitsNeeded) {
+        state.weakWins++;
+        var drained = drainLitres(SETTINGS.weakWinDrainLitres, viewer);
+        feed.push({ viewer: viewer, text: '🏆 Weak spots drove the Kraken off — it flees, draining -' + TikLive.fmtNum(drained) + ' litres in its wake!' });
+        dismissKraken('weakspot');
+      }
+    } else {
+      state.weakMisses++;
+      addLitres(SETTINGS.weakMissLitres, viewer);
+      floater(540, 540, '💦 MISS! +' + TikLive.fmtNum(SETTINGS.weakMissLitres) + ' L', '#fca5a5', 48);
+      splash(540, 720, 40, ['#38bdf8', '#fff'], 520); shake(10, 450); breakStreak();
+      feed.push({ viewer: viewer, text: '💦 Wrong spot! The Kraken splashes +' + TikLive.fmtNum(SETTINGS.weakMissLitres) + ' litres back. Weak spot is ' + weakSpot() + '!' });
+      TikLive.audio.sad();
+    }
   }
   function drainLitres(n, viewer) {
     if (state.phase !== 'pumping') return 0;
@@ -212,6 +379,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var drained = before - state.litres;
     state.pumpedTotal += drained;
     if (viewer) state.helpers[viewer.name] = (state.helpers[viewer.name] || 0) + drained;
+    if (state.litres > 0) checkTreasure();
     if (state.litres <= 0) winCove();
     return drained;
   }
@@ -238,7 +406,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ' — ' + TikLive.fmtNum(Math.round(state.pumpedTotal)) + ' litres pumped!';
     document.getElementById('op-overlay-top').innerHTML =
       '<div class="op-ov-head">TOP HELPERS</div><div class="op-ov-row">' + TikLive.escapeHtml(topList(state.helpers, 3) || '—') + '</div>' +
-      '<div class="op-ov-head">TOP SABOTEURS</div><div class="op-ov-row">' + TikLive.escapeHtml(topList(state.saboteurs, 3) || '—') + '</div>';
+      '<div class="op-ov-head">TOP SABOTEURS</div><div class="op-ov-row">' + TikLive.escapeHtml(topList(state.saboteurs, 3) || '—') + '</div>' +
+      '<div class="op-ov-head">CREW</div><div class="op-ov-row">' + TikLive.escapeHtml((function(){var t=topCrew();return t?t.icon+' '+t.rank+' '+t.name+' ('+t.xp+' XP) • 💰 '+state.treasuresFound+' chests • 💨 '+state.vents+' vents':'—';})()) + '</div>';
     document.getElementById('op-overlay-note').textContent = 'A fresh 10,000,000-litre cove fills in ' + SETTINGS.winSeconds + 's!';
     overlayEl.classList.remove('hidden');
     splash(540, 760, 90, ['#38bdf8', '#2dd4bf', '#fde68a', '#f9a8d4'], 620);
@@ -259,6 +428,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.buoys = [];
     state.kraken = null;
     state.jailedUntil = 0;
+    state.tideStartedAt = Date.now();
+    state.treasure = null; state.treasureIdx = 0; state.treasurePending = 0;
+    state.pressure = 0; state.overheatUntil = 0; state.weakHits = 0;
     state.nextKrakenAt = Date.now() + nextKrakenDelay();
     overlayEl.classList.add('hidden');
     statusEl.textContent = 'Cove ' + state.cove + ' — ' + TikLive.fmtNum(SETTINGS.startLitres) + ' litres to pump!';
@@ -269,6 +441,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function spawnKraken(summoned, viewer) {
     var now = Date.now();
     state.kraken = { surfacedAt: now, until: now + SETTINGS.krakenCountdownSeconds * 1000, summoned: !!summoned };
+    state.weakHits = 0; state.weakAt = {};
     krakenEl.classList.remove('hidden');
     if (!summoned && state.bankedHarpoons > 0) {
       // A banked harpoon blocks a SCHEDULED Kraken the moment it surfaces.
@@ -289,6 +462,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.kraken = null;
     krakenEl.classList.add('hidden');
     state.nextKrakenAt = Date.now() + nextKrakenDelay();
+    if (how === 'weakspot') {
+      callout('🎯 WEAK SPOTS! KRAKEN FLEES!', true, 3200);
+      splash(540, 700, 70, ['#fde68a', '#bae6fd', '#fda4af'], 580); shake(11, 500); bumpStreak();
+      floater(540, 520, '🏆 KRAKEN DRIVEN OFF!', '#fde68a', 52);
+      TikLive.audio.fanfare();
+    }
     if (how === 'harpoon') {
       callout('🎯 HARPOONED! KRAKEN GONE!', true, 3000);
       splash(540, 700, 60, ['#bae6fd', '#fda4af'], 540); shake(10, 450); bumpStreak();
@@ -382,6 +561,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     TikLive.audio.fanfare();
   }
   function doHarpoon(viewer) {
+    awardXp(viewer, 20);
     feed.push({ viewer: viewer, text: '🎯 HARPOON! Straight at the Kraken!' });
     dismissKraken('harpoon');
   }
@@ -399,6 +579,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var now = Date.now();
     state.viewers[ev.viewer.name] = ev.viewer;
     var t = (ev.text || '').toLowerCase();
+    var word = (t.match(/^\s*([a-z]+)/) || [])[1] || '';
+    // Depth commands: weak-spot shots (Kraken up), DIG (chest), VENT (pressure).
+    if (krakenActive() && WEAK_SPOTS.indexOf(word.toUpperCase()) !== -1) { doWeakGuess(ev.viewer, word.toUpperCase()); return; }
+    if (word === 'dig') { doDig(ev.viewer); return; }
+    if (word === 'vent') { doVent(ev.viewer); return; }
     // Chat-summoned Kraken: comment "kraken" or 🦑 (banked harpoons do not cover it).
     if ((t.indexOf('kraken') !== -1 || t.indexOf('🦑') !== -1) && !krakenActive()) {
       if (now - state.lastSummonAt < SETTINGS.krakenSummonCooldownMs) {
@@ -420,6 +605,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     splash(buoyX, 700, 18, ['#bae6fd', '#fff'], 330);
     floater(buoyX, 610, '🛟 ' + ev.viewer.name, '#fef9c3', 38);
     if (state.buoys.length > 12) state.buoys.shift();
+    awardXp(ev.viewer, 1);
     feed.push({ viewer: ev.viewer, text: 'dropped a buoy! 🛟' });
     TikLive.audio.pop();
     save();
@@ -432,6 +618,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (Date.now() >= state.likePowerUntil) state.likePower = 0;
     state.likePower += n; // +1 pumping power per like
     state.likePowerUntil = Date.now() + SETTINGS.likePowerWindowMs;
+    addPressure(Math.min(10, n * 0.1)); // likes build pump pressure (capped per batch)
   });
   TikLive.on('gift', function (ev) {
     noteEvent();
@@ -443,6 +630,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var tier = ev.tier || TikLive.tier(ev.coins);
     queue.push({
       run: function () {
+        addPressure(tier === 'large' ? 18 : tier === 'medium' ? 12 : 8);
+        awardXp(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 10 : 5);
         if (tier === 'small') {
           // Alternate: drain pump (help) / rain (sabotage).
           if (state.smallGiftCount % 2 === 0) doDrainPump(ev.viewer);
@@ -472,7 +661,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
   });
   TikLive.on('follow', function (ev) {
-    noteEvent(); bumpStreak();
+    noteEvent(); bumpStreak(); awardXp(ev.viewer, 5);
     var drained = drainLitres(SETTINGS.followSplashLitres, ev.viewer);
     splash(540, 760, 30, ['#bae6fd', '#f9a8d4', '#fff'], 440);
     floater(540, 640, '💦 -' + TikLive.fmtNum(drained) + ' L', '#a5f3fc', 48);
@@ -481,7 +670,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     TikLive.audio.beep(1200, 150);
   });
   TikLive.on('share', function (ev) {
-    noteEvent(); bumpStreak(); TikLive.audio.chaChing();
+    noteEvent(); bumpStreak(); awardXp(ev.viewer, 2); TikLive.audio.chaChing();
     state.waveUntil = Date.now() + 3000;
     splash(200, 700, 20, ['#bae6fd', '#fff'], 380); splash(880, 700, 20, ['#bae6fd', '#fff'], 380);
     feed.push({ viewer: ev.viewer, text: 'shared the stream! 🌊' });
@@ -520,6 +709,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           if (now >= state.kraken.until) krakenExpires();
         }
         state.pumps = state.pumps.filter(function (p) { return now < p.until; });
+        if (state.pressure > 0) state.pressure = Math.max(0, state.pressure - dt * 1); // pressure bleeds off
+        if (state.treasure && now >= state.treasure.until) {
+          state.treasure = null; state.treasuresSunk++;
+          callout('💰 THE CHEST SANK! DIG faster next time!');
+          feed.push({ viewer: { name: 'Stream' }, text: '💰 Nobody dug — the treasure chest sank back into the cove!' });
+          TikLive.audio.sad();
+          nextTreasure();
+        }
       }
       if (now - lastSave > 15000) { lastSave = now; save(); }
     }
@@ -537,7 +734,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     litresEl.classList.toggle('op-pop', Math.abs(heroShown - prevShown) > 4000);
     var nextSmall = state.smallGiftCount % 2 === 0 ? '🔧 drain pump' : '🌧️ RAIN';
     var nextMed = ['⛵ pump boat', '⛈️ STORM', '🔒 jail'][state.medGiftCount % 3];
-    ctaEl.textContent = krakenActive() ? '🦑 LARGE gift = HARPOON IT!  💬 Comment = buoy  ❤️ Likes = pump faster'
+    ctaEl.textContent = krakenActive() ? '🦑 LARGE gift = HARPOON!  🎯 Weak spot: comment ' + weakSpot() + ' (' + state.weakHits + '/' + SETTINGS.weakHitsNeeded + ' hits)'
+      : state.treasure ? '💰 TREASURE! Comment DIG to claim it before it sinks!'
+      : state.pressure >= SETTINGS.pressureVentAt ? '💨 PRESSURE ' + Math.round(state.pressure) + ' — comment VENT for the burst drain!'
       : '💬 Comment = buoy 🛟  🎁 Next small = ' + nextSmall + '  🎁 Next medium = ' + nextMed + '  ❤️ Likes = faster';
     ctaEl.classList.toggle('op-attract', Date.now() - lastEventAt > 18000 || eventCount === 0);
     if (Date.now() > streakUntil && streak) breakStreak();
@@ -560,7 +759,39 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       (state.pumps.length ? ' • ' + state.pumps.map(function (p) { return p.label; }).join(', ') : '') +
       (isJailed() ? ' • 🔒 JAIL ' + Math.ceil((state.jailedUntil - Date.now()) / 1000) + 's' : '') +
       (Date.now() < state.stormUntil ? ' • ⛈️ STORM' : '') +
-      (krakenActive() ? ' • 🦑 KRAKEN' : '');
+      (krakenActive() ? ' • 🦑 KRAKEN' : '') +
+      (isOverheated() ? ' • ♨️ OVERHEATED' : '');
+    updateDepthStrip();
+  }
+
+  var dTide = document.getElementById('d-tide'), dTreasure = document.getElementById('d-treasure'),
+      dPressure = document.getElementById('d-pressure'), dCrew = document.getElementById('d-crew'),
+      dWeak = document.getElementById('d-weak');
+  function updateDepthStrip() {
+    if (!dTide) return;
+    var td = tide();
+    dTide.textContent = td.icon + ' ' + td.label.replace(' TIDE','').replace('TIDE ','') + ' ×' + td.mult.toFixed(1) + ' ' + td.secsLeft + 's';
+    dTide.className = 'd-chip' + (td.id === 'low' ? ' d-ready' : td.id === 'high' ? ' d-bad' : '');
+    if (state.treasure) {
+      dTreasure.textContent = '💰 DIG! ' + Math.max(0, Math.ceil((state.treasure.until - Date.now()) / 1000)) + 's';
+      dTreasure.className = 'd-chip d-ready';
+    } else {
+      var nx = state.treasureIdx < SETTINGS.treasureThresholds.length
+        ? Math.round(SETTINGS.treasureThresholds[state.treasureIdx] * 100) + '% left' : 'all found';
+      dTreasure.textContent = '💰 chest ' + nx + ' · ' + state.treasuresFound + ' found';
+      dTreasure.className = 'd-chip';
+    }
+    dPressure.textContent = isOverheated() ? '♨️ OVERHEATED ' + Math.ceil((state.overheatUntil - Date.now()) / 1000) + 's'
+      : '💨 ' + Math.round(state.pressure) + (state.pressure >= SETTINGS.pressureVentAt ? ' — VENT!' : '/' + SETTINGS.pressureVentAt);
+    dPressure.className = 'd-chip' + (state.pressure >= SETTINGS.pressureVentAt && !isOverheated() ? ' d-ready' : isOverheated() ? ' d-bad' : '');
+    var tc = topCrew();
+    dCrew.textContent = tc ? tc.icon + ' ' + tc.rank + ' ' + tc.name + ' ' + tc.xp + 'XP' : '⚓ crew: comment!';
+    dCrew.className = 'd-chip';
+    dWeak.textContent = krakenActive() ? '🎯 ' + weakSpot() + ' ' + state.weakHits + '/' + SETTINGS.weakHitsNeeded
+      : '🎯 weak spot —';
+    dWeak.className = 'd-chip' + (krakenActive() ? ' d-ready' : '');
+    var kw = document.getElementById('op-kraken-weak');
+    if (kw) kw.textContent = krakenActive() ? ' · 🎯 weak spot ' + weakSpot() + ' — comment it! (' + state.weakHits + '/' + SETTINGS.weakHitsNeeded + ')' : '';
   }
 
   // ------------------------------------------------------------ drawing
@@ -1601,7 +1832,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ctx.restore();
     });
     // water level (eases after storms / drains)
-    var targetY = waterTopY();
+    var targetY = waterTopY() + (tide().id === 'low' ? 24 : tide().id === 'high' ? -24 : 0); // tide visibly moves the surface
     if (visualWater === null || reducedMotion.matches) visualWater = targetY;
     visualWater += (targetY - visualWater) * Math.min(1, dt * 6);
     var wy = visualWater;
@@ -1716,6 +1947,47 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.pumps.forEach(function (p) { if (p.kind === 'boat') drawPumpBoat(wy, now); });
     state.buoys.forEach(function (b, i) { drawBuoy(b, i, wy, now); });
     if (krakenActive()) drawKraken(wy, now);
+    if (krakenActive()) pill('🎯 WEAK: ' + weakSpot() + ' — comment ' + weakSpot() + '!', 540, 356, '#991b1b', '#fff', 30);
+    // depth: treasure chest glowing in the shallows
+    if (state.treasure) {
+      var chY = Math.min(wy + 190, 1160) + (reducedMotion.matches ? 0 : Math.sin(now / 500) * 7);
+      ctx.save(); ctx.translate(760, chY);
+      var glow = ctx.createRadialGradient(0, 0, 8, 0, 0, 130);
+      glow.addColorStop(0, 'rgba(253,224,71,.75)'); glow.addColorStop(1, 'rgba(253,224,71,0)');
+      ctx.fillStyle = glow; ell(0, 0, 130, 130); ctx.fill();
+      ctx.fillStyle = '#92400e'; rr(-72, -18, 144, 78, 14); ctx.fill();
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath(); ctx.ellipse(0, -18, 72, 40, 0, Math.PI, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 4; rr(-72, -18, 144, 78, 14); ctx.stroke();
+      ctx.fillStyle = '#facc15'; ctx.fillRect(-72, -24, 144, 13); ctx.fillRect(-11, -58, 22, 118);
+      ctx.fillStyle = '#fde68a'; ell(0, -2, 17, 20); ctx.fill();
+      ctx.strokeStyle = '#a16207'; ctx.lineWidth = 3.5; ctx.stroke();
+      ctx.fillStyle = '#713f12'; ell(0, -7, 5.5, 7); ctx.fill(); ctx.fillRect(-2.5, -4, 5, 12);
+      if (!reducedMotion.matches) { sparkle(-92, -52, 15, '#fde68a', .95); sparkle(96, -34, 12, '#fef3c7', .9); sparkle(70, 44, 10, '#fde68a', .8); }
+      ctx.restore();
+      pill('💰 DIG! ' + Math.max(0, Math.ceil((state.treasure.until - now) / 1000)) + 's', 760, chY - 108, '#92400e', '#fff', 30);
+    }
+    // depth: pressure gauge beside the hand pump
+    (function () {
+      var gx = 910, gy = 712, pr = state.pressure / 100; // above the engine-lifted CTA band
+      ctx.save(); ctx.translate(gx, gy);
+      ctx.fillStyle = 'rgba(8,47,73,.82)'; ell(0, 0, 74, 74); ctx.fill();
+      ctx.strokeStyle = isOverheated() ? '#f87171' : pr * 100 >= SETTINGS.pressureVentAt ? '#facc15' : '#7dd3fc';
+      ctx.lineWidth = 6; ctx.stroke();
+      ctx.strokeStyle = 'rgba(248,113,113,.9)'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(0, 0, 56, Math.PI * 0.75 + (SETTINGS.pressureVentAt / 100) * Math.PI * 1.5, Math.PI * 0.75 + Math.PI * 1.5); ctx.stroke();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.beginPath(); ctx.arc(0, 0, 56, Math.PI * 0.75, Math.PI * 0.75 + Math.max(0.02, pr) * Math.PI * 1.5); ctx.stroke();
+      var na = Math.PI * 0.75 + pr * Math.PI * 1.5;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(na) * 48, Math.sin(na) * 48); ctx.stroke();
+      ctx.fillStyle = '#facc15'; ell(0, 0, 9, 9); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(isOverheated() ? '♨️' : String(Math.round(state.pressure)), 0, 40);
+      ctx.font = '900 19px system-ui, sans-serif'; ctx.fillStyle = '#bae6fd';
+      ctx.fillText('VENT 75+', 0, 64); ctx.textAlign = 'left';
+      ctx.restore();
+    })();
     // foreground beach corners: palms, crab mascot, bucket + spade
     var palmPar = reducedMotion.matches ? 0 : Math.sin(now / 2600) * 14; // foreground parallax sway
     drawPalm(38 + palmPar, 1336, 1.18, 1, now, 0.8);
@@ -1813,7 +2085,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         smallGiftCount: state.smallGiftCount, medGiftCount: state.medGiftCount, largeGiftCount: state.largeGiftCount,
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
         pumpedTotal: Math.round(state.pumpedTotal), wins: state.wins,
-        viewersJoined: Object.keys(state.viewers).length
+        viewersJoined: Object.keys(state.viewers).length,
+        tide: tide().id, tideMult: tide().mult, tideSecsLeft: tide().secsLeft,
+        treasure: state.treasure ? { threshold: state.treasure.threshold,
+          secsLeft: Math.max(0, Math.ceil((state.treasure.until - Date.now()) / 1000)) } : null,
+        treasureIdx: state.treasureIdx, treasuresFound: state.treasuresFound, treasuresSunk: state.treasuresSunk,
+        pressure: Math.round(state.pressure * 10) / 10, overheated: isOverheated(),
+        overheats: state.overheats, vents: state.vents, ventedLitres: state.ventedLitres,
+        crew: JSON.parse(JSON.stringify(state.crew)), rankUps: state.rankUps, topCrew: topCrew(),
+        weakSpot: weakSpot(), weakHits: state.weakHits, weakMisses: state.weakMisses, weakWins: state.weakWins,
+        pumpRate: Math.round(pumpRate())
       };
     },
     reset: function () {
@@ -1840,6 +2121,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.viewers = {};
       state.totalGifts = 0;
       state.totalLikes = 0;
+      state.tideStartedAt = Date.now();
+      state.treasure = null; state.treasureIdx = 0; state.treasurePending = 0;
+      state.treasuresFound = 0; state.treasuresSunk = 0;
+      state.pressure = 0; state.overheatUntil = 0; state.overheats = 0;
+      state.vents = 0; state.ventedLitres = 0;
+      state.crew = {}; state.rankUps = 0;
+      state.weakHits = 0; state.weakMisses = 0; state.weakWins = 0; state.weakAt = {};
+      state.stormUntil = 0; state.rainUntil = 0; state.cosmeticUntil = 0;
       krakenEl.classList.add('hidden');
       overlayEl.classList.add('hidden');
       store.clear();

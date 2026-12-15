@@ -119,10 +119,160 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
   var topBoard = TikLive.leaderboard(5);
+  /* ---- DEPTH PASS: WARHORN meter (60-99 = +3 bonus steps for the caller's
+     team, 100 = fumble: current team's furthest pin bumped to base, bonus
+     + dice charge wiped, RALLY opens), SWORDS/SHIELDS vote tug (SWORDS:
+     small gifts +2 steps + captures pay +1; SHIELDS: large-gift shield 2
+     rounds incl. base pins + Restart House only drops pin to its start),
+     DRAGON raid (chat DRAGON or every 8 turns; scorches furthest pins,
+     BANNER x3 scares it off, expiry blasts -4), RALLY x3 comeback for a
+     bumped pin (redeploy to start + shield +1 step), ROYAL SEAL every 5
+     gifts (SEAL claims +2 steps + shield), Knight XP ranks persisted in
+     localStorage across games ---- */
+  var KNIGHT_KEY = 'tiklive:034-ludo-war:knights';
+  function loadKnights() {
+    try { var raw = localStorage.getItem(KNIGHT_KEY); var v = raw ? JSON.parse(raw) : null;
+      return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; } catch (e) { return {}; }
+  }
+  function saveKnights() {
+    try { localStorage.setItem(KNIGHT_KEY, JSON.stringify(D.knights)); } catch (e) { /* storage unavailable */ }
+  }
+  var D = { horn: 0, warhorns: 0, fumbles: 0,
+    swordsVotes: 0, shieldsVotes: 0, mode: null, voters: {},
+    dragonRaids: 0, lastDragonAt: 0, dragonUntil: 0, banner: null, bannerWins: 0, dragonHits: 0,
+    rally: null, rallySaves: 0,
+    sealsPending: 0, sealsClaimed: 0, knights: loadKnights(), dragonCallers: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Squire', 'Knight', 'Banneret', 'Champion', 'Ludo Legend'];
+  var RANK_SHORT = ['Squire', 'Knight', 'Banneret', 'Champion', 'Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.knights[viewer.name] || (D.knights[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+    saveKnights();
+  }
+  function topKnight() {
+    var best = null;
+    for (var n in D.knights) { var v = D.knights[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.knights[n].rank],
+        rankShort: RANK_SHORT[D.knights[n].rank] }; }
+    return best;
+  }
+  function topCaller() {
+    var best = null;
+    for (var n in D.dragonCallers) { var v = D.dragonCallers[n];
+      if (!best || v > best.v) best = { name: n, v: v }; }
+    return best;
+  }
+  function furthestPin(team, minSteps) {
+    var best = -1, bestSteps = -Infinity;
+    state.pins[team.id].forEach(function (p, i) {
+      if (p.steps >= minSteps && p.steps < HOME_STEPS && p.steps > bestSteps) { bestSteps = p.steps; best = i; }
+    });
+    return best;
+  }
+  function ensureTeam(viewer) {
+    var id = state.teamOf[viewer.name];
+    if (id) return teamById(id);
+    var t = smallestTeam();
+    joinTeam(viewer, t);
+    feed.push({ viewer: viewer, text: 'auto-joined ' + t.emoji + ' ' + t.name + ' (smallest team)!' });
+    return t;
+  }
+  function openRally(teamId, pinIdx, wasOut) {
+    if (D.rally || state.winner) return;
+    D.rally = { team: teamId, pin: pinIdx, by: {}, count: 0, deploy: !!wasOut };
+    var t = teamById(teamId);
+    feed.push({ viewer: null, text: '⛓️ ' + t.emoji + ' ' + t.name + ' pin ' + (pinIdx + 1) +
+      ' is bumped — chat: RALLY x3 to redeploy it to START with a shield!' });
+  }
+  function addHorn(n) {
+    if (n <= 0) return;
+    if (D.horn + n >= 100) { // gamble: WARHORN at 60-99 or the horn cracks
+      D.horn = 0; D.fumbles++;
+      var team = currentTeam();
+      var pinIdx = furthestPin(team, -1);
+      var wasOut = pinIdx !== -1 && state.pins[team.id][pinIdx].steps >= 0;
+      if (wasOut) state.pins[team.id][pinIdx].steps = -1;
+      SETTINGS.teams.forEach(function (t) { state.bonusSteps[t.id] = 0; });
+      state.diceCharge = 0;
+      feed.push({ viewer: null, text: '📯💥 WARHORN FUMBLE! Meter hit 100 unblown — ' + team.emoji + ' ' +
+        team.name + ' furthest pin bumped to base, all bonus steps + dice charge wiped!' });
+      TikLive.audio.thud();
+      if (pinIdx !== -1) openRally(team.id, pinIdx, wasOut);
+    } else D.horn += n;
+  }
+  function summonDragon(callerName) {
+    var now = Date.now();
+    if (now < D.dragonUntil || now - D.lastDragonAt < 20000) return false;
+    D.lastDragonAt = now; D.dragonUntil = now + 30000; D.dragonRaids++;
+    D.banner = { by: {}, count: 0 };
+    if (callerName) D.dragonCallers[callerName] = (D.dragonCallers[callerName] || 0) + 1;
+    var scorched = 0;
+    SETTINGS.teams.forEach(function (t) {
+      var pi = furthestPin(t, 1);
+      if (pi !== -1 && state.pins[t.id][pi].steps <= 50) {
+        state.pins[t.id][pi].steps = Math.max(0, state.pins[t.id][pi].steps - 2); scorched++;
+      }
+    });
+    feed.push({ viewer: null, text: '🐉 DRAGON RAID' + (callerName ? ' called by ' + callerName : '') +
+      '! Furthest pins scorched -2 (' + scorched + ' hit) — chat: BANNER x3 in 30s or it blasts -4!' });
+    TikLive.audio.thud();
+    return true;
+  }
+  function dragonExpiry() {
+    D.dragonUntil = 0; D.banner = null; D.dragonHits++;
+    var hitTeam = null, hitPin = -1, hitSteps = -1;
+    SETTINGS.teams.forEach(function (t) {
+      var pi = furthestPin(t, 1);
+      if (pi !== -1 && state.pins[t.id][pi].steps <= 50) {
+        if (state.pins[t.id][pi].steps > hitSteps) { hitSteps = state.pins[t.id][pi].steps; hitTeam = t; hitPin = pi; }
+        state.pins[t.id][pi].steps = Math.max(0, state.pins[t.id][pi].steps - 4);
+      }
+    });
+    SETTINGS.teams.forEach(function (t) { state.bonusSteps[t.id] = 0; });
+    feed.push({ viewer: null, text: '🐉🔥 The dragon blasts the board — furthest pins -4, all bonus steps burned!' });
+    TikLive.audio.sad();
+    if (hitTeam) openRally(hitTeam.id, hitPin, true);
+  }
+  function resetDepthRound() {
+    D.horn = 0; D.swordsVotes = 0; D.shieldsVotes = 0; D.mode = null; D.voters = {};
+    D.dragonUntil = 0; D.banner = null; D.rally = null; D.sealsPending = 0;
+  }
+  function resetDepthAll() {
+    resetDepthRound();
+    D.warhorns = 0; D.fumbles = 0; D.dragonRaids = 0; D.lastDragonAt = 0;
+    D.bannerWins = 0; D.dragonHits = 0; D.rallySaves = 0;
+    D.sealsClaimed = 0; D.knights = {}; D.dragonCallers = {}; D.rankUps = 0;
+    saveKnights();
+  }
+  var dEls = { horn: document.getElementById('d-horn'), vote: document.getElementById('d-vote-hud'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.horn, D.horn >= 60 ? '📯 WARHORN ' + D.horn + '!' : '📯 horn ' + D.horn + '/60',
+      D.horn >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚔️SWORDS ' + D.swordsVotes + '·🛡️SHIELDS ' + D.shieldsVotes +
+      (D.mode === 'swords' ? ' ⚔️' : D.mode === 'shields' ? ' 🛡️' : ''), D.mode ? 'd-ready' : '');
+    if (D.rally) set(dEls.context, '⛓️ RALLY ' + D.rally.count + '/3 ' + D.rally.team + '!', 'd-bad');
+    else if (Date.now() < D.dragonUntil) set(dEls.context,
+      '🐉 BANNER ' + (D.banner ? D.banner.count : 0) + '/3', 'd-bad');
+    else if (D.sealsPending > 0) set(dEls.context, '👑 SEAL ×' + D.sealsPending + '!', 'd-ready');
+    else set(dEls.context, '👑 seal ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topKnight();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Knight XP', '');
+  }
   var diceMeter = TikLive.progressBar('🎲 DICE METER');
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     if (state.winner) return;
     state.diceCharge += batch;
+    addHorn(Math.min(25, Math.floor(batch / 10))); // likes charge the warhorn
     renderHud();
   });
 
@@ -294,6 +444,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
     rows.sort(function (a, b) { return b.value - a.value; });
     topBoard.render(rows.slice(0, 5));
+    renderDepth();
   }
   // ------------------------------------------------------------ presentation fx
   // Particles / floating text only — no game state lives here.
@@ -843,8 +994,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         var hz = pinXY(team, pin, pinIdx);
         fxBurst(hz.x, hz.y - 20, 26, ['#ef4444', '#94a3b8', '#fca5a5'], 'dot', 210);
         fxText(hz.x, hz.y - 96, '🏠 RESTART!', '#fca5a5', 38);
-        pin.steps = -1;
-        feed.push({ viewer: null, text: '🏠💥 ' + team.emoji + ' ' + team.name + ' pin ' + (pinIdx + 1) + ' hit the RESTART HOUSE — sent back to base!' });
+        if (D.mode === 'shields') { // SHIELDS vote: house only drops pin to its start
+          pin.steps = 0;
+          feed.push({ viewer: null, text: '🛡️🏠 ' + team.emoji + ' ' + team.name + ' pin ' + (pinIdx + 1) + ' hit the RESTART HOUSE — SHIELDS hold: dropped to START, not base!' });
+        } else {
+          pin.steps = -1;
+          feed.push({ viewer: null, text: '🏠💥 ' + team.emoji + ' ' + team.name + ' pin ' + (pinIdx + 1) + ' hit the RESTART HOUSE — sent back to base!' });
+          openRally(team.id, pinIdx, true);
+        }
         TikLive.audio.sad();
         renderHud(); save();
         setTimeout(function () { finishMove(true); }, 350);
@@ -862,6 +1019,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         fxBurst(540, 540, 34, [team.color, '#facc15', '#fff', '#ec4899'], 'star', 260);
         fxText(540, 392, '🏠 ' + team.name.toUpperCase() + ' PIN HOME!', team.color, 38);
         feed.push({ viewer: null, text: '🏠 ' + team.emoji + ' ' + team.name + ' pin ' + (pinIdx + 1) + ' is HOME! (' + state.pinsHome[team.id] + '/' + SETTINGS.pinsPerTeam + ')' });
+        if (pin.owner && state.teamOf[pin.owner]) awardXP({ name: pin.owner }, 10);
         TikLive.audio.fanfare();
         if (state.pinsHome[team.id] >= SETTINGS.pinsPerTeam) { winGame(team); return; }
       } else if (SETTINGS.captureEnabled && pin.steps >= 0 && pin.steps <= 50) {
@@ -878,7 +1036,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
               fxText(vp.x, vp.y - 104, '⚔️ CAPTURE!', '#fde68a', 38);
               vpin.steps = -1;
               state.captures[pin.owner || team.id] = (state.captures[pin.owner || team.id] || 0) + 1;
-              feed.push({ viewer: null, text: '⚔️ ' + team.emoji + ' ' + team.name + ' captured ' + victim.team.emoji + ' ' + victim.team.name + ' pin ' + (victim.pin + 1) + ' — sent back to base!' });
+              if (pin.owner && state.teamOf[pin.owner]) awardXP({ name: pin.owner }, 5);
+              if (D.mode === 'swords') state.bonusSteps[team.id] += 1; // SWORDS vote: captures pay
+              feed.push({ viewer: null, text: '⚔️ ' + team.emoji + ' ' + team.name + ' captured ' + victim.team.emoji + ' ' + victim.team.name + ' pin ' + (victim.pin + 1) + ' — sent back to base!' + (D.mode === 'swords' ? ' SWORDS: +1 bonus step!' : '') });
+              openRally(victim.team.id, victim.pin, true);
               TikLive.audio.thud();
             }
           }
@@ -902,6 +1063,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.turnCount++;
     state.turnIdx = (state.turnIdx + 1) % TURN_ORDER.length;
     TikLive.audio.beep(520, 90);
+    if (state.turnCount % 8 === 0) summonDragon(null); // periodic raid: every 2 rounds
     startTurn();
     save();
   }
@@ -922,6 +1084,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function resetGame() {
     state = freshState();
     store.clear();
+    resetDepthRound(); // knights/XP persist across games (localStorage)
     renderHud();
     feed.push({ viewer: null, text: '🎲 New game! Comment RED / BLUE / GREEN / YELLOW to join a team!' });
   }
@@ -931,6 +1094,81 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     notePhoto(ev);
     state.totalComments++;
     var text = (ev.text || '').trim();
+    var name = ev.viewer.name;
+    var word = text.toUpperCase();
+    if (word === 'WARHORN' || word === 'SWORDS' || word === 'SHIELDS' || word === 'DRAGON' ||
+        word === 'BANNER' || word === 'RALLY' || word === 'SEAL') {
+      if (word === 'WARHORN') {
+        if (D.horn < 60) feed.push({ viewer: ev.viewer, text: '📯 horn at ' + D.horn + '/60 — comments, likes and gifts charge it up!' });
+        else {
+          D.horn = 0; D.warhorns++; awardXP(ev.viewer, 10);
+          var wt = ensureTeam(ev.viewer);
+          state.bonusSteps[wt.id] += 3;
+          var bc = baseCenter(wt);
+          fxBurst(bc.x, bc.y, 22, [wt.color, '#fde68a', '#fff'], 'star', 190);
+          fxText(bc.x, bc.y - 110, '📯 WARHORN +3!', '#fde68a', 38);
+          feed.push({ viewer: null, text: '📯 WARHORN! ' + name + ' blew it — ' + wt.emoji + ' ' + wt.name + ' +3 bonus steps on their next roll!' });
+          TikLive.audio.fanfare();
+        }
+      } else if (word === 'SWORDS' || word === 'SHIELDS') {
+        var side = word === 'SWORDS' ? 'swords' : 'shields';
+        var prev = D.voters[name];
+        if (prev !== side) {
+          if (prev === 'swords') D.swordsVotes--; else if (prev === 'shields') D.shieldsVotes--;
+          D.voters[name] = side;
+          if (side === 'swords') D.swordsVotes++; else D.shieldsVotes++;
+          if (!prev) awardXP(ev.viewer, 2);
+          D.mode = D.swordsVotes > D.shieldsVotes ? 'swords' : D.shieldsVotes > D.swordsVotes ? 'shields' : null;
+          feed.push({ viewer: ev.viewer, text: (side === 'swords' ? '⚔️ SWORDS' : '🛡️ SHIELDS') +
+            ' vote — SWORDS ' + D.swordsVotes + ' · SHIELDS ' + D.shieldsVotes +
+            (D.mode === 'swords' ? ' (small gifts +2 steps, captures pay +1!)' : D.mode === 'shields' ? ' (big shield 2 rounds, Restart House only to START!)' : ' (tied — neutral)') });
+        }
+      } else if (word === 'DRAGON') {
+        if (!summonDragon(name)) feed.push({ viewer: ev.viewer, text: '🐉 the dragon needs a breather — raid recharging!' });
+      } else if (word === 'BANNER') {
+        if (Date.now() < D.dragonUntil && D.banner && !D.banner.by[name]) {
+          D.banner.by[name] = 1; D.banner.count++;
+          awardXP(ev.viewer, 5);
+          if (D.banner.count >= 3) {
+            D.dragonUntil = 0; D.banner = null; D.bannerWins++;
+            feed.push({ viewer: null, text: '🚩 BANNERS UP! The dragon flees the board — no blast!' });
+            TikLive.audio.pop();
+          } else feed.push({ viewer: ev.viewer, text: '🚩 BANNER ' + D.banner.count + '/3 — raise them higher!' });
+        }
+      } else if (word === 'RALLY') {
+        if (D.rally && !D.rally.by[name]) {
+          D.rally.by[name] = 1; D.rally.count++;
+          awardXP(ev.viewer, 10);
+          if (D.rally.count >= 3) {
+            var rt = teamById(D.rally.team);
+            var rpin = state.pins[rt.id][D.rally.pin];
+            if (D.rally.deploy && rpin.steps === -1) rpin.steps = 0;
+            rpin.shieldUntilTurn = state.turnCount + SETTINGS.shieldRounds * 4;
+            state.bonusSteps[rt.id] += 1;
+            feed.push({ viewer: null, text: '⛓️ RALLY! ' + rt.emoji + ' ' + rt.name + ' pin ' + (D.rally.pin + 1) +
+              ' redeployed to START with a shield, +1 bonus step!' });
+            D.rally = null; D.rallySaves++;
+            TikLive.audio.fanfare();
+          } else feed.push({ viewer: ev.viewer, text: '⛓️ RALLY ' + D.rally.count + '/3 — sound the comeback!' });
+        }
+      } else if (word === 'SEAL') {
+        if (D.sealsPending > 0) {
+          D.sealsPending--; D.sealsClaimed++;
+          awardXP(ev.viewer, 15);
+          var st = ensureTeam(ev.viewer);
+          state.bonusSteps[st.id] += 2;
+          var spin = -1;
+          state.pins[st.id].forEach(function (p, i) { if (spin === -1 && p.owner === name && p.steps < HOME_STEPS) spin = i; });
+          if (spin === -1) spin = furthestPin(st, -1);
+          if (spin !== -1) state.pins[st.id][spin].shieldUntilTurn = state.turnCount + SETTINGS.shieldRounds * 4;
+          feed.push({ viewer: ev.viewer, text: '👑 claimed the ROYAL SEAL — ' + st.emoji + ' ' + st.name + ' +2 bonus steps + shield!' });
+          TikLive.audio.chaChing();
+        }
+      }
+      renderHud(); save();
+      return;
+    }
+    if (cooldowns.check('horn:' + name, 5000)) { awardXP(ev.viewer, 1); addHorn(3); }
     var team = matchTeam(text);
     if (team) {
       if (!cooldowns.check('join:' + ev.viewer.name, SETTINGS.commentCooldownMs)) return;
@@ -992,11 +1230,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       feed.push({ viewer: ev.viewer, text: 'auto-joined ' + t.emoji + ' ' + t.name + ' — gift counts for them!' });
     }
     var team = teamById(teamId);
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addHorn(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addHorn(12); }
+    else { awardXP(ev.viewer, 5); addHorn(8); }
+    if (state.totalGifts % 5 === 0 && D.sealsPending < 3) {
+      D.sealsPending++;
+      feed.push({ viewer: null, text: '👑 Every 5th gift drops a ROYAL SEAL — first SEAL claims +2 steps + shield!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (ev.tier === 'small') {
-          state.bonusSteps[team.id] += SETTINGS.smallGiftBonusSteps;
-          feed.push({ viewer: ev.viewer, text: '🎁 small gift — +' + SETTINGS.smallGiftBonusSteps + ' bonus step on ' + team.emoji + ' ' + team.name + '\'s next roll!' });
+          var giftSteps = SETTINGS.smallGiftBonusSteps + (D.mode === 'swords' ? 1 : 0);
+          state.bonusSteps[team.id] += giftSteps;
+          feed.push({ viewer: ev.viewer, text: '🎁 small gift — +' + giftSteps + ' bonus step' + (giftSteps > 1 ? 's (SWORDS!)' : '') + ' on ' + team.emoji + ' ' + team.name + '\'s next roll!' });
         } else if (ev.tier === 'medium') {
           state.pendingExtraRoll[team.id] = true;
           feed.push({ viewer: ev.viewer, text: '🎁 medium gift — ' + team.emoji + ' ' + team.name + ' rolls again!' });
@@ -1006,18 +1253,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           }
         } else {
           // Large gift: shield the gifter's own pin, else the team's furthest pin.
+          // SHIELDS vote: base pins count too, and the shield lasts 2 rounds.
+          var minShieldSteps = D.mode === 'shields' ? -1 : 0;
           var shieldPin = -1;
-          state.pins[team.id].forEach(function (p, i) { if (shieldPin === -1 && p.owner === ev.viewer.name && p.steps >= 0 && p.steps < HOME_STEPS) shieldPin = i; });
+          state.pins[team.id].forEach(function (p, i) { if (shieldPin === -1 && p.owner === ev.viewer.name && p.steps >= minShieldSteps && p.steps < HOME_STEPS) shieldPin = i; });
           if (shieldPin === -1) {
-            var bestSteps = -1;
+            var bestSteps = minShieldSteps - 1;
             state.pins[team.id].forEach(function (p, i) { if (p.steps > bestSteps && p.steps < HOME_STEPS) { bestSteps = p.steps; shieldPin = i; } });
           }
           if (shieldPin !== -1) {
-            state.pins[team.id][shieldPin].shieldUntilTurn = state.turnCount + SETTINGS.shieldRounds * 4;
+            var shieldRounds = SETTINGS.shieldRounds * (D.mode === 'shields' ? 2 : 1);
+            state.pins[team.id][shieldPin].shieldUntilTurn = state.turnCount + shieldRounds * 4;
             var shp = pinXY(team, state.pins[team.id][shieldPin], shieldPin);
             fxBurst(shp.x, shp.y - 30, 18, ['#fde68a', '#fff'], 'star', 150);
             fxText(shp.x, shp.y - 110, '🛡 SHIELD!', '#fde68a', 34);
-            feed.push({ viewer: ev.viewer, text: '🎁 LARGE gift — 🛡 shield on ' + team.emoji + ' ' + team.name + ' pin ' + (shieldPin + 1) + ' for a full round!' });
+            feed.push({ viewer: ev.viewer, text: '🎁 LARGE gift — 🛡 shield on ' + team.emoji + ' ' + team.name + ' pin ' + (shieldPin + 1) + ' for ' + shieldRounds + ' round' + (shieldRounds > 1 ? 's (SHIELDS!)' : '') + '!' });
           } else {
             feed.push({ viewer: ev.viewer, text: '🎁 LARGE gift — no active pin to shield yet!' });
           }
@@ -1029,12 +1279,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     notePhoto(ev);
+    awardXP(ev.viewer, 3); addHorn(5);
     state.diceCharge += SETTINGS.shareCharge;
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — +' + SETTINGS.shareCharge + ' dice charge!' });
     renderHud();
   });
   TikLive.on('follow', function (ev) {
     notePhoto(ev);
+    awardXP(ev.viewer, 5); addHorn(8);
     state.diceCharge += SETTINGS.followCharge;
     if (!state.teamOf[ev.viewer.name]) {
       var t = smallestTeam();
@@ -1057,6 +1309,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ loop
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect freezes the turn timer
+    if (!state.winner && D.dragonUntil && Date.now() >= D.dragonUntil) { dragonExpiry(); renderHud(); save(); }
     if (state.winner || state.moving) { renderHud(); return; }
     var now = Date.now();
     if (state.diceCharge >= SETTINGS.likesPerRoll) { doRoll(); return; }
@@ -1106,11 +1359,32 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         winner: state.winner,
         moving: state.moving,
         totalComments: state.totalComments, totalLikes: state.totalLikes,
-        totalGifts: state.totalGifts, totalRolls: state.totalRolls
+        totalGifts: state.totalGifts, totalRolls: state.totalRolls,
+        horn: D.horn, warhorns: D.warhorns, fumbles: D.fumbles,
+        swordsVotes: D.swordsVotes, shieldsVotes: D.shieldsVotes, mode: D.mode,
+        dragonRaids: D.dragonRaids, dragonActive: Date.now() < D.dragonUntil,
+        banner: D.banner ? D.banner.count : 0, bannerWins: D.bannerWins, dragonHits: D.dragonHits,
+        rally: D.rally ? D.rally.count : null, rallyTeam: D.rally ? D.rally.team : null,
+        rallySaves: D.rallySaves,
+        sealsPending: D.sealsPending, sealsClaimed: D.sealsClaimed,
+        knights: JSON.parse(JSON.stringify(D.knights)),
+        topKnight: (function () { var t = topKnight();
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topDragonCaller: (function () { var t = topCaller();
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps,
+        bonusSteps: Object.assign({}, state.bonusSteps),
+        shieldTurnsLeft: (function () { var m = 0;
+          SETTINGS.teams.forEach(function (t) { state.pins[t.id].forEach(function (p) {
+            m = Math.max(m, p.shieldUntilTurn - state.turnCount); }); });
+          return m; })()
       };
     },
     reset: function () {
       resetGame();
+      resetDepthAll();
+      cooldowns.reset();
+      renderHud();
     }
   });
 })();
@@ -1129,8 +1403,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🎲 DICE FEVER', scale: [392,440,494,587,659,784,880,988], leaderVerb: 'leads the board',
   labels: { like: 'DICE CHARGE', share: '🔁 +5 CHARGE', follow: '➕ +10 CHARGE',
     giftSmall: '🎲 +1 BONUS STEP', giftMedium: '🎲 ROLL AGAIN!', giftLarge: '🛡️ SHIELD UP!' },
-  prompts: ['💬 Comment RED · BLUE · GREEN · YELLOW to join!', '❤️ Likes fill the dice meter — roll!',
-    '💬 Comment 1–4 to vote which pin moves', '🎁 Big gift = shield a pin from capture'],
+  prompts: ['📯 WARHORN 60+ · 🐉 BANNER ×3 · 💬 colour = join!',
+    '⚔️ SWORDS / 🛡️ SHIELDS vote · ❤️ likes roll the dice',
+    '⛓️ RALLY ×3 rescues a bumped pin · 👑 SEAL every 5 gifts',
+    '💬 Comment 1–4 to vote which pin moves'],
   attract: ['💬 Comment a colour to join that team', '❤️ Every 10 likes rolls the dice',
     '💬 Vote 1–4 for which pin moves', '🏠 First team to get all 4 pins home wins — avoid the Restart House!'],
   focal: function (ev) { var t = (ev.text || '').toUpperCase();
@@ -1140,6 +1416,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   commentLabel: function (ev) { var t = (ev.text || '').trim().toUpperCase();
     if (['RED','BLUE','GREEN','YELLOW'].indexOf(t) !== -1) return '♟️ ' + t + ' TEAM!';
     if (['1','2','3','4'].indexOf(t) !== -1) return '🗳️ PIN ' + t;
+    if (t === 'WARHORN') return '📯 WARHORN!';
+    if (t === 'SWORDS') return '⚔️ SWORDS!';
+    if (t === 'SHIELDS') return '🛡️ SHIELDS!';
+    if (t === 'DRAGON') return '🐉 DRAGON!';
+    if (t === 'BANNER') return '🚩 BANNER!';
+    if (t === 'RALLY') return '⛓️ RALLY!';
+    if (t === 'SEAL') return '👑 SEAL!';
     return null; },
   hero: function (s) { var home = 0; for (var k in s.pinsHome) home += s.pinsHome[k];
     return { v: home, danger: false,

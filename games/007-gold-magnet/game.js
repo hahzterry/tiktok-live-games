@@ -44,6 +44,26 @@ var SETTINGS = {
   followPullCoins: 10,          // follow = 10 coins pulled instantly
   winDelayMs: 10000,            // win screen length before next vault
   persistMs: 5 * 60 * 1000,     // persist coin count 5 min across reloads
+  // depth pass: AIM/rich pile, HEAT/COOL, FLIP repel vote, medium BET, coin rescue
+  aimCooldownMs: 2500,          // global magnet re-aim cooldown
+  richCycleMs: 18000,           // rich pile side rotates LEFT -> MID -> RIGHT
+  richPullMult: 1.6,            // pull multiplier when aimed at the rich pile
+  heatPerLike: 0.18,            // heat per like in a bucket (capped per bucket)
+  heatBucketCap: 25,
+  heatDecayPerSec: 3.5,
+  overheatMs: 6000,             // heat 100 = forced cooldown, pull 0
+  coolAmount: 7,                // heat removed per COOL
+  coolCooldownMs: 4000,         // per-viewer COOL cooldown
+  coolOverheatCutMs: 700,       // COOL also cuts this much overheat time
+  flipVotesNeeded: 5,           // distinct FLIP voters to trigger repel
+  flipVoteWindowMs: 30000,      // votes expire if threshold not reached
+  repelMs: 8000,                // repel: pull x2, sabotage gold 75% repelled
+  repelPullMult: 2,
+  repelSabotageKeep: 0.25,
+  flipCooldownMs: 45000,        // after repel ends
+  betBonusPerWinner: 3,         // coins pulled per correct medium bettor (cap 10)
+  rescueAfterMs: 10000,         // named coin in vault this long gets pulled out
+  rescuePullCoins: 5,
   muted: false
 };
 if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.startCoins = TikLive.goalTarget(10000); // pass14: host goal target (config 0 = default startCoins)
@@ -75,7 +95,14 @@ var state = {
   coinCooldowns: {},
   events: 0,
   wins: saved.wins || 0,
-  pulledTotal: 0
+  pulledTotal: 0,
+  // depth pass state
+  aimLane: 'MID', aimTargetX: 540, aims: 0, lastAimer: null, aimReadyAt: 0,
+  richSide: 'LEFT', richUntil: Date.now() + SETTINGS.richCycleMs,
+  heat: 0, overheatUntil: 0, overheats: 0, cools: 0, lastCooler: null, coolCooldowns: {},
+  flipVotes: {}, flipWindowUntil: 0, repelUntil: 0, flipCooldownUntil: 0, flips: 0, lastFlipper: null,
+  bets: {}, betWinners: [], betsResolved: 0, betWins: 0,
+  rescues: 0, rescueByName: {}, lastRescue: null, lastRescueTitle: null
 };
 
 var canvas = document.getElementById('scene');
@@ -103,13 +130,21 @@ var pullPosition = 540;
 var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 function isJailed() { return Date.now() < state.jailedUntil; }
+function isOverheated() { return Date.now() < state.overheatUntil; }
+function isRepel() { return Date.now() < state.repelUntil; }
+function richBonus() { return state.aimLane === state.richSide; }
+function nextMedKind() { return state.medGiftCount % 2 === 0 ? 'LIGHTNING' : 'JAIL'; }
 function pullRate() {
-  if (state.phase !== 'pulling' || isJailed()) return 0;
+  if (state.phase !== 'pulling' || isJailed() || isOverheated()) return 0;
   var likeBoost = Date.now() < state.pullPowerUntil ? state.pullPower : 0;
-  return SETTINGS.basePullPerSec + likeBoost;
+  var rate = SETTINGS.basePullPerSec + likeBoost;
+  if (richBonus()) rate *= SETTINGS.richPullMult;
+  if (isRepel()) rate *= SETTINGS.repelPullMult;
+  return rate;
 }
 function addCoins(n, viewer, sabotage) {
   if (state.phase !== 'pulling') return 0;
+  if (sabotage && isRepel()) n = Math.ceil(n * SETTINGS.repelSabotageKeep); // polarity repel pushes sabotage gold out
   var before = state.coins;
   state.coins = Math.min(state.vaultTotal, state.coins + n);
   var added = state.coins - before;
@@ -141,10 +176,131 @@ function spawnCoins(n) {
   if (particles.length > 85) particles.splice(0, particles.length - 85);
 }
 
+// ---- depth pass systems -------------------------------------------------
+function addHeat(n) {
+  if (state.phase !== 'pulling' || isOverheated()) return;
+  state.heat = Math.min(100, state.heat + n);
+  if (state.heat >= 100) {
+    state.overheatUntil = Date.now() + SETTINGS.overheatMs;
+    state.overheats++;
+    react('rain', 2600);
+    feed.push({ viewer: null, text: '🔥 OVERHEATED! Magnet cooling ' + (SETTINGS.overheatMs / 1000) + 's — spam COOL!' });
+    TikLive.audio.thud();
+  }
+}
+function resolveBets(kind) {
+  var winners = Object.keys(state.bets).filter(function (n) { return state.bets[n] === kind; });
+  state.betWinners = winners;
+  state.betsResolved++;
+  state.betWins += winners.length;
+  state.bets = {};
+  if (winners.length) {
+    var bonus = 0;
+    winners.slice(0, 10).forEach(function (n) {
+      var before = state.coins;
+      pullCoins(SETTINGS.betBonusPerWinner, { name: n });
+      bonus += before - state.coins;
+    });
+    feed.push({ viewer: null, text: '🎲 ' + winners.length + ' called ' + kind + '! +' + Math.round(bonus) + ' coins pulled for them' });
+  }
+}
+function rescueTitle(count) {
+  return count >= 5 ? 'Gold Legend' : count >= 3 ? 'Vault Runner' : count >= 2 ? 'Magnet Mate' : 'Coin Scout';
+}
+function crewRank(coins, saboteur) {
+  if (saboteur) return coins >= 500 ? 'Vault Villain' : coins >= 200 ? 'Gold Gremlin' : coins >= 50 ? 'Saboteur' : 'Pest';
+  return coins >= 500 ? 'Gold Legend' : coins >= 200 ? 'Vault Raider' : coins >= 50 ? 'Magnet Crew' : 'Helper';
+}
+function topCrew(map, saboteur) {
+  var names = Object.keys(map);
+  if (!names.length) return null;
+  var best = names.sort(function (a, b) { return map[b] - map[a]; })[0];
+  return { name: best, coins: Math.round(map[best]), rank: crewRank(map[best], saboteur) };
+}
+var AIM_X = { LEFT: 270, MID: 540, RIGHT: 810 };
+function handleDepthCommand(text, viewer) {
+  var now = Date.now();
+  var t = String(text || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  var m;
+  if ((m = t.match(/^(?:AIM )?(LEFT|RIGHT|MID|CENTER)$/))) {
+    var lane = m[1] === 'CENTER' ? 'MID' : m[1];
+    if (state.phase === 'pulling' && lane !== state.aimLane && now >= state.aimReadyAt) {
+      state.aimLane = lane; state.aimTargetX = AIM_X[lane];
+      state.aims++; state.lastAimer = viewer.name;
+      state.aimReadyAt = now + SETTINGS.aimCooldownMs;
+      react('cheer', 900);
+    }
+    return true;
+  }
+  if (t === 'COOL') {
+    var hot = isOverheated() || state.heat >= 1;
+    if (hot && !(state.coolCooldowns[viewer.name] && now - state.coolCooldowns[viewer.name] < SETTINGS.coolCooldownMs)) {
+      state.coolCooldowns[viewer.name] = now;
+      state.cools++; state.lastCooler = viewer.name;
+      state.heat = Math.max(isOverheated() ? 25 : 0, state.heat - SETTINGS.coolAmount);
+      if (isOverheated()) state.overheatUntil = Math.max(now, state.overheatUntil - SETTINGS.coolOverheatCutMs);
+      spawnCoins(2);
+    }
+    return true;
+  }
+  if (t === 'FLIP') {
+    if (state.phase === 'pulling' && !isRepel() && now >= state.flipCooldownUntil && !state.flipVotes[viewer.name]) {
+      if (!Object.keys(state.flipVotes).length) state.flipWindowUntil = now + SETTINGS.flipVoteWindowMs;
+      state.flipVotes[viewer.name] = now;
+      if (Object.keys(state.flipVotes).length >= SETTINGS.flipVotesNeeded) {
+        state.flipVotes = {};
+        state.repelUntil = now + SETTINGS.repelMs;
+        state.flipCooldownUntil = state.repelUntil + SETTINGS.flipCooldownMs;
+        state.flips++; state.lastFlipper = viewer.name;
+        react('cheer', 2200);
+        feed.push({ viewer: viewer, text: '🌀 POLARITY FLIP! REPEL ' + (SETTINGS.repelMs / 1000) + 's — pull x2, sabotage gold pushed OUT!' });
+        TikLive.audio.pop();
+        addHeat(10);
+      }
+    }
+    return true;
+  }
+  if ((m = t.match(/^(?:BET )?(LIGHTNING|JAIL)$/))) {
+    if (state.phase === 'pulling') state.bets[viewer.name] = m[1];
+    return true;
+  }
+  return false;
+}
+function depthTick(now, dt) {
+  if (state.phase !== 'pulling') return;
+  if (now >= state.richUntil) {
+    var order = ['LEFT', 'MID', 'RIGHT'];
+    state.richSide = order[(order.indexOf(state.richSide) + 1) % 3];
+    state.richUntil = now + SETTINGS.richCycleMs;
+  }
+  if (isOverheated()) state.heat = Math.max(25, state.heat - dt * 12.5);
+  else state.heat = Math.max(0, state.heat - dt * SETTINGS.heatDecayPerSec);
+  if (Object.keys(state.flipVotes).length && now > state.flipWindowUntil) state.flipVotes = {};
+  // named-coin rescue: a coin that survives in the vault gets pulled out for its owner
+  if (!isJailed() && !isOverheated()) {
+    var done = 0;
+    for (var i = 0; i < state.namedCoins.length && done < 2; i++) {
+      var nc = state.namedCoins[i];
+      if (nc.at && now - nc.at >= SETTINGS.rescueAfterMs) {
+        state.namedCoins.splice(i, 1); i--; done++;
+        state.rescues++;
+        state.rescueByName[nc.name] = (state.rescueByName[nc.name] || 0) + 1;
+        state.lastRescue = nc.name;
+        state.lastRescueTitle = rescueTitle(state.rescueByName[nc.name]);
+        react('cheer', 1600);
+        feed.push({ viewer: { name: nc.name }, text: '🪙 coin PULLED from the vault! ' + state.lastRescueTitle + ' (+' + SETTINGS.rescuePullCoins + ')' });
+        pullCoins(SETTINGS.rescuePullCoins, { name: nc.name });
+        if (state.phase !== 'pulling') break;
+      }
+    }
+  }
+}
+
 function doLightning(viewer) {
   var before = state.coins;
   pullCoins(SETTINGS.lightningCoins, viewer);
   flashes.push({ at: Date.now(), x: pullPosition });
+  addHeat(8);
   react('lightning', 900);
   feed.push({ viewer: viewer, text: '⚡ LIGHTNING! −' + Math.round(before - state.coins) + ' coins!' });
   TikLive.audio.beep(1400, 120);
@@ -175,8 +331,13 @@ function winVault() {
   TikLive.audio.fanfare();
   document.getElementById('win-sub').textContent = 'Vault ' + state.vault + ' cleared — ' + TikLive.fmtNum(state.pulledTotal) + ' coins pulled!';
   var topH = topList(state.helpers, 3), topS = topList(state.saboteurs, 3);
+  var topHelper = topCrew(state.helpers, false), topSab = topCrew(state.saboteurs, true);
   document.getElementById('win-lists').innerHTML =
-    '⚡ Top helpers: ' + TikLive.escapeHtml(topH || '—') + '<br>😈 Top saboteurs: ' + TikLive.escapeHtml(topS || '—');
+    '⚡ Top helpers: ' + TikLive.escapeHtml(topH || '—') + (topHelper ? ' · ' + TikLive.escapeHtml(topHelper.rank) : '') +
+    '<br>😈 Top saboteurs: ' + TikLive.escapeHtml(topS || '—') + (topSab ? ' · ' + TikLive.escapeHtml(topSab.rank) : '') +
+    '<br>🪙 Coin rescues: ' + state.rescues + ' · 🌀 Polarity flips: ' + state.flips +
+    ' · 🔥 Overheats: ' + state.overheats +
+    (state.betWinners.length ? '<br>🎲 Last bet called by: ' + TikLive.escapeHtml(state.betWinners.slice(0, 6).join(', ')) : '');
   winEl.classList.remove('hidden');
   store.save({ coins: 0, vault: state.vault, vaultTotal: state.vaultTotal, wins: state.wins });
 }
@@ -189,6 +350,10 @@ function nextVault() {
   state.helpers = {}; state.saboteurs = {};
   state.namedCoins = [];
   state.pulledTotal = 0;
+  state.heat = 0; state.overheatUntil = 0; state.bets = {}; state.flipVotes = {};
+  state.aimLane = 'MID'; state.aimTargetX = 540;
+  state.richSide = 'LEFT'; state.richUntil = Date.now() + SETTINGS.richCycleMs;
+  state.rescueByName = {};
   winEl.classList.add('hidden');
   renderStrips();
   store.save({ coins: state.coins, vault: state.vault, vaultTotal: state.vaultTotal, wins: state.wins });
@@ -219,6 +384,7 @@ function tick() {
   if (!TikLive.isConnected()) { requestAnimationFrame(tick); return; } // freeze on disconnect
 
   if (state.phase === 'pulling') {
+    depthTick(now, dt);
     var rate = pullRate();
     if (rate > 0) {
       var pulled = Math.min(state.coins, rate * dt);
@@ -235,7 +401,7 @@ function tick() {
   // Advance the crane and its coin streams on the simulation clock.
   coinClock += dt;
   if (!isJailed() && !reducedMotion.matches) {
-    pullPosition += (540 + Math.sin(coinClock * .85) * 205 - pullPosition) * Math.min(1, dt * 6);
+    pullPosition += (state.aimTargetX + Math.sin(coinClock * .85) * 36 - pullPosition) * Math.min(1, dt * 3.2);
   }
   particles = particles.filter(function (p) { return coinClock - p.born < p.duration; });
   rainCoins.forEach(function (c) { c.y += c.vy * dt; });
@@ -255,7 +421,39 @@ function updateHud() {
   var done = state.vaultTotal > 0 ? (state.vaultTotal - state.coins) / state.vaultTotal * 100 : 0;
   progressFill.style.width = done + '%';
   pullRateEl.textContent = 'Pull: ' + (Math.round(pullRate() * 10) / 10) + '/s' + (Date.now() < state.pullPowerUntil ? ' ⚡+' + state.pullPower : '');
-  jailLineEl.textContent = isJailed() ? '🔒 JAILED ' + Math.ceil((state.jailedUntil - Date.now()) / 1000) + 's' : '';
+  jailLineEl.textContent = isJailed() ? '🔒 JAILED ' + Math.ceil((state.jailedUntil - Date.now()) / 1000) + 's'
+    : isOverheated() ? '🔥 OVERHEAT ' + Math.ceil((state.overheatUntil - Date.now()) / 1000) + 's — COOL!'
+    : isRepel() ? '🌀 REPEL ' + Math.ceil((state.repelUntil - Date.now()) / 1000) + 's' : '';
+  updateDepthStrip();
+}
+var depthStripCache = {};
+function setChip(id, text, cls) {
+  var key = text + '|' + (cls || '');
+  if (depthStripCache[id] === key) return;
+  depthStripCache[id] = key;
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'd-chip' + (cls ? ' ' + cls : '');
+}
+function updateDepthStrip() {
+  var now = Date.now();
+  setChip('d-aim', '🧲 AIM ' + state.aimLane + ' · 💰 RICH ' + state.richSide + (richBonus() ? ' x' + SETTINGS.richPullMult : ''),
+    richBonus() ? 'd-ready' : '');
+  setChip('d-heat', isOverheated() ? '🔥 OVERHEAT ' + Math.ceil((state.overheatUntil - now) / 1000) + 's COOL!'
+    : '🌡️ HEAT ' + Math.round(state.heat) + '%',
+    isOverheated() || state.heat >= 75 ? 'd-hot' : state.heat >= 50 ? 'd-ready' : '');
+  setChip('d-flip', isRepel() ? '🌀 REPEL ' + Math.ceil((state.repelUntil - now) / 1000) + 's x' + SETTINGS.repelPullMult
+    : now < state.flipCooldownUntil ? '🔄 FLIP cd ' + Math.ceil((state.flipCooldownUntil - now) / 1000) + 's'
+    : '🔄 FLIP ' + Object.keys(state.flipVotes).length + '/' + SETTINGS.flipVotesNeeded,
+    isRepel() || Object.keys(state.flipVotes).length >= 3 ? 'd-ready' : '');
+  var bl = 0, bj = 0;
+  Object.keys(state.bets).forEach(function (n) { if (state.bets[n] === 'LIGHTNING') bl++; else bj++; });
+  setChip('d-bet', '🎲 NEXT ' + (nextMedKind() === 'LIGHTNING' ? '⚡LIGHTNING' : '🔒JAIL') + ' · ⚡' + bl + '/🔒' + bj,
+    bl + bj >= 3 ? 'd-ready' : '');
+  var topR = topCrew(state.rescueByName, false);
+  setChip('d-rescue', '🪙 RESCUES ' + state.rescues + (state.lastRescue ? ' · ' + state.lastRescue + ' ' + state.lastRescueTitle : topR ? ' · ' + topR.name : ''),
+    state.rescues > 0 ? 'd-ready' : '');
 }
 
 // ---------------------------------------------------------------- canvas art
@@ -633,7 +831,7 @@ function drawMagnet(mx, my, t, mood, rate) {
     ctx.strokeStyle = 'rgba(71,85,105,.7)'; ctx.lineWidth = 3; ctx.stroke();
     ctx.fillStyle = i ? '#2563eb' : '#dc2626';
     ctx.font = '900 40px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(i ? 'S' : 'N', px, 80);
+    ctx.fillText(isRepel() ? (i ? 'N' : 'S') : (i ? 'S' : 'N'), px, 80); // polarity flip swaps poles
     // coins stuck to each pole, jittering with pull strength
     var stuck = jailed ? 1 : 3 + Math.min(4, Math.floor(rate / 6));
     for (var sc = 0; sc < stuck; sc++) {
@@ -860,6 +1058,32 @@ function draw() {
     star4(nx, ny - 26, 8, 'rgba(146,64,14,.85)');
   });
 
+  // ---- depth: rich pile marker (aim here for pull bonus)
+  if (state.phase === 'pulling') {
+    var richX = AIM_X[state.richSide];
+    var richPulse = .5 + Math.sin(t * 4.2) * .5;
+    var richGlow = ctx.createRadialGradient(richX, moundY(richX) + 60, 10, richX, moundY(richX) + 60, 230);
+    richGlow.addColorStop(0, 'rgba(253,224,71,' + (.34 + richPulse * .18) + ')');
+    richGlow.addColorStop(1, 'rgba(253,224,71,0)');
+    ctx.fillStyle = richGlow; ctx.fillRect(richX - 240, moundY(richX) - 170, 480, 460);
+    for (var rsp = 0; rsp < 7; rsp++) {
+      var rsx = richX + Math.sin(t * 2.1 + rsp * 2.4) * 110;
+      var rsy = moundY(richX) - 26 - ((t * 46 + rsp * 37) % 120);
+      star4(rsx, rsy, 8 + richPulse * 6, '#fef08a', .9);
+    }
+    rr(richX - 104, 606, 208, 52, 26);
+    ctx.fillStyle = richBonus() ? '#facc15' : 'rgba(69,26,3,.88)'; ctx.fill();
+    ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3.5; ctx.stroke();
+    ctx.fillStyle = richBonus() ? '#451a03' : '#fde68a';
+    ctx.font = '900 29px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('💰 RICH x' + SETTINGS.richPullMult, richX, 633);
+    // dashed aim guide from sign down to the pile
+    ctx.save(); ctx.strokeStyle = 'rgba(253,224,71,.55)'; ctx.lineWidth = 4;
+    ctx.setLineDash([10, 12]); ctx.lineDashOffset = -t * 60;
+    ctx.beginPath(); ctx.moveTo(richX, 662); ctx.lineTo(richX, moundY(richX) - 8); ctx.stroke();
+    ctx.restore();
+  }
+
   // ---- crane rail + trolley + cables
   var mx = pullPosition, my = 372;
   ctx.fillStyle = '#17121f'; ctx.fillRect(92, 74, W - 184, 34);
@@ -898,8 +1122,10 @@ function draw() {
   if (!jailed && state.phase === 'pulling') {
     var strength = Math.min(1, .3 + rate / 26);
     ctx.save();
-    ctx.strokeStyle = 'rgba(125,211,252,' + (.34 + strength * .4) + ')';
-    ctx.lineWidth = 4.5; ctx.setLineDash([13, 15]); ctx.lineDashOffset = -t * (46 + rate * 7);
+    ctx.strokeStyle = isRepel() ? 'rgba(232,121,249,' + (.5 + strength * .45) + ')'
+      : 'rgba(125,211,252,' + (.34 + strength * .4) + ')';
+    ctx.lineWidth = isRepel() ? 6.5 : 4.5; ctx.setLineDash([13, 15]);
+    ctx.lineDashOffset = (isRepel() ? 1 : -1) * t * (46 + rate * 7); // repel arcs flow outward
     for (var arc = 0; arc < 3; arc++) {
       ctx.beginPath();
       ctx.ellipse(mx, my + 104, 126 - arc * 30, 46 + arc * 30, 0, Math.PI * .06, Math.PI * .94);
@@ -919,6 +1145,33 @@ function draw() {
   }
 
   var bob = drawMagnet(mx, my, t, mood, rate);
+
+  // ---- depth: heat glow / steam / overheat sign
+  if (state.heat > 35 || isOverheated()) {
+    var heatK = Math.min(1, state.heat / 100);
+    var heatGlow = ctx.createRadialGradient(mx, my - 40, 30, mx, my - 40, 300);
+    heatGlow.addColorStop(0, 'rgba(248,113,113,' + (heatK * .42) + ')');
+    heatGlow.addColorStop(1, 'rgba(248,113,113,0)');
+    ctx.fillStyle = heatGlow; ctx.fillRect(mx - 310, my - 350, 620, 620);
+    for (var stm = 0; stm < 6; stm++) {
+      var stAge = (t * .55 + stm / 6) % 1;
+      ell(mx - 110 + stm * 44 + Math.sin(t * 3 + stm * 2) * 12, my - 218 - stAge * 120,
+        15 + stAge * 26, 11 + stAge * 18, 'rgba(226,232,240,' + ((1 - stAge) * heatK * .55) + ')');
+    }
+  }
+  if (isOverheated()) {
+    rr(mx - 158, my + 150, 316, 62, 18); ctx.fillStyle = '#991b1b'; ctx.fill();
+    ctx.strokeStyle = '#fca5a5'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '900 36px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🔥 OVERHEAT ' + Math.ceil((state.overheatUntil - now) / 1000) + 's', mx, my + 182);
+  } else if (isRepel()) {
+    rr(mx - 132, my + 150, 264, 62, 18); ctx.fillStyle = '#701a75'; ctx.fill();
+    ctx.strokeStyle = '#f0abfc'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '900 36px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🌀 REPEL ' + Math.ceil((state.repelUntil - now) / 1000) + 's', mx, my + 182);
+  }
 
   // ---- characters in the foreground corners
   var guardMood = mood === 'dizzy' ? 'annoyed' : mood;
@@ -1055,6 +1308,7 @@ var likeMeter = TikLive.createLikeMeter(500, function (batch) {
   if (Date.now() >= state.pullPowerUntil) state.pullPower = 0;
   state.pullPower += batch * SETTINGS.likePullPower;
   state.pullPowerUntil = Date.now() + SETTINGS.likePowerWindowMs;
+  addHeat(Math.min(SETTINGS.heatBucketCap, batch * SETTINGS.heatPerLike)); // hard pulling heats the magnet
 });
 TikLive.on('like', function (ev) { state.events++; likeMeter.add(ev.count || 1); });
 TikLive.on('gift', function (ev) {
@@ -1066,19 +1320,24 @@ TikLive.on('gift', function (ev) {
     for (var i = 0; i < 8; i++) rainCoins.push({ x: Math.random() * 1080, y: -20 - Math.random() * 150, vy: 300 + Math.random() * 200 });
     feed.push({ viewer: ev.viewer, text: '😈 +' + added + ' gold poured back!' });
   } else if (tier === 'medium') {
+    var kind = nextMedKind();
+    resolveBets(kind); // correct bettors pull their bonus before the gift lands
     state.medGiftCount++;
-    if (state.medGiftCount % 2 === 1) doLightning(ev.viewer);
-    else doJail(ev.viewer);
+    if (state.phase === 'pulling') {
+      if (kind === 'LIGHTNING') doLightning(ev.viewer);
+      else doJail(ev.viewer);
+    }
   } else {
     doReset(ev.viewer);
   }
 });
 TikLive.on('comment', function (ev) {
   state.events++;
+  if (handleDepthCommand(ev.text, ev.viewer)) return; // LEFT/RIGHT/COOL/FLIP/LIGHTNING/JAIL, no coin
   var now = Date.now();
   if (state.coinCooldowns[ev.viewer.name] && now - state.coinCooldowns[ev.viewer.name] < SETTINGS.commentCoinCooldownMs) return;
   state.coinCooldowns[ev.viewer.name] = now;
-  state.namedCoins.push({ name: ev.viewer.name, photoUrl: ev.viewer.photoUrl });
+  state.namedCoins.push({ name: ev.viewer.name, photoUrl: ev.viewer.photoUrl, at: now });
   react('coin', 1200);
   if (state.namedCoins.length > 12) state.namedCoins.shift();
   feed.push({ viewer: ev.viewer, text: 'dropped their coin in the vault! 🪙' });
@@ -1116,11 +1375,35 @@ window.__tikliveDemoSequence = [
 TikLive.registerGame(GAME_ID, {
   settings: SETTINGS,
   getState: function () {
+    var now = Date.now();
+    var bl = 0, bj = 0;
+    Object.keys(state.bets).forEach(function (n) { if (state.bets[n] === 'LIGHTNING') bl++; else bj++; });
+    var topR = topCrew(state.rescueByName, false);
     return {
       coins: Math.ceil(state.coins), vault: state.vault, vaultTotal: state.vaultTotal,
       phase: state.phase, jailed: isJailed(), wins: state.wins,
       pulledTotal: Math.round(state.pulledTotal), pullPower: state.pullPower,
-      namedCoins: state.namedCoins.length, events: state.events
+      namedCoins: state.namedCoins.length, events: state.events,
+      // depth pass
+      aimLane: state.aimLane, aimTargetX: state.aimTargetX, magnetX: Math.round(pullPosition),
+      aims: state.aims, lastAimer: state.lastAimer,
+      aimReadyInMs: Math.max(0, state.aimReadyAt - now),
+      richSide: state.richSide, richBonus: richBonus(),
+      richInSec: Math.max(0, Math.ceil((state.richUntil - now) / 1000)),
+      pullRate: Math.round(pullRate() * 10) / 10,
+      heat: Math.round(state.heat), overheated: isOverheated(), overheats: state.overheats,
+      overheatInSec: Math.max(0, Math.ceil((state.overheatUntil - now) / 1000)),
+      cools: state.cools, lastCooler: state.lastCooler,
+      flipVotes: Object.keys(state.flipVotes).length, flipNeeded: SETTINGS.flipVotesNeeded,
+      repel: isRepel(), repelInSec: Math.max(0, Math.ceil((state.repelUntil - now) / 1000)),
+      flipReadyInMs: Math.max(0, state.flipCooldownUntil - now),
+      flips: state.flips, lastFlipper: state.lastFlipper,
+      nextMed: nextMedKind(), medGiftCount: state.medGiftCount,
+      bets: Object.keys(state.bets).length, betsByKind: { LIGHTNING: bl, JAIL: bj },
+      betWinners: state.betWinners.slice(), betsResolved: state.betsResolved, betWins: state.betWins,
+      rescues: state.rescues, lastRescue: state.lastRescue, lastRescueTitle: state.lastRescueTitle,
+      topRescuer: topR ? { name: topR.name, count: topR.coins } : null,
+      topHelper: topCrew(state.helpers, false), topSaboteur: topCrew(state.saboteurs, true)
     };
   },
   reset: function () {
@@ -1129,9 +1412,22 @@ TikLive.registerGame(GAME_ID, {
     state.vault = 1; state.vaultTotal = state.coins; state.phase = 'pulling';
     state.helpers = {}; state.saboteurs = {}; state.namedCoins = [];
     state.pulledTotal = 0; state.wins = 0;
+    state.jailedUntil = 0; state.medGiftCount = 0; state.lastResetAt = 0;
+    state.pullPower = 0; state.pullPowerUntil = 0; state.coinCooldowns = {}; state.events = 0;
+    state.aimLane = 'MID'; state.aimTargetX = 540; state.aims = 0; state.lastAimer = null; state.aimReadyAt = 0;
+    state.richSide = 'LEFT'; state.richUntil = Date.now() + SETTINGS.richCycleMs;
+    state.heat = 0; state.overheatUntil = 0; state.overheats = 0; state.cools = 0;
+    state.lastCooler = null; state.coolCooldowns = {};
+    state.flipVotes = {}; state.flipWindowUntil = 0; state.repelUntil = 0;
+    state.flipCooldownUntil = 0; state.flips = 0; state.lastFlipper = null;
+    state.bets = {}; state.betWinners = []; state.betsResolved = 0; state.betWins = 0;
+    state.rescues = 0; state.rescueByName = {}; state.lastRescue = null; state.lastRescueTitle = null;
+    pullPosition = 540;
+    depthStripCache = {};
     winEl.classList.add('hidden');
     store.clear();
     renderStrips();
+    updateHud();
   }
 });
 
@@ -1147,22 +1443,34 @@ requestAnimationFrame(tick);
   colors: ['#fde047','#fbbf24','#fef3c7','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#scene', muteBtn: true,
-  teach: ['Tap LIKE to power the magnet!','Comment = drop YOUR named coin!','Medium gift = ⚡ lightning or 🔒 jail!','⚠️ Big gift = +500 gold RESET!'],
+  teach: ['Tap LIKE to power the magnet — watch HEAT!','Comment = drop YOUR named coin!','LEFT/RIGHT aim at the 💰 RICH pile!','5x FLIP = 🌀 REPEL polarity!','Bet LIGHTNING or JAIL before a medium gift!','Heat high? Spam COOL!'],
   target: function(){ return {x:540,y:1080}; },
   dizzy: function(ev){ return ev.type==='gift'&&ev.tier!=='medium'; },
   label: function(ev){
-    if (ev.type==='gift') return ev.tier==='large'?'😈 +500 GOLD RESET!':ev.tier==='medium'?'⚡ LIGHTNING / 🔒 JAIL!':'😈 +100 GOLD BACK!';
+    if (ev.type==='gift'){ var rep=false; try{ rep=!!window.__tiklive.state().repel; }catch(e){}
+      return ev.tier==='large'?(rep?'🌀 RESET REPELLED +125!':'😈 +500 GOLD RESET!')
+        :ev.tier==='medium'?'⚡ LIGHTNING / 🔒 JAIL!'
+        :(rep?'🌀 GOLD REPELLED +25!':'😈 +100 GOLD BACK!'); }
     if (ev.type==='follow') return '🧲 −10 COINS PULLED!';
     if (ev.type==='share') return '✨ SPARKLE BURST!';
-    if (ev.type==='comment') return '🪙 '+ev.viewer.name+"'s coin!";
+    if (ev.type==='comment'){
+      var ct=String(ev.text||'').trim().toUpperCase().replace(/\s+/g,' ');
+      if (/^(AIM )?(LEFT|RIGHT|MID|CENTER)$/.test(ct)) return '🧲 AIM '+ct.replace('AIM ','')+'!';
+      if (ct==='COOL') return '❄️ COOL!';
+      if (ct==='FLIP') return '🔄 FLIP vote!';
+      if (/^(BET )?(LIGHTNING|JAIL)$/.test(ct)) return '🎲 BET '+ct.replace('BET ','')+'!';
+      return '🪙 '+ev.viewer.name+"'s coin!"; }
     if (ev.type==='like') return '🧲 PULL POWER UP!';
     return null; },
   hero: function(s){ return null; }, // pass6: COINS LEFT is the DOM header
   tension: function(s){
     if (s.phase==='won') return null;
-    if (s.jailed) return '🔒 MAGNET JAILED — PULLING STOPPED!';
+    if (s.overheated) return '🔥 OVERHEAT — COOL!';
+    if (s.repel) return '🌀 REPEL MODE!';
+    if ((s.heat||0)>=75) return '🌡️ HEAT '+s.heat+'% — COOL IT DOWN!';
+    if (s.jailed) return '🔒 JAILED!';
     if ((s.coins||99999)<800&&(s.coins||0)>0) return '🏦 VAULT ALMOST EMPTY — '+s.coins+' LEFT!';
-    if ((s.pullPower||0)>=30) return '🧲 MAX PULL — COINS ARE FLYING!';
+    if ((s.pullPower||0)>=30) return '🧲 MAX PULL!';
     return null; },
   rank: null,
   watch: function(s,p){

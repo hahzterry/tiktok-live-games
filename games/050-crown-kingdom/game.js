@@ -91,6 +91,121 @@
   document.getElementById('ck-feed').appendChild(feed.root);
   document.getElementById('ck-leaderboard').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke kingdom): ROYAL FERVOR charged by comments/
+     likes/gifts/shares/follows — FANFARE at 60-99 throws a royal parade
+     (every real villager +5 pts, +1 building), 100 unspent is a FERVOR
+     RIOT (-75 village growth, -2 buildings); FEAST vs FORTIFY vote, first
+     to 3, switchable, 45s (feast: comment/like/share/follow points x2;
+     fortify: gifts build 2 pieces); periodic DRAGON RAID (also summoned
+     by DRAGON) vs GUARD x3 distinct in 15s (+1 building, all +3) or the
+     dragon loots (-100 growth, -3 buildings); a riot/dragon-looting leaves
+     the village REELING — REBUILD x3 distinct restores +60 growth, +2
+     buildings, all +5; a GOLDEN CROWN to claim (GOLDEN: +50 pts, house
+     upgrade, +1 building) every 5 gifts; Court Favor XP titles persisted
+     in localStorage. Depth words exact-match; saying one still moves the
+     viewer into the village (any comment joins), but earns no comment
+     point and adds no fervor. ---- */
+  var FAVOR_KEY = '050-crown-kingdom-court-favor';
+  var D = { fervor: 0, fanfares: 0, riots: 0, riotUntil: 0,
+    feastVotes: 0, fortifyVotes: 0, mode: null, modeUntil: 0, voters: {},
+    dragons: 0, lastDragonAt: 0, hazardUntil: 0, guard: null, guardWins: 0, dragonWins: 0,
+    nextDragonAt: Date.now() + 50000, dragonCallers: {},
+    rebuild: null, rebuilds: 0,
+    goldenPending: 0, goldenClaimed: 0,
+    favor: {}, favorRankUps: 0 };
+  try { var savedFavor = JSON.parse(localStorage.getItem(FAVOR_KEY) || '{}');
+    if (savedFavor && typeof savedFavor === 'object') D.favor = savedFavor; } catch (e) { D.favor = {}; }
+  var FAVOR_XP = [0, 10, 25, 50, 100];
+  var FAVOR_NAMES = ['Page', 'Herald', 'Banneret', 'Castellan', 'Royal Favorite'];
+  var FAVOR_SHORT = ['Page', 'Herald', 'Banneret', 'Castellan', 'Favorite'];
+  function saveFavor() { try { localStorage.setItem(FAVOR_KEY, JSON.stringify(D.favor)); } catch (e) {} }
+  function awardFavor(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.favor[viewer.name] || (D.favor[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < FAVOR_XP.length - 1 && b.xp >= FAVOR_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.favorRankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + FAVOR_NAMES[b.rank] + ' at court!' }); }
+    saveFavor();
+  }
+  function topOfFavor() {
+    var best = null;
+    for (var n in D.favor) { var v = D.favor[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, xp: v, rank: D.favor[n].rank,
+        title: FAVOR_NAMES[D.favor[n].rank], titleShort: FAVOR_SHORT[D.favor[n].rank] }; }
+    return best;
+  }
+  function topDragonCaller() {
+    var best = null;
+    for (var n in D.dragonCallers) { var v = D.dragonCallers[n];
+      if (!best || v > best.v) best = { name: n, v: v }; }
+    return best;
+  }
+  function bonusAllReal(pts, reason) {
+    realVillagers().forEach(function (n) { addPoints(n, pts, reason); });
+  }
+  function openRebuild(why) {
+    if (D.rebuild) return; // already reeling: keep the progress chat has made
+    D.rebuild = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🏚️ The village is reeling from ' + why +
+      ' — chat: REBUILD x3 to raise it back up (+60 growth, +2 buildings, all +5 pts)!' });
+  }
+  function villagePenalty(growth, buildings, why) {
+    state.totalContribution = Math.max(0, state.totalContribution - growth);
+    state.buildingPieces = Math.max(0, state.buildingPieces - buildings);
+    openRebuild(why);
+    renderHud(); renderSquare(); save();
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.fervor + n >= 100) {
+      D.fervor = 0; D.riots++; D.riotUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔥 FERVOR RIOT! Fervor hit 100 unspent — the mob trashes the square (-75 growth, -2 buildings)!' });
+      TikLive.audio.thud();
+      villagePenalty(75, 2, 'the fervor riot');
+    } else D.fervor += n;
+  }
+  function startDragon(caller) {
+    var now = Date.now();
+    D.lastDragonAt = now; D.hazardUntil = now + 15000; D.dragons++;
+    D.nextDragonAt = now + 60000;
+    D.guard = { by: {}, count: 0 };
+    if (caller) D.dragonCallers[caller] = (D.dragonCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🐉 DRAGON RAID' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — a dragon circles the castle! Chat: GUARD x3 or it loots the village (-100 growth, -3 buildings)!' });
+    TikLive.audio.thud();
+  }
+  function resetDepthAll() {
+    D.fervor = 0; D.fanfares = 0; D.riots = 0; D.riotUntil = 0;
+    D.feastVotes = 0; D.fortifyVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.dragons = 0; D.lastDragonAt = 0; D.hazardUntil = 0; D.guard = null;
+    D.guardWins = 0; D.dragonWins = 0; D.nextDragonAt = Date.now() + 50000; D.dragonCallers = {};
+    D.rebuild = null; D.rebuilds = 0;
+    D.goldenPending = 0; D.goldenClaimed = 0;
+    D.favor = {}; D.favorRankUps = 0;
+    try { localStorage.removeItem(FAVOR_KEY); } catch (e) {}
+  }
+  var dEls = { fervor: document.getElementById('d-fervor'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.riotUntil) set(dEls.fervor, '🔥 RIOT!', 'd-bad');
+    else set(dEls.fervor, D.fervor >= 60 ? '🎺 FANFARE ' + D.fervor + '!' : '🎺 fervor ' + D.fervor + '/60',
+      D.fervor >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🍖FEAST ' + D.feastVotes + '·🧱FORTIFY ' + D.fortifyVotes +
+      (D.mode === 'feast' ? ' 🍖' : D.mode === 'fortify' ? ' 🧱' : ''), D.mode ? 'd-ready' : '');
+    if (D.rebuild) set(dEls.context, '🏚️ REBUILD ' + D.rebuild.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐉 GUARD ' + (D.guard ? D.guard.count : 0) + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '👑 GOLDEN ×' + D.goldenPending + '!', 'd-ready');
+    else set(dEls.context, '👑 golden ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOfFavor();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.titleShort + '·' + top.v + 'XP'
+      : '🏆 Court Favor XP', '');
+  }
+
   // ------------------------------------------------------------ helpers
   function realVillagers() {
     return state.villagerOrder.filter(function (n) { return state.villagers[n] && !state.villagers[n].ai; });
@@ -136,6 +251,9 @@
   function addPoints(name, n, reason) {
     var v = state.villagers[name];
     if (!v || n <= 0) return;
+    // depth: FEAST mode doubles social points (gifts/depth bonuses unchanged)
+    if (D.mode === 'feast' && (reason === 'comment' || reason === 'like' ||
+        reason === 'share' || reason === 'follow')) n *= 2;
     var oldRank = rankFor(v.points).name;
     v.points += n;
     v.lastPointAt = Date.now();
@@ -297,8 +415,96 @@
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("fanfare please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!state.villagers[name]) { // any comment moves you in, depth words too
+      addVillager(ev);
+      feed.push({ viewer: ev.viewer, text: '🏠 moved into the village as a Peasant!' });
+    }
+    if (word === 'FANFARE') {
+      if (D.fervor < 60) feed.push({ viewer: ev.viewer, text: '🎺 fervor at ' + D.fervor + '/60 — comments, likes and gifts stir the kingdom!' });
+      else {
+        D.fervor = 0; D.fanfares++; awardFavor(ev.viewer, 10);
+        state.buildingPieces++;
+        feed.push({ viewer: null, text: '🎺 FANFARE! ' + name + ' calls the royal parade — every villager +5 pts, +1 building!' });
+        TikLive.audio.fanfare();
+        bonusAllReal(5, 'fanfare');
+      }
+    } else if (word === 'FEAST' || word === 'FORTIFY') {
+      var side = word === 'FEAST' ? 'feast' : 'fortify';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'feast') D.feastVotes--; else if (prev === 'fortify') D.fortifyVotes--;
+        D.voters[name] = side;
+        if (side === 'feast') D.feastVotes++; else D.fortifyVotes++;
+        if (!prev) awardFavor(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'feast' ? '🍖 FEAST' : '🧱 FORTIFY') +
+          ' — FEAST ' + D.feastVotes + ' · FORTIFY ' + D.fortifyVotes + ' (first to 3 sets the decree!)' });
+        if (D.feastVotes >= 3 || D.fortifyVotes >= 3) {
+          D.mode = D.feastVotes >= 3 ? 'feast' : 'fortify';
+          D.modeUntil = Date.now() + 45000;
+          D.feastVotes = 0; D.fortifyVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'feast'
+            ? '🍖 ROYAL FEAST for 45s — comment/like/share/follow points x2!'
+            : '🧱 FORTIFY DECREE for 45s — every gift builds 2 pieces!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'DRAGON') {
+      if (realVillagers().length < 2)
+        feed.push({ viewer: ev.viewer, text: '🐉 no dragon bothers a village of one — bring a neighbour first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastDragonAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐉 the dragon is recharging its fire — raid on cooldown!' });
+      else startDragon(name);
+    } else if (word === 'GUARD') {
+      if (Date.now() < D.hazardUntil && D.guard && !D.guard.by[name]) {
+        D.guard.by[name] = 1; D.guard.count++;
+        awardFavor(ev.viewer, 5);
+        if (D.guard.count >= 3) {
+          D.hazardUntil = 0; D.guard = null; D.guardWins++;
+          state.buildingPieces++;
+          feed.push({ viewer: null, text: '🛡️ GUARDED! The village guard drives off the dragon — +1 building, every villager +3 pts!' });
+          TikLive.audio.pop();
+          bonusAllReal(3, 'guard');
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ GUARD ' + D.guard.count + '/3 — man the walls!' });
+      }
+    } else if (word === 'REBUILD') {
+      if (D.rebuild && !D.rebuild.by[name]) {
+        D.rebuild.by[name] = 1; D.rebuild.count++;
+        awardFavor(ev.viewer, 10);
+        if (D.rebuild.count >= 3) {
+          D.rebuild = null; D.rebuilds++;
+          state.totalContribution += 60;
+          state.buildingPieces += 2;
+          feed.push({ viewer: null, text: '🏗️ REBUILT! Chat raises the village back up — +60 growth, +2 buildings, every villager +5 pts!' });
+          TikLive.audio.fanfare();
+          bonusAllReal(5, 'rebuild');
+        } else feed.push({ viewer: ev.viewer, text: '🏗️ REBUILD ' + D.rebuild.count + '/3 — raise those beams!' });
+      }
+    } else if (word === 'GOLDEN') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.goldenClaimed++;
+        awardFavor(ev.viewer, 15);
+        state.villagers[name].houseLevel++;
+        state.buildingPieces++;
+        feed.push({ viewer: null, text: '👑 ' + name + ' claimed the GOLDEN CROWN — +50 pts, a house upgrade and +1 building!' });
+        TikLive.audio.chaChing();
+        ckFxFor(name, ['#fbbf24', '#fde68a', '#fff'], 18, '👑');
+        addPoints(name, 50, 'golden');
+      }
+    }
+    renderDepth(); renderHud(); renderSquare(); renderRoster(); renderLeaderboard(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'FANFARE' || depthWord === 'FEAST' || depthWord === 'FORTIFY' ||
+        depthWord === 'DRAGON' || depthWord === 'GUARD' || depthWord === 'REBUILD' ||
+        depthWord === 'GOLDEN') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var isJoin = true;
     if (SETTINGS.joinWords.length) {
       var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
@@ -312,12 +518,14 @@
     }
     if (v && state.cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
       addPoints(ev.viewer.name, SETTINGS.commentPoints, 'comment');
+      awardFavor(ev.viewer, 1); addCharge(3); // depth: fervor + Court Favor
     }
-    renderHud(); save();
+    renderDepth(); renderHud(); save();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes stir fervor
     var name = ev.viewer.name;
     if (!state.villagers[name]) return; // likes only count for villagers
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
@@ -331,10 +539,19 @@
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     addVillager(ev);
+    // depth: gifts stir fervor, earn Court Favor, drop a golden crown every 5th
+    if (ev.tier === 'large') { awardFavor(ev.viewer, 20); addCharge(18); }
+    else if (ev.tier === 'medium') { awardFavor(ev.viewer, 8); addCharge(12); }
+    else { awardFavor(ev.viewer, 5); addCharge(8); }
+    if (state.totalGifts % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '👑 Every 5th gift drops a GOLDEN CROWN — first GOLDEN claims +50 pts + house upgrade!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         var pts = Math.max(1, Math.round(ev.coins * SETTINGS.giftCoinsPerPoint));
-        state.buildingPieces++;
+        state.buildingPieces += (D.mode === 'fortify' ? 2 : 1); // depth: FORTIFY builds double
         addPoints(ev.viewer.name, pts, 'gift');
         var v = state.villagers[ev.viewer.name];
         var tierText = ev.tier === 'small' ? 'a fence post' : ev.tier === 'medium' ? 'a market stall' : 'a tower wing';
@@ -347,6 +564,7 @@
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardFavor(ev.viewer, 3); addCharge(5); renderDepth(); // depth
     var v = addVillager(ev);
     v.houseLevel++;
     addPoints(ev.viewer.name, SETTINGS.sharePoints, 'share');
@@ -356,6 +574,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardFavor(ev.viewer, 5); addCharge(5); renderDepth(); // depth
     var v = state.villagers[ev.viewer.name];
     if (!v) {
       v = addVillager(ev, { startPoints: SETTINGS.followPoints });
@@ -382,6 +601,17 @@
       state.nextCrowningAt = now + armRoundMs();
       renderHud();
     }
+    // depth: periodic dragon raid, hazard expiry, decree expiry
+    if (realVillagers().length >= 2 && !state.celebrating && now >= D.nextDragonAt &&
+        now >= D.hazardUntil && now - D.lastDragonAt >= 20000) startDragon(null);
+    if (D.guard && now >= D.hazardUntil) {
+      D.guard = null; D.dragonWins++;
+      feed.push({ viewer: null, text: '🐉 The dragon loots the village unguarded — -100 growth, -3 buildings!' });
+      TikLive.audio.thud();
+      villagePenalty(100, 3, 'the dragon raid');
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    renderDepth();
     if (!state.celebrating && now >= state.nextCrowningAt) {
       if (crown()) {
         // next crowning is scheduled when the celebration ends
@@ -908,7 +1138,7 @@
   SETTINGS.aiVillagers.forEach(function (name) {
     addVillager({ viewer: { name: name, photoUrl: '' } }, { ai: true });
   });
-  renderHud(); renderThrones(); renderSquare(); renderLadder(); renderLeaderboard(); renderRoster();
+  renderHud(); renderThrones(); renderSquare(); renderLadder(); renderLeaderboard(); renderRoster(); renderDepth();
   feed.push({ viewer: null, text: '👑 Welcome to the Crown Kingdom! Comment to move in and rise from Peasant to Royal Court!' });
 
   window.__tikliveDemoSequence = [
@@ -943,7 +1173,23 @@
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        fervor: D.fervor, fanfares: D.fanfares, riots: D.riots,
+        riotActive: Date.now() < D.riotUntil,
+        feastVotes: D.feastVotes, fortifyVotes: D.fortifyVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        dragons: D.dragons, dragonActive: Date.now() < D.hazardUntil,
+        guard: D.guard ? D.guard.count : null, guardWins: D.guardWins, dragonWins: D.dragonWins,
+        dragonInMs: Math.max(0, D.nextDragonAt - Date.now()),
+        topDragonCaller: topDragonCaller(),
+        rebuild: D.rebuild ? D.rebuild.count : null, rebuilds: D.rebuilds,
+        goldenPending: D.goldenPending, goldenClaimed: D.goldenClaimed,
+        favor: JSON.parse(JSON.stringify(D.favor)),
+        topFavor: topOfFavor(), favorRankUps: D.favorRankUps,
+        points: (function () { var o = {}; realVillagers().forEach(function (n) {
+          o[n] = state.villagers[n].points; }); return o; })(),
+        houses: (function () { var o = {}; realVillagers().forEach(function (n) {
+          o[n] = state.villagers[n].houseLevel; }); return o; })()
       };
     },
     reset: function () {
@@ -965,11 +1211,12 @@
       state.likeRemainder = {};
       state.cooldowns.reset();
       crowningEl.classList.add('hidden');
+      resetDepthAll(); // depth: fresh fervor/vote/dragon/rebuild/golden/favor
       store.clear();
       SETTINGS.aiVillagers.forEach(function (name) {
         addVillager({ viewer: { name: name, photoUrl: '' } }, { ai: true });
       });
-      renderHud(); renderThrones(); renderSquare(); renderLeaderboard(); renderRoster();
+      renderHud(); renderThrones(); renderSquare(); renderLeaderboard(); renderRoster(); renderDepth();
     }
   });
 })();

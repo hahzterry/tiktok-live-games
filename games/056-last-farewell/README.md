@@ -44,6 +44,33 @@ candles and figures reset). Set `autoStartNextCeremony: false` to
 hold the closing screen until the next comment. Set
 `SETTINGS.dedication` to dedicate a ceremony to a name or memory.
 
+## Depth pass (2026-12-15)
+
+Bespoke systems on top of the ceremony loop, tone kept respectful
+throughout. All depth words are exact-match comments (`toll please`
+stays a normal comment) and are no-ops while the farewell is closing.
+One 48px strip between header and scene shows glow/vote/context/rank;
+the scene is not shrunk.
+
+| Word | Effect |
+|---|---|
+| 🔔 `TOLL` | Charges the **vigil glow** +6 (joins the mourners, 5s per-viewer). Normal comments/likes/gifts/shares/follows also charge it. At **60–99** TOLL tolls the church bell: +4 tribute, caller takes a lit candle and steps 2 places toward the bier. At **100 unspent** the candles **gutter**: −4 tribute |
+| 🎶 `HYMN` / 🤍 `SILENCE` | Tone vote, first to 3, switchable, 45s. HYMN: gifts +2 tribute. SILENCE: share/follow +2 tribute |
+| 🌬️ `DRAFT` / 🤲 `SHELTER` | A cold draft threatens the candles — periodic (~50s) or chat-spotted with `DRAFT` once 3+ real mourners stand. `SHELTER` x3 distinct viewers in 8s cups the flames (+10 glow); expiry costs −3 tribute and gutters 3 placed candles |
+| 🕯️ `RELIGHT` | Comeback, once per ceremony: at 6+ real mourners the back rows stand in shadow — `RELIGHT` x3 distinct brings the last 3 real mourners to the front with lit candles, +3 tribute |
+| 🏮 `LANTERN` | Every 5th gift raises a **golden lantern** (drawn over the square). First `LANTERN` claims it: front of the procession, lit candle, and a shield that absorbs the next gutter/draft penalty |
+
+**Vigil Keeper ranks** — XP from comments/votes/gifts/shares/follows
+and every depth action, persisted in localStorage across ceremonies
+and reloads (reset clears): Mourner → Candle Bearer (10) → Lantern
+Keeper (25) → Bell Keeper (50) → Keeper of the Vigil (100). Glow,
+vote, draft, relight, lantern and shield reset each new ceremony;
+keepers and mourners stay.
+
+Proof: `node tests/depth-056.mjs` (42 checks), harness
+`bash tests/run-all.sh 056-last-farewell`, screenshots
+`tests/screenshots/depth/056-*.png` (1080x1920 + 390x844).
+
 ## Edge cases
 
 - **Spam** — comment join deduped per ceremony; likes batched;

@@ -325,6 +325,7 @@
   }
   function endRace(winnerCode, reason) {
     if (state.phase === 'podium') return;
+    if (typeof D !== 'undefined' && D) { D.hazardUntil = 0; D.shelter = null; D.rally = null; } // depth: no penalty lands on the podium
     state.phase = 'podium';
     state.winner = winnerCode;
     state.winReason = reason;
@@ -368,6 +369,7 @@
     };
     state = freshState(race, wins);
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
+    resetRaceDepth(); // depth: fresh charge/vote/storm/rally/horseshoe/shield each race (crew XP persists)
     $('fs-podium').classList.add('hidden');
     clearFx();
     setMoment('🐾 Race ' + race + ' lobby — comment your country to join the race!');
@@ -500,10 +502,250 @@
     feed.push({ viewer: null, text: '🏁 Race restored — ' + state.countryOrder.length + ' animals back on track!' });
   }
 
+  /* ---- DEPTH PASS (bespoke flag stampede): STAMPEDE CHARGE — GALLOP
+     taps the charge (+6, 5s per-viewer) and chat/likes/gifts/shares/
+     follows also charge it; at 60-99 GALLOP claims it (your animal
+     +8m, +15 pts), at 100 unspent a DUST DEVIL trips the leader -5m.
+     TAILWIND vs TURF vote, first to 3, switchable, 45s (tailwind:
+     gifts +3m; turf: follow/share free dash +4m). Periodic DUST STORM
+     (also chat-spotted DUSTSTORM in-race once 3+ real viewers stand)
+     vs SHELTER x3 distinct in 8s (+10 charge) or the dust blinds the
+     leader -6m. RALLY x3 comeback: once the trailing animal is 25m+
+     behind the leader, it rallies +12m, once per race. A GOLDEN
+     HORSESHOE to claim (HORSESHOE: your animal +10m, +20 pts, shield
+     vs the next dust-devil/storm penalty) every 5 gifts. Stampede
+     Crew XP ranks persisted in localStorage. All depth words
+     exact-match (never a country name/alias/ISO code), no-op on the
+     podium; per-race reset, crew XP persists. ---- */
+  var CREW_KEY = '062-flag-stampede-crew';
+  var D = { charge: 0, gallops: 0, devils: 0, devilUntil: 0,
+    tailwindVotes: 0, turfVotes: 0, mode: null, modeUntil: 0, voters: {},
+    storms: 0, lastStormAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, stormWins: 0,
+    nextStormAt: Date.now() + 50000, stormCallers: {},
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, horseshoeClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, gallopAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Foal', 'Sprinter', 'Galloper', 'Stampede Star', 'Track Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Stampede Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'podium'; }
+  function realViewers() {
+    return state.viewerOrder.filter(function (n) { return !state.viewers[n].bot; }).length;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden horseshoe shields the leader from the ' + reason + ' — it holds its stride.' });
+    renderDepth();
+    return true;
+  }
+  function tripLeader(n) {
+    var order = standings();
+    if (!order.length) return 0;
+    var c = state.countries[order[0]];
+    var cut = Math.min(n, c.distance);
+    c.distance -= cut;
+    c.target = Math.max(c.distance, c.target - n);
+    renderAll();
+    return cut;
+  }
+  function addCharge(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.devils++; D.devilUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌪️ The stampede charge hit 100 unspent — a DUST DEVIL spins across the track!' });
+      if (!consumeShield('dust devil')) {
+        var cut = tripLeader(5);
+        feed.push({ viewer: null, text: '🐾 The leader stumbles in the dust — ' + cut + 'm lost.' });
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.rally || D.rallyUsed) return;
+    var order = standings();
+    if (order.length < 2) return;
+    var lead = state.countries[order[0]];
+    var last = state.countries[order[order.length - 1]];
+    if (lead.distance - last.distance < 25) return;
+    if (!last.members.some(function (n) { return state.viewers[n] && !state.viewers[n].bot; })) return;
+    D.rally = { by: {}, count: 0, team: last.code };
+    feed.push({ viewer: null, text: '🏁 ' + last.def.flag + ' ' + last.def.name + ' ' + last.def.animal +
+      ' trails by ' + Math.round(lead.distance - last.distance) + 'm — chat: RALLY x3 to surge them +12m!' });
+    renderDepth();
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastStormAt = now; D.hazardUntil = now + 8000; D.storms++;
+    D.nextStormAt = now + 60000;
+    D.shelter = { by: {}, count: 0 };
+    if (caller) D.stormCallers[caller] = (D.stormCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌪️ A DUST STORM rolls over the track' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: SHELTER x3 in 8s or the leader runs blind!' });
+    setMoment('🌪️ DUST STORM — chat SHELTER x3!');
+    renderDepth();
+  }
+  function resetRaceDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.charge = 0; D.devilUntil = 0;
+    D.tailwindVotes = 0; D.turfVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.shelter = null; D.nextStormAt = Date.now() + 50000;
+    D.rally = null; D.rallyUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.gallopAt = {};
+  }
+  function resetDepthAll() {
+    resetRaceDepth();
+    D.gallops = 0; D.devils = 0;
+    D.storms = 0; D.lastStormAt = 0; D.shelterWins = 0; D.stormWins = 0; D.stormCallers = {};
+    D.rallyWins = 0; D.horseshoeClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.devilUntil) set(dEls.charge, '🌪️ DUST DEVIL!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '🐎 GALLOP ' + D.charge + '!' : '🐾 stampede charge ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌬️TAILWIND ' + D.tailwindVotes + '·🌱TURF ' + D.turfVotes +
+      (D.mode === 'tailwind' ? ' 🌬️' : D.mode === 'turf' ? ' 🌱' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌪️ SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '🏁 RALLY ' + defOf(D.rally.team).flag + ' ' + D.rally.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ HORSESHOE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ horseshoe shield up', 'd-ready');
+    else set(dEls.context, '✨ horseshoe ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Stampede Crew XP', '');
+  }
+  // Depth words are exact-match only ("gallop please" stays a cheer).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🏆 the podium is celebrating — hold that word for the next race.' }); return; }
+    if (word === 'GALLOP') {
+      if (D.charge >= 60) {
+        var v = state.viewers[name] || joinViewer(ev, null);
+        if (!v) { feed.push({ viewer: ev.viewer, text: '🐎 comment your country first to aim that gallop!' }); return; }
+        D.charge = 0; D.gallops++; awardXP(ev.viewer, 10);
+        addPoints(name, 15);
+        queueDash(v.country, 8, 'dash');
+        var gc = state.countries[v.country];
+        feed.push({ viewer: null, text: '🐎 GALLOP — ' + name + ' calls the stampede, ' + gc.def.flag + ' ' +
+          gc.def.name + ' ' + gc.def.animal + ' surges +8m!' });
+        setMoment('🐎 GALLOP! ' + gc.def.flag + ' ' + gc.def.name + ' surges +8m!');
+        TikLive.audio.beep(880, 300);
+        renderAll();
+      } else if (Date.now() - (D.gallopAt[name] || 0) >= 5000) {
+        D.gallopAt[name] = Date.now();
+        if (!state.viewers[name]) joinViewer(ev, null);
+        feed.push({ viewer: ev.viewer, text: '🐎 drums the track — stampede charge ' + (D.charge + 6) + '/60 (GALLOP claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'TAILWIND' || word === 'TURF') {
+      var side = word === 'TAILWIND' ? 'tailwind' : 'turf';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'tailwind') D.tailwindVotes--; else if (prev === 'turf') D.turfVotes--;
+        D.voters[name] = side;
+        if (side === 'tailwind') D.tailwindVotes++; else D.turfVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'tailwind' ? '🌬️ TAILWIND' : '🌱 TURF') +
+          ' — TAILWIND ' + D.tailwindVotes + ' · TURF ' + D.turfVotes + ' (first to 3 sets the track).' });
+        if (D.tailwindVotes >= 3 || D.turfVotes >= 3) {
+          D.mode = D.tailwindVotes >= 3 ? 'tailwind' : 'turf';
+          D.modeUntil = Date.now() + 45000;
+          D.tailwindVotes = 0; D.turfVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'tailwind'
+            ? '🌬️ TAILWIND for 45s — every gift dash carries +3m further.'
+            : '🌱 TURF for 45s — follow/share free dashes carry +4m further.' });
+        }
+      }
+    } else if (word === 'DUSTSTORM') {
+      if (state.phase !== 'race' || realViewers() < 3)
+        feed.push({ viewer: ev.viewer, text: '🌪️ the track is clear — a dust storm needs a live race and 3 real viewers.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastStormAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌪️ the dust has settled — the track clears.' });
+      else startStorm(name);
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.hazardUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.hazardUntil = 0; D.shelter = null; D.shelterWins++;
+          feed.push({ viewer: null, text: '🛡️ SHELTER — the crowd shields the track, the dust storm passes, +10 stampede charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ SHELTER ' + D.shelter.count + '/3 — shield the track!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var rallyTeam = D.rally.team;
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          var rc = state.countries[rallyTeam];
+          var top = topMemberOf(rallyTeam);
+          if (top && state.viewers[top] && !state.viewers[top].bot) addPoints(top, 15);
+          queueDash(rallyTeam, 12, 'dash');
+          feed.push({ viewer: null, text: '🏁 RALLY — the crowd lifts ' + rc.def.flag + ' ' + rc.def.name +
+            ' ' + rc.def.animal + ' +12m back into the race!' });
+          setMoment('🏁 RALLY! ' + rc.def.flag + ' ' + rc.def.name + ' surges back!');
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🏁 RALLY ' + D.rally.count + '/3 — lift them up.' });
+      }
+    } else if (word === 'HORSESHOE') {
+      if (D.goldenPending > 0) {
+        var hv = state.viewers[name] || joinViewer(ev, null);
+        if (!hv) { feed.push({ viewer: ev.viewer, text: '✨ comment your country first to claim that horseshoe!' }); return; }
+        D.goldenPending--; D.horseshoeClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        addPoints(name, 20);
+        queueDash(hv.country, 10, 'dash');
+        var hc = state.countries[hv.country];
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN HORSESHOE — ' + hc.def.flag + ' ' +
+          hc.def.name + ' ' + hc.def.animal + ' +10m, and its luck shields the leader from the next dust penalty.' });
+        renderAll();
+      }
+    }
+    renderDepth(); renderAll(); save();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var name = ev.viewer.name;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['GALLOP', 'TAILWIND', 'TURF', 'DUSTSTORM', 'SHELTER', 'RALLY', 'HORSESHOE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges the stampede
+    }
     var code = parseCountry(ev.text);
     if (code) {
       if (!state.cooldowns.check('country:' + name, SETTINGS.countryCommentCooldownMs) &&
@@ -538,6 +780,7 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addCharge(Math.min(10, Math.floor(n / 20))); // depth: likes charge the stampede
     var name = ev.viewer.name;
     var v = state.viewers[name];
     if (!v) { renderHud(); return; }
@@ -562,9 +805,20 @@
         var tier = TikLive.tier(ev.coins);
         var c = state.countries[v.country];
         if (!c) return;
+        if (depthActive()) { // depth: gifts charge, earn XP, raise golden horseshoes
+          if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+          else { awardXP(ev.viewer, 5); addCharge(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '✨ Every 5th gift raises a GOLDEN HORSESHOE — first HORSESHOE claims it (+10m + shield).' });
+          }
+          renderDepth();
+        }
         c.giftValue += ev.coins || 0;
         addPoints(ev.viewer.name, SETTINGS.giftPoints[tier]);
-        var meters = SETTINGS.dashMeters[tier];
+        var meters = SETTINGS.dashMeters[tier] + (D.mode === 'tailwind' ? 3 : 0); // depth: TAILWIND gift bonus
         var what = tier === 'small' ? 'sprint burst 💨' :
           tier === 'medium' ? 'big dash + dust cloud 🌫️' : 'STAMPEDE SURGE 🌪️';
         queueDash(v.country, meters, tier === 'large' ? 'surge' : 'dash');
@@ -581,9 +835,10 @@
   function freeDash(ev, label) {
     var v = state.viewers[ev.viewer.name] || joinViewer(ev, null);
     if (!v) return;
-    queueDash(v.country, SETTINGS.freeDashMeters, 'dash');
+    var meters = SETTINGS.freeDashMeters + (D.mode === 'turf' ? 4 : 0); // depth: TURF free-dash bonus
+    queueDash(v.country, meters, 'dash');
     var c = state.countries[v.country];
-    feed.push({ viewer: ev.viewer, text: label + ' free dash +' + SETTINGS.freeDashMeters +
+    feed.push({ viewer: ev.viewer, text: label + ' free dash +' + meters +
       'm for ' + c.def.flag + ' ' + c.def.name + ' ' + c.def.animal + '!' });
     TikLive.audio.pop();
     renderAll(); save();
@@ -591,12 +846,14 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, SETTINGS.shareCooldownMs)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addCharge(5); } // depth: shares charge the stampede
     if (state.viewers[ev.viewer.name]) addPoints(ev.viewer.name, SETTINGS.sharePoints);
     freeDash(ev, '🔁 shared!');
     if (state.viewers[ev.viewer.name]) addPoints(ev.viewer.name, 0);
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addCharge(5); } // depth: follows charge the stampede
     freeDash(ev, '➕ followed!');
     if (state.viewers[ev.viewer.name]) addPoints(ev.viewer.name, SETTINGS.followPoints);
     renderAll();
@@ -619,6 +876,21 @@
       else if (state.phase === 'race') timerWinner();
       else if (state.phase === 'podium') nextRace();
     }
+    // depth: periodic dust storm, hazard expiry, mode expiry, rally watch
+    if (depthActive() && state.phase === 'race' && realViewers() >= 3 &&
+        now >= D.nextStormAt && now >= D.hazardUntil && now - D.lastStormAt >= 20000) startStorm(null);
+    if (D.shelter && now >= D.hazardUntil) {
+      D.shelter = null; D.stormWins++;
+      feed.push({ viewer: null, text: '🌪️ The dust storm blinds the track — the leader loses its line.' });
+      if (!consumeShield('dust storm')) {
+        var stormCut = tripLeader(6);
+        feed.push({ viewer: null, text: '🐾 The leader stumbles blind — ' + stormCut + 'm lost.' });
+      }
+      checkRally(); save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
     moveTick(Math.min(dt, 500));
     renderHud();
   }, 150);
@@ -1622,6 +1894,35 @@
       fsX.font = '52px system-ui, sans-serif';
       fsX.fillText('👑', 516, 850 - 268 + Math.sin(now / 300) * 6);
     }
+    // depth visuals: dust storm, golden horseshoes waiting, horseshoe shield
+    if (typeof D !== 'undefined' && D && Date.now() < D.hazardUntil) {
+      fsX.fillStyle = 'rgba(180,120,50,.30)'; fsX.fillRect(0, 0, 1032, 900);
+      fsX.strokeStyle = 'rgba(231,196,138,.8)'; fsX.lineWidth = 5; fsX.lineCap = 'round';
+      for (var dn = 0; dn < 42; dn++) {
+        var dx = ((dn * 173 + now / 2.2) % 1150) - 60, dy = (dn * 211 + now / 7) % 860;
+        fsX.beginPath(); fsX.moveTo(dx, dy); fsX.lineTo(dx - 72, dy + 12); fsX.stroke();
+      }
+      fsX.font = '54px system-ui, sans-serif'; fsX.textAlign = 'center';
+      fsX.fillText('🌪️', 516 + Math.sin(now / 300) * 130, 250);
+    }
+    if (typeof D !== 'undefined' && D && D.shield && state.countryOrder.length) {
+      var shieldCode = standings()[0];
+      var sg = laneGeom(shieldCode), sx = animalX(state.countries[shieldCode]);
+      fsX.strokeStyle = 'rgba(253,224,71,.9)'; fsX.lineWidth = 6;
+      fsX.beginPath(); fsX.ellipse(sx, sg.ground - 95 * sg.s, 128 * sg.s, 118 * sg.s, 0, Math.PI * 1.02, Math.PI * 1.98); fsX.stroke();
+      fsX.font = '36px system-ui, sans-serif'; fsX.textAlign = 'center';
+      fsX.fillText('✨', sx, sg.ground - 222 * sg.s + Math.sin(now / 300) * 5);
+    }
+    if (typeof D !== 'undefined' && D) {
+      for (var gt = 0; gt < D.goldenPending; gt++) {
+        var gx = 516 + (gt - (D.goldenPending - 1) / 2) * 84;
+        var gy = 262 + Math.sin(now / 300 + gt) * 6; // over the grandstand, clear of the hero pill
+        fsX.fillStyle = 'rgba(253,224,71,.45)'; circ(gx, gy, 34);
+        fsX.strokeStyle = '#f59e0b'; fsX.lineWidth = 13; fsX.lineCap = 'round';
+        fsX.beginPath(); fsX.arc(gx, gy - 4, 20, Math.PI * 0.95, Math.PI * 2.05); fsX.stroke();
+        fsX.fillStyle = '#fde68a'; circ(gx - 20, gy + 8, 6); circ(gx + 20, gy + 8, 6);
+      }
+    }
     // particles
     fsParts = fsParts.filter(function (pt) { return pt.life < pt.max; });
     fsParts.forEach(function (pt) {
@@ -1647,7 +1948,7 @@
 
   // ------------------------------------------------------------ boot
   restore();
-  renderAll();
+  renderAll(); renderDepth();
   feed.push({ viewer: null, text: '🏁 ' + SETTINGS.instruction + ' — Mexico, 🇯🇵, FR all work!' });
 
   window.__tikliveDemoSequence = [
@@ -1864,16 +2165,40 @@
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        viewerInfo: (function () { var o = {}; state.viewerOrder.forEach(function (n) {
+          var v = state.viewers[n];
+          o[n] = { country: v.country, points: v.points, bot: v.bot };
+        }); return o; })(),
+        charge: D.charge, gallops: D.gallops, devils: D.devils,
+        tailwindVotes: D.tailwindVotes, turfVotes: D.turfVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        storms: D.storms, stormActive: Date.now() < D.hazardUntil,
+        shelter: D.shelter ? D.shelter.count : null,
+        shelterWins: D.shelterWins, stormWins: D.stormWins,
+        stormInMs: Math.max(0, D.nextStormAt - Date.now()),
+        topStormCaller: (function () { var t = topOf(D.stormCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rally: D.rally ? D.rally.count : null,
+        rallyTeam: D.rally ? D.rally.team : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, horseshoeClaims: D.horseshoeClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState(1, {});
+      resetDepthAll();
       $('fs-podium').classList.add('hidden');
       clearFx();
       store.clear();
       setMoment('🐾 Animals are assembling at the start line — comment your country!');
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

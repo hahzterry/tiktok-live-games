@@ -28,6 +28,39 @@ that lands on — or passes — it straight back to base.
 - **Join / comment without a colour** — auto-assigned to the smallest
   team.
 
+## Depth commands (exact word, case-insensitive)
+
+- **📯 WARHORN** — comments (+3), likes, gifts (+8/+12/+18), shares
+  (+5) and follows (+8) charge the warhorn meter (strip, top). At
+  **60–99** anyone commenting `WARHORN` blows it: their team gets
+  **+3 bonus steps** on its next roll. If the meter hits **100**
+  unblown it **fumbles**: the current team's furthest pin is bumped
+  back to base, all bonus steps and dice charge are wiped, and a
+  RALLY opens for that team.
+- **⚔️ SWORDS / 🛡️ SHIELDS** — a switchable vote tug (tie = neutral).
+  SWORDS leading: small gifts pay **+2 bonus steps** and captures pay
+  the capturing team **+1 bonus step**. SHIELDS leading: large-gift
+  shields last **2 rounds** and can shield a base pin, and the Restart
+  House only drops a pin to its **start square**, not base.
+- **🐉 DRAGON / 🚩 BANNER** — commenting `DRAGON` (20s cooldown) or
+  every 8 turns a dragon raids: each team's furthest pin is scorched
+  **−2 steps**. Three distinct viewers commenting `BANNER` within
+  30s scare it off; otherwise it blasts furthest pins **−4** and
+  burns all bonus steps.
+- **⛓️ RALLY** — when a pin is bumped to base (capture, Restart
+  House, warhorn fumble, dragon blast), a comeback opens: three
+  distinct viewers commenting `RALLY` redeploy that pin to its start
+  square with a shield, and its team gets +1 bonus step.
+- **👑 SEAL** — every 5th gift drops a Royal Seal (max 3 waiting).
+  First viewer commenting `SEAL` claims it: their team gets **+2
+  bonus steps** and a shield on their pin.
+- **🏆 Knight ranks** — XP for comments (+1), votes (+2), gifts
+  (+5/+8/+20), shares (+3), follows (+5), WARHORN (+10), BANNER (+5),
+  RALLY (+10), SEAL (+15), captures (+5) and pins home (+10).
+  Squire → Knight (10) → Banneret (25) → Champion (50) → Ludo Legend
+  (100). XP/ranks persist in localStorage across games and reloads;
+  the strip shows the top knight.
+
 ## The loop
 
 Turns run Red → Blue → Green → Yellow. Each turn: the dice meter

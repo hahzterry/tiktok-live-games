@@ -34,6 +34,49 @@ point wins) → victory screen with both MVPs and the session
 scoreboard → next round. Viewers who don't re-pick stay on their
 last team; round points reset, session wins persist.
 
+## Depth systems (exact-word commands)
+
+All depth words are exact-match only (`salvo please` is a normal
+comment), no-op while inactive, and guarded out of the victory
+phase. A one-row depth strip (artillery / vote / context / rank)
+sits below the header; the scene is not shrunk.
+
+- **💥 ARTILLERY + `SALVO`** — `SALVO` calls in coordinates (+6,
+  5s per-viewer), normal comments (+3, 5s per-viewer), likes
+  (+1 per 10, capped +25) and gifts (small +8, medium +12,
+  large +18) charge the artillery. At 60–99, `SALVO` fires a
+  barrage for **+8 to the caller's team** (auto-enlists the
+  smaller team if needed). At 100 unspent it **MISFIRES**
+  (−6 to the team that pushed it over).
+- **⚔️ `ASSAULT` vs 🛡️ `FORTIFY` vote** — switchable, first to 3
+  sets the orders for 45s. ASSAULT: every comment fires +2
+  instead of +1. FORTIFY: likes score at 10 per point instead
+  of 20, and share/follow give +8 instead of +5. A fresh vote
+  can replace the active orders.
+- **💣 MORTAR BARRAGE + `SANDBAG` ×3** — a barrage rolls in
+  periodically (~50s, battle phase, combined score 20+, 2+
+  soldiers) or when chat summons it with `MORTAR` (combined
+  score 10+, 20s cooldown). Three distinct `SANDBAG` comments
+  in 12s break it (**+4 to the sandbaggers' majority team**);
+  if the timer expires first, the leading team takes −6.
+- **🚩 `RALLY` ×3 comeback** — when a team trails by 15+ with
+  the leader on 20+, three distinct `RALLY` comments from the
+  trailing team (new callers enlist with them) surge **+10**.
+  Once per round; closes unused if the deficit drops under 10.
+- **🎖️ GOLDEN MEDAL + `MEDAL`** — every 5th gift drops a golden
+  medal (max 3 pending); first `MEDAL` claims **+8 for their
+  team and a shield** that absorbs that team's next penalty
+  (misfire or mortar barrage).
+- **🏆 Frontline XP** — comments, votes, salvos, sandbags,
+  rallies, medals, gifts, shares and follows earn XP across 5
+  ranks (Recruit → Private → Corporal → Sergeant → Captain),
+  persisted in `localStorage` (`052-frontline-crew`); crew
+  survives round resets, the test reset clears it.
+  Artillery/vote/hazard/rally/medal/shield reset each round.
+
+Depth proof: `node tests/depth-052.mjs` (37 checks, screenshots
+in `tests/screenshots/depth/052-*.png`).
+
 ## Edge cases
 
 - **Empty room** — two AI squads (Rex/Ruby vs Bolt/Bree, marked 🤖)

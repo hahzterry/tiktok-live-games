@@ -43,6 +43,41 @@ never auto-stamp — the streamer always makes the call.
 | Follow | Join the queue |
 | Join | Welcome flash, no queue effect |
 
+## Depth systems (chat meta-game)
+
+One compact 48px strip under the HUD shows ink, the booth-style vote,
+the live context call and the top Booth Crew rank. All depth words are
+exact-match comments (no clash with `ME` / country / `APPROVE` /
+`DENY`), only work during a shift, and reset each shift — Booth Crew
+XP persists in localStorage.
+
+- **🖋️ Stamp ink** — plain chat (+3, 5s per viewer), likes, gifts,
+  shares and follows charge the ink; comment `INK` under 60 taps the
+  ink pad (+6). At **60–99**, `INK` lands a **GOLD STAMP**: +2 pts,
+  +3s on the shift clock, hype +1 and the current traveller's papers
+  are fully revealed (the streamer still stamps). At **100 unspent**
+  the ink **SPILLS**: −1 pt and −2s.
+- **🗳️ Booth style vote** — `SWIFT` vs `CAREFUL`, first to 3
+  (switchable), 45s: SWIFT doubles share/follow ink, CAREFUL doubles
+  like ink.
+- **🧳 Suitcase pile** — periodic (and chat-spotted with `PILE` once
+  3+ booth crew stand): `STACK` ×3 distinct viewers in 8s restacks
+  the suitcases (+10 ink); expiry sends the last traveller in the
+  queue home.
+- **📣 BOOST comeback** — once the queue piles up 4+ deep (or the
+  score sinks to −2), `BOOST` ×3 distinct viewers buys +6s on the
+  shift clock and hype +1, once per shift.
+- **✨ Golden passport** — every 5 gifts drops one; first `PASSPORT`
+  claims it: front of the queue plus a shield that absorbs the next
+  ink-spill or suitcase-pile penalty.
+- **🏆 Booth Crew XP** — earned from chat, votes, gifts and depth
+  plays; ranks Queue Rookie → Stamp Hand → Booth Pro → Checkpoint
+  Captain → Golden Officer, persisted in localStorage
+  (`072-border-control-crew`).
+
+Proof: `node tests/depth-072.mjs` (41 assertions, screenshots in
+`tests/screenshots/depth/072-*.png`).
+
 ## Scoring and the shift loop
 
 Booth setup → shift: travellers step up one at a time, the streamer

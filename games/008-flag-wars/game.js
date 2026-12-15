@@ -83,6 +83,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       { name: 'Australia', owner: 'AUS' }, { name: 'S. Africa', owner: 'ZAF' },
       { name: 'Russia', owner: 'RUS' }, { name: 'Chile', owner: null }
     ],
+    // ---- depth pass systems ----
+    bountyMinRegions: 3,              // sole leader with 3+ regions carries a bounty
+    bountyBase: 10,                   // bounty soldiers at 3 regions, +5 per extra region
+    bountyPerRegion: 5,
+    bountyCap: 40,
+    fortifyShieldMs: 60000,           // capital shield lifetime
+    fortifyCooldownMs: 40000,         // per-country, starts when the shield drops
+    rallyMoralePer: 25,               // 4 rallies = 100 morale = surge
+    rallyViewerCooldownMs: 10000,
+    rallySurgePushes: 2,              // forced border captures on surge
+    guerrillaBonus: 3,                // extra soldiers on join/gift for underdogs
+    peaceVotesNeeded: 5,              // distinct viewers voting PEACE
+    peaceVoteWindowMs: 60000,
+    ceasefireMs: 20000,
+    ceasefireCooldownMs: 75000,       // from ceasefire start until the next can trigger
     neutralColor: '#6b7280',
     neutralBehaviour: 'capturable' // neutral grey regions can be captured by any army
   };
@@ -125,6 +140,105 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.countries[c.code] = { soldiers: 0, likes: 0, likePushes: 0, members: {}, tanks: 0, planes: 0, missiles: 0 };
   });
   var regions = SETTINGS.regions.map(function (r) { return { name: r.name, owner: r.owner }; });
+
+  // ------------------------------------------------------------ depth pass
+  // BOUNTY on the sole leader / FORTIFY capital shield / RALLY morale surge /
+  // GUERRILLA underdog bonus / PEACE ceasefire vote. Commands intercept before
+  // country parsing; normal country comments are unchanged.
+  var depth = null;
+  function depthReset() {
+    depth = {
+      morale: {}, rallyAt: {}, rallies: 0, surges: 0, lastRallyCode: null,
+      shield: null, // {code, region, until}
+      fortifyReadyAt: {}, fortifies: 0, fortifyBlocks: 0,
+      bountyClaims: 0, bountyPaid: 0, lastBounty: null,
+      guerrillaBonuses: 0, guerrillaSoldiers: 0,
+      peaceVotes: {}, ceasefireUntil: 0, peaceReadyAt: 0,
+      ceasefires: 0, ceasefireBlocks: 0
+    };
+    SETTINGS.countries.forEach(function (c) { depth.morale[c.code] = 0; });
+  }
+  depthReset();
+  function leaderInfo() {
+    var best = null, bestN = 0, tied = false;
+    SETTINGS.countries.forEach(function (c) {
+      var n = regionCount(c.code);
+      if (n > bestN) { best = c.code; bestN = n; tied = false; }
+      else if (n === bestN && n > 0) tied = true;
+    });
+    return { code: tied ? null : best, regions: bestN, tied: tied };
+  }
+  function bountyInfo() {
+    var lead = leaderInfo();
+    if (!lead.code || lead.regions < SETTINGS.bountyMinRegions) return { leader: null, amount: 0, regions: lead.regions };
+    var amount = Math.min(SETTINGS.bountyCap,
+      SETTINGS.bountyBase + SETTINGS.bountyPerRegion * (lead.regions - SETTINGS.bountyMinRegions));
+    return { leader: lead.code, amount: amount, regions: lead.regions };
+  }
+  function isUnderdog(code) {
+    var b = bountyInfo();
+    return !!b.leader && code !== b.leader && regionCount(code) <= b.regions - 2;
+  }
+  function applyGuerrilla(code) {
+    if (!isUnderdog(code)) return 0;
+    depth.guerrillaBonuses++;
+    depth.guerrillaSoldiers += SETTINGS.guerrillaBonus;
+    addSoldiers(code, SETTINGS.guerrillaBonus);
+    return SETTINGS.guerrillaBonus;
+  }
+  function shieldActive() {
+    if (depth.shield && Date.now() >= depth.shield.until) {
+      depth.fortifyReadyAt[depth.shield.code] = Date.now() + SETTINGS.fortifyCooldownMs;
+      depth.shield = null;
+      renderMap();
+    }
+    return depth.shield;
+  }
+  function ceasefireActive() { return Date.now() < depth.ceasefireUntil; }
+  function peaceVoteCount() {
+    var now = Date.now(), n = 0;
+    Object.keys(depth.peaceVotes).forEach(function (k) {
+      if (now - depth.peaceVotes[k] > SETTINGS.peaceVoteWindowMs) delete depth.peaceVotes[k];
+      else n++;
+    });
+    return n;
+  }
+  function renderDepth() {
+    var bEl = document.getElementById('d-bounty');
+    if (!bEl) return;
+    var b = bountyInfo(), sh = shieldActive();
+    bEl.textContent = b.leader
+      ? '🎯 BOUNTY ' + b.leader + ' +' + b.amount + '🪖'
+      : '🎯 BOUNTY — no leader';
+    bEl.classList.toggle('d-ready', !!b.leader);
+    var fEl = document.getElementById('d-fortify');
+    fEl.textContent = sh
+      ? '🛡️ ' + regions[sh.region].name + ' shielded ' +
+        Math.ceil((sh.until - Date.now()) / 1000) + 's'
+      : '🛡️ FORTIFY ready';
+    fEl.classList.toggle('d-ready', !!sh);
+    var topMorale = null, topVal = 0;
+    SETTINGS.countries.forEach(function (c) {
+      if (depth.morale[c.code] > topVal) { topVal = depth.morale[c.code]; topMorale = c.code; }
+    });
+    var rEl = document.getElementById('d-rally');
+    rEl.textContent = topMorale
+      ? '📣 ' + topMorale + ' morale ' + topVal + '/100'
+      : '📣 morale 0/100';
+    rEl.classList.toggle('d-ready', topVal >= 75);
+    var uEl = document.getElementById('d-underdog');
+    uEl.textContent = b.leader
+      ? '🌿 underdog +' + SETTINGS.guerrillaBonus + '🪖'
+      : '🌿 GUERRILLA waits';
+    var pEl = document.getElementById('d-peace');
+    if (ceasefireActive()) {
+      pEl.textContent = '🕊️ CEASEFIRE ' + Math.ceil((depth.ceasefireUntil - Date.now()) / 1000) + 's';
+      pEl.classList.add('d-ready');
+    } else {
+      pEl.textContent = '🕊️ PEACE ' + peaceVoteCount() + '/' + SETTINGS.peaceVotesNeeded;
+      pEl.classList.toggle('d-ready', peaceVoteCount() >= SETTINGS.peaceVotesNeeded - 1);
+    }
+  }
 
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
@@ -169,6 +283,25 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
 
   function capture(from, target, owner, kind) {
+    var prevOwner = regions[target].owner;
+    if (owner !== prevOwner && ceasefireActive()) {
+      depth.ceasefireBlocks++;
+      feed.push({ text: '🕊️ Ceasefire! ' + regions[target].name + ' cannot change hands.' });
+      renderDepth();
+      return false;
+    }
+    var sh = shieldActive();
+    if (sh && sh.region === target && owner !== prevOwner) {
+      depth.fortifyBlocks++;
+      depth.fortifyReadyAt[sh.code] = Date.now() + SETTINGS.fortifyCooldownMs;
+      depth.shield = null;
+      tileFlash[target] = performance.now();
+      fxBurst(target, '#38bdf8', true);
+      feed.push({ text: '🛡️ FORTIFY held! ' + regions[target].name + ' shield absorbed the attack.' });
+      renderMap(); renderLeader();
+      return false;
+    }
+    var bounty = bountyInfo(); // read before the map changes
     regions[target].owner = owner;
     tileFlash[target] = performance.now();
     fxBurst(target, owner ? countryByCode[owner].color : '#cbd5e1', kind !== 'border');
@@ -196,6 +329,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         { transform: 'translate(' + deltaX + 'px,' + deltaY + 'px) scale(1.75)', opacity: 0 }
       ], { duration: 650 }).finished.finally(function () { trail.remove(); }).catch(function () {});
     }
+    if (owner && prevOwner && bounty.leader === prevOwner && owner !== prevOwner) {
+      addSoldiers(owner, bounty.amount);
+      depth.bountyClaims++;
+      depth.bountyPaid += bounty.amount;
+      depth.lastBounty = { by: owner, from: prevOwner, amount: bounty.amount, region: regions[target].name };
+      feed.push({ text: '🎯 BOUNTY CLAIMED! ' + countryByCode[owner].flag + ' stole ' +
+        regions[target].name + ' from leader ' + countryByCode[prevOwner].flag + ' +' + bounty.amount + '🪖' });
+      TikLive.audio.chaChing();
+    }
+    renderDepth();
+    return true;
   }
 
   // One border push: choose a reachable territory and show its crossing.
@@ -214,9 +358,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var defenders = defCode ? state.countries[defCode].soldiers : SETTINGS.neutralDefence;
     var chance = SETTINGS.captureBaseChance + Math.max(-.2, Math.min(.5, (state.countries[code].soldiers - defenders) / 200));
     if (!force && Math.random() > chance) return false;
-    capture(choice[0], choice[1], code, 'border');
+    var took = capture(choice[0], choice[1], code, 'border');
     renderLeader();
-    return true;
+    return took;
   }
   function parseCountry(text) {
     if (!text) return null;
@@ -260,6 +404,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.viewers[viewer.name] = { country: code, warned: prev ? prev.warned : false };
     state.countries[code].members[viewer.name] = viewer;
     addSoldiers(code, SETTINGS.soldierJoin);
+    var gBonus = applyGuerrilla(code);
+    if (gBonus) feed.push({ viewer: viewer, text: '🌿 GUERRILLA bonus +' + gBonus +
+      '🪖 — underdog ' + countryByCode[code].flag + ' fights back!' });
     addContribution(viewer, 2);
     tileFlash[homeIndex(code)] = performance.now();
     fxBurst(homeIndex(code), countryByCode[code].color, false);
@@ -1370,6 +1517,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       var country = region.owner ? countryByCode[region.owner] : null;
       tile.style.setProperty('--owner', country ? country.color : SETTINGS.neutralColor);
       tile.classList.toggle('fw-neutral', !country);
+      var shNow = shieldActive();
+      tile.classList.toggle('fw-fortified', !!shNow && shNow.region === index);
+      var bNow = bountyInfo();
+      tile.classList.toggle('fw-bounty', !!bNow.leader && region.owner === bNow.leader &&
+        homeIndex(bNow.leader) === index);
       tile.firstElementChild.textContent = country ? country.flag : '•';
     });
   }
@@ -1389,6 +1541,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     SETTINGS.countries.forEach(function (c) { totalSoldiers += state.countries[c.code].soldiers; });
     countsEl.textContent = '🪖 ' + TikLive.fmtNum(totalSoldiers) + ' soldiers on the field  •  🎁 ' +
       TikLive.fmtNum(state.totalGifts) + ' gifts  •  ❤️ ' + TikLive.fmtNum(state.totalLikes) + ' likes';
+    renderDepth();
   }
   function fmtTime(s) {
     s = Math.max(0, Math.ceil(s));
@@ -1440,6 +1593,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     save();
   }
   function resetRound() {
+    depthReset();
     queuedLikes.clear();
     fxVehicles = []; fxBursts = []; tileFlash = {}; fxConfettiUntil = 0;
     regions = SETTINGS.regions.map(function (r) { return { name: r.name, owner: r.owner }; });
@@ -1486,8 +1640,104 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     renderLeader();
   }, 500);
 
+  function doRally(viewer, code) {
+    var now = Date.now();
+    if (depth.rallyAt[viewer.name] && now - depth.rallyAt[viewer.name] < SETTINGS.rallyViewerCooldownMs) {
+      feed.push({ viewer: viewer, text: '📣 RALLY cooldown — catch your breath!' });
+      return;
+    }
+    depth.rallyAt[viewer.name] = now;
+    depth.rallies++;
+    depth.lastRallyCode = code;
+    depth.morale[code] = Math.min(100, depth.morale[code] + SETTINGS.rallyMoralePer);
+    addContribution(viewer, 1);
+    fxBurst(homeIndex(code), countryByCode[code].color, false);
+    if (depth.morale[code] >= 100 && state.phase === 'fight') {
+      depth.morale[code] = 0;
+      depth.surges++;
+      var took = 0;
+      for (var i = 0; i < SETTINGS.rallySurgePushes; i++) if (borderPush(code, true)) took++;
+      feed.push({ viewer: viewer, text: '📣🔥 MORALE SURGE! ' + countryByCode[code].flag + ' ' +
+        countryByCode[code].name + ' charges' + (took ? ' — ' + took + ' region' + (took > 1 ? 's' : '') + ' taken!' : '!') });
+      TikLive.audio.fanfare();
+    } else {
+      feed.push({ viewer: viewer, text: '📣 RALLY! ' + countryByCode[code].flag + ' morale ' +
+        depth.morale[code] + '/100' });
+      TikLive.audio.pop();
+    }
+    renderLeader();
+  }
+  function doFortify(viewer, code) {
+    var sh = shieldActive();
+    if (sh) {
+      feed.push({ viewer: viewer, text: '🛡️ ' + regions[sh.region].name + ' is already shielded!' });
+      return;
+    }
+    if (Date.now() < (depth.fortifyReadyAt[code] || 0)) {
+      feed.push({ viewer: viewer, text: '🛡️ FORTIFY recharging for ' + countryByCode[code].flag + '…' });
+      return;
+    }
+    var home = homeIndex(code);
+    var target = (home >= 0 && regions[home].owner === code) ? home : regions.findIndex(function (r) { return r.owner === code; });
+    if (target < 0) {
+      feed.push({ viewer: viewer, text: '🛡️ No territory to fortify — capture a region first!' });
+      return;
+    }
+    depth.shield = { code: code, region: target, until: Date.now() + SETTINGS.fortifyShieldMs };
+    depth.fortifies++;
+    addContribution(viewer, 2);
+    tileFlash[target] = performance.now();
+    fxBurst(target, '#38bdf8', true);
+    feed.push({ viewer: viewer, text: '🛡️ FORTIFY! ' + countryByCode[code].flag + ' shields ' +
+      regions[target].name + ' for ' + Math.round(SETTINGS.fortifyShieldMs / 1000) + 's!' });
+    TikLive.audio.thud();
+    renderMap(); renderLeader();
+  }
+  function doPeace(viewer) {
+    if (ceasefireActive()) {
+      feed.push({ viewer: viewer, text: '🕊️ Ceasefire already holding!' });
+      return;
+    }
+    if (Date.now() < depth.peaceReadyAt) {
+      feed.push({ viewer: viewer, text: '🕊️ The war is too hot for peace right now…' });
+      return;
+    }
+    depth.peaceVotes[viewer.name] = Date.now();
+    var votes = peaceVoteCount();
+    if (votes >= SETTINGS.peaceVotesNeeded) {
+      depth.peaceVotes = {};
+      depth.ceasefires++;
+      depth.ceasefireUntil = Date.now() + SETTINGS.ceasefireMs;
+      depth.peaceReadyAt = Date.now() + SETTINGS.ceasefireCooldownMs;
+      feed.push({ viewer: viewer, text: '🕊️ CEASEFIRE! ' + Math.round(SETTINGS.ceasefireMs / 1000) +
+        's — no region can change hands. Gifts still recruit!' });
+      TikLive.audio.fanfare();
+    } else {
+      feed.push({ viewer: viewer, text: '🕊️ PEACE vote ' + votes + '/' + SETTINGS.peaceVotesNeeded +
+        ' — comment PEACE to stop the war!' });
+    }
+    renderDepth();
+  }
   TikLive.on('comment', function (ev) {
     state.lastHumanEventAt = Date.now();
+    // Depth commands intercept before country parsing (RALLY/FORTIFY/PEACE
+    // must never spawn the unknown-country hint). "FORTIFY Brazil" joins
+    // Brazil first, then fortifies.
+    var cmdMatch = /(^|[^a-z])(rally|fortify|fort|peace|ceasefire)([^a-z]|$)/i.exec(ev.text || '');
+    if (cmdMatch) {
+      var cmd = cmdMatch[2].toLowerCase();
+      if (cmd === 'peace' || cmd === 'ceasefire') { doPeace(ev.viewer); return; }
+      var cmdCode = parseCountry(ev.text);
+      if (cmdCode && countryOf(ev.viewer.name) !== cmdCode) joinCountry(ev.viewer, cmdCode, 'comment');
+      var myCode = countryOf(ev.viewer.name);
+      if (!myCode) {
+        feed.push({ viewer: ev.viewer, text: 'Comment your country first, then ' + cmd.toUpperCase() + '! 🌍' });
+        return;
+      }
+      if (cmd === 'rally') doRally(ev.viewer, myCode);
+      else doFortify(ev.viewer, myCode);
+      return;
+    }
     var code = parseCountry(ev.text);
     if (code) { joinCountry(ev.viewer, code, 'comment'); return; }
     // No country matched: one-time hint per viewer, spawn nothing.
@@ -1523,6 +1773,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         if (giftRound !== state.round || state.phase !== 'fight') return;
         if (tier === 'small') {
           addSoldiers(code, SETTINGS.soldierGiftSmall);
+          applyGuerrilla(code);
           fxVehicle('parachute', code, homeIndex(code));
           addContribution(ev.viewer, 5);
           feed.push({ viewer: ev.viewer, text: 'sent a squad of ' + SETTINGS.soldierGiftSmall + ' soldiers for ' + countryByCode[code].flag + '!' });
@@ -1540,10 +1791,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
             });
             if (enemy) {
               state.countries[enemy].soldiers = Math.max(0, state.countries[enemy].soldiers - SETTINGS.planeSoldierDamage);
-              var cleared = false;
+              var cleared = false, attempted = false;
               regions.forEach(function (r, i) {
-                if (!cleared && r.owner === enemy && neighbours(i).some(function (j) { return regions[j].owner === code; })) {
-                  capture(neighbours(i).find(function (j) { return regions[j].owner === code; }), i, null, 'air'); cleared = true;
+                if (!attempted && r.owner === enemy && neighbours(i).some(function (j) { return regions[j].owner === code; })) {
+                  attempted = true;
+                  cleared = capture(neighbours(i).find(function (j) { return regions[j].owner === code; }), i, null, 'air');
                 }
               });
               feed.push({ viewer: ev.viewer, text: '✈️ AIRSTRIKE on ' + countryByCode[enemy].flag + ' ' + countryByCode[enemy].name + ' — units cleared!' });
@@ -1554,24 +1806,45 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
             c.tanks++;
             fxVehicle('tank', code, homeIndex(code));
             addSoldiers(code, SETTINGS.tankGiftSoldierValue);
+            applyGuerrilla(code);
             addContribution(ev.viewer, 10);
             var pushed = borderPush(code, true);
             feed.push({ viewer: ev.viewer, text: '🛡️ TANK from ' + countryByCode[code].name + '!' + (pushed ? ' Border pushed!' : '') });
             TikLive.audio.thud();
           }
         } else {
-          // large: missile captures one enemy region outright
+          // large: missile captures one enemy region outright. Depth: a
+          // missile from a non-leader hunts the BOUNTY leader's capital
+          // first (then any leader region); during a ceasefire it converts
+          // to recruits instead of being wasted.
           c.missiles++;
           addSoldiers(code, SETTINGS.missileGiftSoldierValue);
+          applyGuerrilla(code);
           addContribution(ev.viewer, 25);
+          var bountyNow = bountyInfo();
           var targets = [];
-          regions.forEach(function (r, i) { if (r.owner && r.owner !== code) targets.push(i); });
-          if (targets.length) {
+          if (bountyNow.leader && bountyNow.leader !== code) {
+            var capIdx = homeIndex(bountyNow.leader);
+            if (capIdx >= 0 && regions[capIdx].owner === bountyNow.leader) targets = [capIdx];
+            else regions.forEach(function (r, i) { if (r.owner === bountyNow.leader) targets.push(i); });
+          }
+          if (!targets.length) {
+            regions.forEach(function (r, i) { if (r.owner && r.owner !== code) targets.push(i); });
+          }
+          if (ceasefireActive()) {
+            addSoldiers(code, 15);
+            feed.push({ viewer: ev.viewer, text: '🕊️ Ceasefire holds — missile converted to +15🪖 recruits for ' + countryByCode[code].flag + '!' });
+            renderLeader();
+          } else if (targets.length) {
             var t = targets[Math.floor(Math.random() * targets.length)];
             var prevOwner = regions[t].owner;
             fxVehicle('missile', code, t);
-            capture(regions.findIndex(function (region) { return region.owner === code; }), t, code, 'missile');
-            feed.push({ viewer: ev.viewer, text: '🚀 MISSILE! ' + countryByCode[code].flag + ' captured ' + regions[t].name + ' from ' + countryByCode[prevOwner].flag + '!' });
+            var tookMissile = capture(regions.findIndex(function (region) { return region.owner === code; }), t, code, 'missile');
+            if (tookMissile) {
+              feed.push({ viewer: ev.viewer, text: '🚀 MISSILE! ' + countryByCode[code].flag + ' captured ' + regions[t].name + ' from ' + countryByCode[prevOwner].flag + '!' });
+            } else {
+              feed.push({ viewer: ev.viewer, text: '🚀 MISSILE stopped by the ' + regions[t].name + ' shield!' });
+            }
             renderMap();
           } else {
             feed.push({ viewer: ev.viewer, text: '🚀 MISSILE from ' + countryByCode[code].name + ' — the whole map is already yours!' });
@@ -1627,6 +1900,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     state.timeLeft -= 1;
     renderTimer();
+    shieldActive(); // expires + re-renders map when due
+    renderDepth();
     // AI skirmishes keep the map moving in an empty room.
     if (Date.now() - state.lastHumanEventAt > SETTINGS.aiIdleAfterMs) {
       var ranked = SETTINGS.countries.map(function (c) { return c.code; })
@@ -1684,14 +1959,24 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           soldiers: state.countries[c.code].soldiers, likes: state.countries[c.code].likes,
           members: Object.keys(state.countries[c.code].members).length,
           tanks: state.countries[c.code].tanks, planes: state.countries[c.code].planes,
-          missiles: state.countries[c.code].missiles
+          missiles: state.countries[c.code].missiles, morale: depth.morale[c.code],
+          underdog: isUnderdog(c.code)
         };
       });
       return {
         game: SETTINGS.gameId, round: state.round, phase: state.phase,
         timeLeft: state.timeLeft, countries: per, totalGifts: state.totalGifts,
         totalLikes: state.totalLikes, winner: state.winner,
-        sharedWinners: state.sharedWinners, viewersJoined: Object.keys(state.viewers).length
+        sharedWinners: state.sharedWinners, viewersJoined: Object.keys(state.viewers).length,
+        bountyLeader: bountyInfo().leader, bounty: bountyInfo().amount,
+        bountyClaims: depth.bountyClaims, bountyPaid: depth.bountyPaid, lastBounty: depth.lastBounty,
+        fortified: shieldActive() ? { code: depth.shield.code, region: regions[depth.shield.region].name } : null,
+        fortifies: depth.fortifies, fortifyBlocks: depth.fortifyBlocks,
+        rallies: depth.rallies, surges: depth.surges, lastRallyCode: depth.lastRallyCode,
+        guerrillaBonuses: depth.guerrillaBonuses, guerrillaSoldiers: depth.guerrillaSoldiers,
+        peaceVotes: peaceVoteCount(), ceasefireActive: ceasefireActive(),
+        ceasefireLeftMs: Math.max(0, depth.ceasefireUntil - Date.now()),
+        ceasefires: depth.ceasefires, ceasefireBlocks: depth.ceasefireBlocks
       };
     },
     reset: function () {
@@ -1715,7 +2000,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
 (function () {
   'use strict';
   var CFG = {
-  heroTop: 322, shape: 'flag', physics: 'gravity', likeY: 1480,
+  heroTop: 626, shape: 'flag', physics: 'gravity', likeY: 1480,
   colors: ['#f87171','#60a5fa','#4ade80','#fde047','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#fw-map', muteBtn: true,
@@ -1724,7 +2009,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   label: function(ev){
     if (ev.type==='gift') return ev.tier==='large'?'🚀 MISSILE — REGION TAKEN!':
       ev.tier==='medium'?(ev.coins>=300?'✈️ AIRSTRIKE!':'🛡️ TANK DEPLOYED!'):'🪖 +5 SOLDIERS!';
-    if (ev.type==='comment') return '🚩 '+ev.viewer.name+' enlists!';
+    if (ev.type==='comment'){ var tx=(ev.text||'').toUpperCase();
+      if (/\bRALLY\b/.test(tx)) return '📣 RALLY! MORALE UP!';
+      if (/\bFORTIFY\b|\bFORT\b/.test(tx)) return '🛡️ FORTIFY!';
+      if (/\bPEACE\b|\bCEASEFIRE\b/.test(tx)) return '🕊️ PEACE VOTE!';
+      return '🚩 '+ev.viewer.name+' enlists!'; }
     if (ev.type==='follow') return '📣 REINFORCEMENTS!';
     if (ev.type==='share') return '🎉 MORALE BOOST!';
     if (ev.type==='like') return '❤️ TERRITORY PUSH CHARGING…';

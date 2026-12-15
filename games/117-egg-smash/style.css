@@ -122,3 +122,29 @@
 #stage #es-status,#stage #es-moment{padding-right:230px} /*PASS9 fix*/
 
 
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 1453px; header/bottom tightened to reclaim footprint) */
+#depth-strip{position:relative;z-index:10000;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#451a03,#7c2d12);
+  border:3px solid rgba(253,224,71,.95);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(0,0,0,.35);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fde047;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#es-header{padding-top:2px}
+#es-title{font-size:52px;line-height:1.05}
+#es-subtitle{font-size:26px}
+#es-hud{margin-top:9px}
+.es-hud-box{padding:5px 10px}
+.es-hud-v{font-size:30px}
+#es-bars{margin-top:4px}
+#es-bars .tl-bar-label{font-size:22px}
+#es-bars .tl-bar-track{height:20px}
+#es-bars .tl-bar-value{font-size:21px}
+#es-scene{margin-top:4px}
+#es-cta{font-size:24px!important;line-height:1.25;padding:7px 14px}
+#stage>#es-bottom{padding-top:8px;padding-bottom:59px!important}

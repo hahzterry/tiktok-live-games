@@ -32,6 +32,39 @@ switch sides.
   (once per viewer per round).
 - **Join** — the pick-a-side prompt appears in the feed.
 
+## Depth systems (exact-word chat commands)
+
+None of these collide with `PLANT`/`HERO`/`ZOMBIE`; each must be the
+whole comment (case-insensitive). A one-row strip between header and
+scene shows bloom charge, weather vote, the live context call, and
+the top Lawn Crew member.
+
+- **🌸 Firefly bloom** — plain chat (+3, 5s per viewer), likes
+  (+1 per 20, cap 10), gifts (+6/+10/+14 by tier), shares/follows
+  (+5) gather fireflies. `BLOOM` under 60 tends the flowerbeds (+6,
+  5s per viewer); at **60–99** `BLOOM` claims the **MOONBLOOM** for
+  the claimer's side: gold basic unit, +3 sun/horde (+5 under
+  SUNNY), +25 pts. At **100 unspent** the fireflies scatter:
+  banked sun and horde each lose 3 (golden-seed shield blocks it).
+- **☀️☁️ Weather vote** — `SUNNY` vs `FOGGY`, switchable, first to
+  3 sets the weather for 45s. SUNNY: shares/follows charge bloom
+  double and BLOOM claims pay +5 energy. FOGGY: likes charge bloom
+  double.
+- **🕳️ Moles** — 3 distinct viewers crying `MOLES` (or periodic
+  once 3+ Lawn Crew stand) looses moles under the lawn; `STOMP` x3
+  distinct in 8s stamps them flat (+10 bloom), else every plant
+  takes 15 HP and banked sun/horde lose 2 (shield blocks it).
+- **📣 Rally** — once a contributor trails the points leader by 50+,
+  `RALLY` x3 distinct lifts them: gold basic unit for their side,
+  +30 pts, +2 energy. Once per round; re-arms each round.
+- **🌰 Golden seed** — every 5th gift drops one; first `SEED` claims
+  a gold corn cannon (heroes) / armoured zombie (villains) plus a
+  shield against the next scatter or mole chew.
+- **🏆 Lawn Crew XP** — depth actions, gifts, shares, follows and
+  chat earn XP; ranks Seedling → Sprout Tender → Pea Captain →
+  Lawn Warden → Brain Guardian (0/10/25/50/100 XP), persisted in
+  localStorage across reloads and rounds.
+
 ## Input → action table
 
 | Input | Hero side 🌻 | Villain side 🧟 |

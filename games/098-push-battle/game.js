@@ -110,7 +110,7 @@
       likeCarryUnits: { A: 0, B: 0 },
       pendingPushes: [],        // pushes banked during round-end
       roundEndsAt: 0, phaseEndsAt: 0, roundStartedAt: Date.now(),
-      lastAutoPushAt: 0, autoDir: 1, lastLikeProcessAt: Date.now(),
+      lastAutoPushAt: Date.now(), autoDir: 1, lastLikeProcessAt: Date.now(),
       roundWinner: null,        // {side, round, how}
       lastEvent: null,
       totalLikes: 0, totalGifts: 0, totalComments: 0,
@@ -199,8 +199,283 @@
     return state.sides[ev.viewer.name] || joinSide(ev, trailingSide(), true);
   }
 
+  /* ---- DEPTH PASS (bespoke push-battle; match loop unchanged):
+     Magma pressure charge — likes (+1 per 10), plain chat (+3, 5s
+     per-viewer gate) and HEAVE pumps (+6, 5s) raise the magma,
+     gifts (+6/+10/+14 by tier), shares and follows (+5) too; at
+     60-99 HEAVE claims it: the claimer's side shoves +6 units at
+     once (an unjoined claimer auto-backs the trailing side, like a
+     gift). At 100 unspent a LAVA SURGE shoves the leading champ
+     back 8 units toward centre, floored at centre so it never
+     crosses or wipes scores/power. SURGE vs ANCHOR tactic vote,
+     first to 3 distinct, switchable, 45s (surge: every viewer
+     push +1 bonus unit; anchor: centre decay pauses, 0.25 -> 0).
+     QUAKE hazard: 3 distinct viewers chanting QUAKE (or the
+     periodic armed quake, 3+ sided viewers) vs BRACE x3 distinct
+     in 8s (+10 charge) or it bites (charge -15 floored, meter
+     halved toward centre). RALLY x3 comeback: a side trailing by
+     16+ units (half the edge) opens RALLY x3 distinct — the
+     locked trailing side shoves +8 — once per round, re-armed
+     each round. A GOLDEN GLOVE to claim (GLOVE: shield vs the
+     next surge/quake bite + a +5 shove for the claimer's side)
+     every 5 gifts. Push Crew XP ranks persisted in localStorage.
+     All depth words exact-match (case-insensitive) and are
+     intercepted BEFORE the A/B join path, so a depth word never
+     joins a side or pushes by itself (only a successful
+     HEAVE/GLOVE benefit auto-backs the trailing side); inactive
+     BRACE/RALLY/GLOVE are no-ops. ---- */
+  var FAN_KEY = '098-push-battle-fans';
+  var D = { charge: 0, heaveClaims: 0, overflows: 0, overflowUntil: 0,
+    surgeVotes: 0, anchorVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null,
+    braceWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, gloveClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, heaveAt: {}, likeCarry: 0 };
+  try { var savedFans = JSON.parse(localStorage.getItem(FAN_KEY) || '{}');
+    if (savedFans && typeof savedFans === 'object') D.fans = savedFans; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Pusher', 'Shove Crew', 'Bruiser', 'Titan', 'Lava Legend'];
+  function saveFans() { try { localStorage.setItem(FAN_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Push Crew.' }); }
+    saveFans();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  // Depth tactic deltas: bonus units per viewer push + centre decay.
+  function depthDelta() {
+    if (typeof D === 'undefined' || !D) return { pushBonus: 0, decayPerSec: SETTINGS.decayPerSec };
+    var live = D.mode && Date.now() < D.modeUntil;
+    return { pushBonus: live && D.mode === 'surge' ? 1 : 0,
+      decayPerSec: live && D.mode === 'anchor' ? 0 : SETTINGS.decayPerSec };
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🧤 The golden glove shields the platform from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌋 Magma pressure hit 100 unspent — LAVA SURGE!' });
+      if (!consumeShield('lava surge')) {
+        var back = Math.min(8, Math.abs(state.pos));
+        state.pos -= Math.sign(state.pos) * back; // floored at centre
+        setMoment('🌋 LAVA SURGE! The leading champ is shoved back ' +
+          Math.round(back * 10) / 10 + ' — claim HEAVE at 60-99!');
+        feed.push({ viewer: null, text: '🌋 Lava surge: leading champ back ' +
+          Math.round(back * 10) / 10 + ' units toward centre (scores/power safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.rally || D.rallyUsed || state.phase !== 'push') return;
+    if (Math.abs(state.pos) < 16 || Math.abs(state.pos) >= SETTINGS.edgeUnits) return;
+    var trailing = state.pos > 0 ? 'B' : 'A';
+    D.rally = { team: trailing, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '📣 Team ' + trailing + ' trails by ' +
+      Math.round(Math.abs(state.pos)) + ' — chat comeback: RALLY x3 for a +8 shove!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.brace = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🫨 QUAKE! The platform shakes — chat BRACE x3 in 8s!');
+    feed.push({ viewer: null, text: '🫨 QUAKE' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: BRACE x3 in 8s or the meter slips!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.brace = null; D.hazardWins++;
+    if (consumeShield('quake')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.pos = state.pos / 2;
+    setMoment('🫨 The quake slips the meter — magma -15, push meter halved!');
+    feed.push({ viewer: null, text: '🫨 Quake bite: magma charge -15, meter halved toward centre (scores safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.heaveClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.surgeVotes = 0; D.anchorVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.brace = null;
+    D.braceWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.rally = null; D.rallyWins = 0; D.rallyUsed = false;
+    D.goldenPending = 0; D.gloveClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.heaveAt = {}; D.likeCarry = 0;
+    try { localStorage.removeItem(FAN_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { heave: document.getElementById('d-heave'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.heave, '🌋 LAVA SURGE!', 'd-bad');
+    else set(dEls.heave, D.charge >= 60 ? '🌋 HEAVE ' + D.charge + '!' : '🌋 magma ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡SURGE ' + D.surgeVotes + '·⚓ANCHOR ' + D.anchorVotes +
+      (D.mode === 'surge' ? ' ⚡' : D.mode === 'anchor' ? ' ⚓' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🫨 BRACE ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + D.rally.count + '/3 →' + D.rally.team, 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🫨 QUAKE ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🧤 GLOVE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🧤 golden shield up', 'd-ready');
+    else set(dEls.context, '🧤 glove ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Push XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'HEAVE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.heaveClaims++; awardXP(ev.viewer, 10);
+        var side = ensureSide(ev);
+        burst('🌋');
+        feed.push({ viewer: null, text: '🌋 HEAVE! ' + name + ' claims the magma — ' +
+          team(side).emoji + ' team ' + side + ' shoves +6!' });
+        setMoment('🌋 HEAVE! Team ' + side + ' rides the magma — +6 shove!');
+        TikLive.audio.fanfare();
+        push(side, 6, ev.viewer, 'heave', true);
+        renderAll();
+      } else if (Date.now() - (D.heaveAt[name] || 0) >= 5000) {
+        D.heaveAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🌋 pumps the magma — ' +
+          (D.charge + 6) + '/60 (HEAVE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SURGE' || word === 'ANCHOR') {
+      var vside = word === 'SURGE' ? 'surge' : 'anchor';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'surge') D.surgeVotes--; else if (prev === 'anchor') D.anchorVotes--;
+        D.voters[name] = vside;
+        if (vside === 'surge') D.surgeVotes++; else D.anchorVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'surge' ? '⚡ SURGE' : '⚓ ANCHOR') +
+          ' — SURGE ' + D.surgeVotes + ' · ANCHOR ' + D.anchorVotes +
+          ' (first to 3 sets the tactic).' });
+        if (D.surgeVotes >= 3 || D.anchorVotes >= 3) {
+          D.mode = D.surgeVotes >= 3 ? 'surge' : 'anchor';
+          D.modeUntil = Date.now() + 45000;
+          D.surgeVotes = 0; D.anchorVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'surge'
+            ? '⚡ SURGE tactic for 45s — every viewer push +1 bonus unit!'
+            : '⚓ ANCHOR tactic for 45s — centre decay paused, hold your ground!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'QUAKE') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🫨 the platform is steady — no quake right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🫨 QUAKE ' + D.chantVotes +
+          '/3 — the crowd is shaking the platform!' });
+      }
+    } else if (word === 'BRACE') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++;
+          setMoment('🧱 Braced! The platform holds — push on!');
+          feed.push({ viewer: null, text: '🧱 BRACE — chat braces the platform, +10 magma charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🧱 BRACE ' + D.brace.count + '/3 — hold the platform!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        D.rally.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var target = D.rally.team, voters = D.rally.voters;
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          burst('📣');
+          feed.push({ viewer: null, text: '📣 RALLY — chat comeback! ' +
+            voters.join(', ') + ' lift team ' + target + ': +8 shove!' });
+          setMoment('📣 RALLY! Team ' + target + ' is lifted by the crowd — +8!');
+          TikLive.audio.fanfare();
+          push(target, 8, ev.viewer, 'rally', true);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count + '/3 — lift team ' + D.rally.team + '!' });
+      }
+    } else if (word === 'GLOVE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.gloveClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var gside = ensureSide(ev);
+        burst('🧤');
+        feed.push({ viewer: null, text: '🧤 ' + name +
+          ' claims the GOLDEN GLOVE — +5 shove for ' + team(gside).emoji + ' team ' + gside +
+          ', and its shine shields the platform from the next surge or quake.' });
+        setMoment('🧤 GOLDEN GLOVE! ' + name + ' takes the golden glove — team ' + gside + ' +5!');
+        TikLive.audio.fanfare();
+        push(gside, 5, ev.viewer, 'glove', true);
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🧤 A GOLDEN GLOVE gleams by the lava — chat: GLOVE to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 8 : 5);
+    addCharge(tier === 'large' ? 14 : tier === 'medium' ? 10 : 6);
+    checkRally();
+  }
+  renderDepth();
+  // depth: periodic quake, hazard expiry, tactic expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(state.sides).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.brace && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
+  }, 250);
+
+
   // ------------------------------------------------------------ the push funnel
-  function push(side, units, actorViewer, label) {
+  function push(side, units, actorViewer, label, raw) {
+    if (!raw && label !== 'auto-lean' && label !== 'streamer')
+      units += depthDelta().pushBonus; // depth: SURGE tactic +1
     if (state.phase === 'roundend') {
       // Banked, never dropped — fires when the next round starts.
       state.pendingPushes.push({ side: side, units: units,
@@ -222,6 +497,7 @@
     void champ.offsetWidth;
     champ.classList.add(side === 'A' ? 'lunge-a' : 'lunge-b');
     renderAll();
+    checkRally(); // depth comeback watch
     if (state.phase === 'sudden' && units >= 1) {
       winRound(side, 'sudden');
     } else if (state.pos >= SETTINGS.edgeUnits) {
@@ -313,6 +589,7 @@
     state.pendingPushes = keep.pendingPushes;
     Object.keys(keep.totals).forEach(function (k) { state[k] = keep.totals[k]; });
     state.roundEndsAt = now() + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/;
+    if (typeof D !== 'undefined' && D) { D.rally = null; D.rallyUsed = false; } // depth: RALLY re-arms per round
     $('pb-ceremony').classList.add('hidden');
     $('pb-champ-a').classList.remove('falling');
     $('pb-champ-b').classList.remove('falling');
@@ -324,7 +601,7 @@
     renderAll(); save();
     var queued = state.pendingPushes.splice(0, state.pendingPushes.length);
     queued.forEach(function (p, idx) {
-      setTimeout(function () { push(p.side, p.units, p.actor, p.label); },
+      setTimeout(function () { push(p.side, p.units, p.actor, p.label, true); },
         400 + idx * 350);
     });
   }
@@ -433,7 +710,8 @@
   // ------------------------------------------------------------ persistence
   function save() {
     store.save({ round: state.round, matchNumber: state.matchNumber,
-      scores: state.scores, matchWins: state.matchWins,
+      scores: { A: state.scores.A, B: state.scores.B },
+        matchWins: { A: state.matchWins.A, B: state.matchWins.B },
       roundWinner: state.roundWinner });
   }
   function restore() {
@@ -446,8 +724,16 @@
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     rememberViewer(ev);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE the A/B join path
+    if (['HEAVE', 'SURGE', 'ANCHOR', 'QUAKE', 'BRACE', 'RALLY', 'GLOVE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var text = String(ev.text || '').trim().toLowerCase();
     var m = text.match(/^([ab])\b/);
+    if (!m && Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat raises magma
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     var side = null;
     if (m) side = joinSide(ev, m[1].toUpperCase());
     else side = state.sides[ev.viewer.name] || null;
@@ -471,6 +757,9 @@
     rememberViewer(ev);
     var side = state.sides[ev.viewer.name] || trailingSide();
     state.pendingLikes[side] += n;
+    D.likeCarry += n; // depth: likes raise magma (+1 per 10)
+    var likeCharge = Math.floor(D.likeCarry / 10);
+    if (likeCharge > 0) { D.likeCarry -= likeCharge * 10; addCharge(likeCharge); }
   });
   function processLikes() {
     ['A', 'B'].forEach(function (side) {
@@ -491,6 +780,7 @@
     var side = ensureSide(ev);
     var tier = TikLive.tier(ev.coins);
     var units = SETTINGS.giftPush[tier];
+    depthGift(ev, tier); // depth: gifts raise magma, earn XP, drop golden gloves
     // Gift shoves queue at most one per 200ms so a flood stays readable.
     giftQueue.push({ run: function () {
       push(side, units, ev.viewer, 'gift-' + tier);
@@ -528,6 +818,7 @@
       ' team ' + side + ' burst +' + SETTINGS.sharePush + '!' });
     setMoment('🔁 ' + ev.viewer.name + ' shares — team ' + side + ' +' +
       SETTINGS.sharePush + '!');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise magma
     TikLive.audio.pop();
     renderAll();
   });
@@ -545,6 +836,7 @@
       ' team ' + side + ' — burst +' + SETTINGS.followPush + '!' });
     setMoment('➕ ' + ev.viewer.name + ' follows — team ' + side + ' +' +
       SETTINGS.followPush + '!');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise magma
     TikLive.audio.chaChing();
     renderAll();
   });
@@ -572,6 +864,8 @@
   function resetMatch() {
     var matchWins = state.matchWins;
     state = freshState();
+    giftQueue.clear();
+    if (typeof D !== 'undefined' && D) resetDepthAll();
     state.matchWins = matchWins;
     state.roundEndsAt = now() + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/;
     $('pb-ceremony').classList.add('hidden');
@@ -600,8 +894,8 @@
     }
     if (state.phase === 'push') {
       // Decay relaxes the meter toward centre.
-      if (state.pos !== 0 && SETTINGS.decayPerSec) {
-        var d = SETTINGS.decayPerSec * dt / 1000;
+      if (state.pos !== 0 && depthDelta().decayPerSec) {
+        var d = depthDelta().decayPerSec * dt / 1000; // depth: ANCHOR pauses decay
         state.pos = Math.abs(state.pos) <= d ? 0
           : state.pos - Math.sign(state.pos) * d;
       }
@@ -1279,17 +1573,39 @@
           return { name: n, side: state.sides[n] };
         }),
         pushersA: table('A'), pushersB: table('B'),
-        power: state.power, roundWinner: state.roundWinner,
+        power: { A: state.power.A, B: state.power.B }, roundWinner: state.roundWinner,
         pendingPushes: state.pendingPushes.length,
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        sideMap: Object.assign({}, state.sides),
+        charge: D.charge, heaveClaims: D.heaveClaims, overflows: D.overflows,
+        surgeVotes: D.surgeVotes, anchorVotes: D.anchorVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        brace: D.brace ? D.brace.count : null,
+        braceWins: D.braceWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        rally: D.rally ? D.rally.count : null,
+        rallyTeam: D.rally ? D.rally.team : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, gloveClaims: D.gloveClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: (function () { var tp = topFan();
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
       store.clear();
+      giftQueue.clear();
+      if (typeof D !== 'undefined' && D) resetDepthAll();
       state.roundEndsAt = now() + TikLive.roundSeconds(SETTINGS.roundMs / 1000) * 1000 /*pass13 host round*/;
       $('pb-ceremony').classList.add('hidden');
       $('pb-champ-a').classList.remove('falling');

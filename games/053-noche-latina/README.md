@@ -42,6 +42,44 @@ in the most-voted style (no votes = rotation continues).
 Contribution points reset each song; the crown stays on display
 until the next crowning.
 
+## Depth systems (exact-word commands)
+
+All depth words are exact-match only (`dale fuego` is a normal
+comment; accents optional, so `APAGÓN` works), no-op while inactive,
+and guarded out of the crowning phase. A one-row depth strip
+(ritmo / vote / context / rank) sits below the header; the scene is
+not shrunk.
+
+- **🥁 RITMO + `DALE`** — `DALE` calls the beat (+6, 5s per-viewer),
+  normal comments (+3, 5s per-viewer), likes (+1 per 10, capped +25)
+  and gifts (small +8, medium +12, large +18) charge the ritmo. At
+  60–99, `DALE` drops the beat for **+15 pts, +10% energy and the
+  spotlight**. At 100 unspent the speakers **BLOW OUT** (−15% energy).
+- **✨ `LUCES` vs 🥁 `TAMBOR` vote** — switchable, first to 3 sets
+  the vibe for 45s. LUCES: likes raise energy at 13 per +1% instead
+  of 25, and share/follow give +10 pts instead of +5. TAMBOR:
+  comments give +3 pts instead of +1, style votes +4 instead of +2.
+  A fresh vote can replace the active vibe.
+- **🌑 APAGÓN + `VELA` ×3** — a blackout rolls in periodically
+  (~50s, song phase, energy 55%+, 2+ dancers) or when chat summons
+  it with `APAGON` (energy 40%+, 20s cooldown). Three distinct
+  `VELA` comments in 8s relight the club (**+6% energy, +5 pts
+  each**); if the timer expires first, energy crashes −15%.
+- **🔥 `FUEGO` ×3 comeback** — when energy crashes to 30% or below,
+  three distinct `FUEGO` comments reignite the floor (**+18%
+  energy, +5 pts each**). Once per song; closes unused if energy
+  recovers to 45% on its own.
+- **🌹 ROSA DORADA + `ROSA`** — every 5th gift drops a golden rose;
+  first `ROSA` claims **+20 pts, +8% energy, the spotlight and a
+  shield** against the next energy penalty (blowout or apagón).
+- **🌟 Bailador ranks** — XP from comments, votes, depth plays,
+  gifts, shares and follows climbs Novato → Bailador → Salsero →
+  Estrella → Leyenda, persisted in localStorage across songs and
+  reloads. Ritmo/vote/hazard/fuego/rosa/shield reset each song.
+
+Depth proof: `node tests/depth-053.mjs` (38 checks, screenshots
+in `tests/screenshots/depth/053-*.png`).
+
 ## Edge cases
 
 - **Empty room** — 6 AI house dancers (marked 🤖) keep the floor

@@ -30,6 +30,20 @@ victory). Lobby → war → winner ceremony → next round, looping.
   always lands (`unjoinedGift: 'weakest'`; flip to `'prompt-hold'`
   to hold the gift until they comment a number — held gifts release
   on join, never drop).
+- **Depth (paint-shop):** `GLOSS` pumps the gloss vat (plain chat,
+  gifts, likes, follows/shares also raise it); at 60–99 `GLOSS`
+  claims it for your country (2 paint patches, castles polished
+  +15 HP, 2 storm balls; unjoined claimer auto-joins weakest,
+  ceremony claims bank to the next lobby). At 100 unspent the vat
+  overflows: the leader is rain-washed (floored at the runner-up,
+  castles chipped floored at 30 HP). `WIDE`/`SWIFT` brush vote
+  (first to 3, 45 s: paint radius ×1.6/speed ×0.85 vs speed
+  ×1.25/radius ×0.75). `SEAGULLS` ×3 (or the periodic flock)
+  vs `SHOO` ×3 in 8 s. `SECONDCOAT` ×3 comeback for the weakest
+  country trailing 5+ points, once per round. `GOLDROLLER` every
+  5 gifts: shield vs the next overflow/peck + a small country
+  benefit. Paint Crew XP ranks persist across reloads. Depth words
+  are exact-match and never join/switch a country by themselves.
 - **Streamer:** Start war (`S`), End round (`E`), Reset (`R`), bots
   toggle. One-country rooms wait in the lobby; with bots on, bot
   balls fill the lobby and keep the map moving in a quiet room —
@@ -60,6 +74,7 @@ thud, cha-ching, fanfare, war-drum thuds — no anthem files),
 fully offline.
 
 ## Test
+`node tests/depth-115.mjs` — depth proof (50 checks).
 `bash tests/run-all.sh 115-territory-plus` — sequence joins by
 number (incl. an invalid `9` and a switch), fires small/medium/
 large/2500-coin gifts, like-patches, follow/share balls, and runs

@@ -28,6 +28,25 @@ plant the flag; 3 sectors make a session.
 - **➕ Follow** — land with a gold-visored suit (existing astronauts
   get the gold visor fitted) plus a sweep.
 - **Join** — prompt to type the join word.
+- **✨ `POLISH`** — regolith charge builds from chat, likes, gifts,
+  shares and follows (POLISH pumps it +6 under 60). Claim it at
+  60–99 for a POLISH BURST: sweep 6 patches + turbo broom 15s. At
+  100 unspent it DUST-BURSTS and re-dirties 4 clean patches (1 clean
+  patch always survives).
+- **🧹 `WIDE` / ✨ `DEEP`** — sweep-style vote, first to 3, 45s.
+  WIDE: shares/follows charge double, POLISH bursts sweep 9. DEEP:
+  likes charge double, POLISH turbo lasts 30s.
+- **🌪️ `QUAKE` x3 / 🛡️ `SHELTER` x3** — three distinct QUAKE
+  chanters (or the periodic devil) send a dust devil at the sector;
+  three distinct SHELTERs in 8s ride it out (+10 charge), else it
+  re-dirties 5 clean patches.
+- **🚀 `LIFT` x3** — when an astronaut trails the top sweeper by 10+
+  patches, three distinct LIFTs boost them: sweep 6 + turbo 15s.
+  Once per sector.
+- **🏆 `BROOM`** — every 5 gifts a GOLDEN BROOM drops; claim it for
+  gold visor, turbo 20s, sweep 4, and a shield vs the next dust
+  burst/devil. Lunar Crew XP ranks (Cadet → Lunar Legend) persist
+  across sessions.
 
 ## Input → action table
 
@@ -43,6 +62,12 @@ plant the flag; 3 sectors make a session.
 | Share | 📦 Supply crate bonus sweep | 10s per-viewer cooldown |
 | Follow | Land with gold visor + sweep | — |
 | Join (room entry) | — | "TYPE MOON" prompt |
+| Comment `POLISH` | ✨ Pump charge +6 / claim burst at 60–99 (sweep 6 + turbo) | Exact word only; 100 unspent = dust burst, re-dirties 4 (floor 1 clean) |
+| Comment `WIDE` / `DEEP` | 🧹/✨ Sweep-style vote, first to 3, 45s | Switchable; effects above |
+| Comment `QUAKE` x3 distinct | 🌪️ Dust devil incoming | Or periodic (~50s, crew 3+); 20s cooldown |
+| Comment `SHELTER` x3 distinct | 🛡️ Ride out the devil, +10 charge | 8s window; expiry re-dirties 5 (floor 1 clean) |
+| Comment `LIFT` x3 distinct | 🚀 Trailing astronaut sweeps 6 + turbo | Opens at 10+ patch gap; once per sector |
+| Comment `BROOM` | 🏆 Claim golden broom (gold, turbo 20s, sweep 4, shield) | Drops every 5 gifts |
 
 All values are suggested defaults (not stated on the source page)
 and editable in `SETTINGS` at the top of `game.js`.
@@ -60,7 +85,13 @@ flags persist across disconnects.
 HUD: cleanliness % (big bar), sector x/3, crew count, robots x/3,
 flags planted, next-gift hint, top-sweepers leaderboard and the moon
 feed. Each astronaut shows photo helmet, name, patches swept, gold
-visor and turbo state.
+visor and turbo state. One 48px depth strip under the header shows
+regolith charge/POLISH window, WIDE·DEEP votes, the live context
+(SHELTER/LIFT/BROOM/shield) and the top Lunar Crew rank; scene height
+is unchanged (1006px). Depth words are exact-match only — "polish
+please" is plain chat — and a depth word from a new viewer still
+lands them (without the landing sweep). Charge, style and crew XP
+persist across sectors; LIFT re-arms each sector.
 
 ## Edge cases
 
@@ -90,6 +121,7 @@ value, astronaut cap, bot crew.
 
 ```bash
 bash tests/run-all.sh 081-moon-sweep
+node tests/depth-081.mjs   # depth-pass proof (47 checks + screenshots)
 ```
 
 Or open `http://127.0.0.1:8901/games/081-moon-sweep/?sim=1` and use

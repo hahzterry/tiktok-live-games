@@ -10,7 +10,11 @@ A hill-climb car that only keeps moving while the chat feeds it gas, nitro, jump
 | Gift, medium tier (100–499) | Nitro (5s, 2× speed) + one jump |
 | Gift, large tier (500+) | Full tank |
 | Like | Fuel trickle — 100 likes = 1% fuel |
-| Comment | Plants a roadside flag with your name (first comment per viewer per run) |
+| Comment | Plants a checkpoint flag 80m ahead with your name (first per viewer per run); car passing it pays +4% fuel, max 6 bonuses/run |
+| Comment `PUSH` | Rescue shove — only at ≤30% fuel (incl. stalled at 0%): +speed, car rolls on pushes; 2.5s per-viewer cooldown, max 30/run |
+| Comment `BRAKE` / `SEND IT` | Drive-mode vote (majority, votes expire after 10s, changeable): BRAKE = 0.55× speed, 0.45× fuel drain, rocks harmless; SEND IT = 1.45× speed, 1.7× drain, rock hits cost double |
+| Comment `BET SHORT`/`MID`/`LONG` | Bet the final distance bracket (<300m / 300–599m / 600m+); changeable until 150m, then locked; winners named on results |
+| Fuel gifts/follows/flag bonuses | Crew points (persistent across runs): 20 = Pit Crew, 50 = Co-Driver, 100 = Crew Chief; top crew shown in HUD strip |
 | Follow | +5% fuel |
 | Share | Brief nitro (2s) |
 | Join | Welcome only |
@@ -24,7 +28,7 @@ bash tests/run-all.sh 005-hill-rush
 
 ## What the sequence covers
 
-`tests/sequences/005-hill-rush.json`: join, flag comment, 200 likes, a gift of each tier (gas / nitro+jump / full tank), follow, share. The harness asserts game state changed; the canvas shows the car climbing, fuel gauge, distance, best-distance flag, and top fuel donors.
+`tests/sequences/005-hill-rush.json`: join, flag comment, 200 likes, a gift of each tier (gas / nitro+jump / full tank), follow, share. Depth proof: `node tests/depth-005.mjs` (PUSH rescue, checkpoint flag, BRAKE/SEND vote, BET resolution, crew ranks; screenshots in `tests/screenshots/depth/005-*.png`). The harness asserts game state changed; the canvas shows the car climbing, fuel gauge, distance, best-distance flag, and top fuel donors.
 
 ## Checklist mapping
 

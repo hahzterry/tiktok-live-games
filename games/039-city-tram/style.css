@@ -93,3 +93,26 @@
 
 /* PASS-6: hero ribbon dup DOM GAS chip; canvas phase pill carries next-station */
 .p2-hero{display:none!important}
+
+/* DEPTH PASS: ONE compact strip (~48px), single row, no header growth */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(23,48,79,.95),rgba(192,57,43,.92));
+  border:3px solid rgba(245,197,66,.85);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef3c7;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#f5c542;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca}
+
+/* depth compaction: reclaim the strip's height from header/bottom, scene not shrunk */
+#ct-header{padding:8px 30px 2px}
+#ct-title{font-size:44px}
+#ct-theme-line{font-size:24px}
+#ct-hud{margin-top:7px}
+.ct-hud-box{padding:5px 16px}
+.ct-hud-v{font-size:32px}
+#ct-gas-bar{height:20px;margin-top:7px}
+#ct-bottom{padding-bottom:54px}
+#ct-cta{font-size:30px!important;line-height:1.2!important;min-height:84px} /* depth: stable CTA height across prompt rotation */

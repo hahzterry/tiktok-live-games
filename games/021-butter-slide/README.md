@@ -94,3 +94,29 @@ help, water drops = hazard) and the **medium tier to two opposite jobs**
 - **Like direction**: likes have no direction of their own, so they
   amplify the crowd-favourite direction voted by direction comments;
   with no votes they tilt toward the nearest uncoated corner.
+
+## Depth pass (chat systems)
+
+One compact strip under the hero (burner · sizzle · save · call · chef):
+
+- **💬 `HOT` / `COOL`** — burner vote (exact word, resets each pan).
+  Majority HOT: coat ×1.6 but melt ×1.4 and pan heats ×1.5. Majority
+  COOL: melt ×0.6, pan heats ×0.5, coat ×0.75.
+- **🍳 Sizzle charge → `FLIP`** — comments, direction votes, likes
+  (capped +20/event), gifts (+8/+12/+18), follows/shares charge the
+  sizzle. Comment `FLIP` at **70–89** for a golden flip: the butter
+  lands in the nearest uncoated corner (+0.6 coat progress). At **90+**
+  the flip splatters (butter −12). Hitting **100** unspent scorches the
+  pan (+18°, butter −10, charge reset).
+- **🆘 `SAVE` ×3** — comeback: while in danger (butter ≤25, pan ≥85°,
+  or ≤15s left), 3 distinct viewers commenting `SAVE` rescue the pan
+  (butter +20, pan −20°, +10s), once per pan.
+- **🎯 Corner call** — comment `NW` / `NE` / `SW` / `SE` to call the
+  next corner coated; correct callers get +12 XP and the pan gains
+  butter (+4 each, capped +16). Calls clear when a corner coats.
+- **👨‍🍳 Chef ranks** — helping earns XP (gifts 5/10/20, flip 10, save 6,
+  votes/calls 2, comments 1): Dishwasher → Line Cook → Sous Chef →
+  Head Chef → Butter Baron. Top chef shows in the strip.
+
+Proof: `node tests/depth-021.mjs` (19 checks, screenshots in
+`tests/screenshots/depth/021-*.png`).

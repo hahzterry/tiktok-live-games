@@ -155,6 +155,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     lastSpawnAt: 0,
     phaseUntil: 0,
     viewersJoined: 0,
+    // depth pass: hose charge / CLIMB-GUARD tug / survivor / elite douse / crew XP
+    hoseCharge: 0, hoseBlasts: 0, hoseHits: 0, hoseDamage: 0, backdrafts: 0,
+    stance: {}, stanceBuff: null,
+    survivor: null, survivorPending: 0, nextSurvivorAt: 6, survivorsRescued: 0, survivorsLost: 0,
+    eliteDouse: 0, eliteDousers: {}, eliteDoused: 0, eliteId: 0,
+    crew: {}, rankUps: 0,
     lastHelper: null,
     lastZombieSender: null
   };
@@ -233,10 +239,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (state.phase === 'campaignWon') cta = '🏆 Campaign complete — ' + state.kills + ' zombies beaten, best streak x' + Math.max(1, reBestCombo);
     else if (state.phase === 'roof') cta = '🚁 Escaped! Next tower coming — ❤️ likes will speed the climb';
     else if (state.phase === 'dead') cta = '💀 Restarting this building — follow = +15 HP when back in';
+    else if (state.survivor) cta = '🆘 SURVIVOR TRAPPED — comment RESCUE!';
+    else if (depthElite()) cta = '👑 ELITE ZOMBIE — comment DOUSE (' + state.eliteDouse + '/3)!';
+    else if (state.hoseCharge >= 60 && state.zombies.length) cta = '💦 HOSE CHARGED ' + state.hoseCharge + ' — comment HOSE!';
     else if (state.vote) cta = '🗳️ VOTE NOW: comment 1, 2 or 3!'; // pass7: countdown = vote panel + callout
     else if (state.health <= state.maxHealth * .3) cta = '🩹 LOW HP! ' + reNextJobs() + ' • follow = +15 HP';
     else if (state.floor >= SETTINGS.floorsPerBuilding - 1) cta = '🚁 ROOF IS CLOSE! ❤️ Likes = climb boost • share = +climb';
-    else cta = '🧗 Floor ' + state.floor + '/' + SETTINGS.floorsPerBuilding + ' • ' + reNextJobs() + ' • ❤️ likes = faster';
+    else cta = '🧗 Floor ' + state.floor + '/' + SETTINGS.floorsPerBuilding + ' • HOSE 60+ • CLIMB vs GUARD';
     if (cta !== reCtaCache) { reCtaCache = cta; reCtaEl.textContent = cta; }
     reCtaEl.classList.toggle('re2-attract', state.phase === 'climbing' && !state.vote && now - reJuice.lastEventAt > 6000);
     var key = '', msg = '', bad = false;
@@ -257,6 +266,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     if (key && key !== reTensionKey) reCallout(msg, bad);
     reTensionKey = key;
+    renderDepth();
   }
 
   var buildingEl = document.getElementById('re-building');
@@ -386,7 +396,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function zombieAttack(z, now) {
     if (now < z.nextAttackAt) return;
     z.nextAttackAt = now + SETTINGS.zombieAttackCooldownMs;
-    var dmg = Math.max(1, SETTINGS.zombieDamage - state.armour);
+    var dmg = Math.max(1, SETTINGS.zombieDamage - state.armour - (state.stanceBuff === 'guard' ? 2 : 0)); // depth: GUARD tug
     if (state.barricades > 0) {
       state.barricades--;
       reNote(z.x, 'excited'); reFloater(400, 430, '🛡️ BLOCKED!', '#7dd3fc', 46);
@@ -559,6 +569,159 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     renderVote();
   }
 
+
+  // ------------------------------------------------------------ depth pass
+  // HOSE charge sweet-spot, CLIMB/GUARD tug, trapped SURVIVOR, elite DOUSE,
+  // Crew XP/ranks. Exact-word commands, case-insensitive; normal comments,
+  // votes, gifts and likes keep their original behaviour.
+  var CREW_RANKS = ['Volunteer', 'Runner', 'Firefighter', 'Captain', 'Chief'];
+  var CREW_XP = [0, 10, 30, 60, 100];
+  function crewRank(xp) { var r = 0; CREW_XP.forEach(function (t, i) { if (xp >= t) r = i; }); return r; }
+  function awardXp(name, xp) {
+    if (!name) return;
+    if (!state.crew[name]) {
+      if (Object.keys(state.crew).length >= 200) return; // flood cap
+      state.crew[name] = { xp: 0, rank: 0 };
+    }
+    var c = state.crew[name], before = c.rank;
+    c.xp += xp; c.rank = crewRank(c.xp);
+    if (c.rank > before) {
+      state.rankUps++;
+      reFloater(516, 240, '🎖️ ' + name + ' → ' + CREW_RANKS[c.rank] + '!', '#fde047', 44);
+      reCallout('🎖️ ' + name.toUpperCase() + ' IS NOW ' + CREW_RANKS[c.rank].toUpperCase() + '!');
+    }
+  }
+  function stanceCounts() {
+    var v = { climb: 0, guard: 0 };
+    Object.keys(state.stance).forEach(function (n) { v[state.stance[n]]++; });
+    return v;
+  }
+  function depthClimbMult() { return state.stanceBuff === 'climb' ? 1.5 : state.stanceBuff === 'guard' ? 0.8 : 1; }
+  function depthElite() {
+    for (var i = 0; i < state.zombies.length; i++) if (state.zombies[i].typeIdx >= 10) return state.zombies[i];
+    return null;
+  }
+  function spawnSurvivor() {
+    state.survivor = { endsAt: Date.now() + 45000 };
+    reCallout('🆘 SURVIVOR TRAPPED IN THE RUBBLE — COMMENT RESCUE!');
+    reFloater(516, 260, '🆘 RESCUE!', '#fde047', 52);
+    feed.push({ viewer: { name: 'Survivor', photoUrl: '' }, text: '🆘 trapped under rubble! First RESCUE frees them (+20 HP, +2 barricade)' });
+    TikLive.audio.beep(740, 160);
+  }
+  function depthGift(ev, tier) {
+    awardXp(ev.viewer.name, tier === 'large' ? 20 : tier === 'medium' ? 10 : 5);
+    state.hoseCharge += 20; // every gift pumps the hose, help or zombie
+    if (state.hoseCharge >= 100) { // unspent at 100 = backdraft flare
+      state.hoseCharge = 0; state.backdrafts++;
+      if (state.phase === 'climbing' || state.phase === 'voting') {
+        state.health -= 8;
+        reCallout('🔥 BACKDRAFT! HOSE OVERCHARGED -8 HP', true);
+        reFloater(300, 320, '🔥 BACKDRAFT -8 HP', '#fca5a5', 46); reShake(7, 450);
+        feed.push({ viewer: ev.viewer, text: '🔥 backdraft! The hose hit 100 unspent — comment HOSE at 60+' });
+        renderBars();
+        if (state.health <= 0) { die(); return; }
+      }
+    }
+    while (state.totalGifts >= state.nextSurvivorAt) { // a survivor every 6 gifts
+      state.nextSurvivorAt += 6;
+      if (state.survivor) state.survivorPending++; else spawnSurvivor();
+    }
+  }
+  // returns true if the comment was an exact-word depth command
+  function depthCommand(ev, t) {
+    var cmd = t.toUpperCase(), name = ev.viewer.name;
+    if (cmd === 'CLIMB' || cmd === 'GUARD') {
+      var side = cmd.toLowerCase(), first = !state.stance[name], changed = state.stance[name] !== side;
+      state.stance[name] = side;
+      var v = stanceCounts();
+      state.stanceBuff = v.climb > v.guard ? 'climb' : v.guard > v.climb ? 'guard' : null;
+      awardXp(name, first ? 2 : 1);
+      if (changed) {
+        reFloater(516, 280, (side === 'climb' ? '🧗 CLIMB ' : '🛡️ GUARD ') + v.climb + '-' + v.guard, side === 'climb' ? '#86efac' : '#7dd3fc', 44);
+        feed.push({ viewer: ev.viewer, text: (side === 'climb' ? '🧗 CLIMB' : '🛡️ GUARD') + ' — tug ' + v.climb + '-' + v.guard +
+          (state.stanceBuff === 'climb' ? ' (climb x1.5)' : state.stanceBuff === 'guard' ? ' (armour +2, climb x0.8)' : ' (tied, no buff)') });
+      }
+      return true;
+    }
+    if (cmd === 'HOSE') {
+      if (state.hoseCharge < 60 || !state.zombies.length) { awardXp(name, 1); return true; } // no-op, charge kept
+      var hits = state.zombies.length;
+      state.hoseCharge = 0; state.hoseBlasts++; state.hoseHits += hits; state.hoseDamage += 15 * hits;
+      state.zombies.forEach(function (z) { z.x = Math.min(980, z.x + 250); z.health -= 15; });
+      var dead = state.zombies.filter(function (z) { return z.health <= 0; }).length;
+      state.zombies = state.zombies.filter(function (z) { return z.health > 0; });
+      state.kills += dead;
+      awardXp(name, 10);
+      reCallout('💦 ' + name.toUpperCase() + ' BLASTED THE HOSE x' + hits + '!');
+      reFloater(600, 320, '💦 HOSE x' + hits + ' -15 HP', '#7dd3fc', 50);
+      reBurst(620, 500, ['#7dd3fc', '#e0f2fe', '#ffffff'], 36); reShake(5, 350); reComboBump(600, 430);
+      feed.push({ viewer: ev.viewer, text: '💦 HOSE blast! ' + hits + ' zombie(s) soaked -15 HP and pushed back' + (dead ? ', ' + dead + ' down' : '') });
+      TikLive.audio.pop(); renderBars(); renderZombies();
+      return true;
+    }
+    if (cmd === 'RESCUE') {
+      if (!state.survivor) { awardXp(name, 1); return true; } // no-op
+      state.survivor = null; state.survivorsRescued++;
+      state.health = Math.min(state.maxHealth, state.health + 20);
+      state.barricades += 2; state.lastHelper = name;
+      awardXp(name, 15);
+      reCallout('🆘 ' + name.toUpperCase() + ' RESCUED THE SURVIVOR!');
+      reFloater(350, 320, '🆘 RESCUED! +20 HP 🛡️+2', '#86efac', 48);
+      reBurst(350, 470, ['#86efac', '#fde047', '#ffffff'], 34); reComboBump(350, 430);
+      feed.push({ viewer: ev.viewer, text: '🆘 rescued the survivor! +20 HP, +2 barricade blocks' });
+      TikLive.audio.chaChing(); renderBars();
+      if (state.survivorPending > 0) { state.survivorPending--; spawnSurvivor(); }
+      return true;
+    }
+    if (cmd === 'DOUSE') {
+      var elite = depthElite();
+      if (!elite || state.eliteDousers[name]) { awardXp(name, 1); return true; } // no-op / already doused this soaking
+      state.eliteDousers[name] = true; state.eliteDouse++;
+      awardXp(name, 5);
+      reFloater(Math.min(900, elite.x), 300, '💧 DOUSE ' + state.eliteDouse + '/3', '#7dd3fc', 46);
+      feed.push({ viewer: ev.viewer, text: '💧 doused the elite ' + SETTINGS.zombieTypes[elite.typeIdx].name + ' (' + state.eliteDouse + '/3)' });
+      if (state.eliteDouse >= 3) {
+        state.eliteDouse = 0; state.eliteDousers = {}; state.eliteDoused++;
+        elite.health -= 30;
+        reCallout('💧 ELITE SOAKED -30 HP!');
+        reBurst(Math.min(900, elite.x), 500, ['#7dd3fc', '#e0f2fe', '#ffffff'], 36); reShake(5, 350);
+        if (elite.health <= 0) {
+          state.zombies = state.zombies.filter(function (z) { return z !== elite; });
+          state.kills++; renderBars();
+        }
+        renderZombies();
+      }
+      return true;
+    }
+    return false;
+  }
+  var dHose = document.getElementById('d-hose'), dStance = document.getElementById('d-stance'),
+      dSurvivor = document.getElementById('d-survivor'), dElite = document.getElementById('d-elite'),
+      dCrew = document.getElementById('d-crew'), dCache = '';
+  function renderDepth() {
+    if (!dHose) return;
+    var v = stanceCounts(), elite = depthElite(), top = null;
+    Object.keys(state.crew).forEach(function (n) {
+      if (!top || state.crew[n].xp > top.xp) top = { name: n, xp: state.crew[n].xp, rank: state.crew[n].rank };
+    });
+    var surv = state.survivor ? '🆘 RESCUE! ' + Math.max(0, Math.ceil((state.survivor.endsAt - Date.now()) / 1000)) + 's'
+      : '🆘 survivor @' + state.nextSurvivorAt + ' gifts';
+    var txt = [state.hoseCharge, v.climb, v.guard, surv, elite ? elite.id + ':' + state.eliteDouse : '-',
+      top ? top.name + top.xp : '-', state.survivorsRescued].join('|');
+    if (txt === dCache) return;
+    dCache = txt;
+    dHose.textContent = '💦 hose ' + state.hoseCharge + '/100' + (state.hoseCharge >= 60 ? ' HOSE!' : '');
+    dHose.className = 'd-chip' + (state.hoseCharge >= 60 ? ' d-ready' : '');
+    dStance.textContent = '🧗 ' + v.climb + ' vs 🛡️ ' + v.guard +
+      (state.stanceBuff === 'climb' ? ' climb x1.5' : state.stanceBuff === 'guard' ? ' armour +2' : ' tug tied');
+    dStance.className = 'd-chip' + (state.stanceBuff ? ' d-ready' : '');
+    dSurvivor.textContent = surv + (state.survivorPending ? ' (+' + state.survivorPending + ' waiting)' : '');
+    dSurvivor.className = 'd-chip' + (state.survivor ? ' d-ready' : '');
+    dElite.textContent = elite ? '👑 ' + SETTINGS.zombieTypes[elite.typeIdx].name + ' DOUSE ' + state.eliteDouse + '/3' : '👑 no elite';
+    dElite.className = 'd-chip' + (elite ? ' d-bad' : '');
+    dCrew.textContent = top ? '🎖️ ' + top.name + ' ' + CREW_RANKS[top.rank] + ' ' + top.xp + ' XP' : '🎖️ crew: help = XP';
+  }
+
   // ------------------------------------------------------------ gifts (help / zombie alternation)
   function doHealthPack(viewer) {
     var before = state.health;
@@ -611,6 +774,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       feed.push({ viewer: ev.viewer, text: '🧟 sent a ' + SETTINGS.zombieTypes[state.spawnQueue[state.spawnQueue.length - 1].typeIdx].name + ' — a tough one!' });
       TikLive.audio.thud();
     }
+    depthGift(ev, tier);
     save();
   });
 
@@ -618,16 +782,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var t = (ev.text || '').trim();
+    if (depthCommand(ev, t)) { reNote(516, ''); renderDepth(); return; }
     if (state.vote && (t === '1' || t === '2' || t === '3')) {
       var choice = parseInt(t, 10) - 1;
       if (!state.vote.votes[ev.viewer.name]) {
         state.vote.votes[ev.viewer.name] = { choice: choice, at: Date.now() };
+        awardXp(ev.viewer.name, 2);
         reNote(516, ''); reFloater(516, 250, '🗳️ ' + ev.viewer.name + ' → ' + t, '#fde047', 44); reComboBump(516, 360);
         feed.push({ viewer: ev.viewer, text: '🗳️ voted ' + t + ' — ' + state.vote.cards[choice].name });
         renderVote();
       }
       return; // a vote is not a shout-out
     }
+    awardXp(ev.viewer.name, 1);
     reNote(516, ''); reFloater(516, 300, '📣 ' + ev.viewer.name + '!', '#fdba74', 42);
     feed.push({ viewer: ev.viewer, text: ev.text });
   });
@@ -637,6 +804,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     likeMeter.add(ev.count || 1);
   });
   TikLive.on('follow', function (ev) {
+    awardXp(ev.viewer.name, 3);
     state.health = Math.min(state.maxHealth, state.health + SETTINGS.followHealthBoost);
     reNote(250, 'excited'); reFloater(250, 330, '❤️ +' + SETTINGS.followHealthBoost + ' HP', '#86efac', 48);
     reBurst(250, 470, ['#f9a8d4', '#86efac', '#ffffff'], 26); reComboBump(250, 430);
@@ -646,6 +814,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     save();
   });
   TikLive.on('share', function (ev) {
+    awardXp(ev.viewer.name, 3);
     state.climbProgress = Math.min(1, state.climbProgress + 0.05);
     reNote(300, 'excited'); reFloater(300, 330, '🧗 SHARED — CLIMB!', '#fde047', 48);
     reBurst(300, 470, ['#fde047', '#fdba74', '#ffffff'], 26); reComboBump(300, 430);
@@ -653,6 +822,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     renderBars();
   });
   TikLive.on('join', function (ev) {
+    awardXp(ev.viewer.name, 1);
     state.viewersJoined++;
     reNote(516, ''); reFloater(516, 300, '👋 ' + ev.viewer.name + ' joined!', '#fed7aa', 42);
     feed.push({ viewer: ev.viewer, text: 'joined the escape! Vote 1/2/3 on upgrades, gift to help — or send zombies 🧟' });
@@ -676,6 +846,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       voteTimerEl.classList.toggle('re2-pop', left <= 5);
       if (now >= state.vote.endsAt) resolveVote();
     }
+    // depth: survivor expiry + elite douse reset when the elite leaves/dies
+    if (state.survivor && now >= state.survivor.endsAt) {
+      state.survivor = null; state.survivorsLost++;
+      reCallout('🆘 THE SURVIVOR WAS BURIED DEEPER…', true);
+      feed.push({ viewer: { name: 'Survivor', photoUrl: '' }, text: '🆘 buried deeper — RESCUE faster next time!' });
+      if (state.survivorPending > 0) { state.survivorPending--; spawnSurvivor(); }
+    }
+    var eliteNow = depthElite();
+    if (!eliteNow || eliteNow.id !== state.eliteId) {
+      state.eliteId = eliteNow ? eliteNow.id : 0;
+      state.eliteDouse = 0; state.eliteDousers = {};
+    }
     // zombie spawn queue, capped per second so gifts can't insta-swamp
     var spawnGap = 1000 / SETTINGS.zombieSpawnPerSecCap;
     if (state.spawnQueue.length && now - state.lastSpawnAt >= spawnGap) {
@@ -698,7 +880,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     // climbing
     if (state.phase === 'climbing' || state.phase === 'voting') {
       var boost = now < state.likeBoostUntil ? (1 + state.likeBoost) : 1;
-      state.climbProgress += (0.1 / SETTINGS.climbSecondsPerFloor) * state.climbRate * boost;
+      state.climbProgress += (0.1 / SETTINGS.climbSecondsPerFloor) * state.climbRate * boost * depthClimbMult(); // depth: CLIMB/GUARD tug
       if (state.climbProgress >= 1) {
         state.climbProgress = 0;
         state.floor++;
@@ -787,7 +969,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         totalGifts: state.totalGifts, totalLikes: state.totalLikes, totalComments: state.totalComments,
         upgradePoolSize: UPGRADE_POOL.length,
         lastHelper: state.lastHelper, lastZombieSender: state.lastZombieSender,
-        viewersJoined: state.viewersJoined
+        viewersJoined: state.viewersJoined,
+        barricades: state.barricades, climbProgress: Math.round(state.climbProgress * 1000) / 1000,
+        hoseCharge: state.hoseCharge, hoseBlasts: state.hoseBlasts, hoseHits: state.hoseHits,
+        hoseDamage: state.hoseDamage, backdrafts: state.backdrafts,
+        stanceVotes: stanceCounts(), stanceBuff: state.stanceBuff, climbMult: depthClimbMult(),
+        guardArmour: state.stanceBuff === 'guard' ? 2 : 0,
+        survivor: state.survivor ? { secsLeft: Math.max(0, Math.ceil((state.survivor.endsAt - Date.now()) / 1000)) } : null,
+        survivorPending: state.survivorPending, nextSurvivorAt: state.nextSurvivorAt,
+        survivorsRescued: state.survivorsRescued, survivorsLost: state.survivorsLost,
+        elite: (function () { var e = depthElite(); return e ? { name: SETTINGS.zombieTypes[e.typeIdx].name, typeIdx: e.typeIdx, health: e.health, douse: state.eliteDouse } : null; })(),
+        eliteDoused: state.eliteDoused,
+        zombiesDetail: state.zombies.map(function (z) { return { typeIdx: z.typeIdx, x: Math.round(z.x), health: z.health }; }),
+        crew: state.crew, rankUps: state.rankUps,
+        topCrew: (function () { var top = null; Object.keys(state.crew).forEach(function (n) {
+          if (!top || state.crew[n].xp > top.xp) top = { name: n, xp: state.crew[n].xp, rank: CREW_RANKS[state.crew[n].rank] }; }); return top; })()
       };
     },
     reset: function () {
@@ -817,6 +1013,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.mediumGiftCount = 0;
       state.vote = null;
       state.lastVoteFloor = 0;
+      state.hoseCharge = 0; state.hoseBlasts = 0; state.hoseHits = 0; state.hoseDamage = 0; state.backdrafts = 0;
+      state.stance = {}; state.stanceBuff = null;
+      state.survivor = null; state.survivorPending = 0; state.nextSurvivorAt = 6;
+      state.survivorsRescued = 0; state.survivorsLost = 0;
+      state.eliteDouse = 0; state.eliteDousers = {}; state.eliteDoused = 0; state.eliteId = 0;
+      state.crew = {}; state.rankUps = 0; dCache = '';
+      state.lastBaselineAt = Date.now(); state.lastFireAt = Date.now(); state.likeBoostUntil = 0; state.likeBoost = 0;
       heliEl.classList.add('hidden');
       overlayEl.classList.add('hidden');
       reCombo = 0; reBestCombo = 0; reHealthShown = state.health; reClimbShown = 0;
@@ -826,6 +1029,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       renderBars();
       renderZombies();
       renderVote();
+      renderDepth();
     }
   });
 })();

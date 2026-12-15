@@ -76,13 +76,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     lastGifter: null,
     lastShoutout: null,
     lastFollower: null,
-    viewersJoined: 0
+    viewersJoined: 0,
+    // ---- depth pass systems ----
+    requests: [0, 0, 0, 0], requestVoters: {}, requestXpGiven: {}, requestLeader: -1,
+    encores: 0, encoreVoters: {},
+    hype: 0, beatDrops: 0, speakerCrashes: 0, beatDropUntil: 0,
+    totalCoins: 0, goldenMic: null, micPending: 0, nextMicAt: 500, micsClaimed: 0, micsLost: 0,
+    fans: {}, rankUps: 0
   };
   var store = TikLive.createStore(SETTINGS.gameId);
   var feed = TikLive.feed(5);
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
-    state.energy = Math.min(100, state.energy + batch * SETTINGS.energyPerLike);
+    state.energy = Math.min(100, state.energy + batch * SETTINGS.energyPerLike * energyMult());
     renderEnergy();
   });
   var energyBar = TikLive.progressBar('⚡ STAGE ENERGY');
@@ -138,7 +144,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function dgPop(el) { if (!el) return; el.classList.add('dg-pop'); setTimeout(function () { el.classList.remove('dg-pop'); }, 220); }
   function dgTick(now) {
     var cta;
-    if (!state.current && !state.queue.length) cta = '🎁 Any gift starts a solo • 101+ coins = GROUP DANCE • 500+ = TWERK SHOW • ❤️ likes raise energy';
+    if (state.goldenMic) cta = '🎤 GOLDEN MIC on stage — first to comment MIC wins a free GROUP DANCE!';
+    else if (state.hype >= 70) cta = '🔥 HYPE ' + state.hype + '/100 — comment DROP for the BEAT DROP (x2 energy)! 100 = speakers blow!';
+    else if (state.current && !state.current.extended) cta = '👏 Comment ENCORE x3 to extend this dance +6s • vote RUBY/KAI/LUNA/MILO for next solo';
+    else if (!state.current && !state.queue.length) cta = '🎁 Any gift starts a solo • vote RUBY/KAI/LUNA/MILO for who dances • 101+ = GROUP • 500+ = TWERK';
     else if (state.queue.length >= 4) cta = '🔥 ' + state.queue.length + ' dances queued! ❤️ Likes keep the energy maxed while they play';
     else if (state.energy < 25) cta = '⚡ Energy fading — tap ❤️ likes or send a gift to fire the stage back up!';
     else if (state.current && state.current.kind === 'group') cta = '🎉 GROUP DANCE live! Next gift queues another solo — 500+ coins = TWERK SHOW';
@@ -157,6 +166,168 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       dgBeatAt = now + 60000 / (92 + state.energy * .55);
       TikLive.audio.beep(72 + state.energy * .35, 55);
     }
+  }
+
+
+  /* ================================================================
+     DEPTH PASS — request votes / encore / beat drop / golden mic / fan ranks
+     Exact-word commands (case-insensitive): RUBY KAI LUNA MILO (vote who
+     dances the next solo), ENCORE (x3 distinct extends the live dance +6s,
+     once per dance), DROP (spend 70-99 hype on a beat drop: +25 energy and
+     x2 energy gains for 20s; hype hitting 100 blows the speakers, -30
+     energy), MIC (claim the Golden Mic buried every 500 gifted coins for a
+     free group dance). Fan XP from helping; ranks Warm-Up -> Legend.
+     Normal comments/gifts/likes keep their original behaviour.
+     ================================================================ */
+  var FAN_RANKS = [[0, 'Warm-Up'], [10, 'Backstage'], [25, 'Front Row'], [50, 'Superfan'], [100, 'Legend']];
+  function fanRankIdx(xp) { var r = 0; for (var i = 0; i < FAN_RANKS.length; i++) if (xp >= FAN_RANKS[i][0]) r = i; return r; }
+  function addFanXP(name, amt) {
+    if (!name || !amt) return;
+    if (!state.fans[name]) {
+      var keys = Object.keys(state.fans);
+      if (keys.length >= 250) delete state.fans[keys[0]]; // flood cap
+      state.fans[name] = { xp: 0, rank: 0 };
+    }
+    var f = state.fans[name], before = f.rank;
+    f.xp += amt; f.rank = fanRankIdx(f.xp);
+    if (f.rank > before) {
+      state.rankUps++;
+      dgCallout('⭐ ' + name + ' is now ' + FAN_RANKS[f.rank][1] + ' (' + f.xp + ' XP)!');
+      dgFloater(516, 300, '⭐ ' + FAN_RANKS[f.rank][1] + '!', '#fde047', 50);
+    }
+    renderDepth();
+  }
+  function energyMult() { return Date.now() < state.beatDropUntil ? 2 : 1; }
+  function addHype(amt) {
+    state.hype += amt;
+    if (state.hype >= 100) {
+      state.hype = 0; state.speakerCrashes++;
+      state.energy = Math.max(0, state.energy - 30);
+      dgCallout('💥 SPEAKERS BLOWN! Hype hit 100 — energy -30!', true);
+      dgFloater(516, 330, '💥 SPEAKERS BLOWN!', '#fca5a5', 54); dgShake(8, 500);
+      renderEnergy();
+    }
+    renderDepth();
+  }
+  function activateMic() {
+    if (state.goldenMic || state.micPending <= 0) return;
+    state.micPending--;
+    state.goldenMic = { expiresAt: Date.now() + 45000 };
+    dgCallout('🎤 GOLDEN MIC on stage — comment MIC to claim a free GROUP DANCE!');
+    dgFloater(516, 300, '🎤 GOLDEN MIC!', '#fde047', 56); dgBurst(516, 420, ['#fde047', '#ffffff', '#ff2d78'], 36);
+  }
+  function checkMicMilestones() {
+    while (state.totalCoins >= state.nextMicAt) { state.micPending++; state.nextMicAt += 500; }
+    activateMic(); renderDepth();
+  }
+  function requestLeaderCalc() {
+    var best = -1, bestN = 0;
+    state.requests.forEach(function (n, i) { if (n > bestN) { bestN = n; best = i; } }); // tie: earlier dancer
+    state.requestLeader = best;
+    return best;
+  }
+  var depthCache = '';
+  function renderDepth() {
+    var req = document.getElementById('d-request'); if (!req) return;
+    var lead = state.requestLeader;
+    var reqTxt = lead >= 0
+      ? '🗳️ ' + SETTINGS.dancers[lead].name.toUpperCase() + ' leads ' + state.requests[lead] + ' — next solo!'
+      : '🗳️ Vote ' + SETTINGS.dancers.map(function (d, i) { return d.name + state.requests[i]; }).join('·');
+    var encTxt = state.current
+      ? (state.current.extended ? '👏 ENCORE done +6s' : '👏 ENCORE ' + Object.keys(state.encoreVoters).length + '/3 +6s')
+      : '👏 ENCORE x3 = +6s';
+    var dropTxt = energyMult() > 1
+      ? '⚡ BEAT DROP x2 ' + Math.ceil((state.beatDropUntil - Date.now()) / 1000) + 's'
+      : state.hype >= 70 ? '🔥 HYPE ' + state.hype + ' — DROP!'
+      : '🔥 Hype ' + state.hype + '/100 DROP@70';
+    var micTxt = state.goldenMic
+      ? '🎤 GOLDEN MIC — MIC! ' + Math.max(0, Math.ceil((state.goldenMic.expiresAt - Date.now()) / 1000)) + 's'
+      : '🎤 Mic ' + state.totalCoins + '/' + state.nextMicAt + ' coins';
+    var top = null;
+    Object.keys(state.fans).forEach(function (n) { if (!top || state.fans[n].xp > top.xp) top = { name: n, xp: state.fans[n].xp, rank: state.fans[n].rank }; });
+    var fanTxt = top ? '⭐ ' + top.name + ' ' + FAN_RANKS[top.rank][1] + ' ' + top.xp + 'XP' : '⭐ Fan XP: help = rank up';
+    var key = [reqTxt, encTxt, dropTxt, micTxt, fanTxt].join('|');
+    if (key === depthCache) return;
+    depthCache = key;
+    req.textContent = reqTxt;
+    document.getElementById('d-encore').textContent = encTxt;
+    var dropEl = document.getElementById('d-drop');
+    dropEl.textContent = dropTxt;
+    dropEl.className = 'd-chip' + (state.hype >= 70 || energyMult() > 1 ? ' d-ready' : '');
+    var micEl = document.getElementById('d-mic');
+    micEl.textContent = micTxt;
+    micEl.className = 'd-chip' + (state.goldenMic ? ' d-ready' : '');
+    document.getElementById('d-fan').textContent = fanTxt;
+  }
+  // Returns true when the comment was an exact-word depth command (consumed,
+  // even when it is a no-op right now); normal comments fall through.
+  function handleDepthCommand(ev) {
+    var word = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    var dancerIdx = -1;
+    SETTINGS.dancers.forEach(function (d, i) { if (d.name.toUpperCase() === word) dancerIdx = i; });
+    if (dancerIdx >= 0) {
+      var prevVote = state.requestVoters[name];
+      if (prevVote === dancerIdx) { renderDepth(); return true; }
+      if (prevVote != null) state.requests[prevVote]--;
+      state.requestVoters[name] = dancerIdx;
+      state.requests[dancerIdx]++;
+      requestLeaderCalc();
+      if (!state.requestXpGiven[name]) { state.requestXpGiven[name] = 1; addFanXP(name, 2); }
+      statusEl.textContent = '🗳️ ' + name + ' votes ' + SETTINGS.dancers[dancerIdx].name + ' (' + state.requests[dancerIdx] + ') — leader dances the next solo!';
+      dgFloater(516, 430, '🗳️ ' + SETTINGS.dancers[dancerIdx].name + ' ' + state.requests[dancerIdx], SETTINGS.dancers[dancerIdx].color, 46);
+      renderDepth();
+      return true;
+    }
+    if (word === 'ENCORE') {
+      if (state.current && !state.current.extended && !state.encoreVoters[name]) {
+        state.encoreVoters[name] = 1;
+        addFanXP(name, 3);
+        var n = Object.keys(state.encoreVoters).length;
+        if (n >= 3) {
+          state.current.extended = true;
+          state.current.endsAt += 6000; state.current.duration += 6000;
+          state.encores++;
+          state.energy = Math.min(100, state.energy + 15);
+          dgCallout('👏 ENCORE! Dance extended +6s, energy +15!');
+          dgFloater(516, 320, '👏 ENCORE +6s!', '#fbcfe8', 56); dgBurst(516, 480, ['#f9a8d4', '#fde047', '#ffffff'], 36);
+          renderEnergy();
+        } else {
+          statusEl.textContent = '👏 ENCORE ' + n + '/3 — ' + (3 - n) + ' more to extend this dance +6s!';
+          dgFloater(516, 430, '👏 ENCORE ' + n + '/3', '#fbcfe8', 46);
+        }
+      }
+      renderDepth();
+      return true;
+    }
+    if (word === 'DROP') {
+      if (state.hype >= 70 && state.hype < 100) {
+        state.hype = 0; state.beatDrops++;
+        state.beatDropUntil = Date.now() + 20000;
+        state.energy = Math.min(100, state.energy + 25);
+        addFanXP(name, 10);
+        dgCallout('🔥 BEAT DROP by ' + name + '! +25 energy, x2 energy gains for 20s!');
+        dgFloater(516, 320, '🔥 BEAT DROP!', '#fb923c', 58); dgBurst(516, 480, ['#fb923c', '#ff2d78', '#fde047'], 44); dgShake(6, 420);
+        renderEnergy();
+      }
+      renderDepth();
+      return true;
+    }
+    if (word === 'MIC') {
+      if (state.goldenMic) {
+        state.goldenMic = null; state.micsClaimed++;
+        state.queue.push({ kind: 'group', dancerIdx: -1, gifter: ev.viewer, coins: 0 });
+        addFanXP(name, 20);
+        dgCallout('🎤 ' + name + ' grabbed the GOLDEN MIC — free GROUP DANCE queued!');
+        dgFloater(516, 320, '🎤 MIC CLAIMED!', '#fde047', 54); dgBurst(516, 480, ['#fde047', '#ffffff', '#22d3ee'], 40);
+        feed.push({ viewer: ev.viewer, text: '🎤 claimed the Golden Mic — GROUP DANCE!' });
+        renderQueue();
+        activateMic();
+      }
+      renderDepth();
+      return true;
+    }
+    return false;
   }
 
   var dancersEl = document.getElementById('ds-dancers');
@@ -264,8 +435,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var secs = danceSeconds(job.kind);
     state.current = {
       dancerIdx: job.dancerIdx, kind: job.kind, gifter: job.gifter,
-      coins: job.coins, duration: secs * 1000, endsAt: Date.now() + secs * 1000
+      coins: job.coins, duration: secs * 1000, endsAt: Date.now() + secs * 1000, extended: false
     };
+    state.encoreVoters = {}; renderDepth();
     clearDancing();
     stageEl.dataset.routine = job.kind;
     stageEl.style.setProperty('--featured', job.dancerIdx >= 0 ? SETTINGS.dancers[job.dancerIdx].color : '#a2d8ff');
@@ -327,17 +499,28 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ events
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
-    state.energy = Math.min(100, state.energy + SETTINGS.energyPerGift);
+    state.energy = Math.min(100, state.energy + SETTINGS.energyPerGift * energyMult());
     var coins = ev.coins || 0;
     var tier = ev.tier || TikLive.tier(coins);
     var kind = 'solo';
     if (SETTINGS.twerkEnabled && coins >= SETTINGS.twerkMinCoins) kind = 'twerk';
     else if (coins > SETTINGS.groupDanceMinCoins) kind = 'group';
+    var soloIdx = -1;
+    if (kind === 'solo') {
+      if (state.requestLeader >= 0) { // crowd request wins the next solo; rotation untouched
+        soloIdx = state.requestLeader;
+        state.requests = [0, 0, 0, 0]; state.requestVoters = {}; state.requestXpGiven = {}; state.requestLeader = -1;
+      } else soloIdx = pickDancer(tier);
+    } else if (kind === 'twerk') soloIdx = pickDancer(tier);
     var job = {
       kind: kind,
-      dancerIdx: kind === 'group' ? -1 : pickDancer(tier),
+      dancerIdx: kind === 'group' ? -1 : soloIdx,
       gifter: ev.viewer, coins: coins
     };
+    state.totalCoins += coins;
+    addFanXP(ev.viewer.name, coins >= 500 ? 20 : coins > 100 ? 12 : 5);
+    addHype(18);
+    checkMicMilestones();
     dgNote(job.dancerIdx >= 0 ? [140, 384, 648, 892][job.dancerIdx] : 516, 520);
     dgAnticipateUntil = Date.now() + 650; dgAnticipateIdx = job.dancerIdx;
     dgMoodOverride = 'excited'; dgMoodIdx = job.dancerIdx; dgMoodUntil = Date.now() + 2400;
@@ -364,6 +547,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    if (handleDepthCommand(ev)) { dgNote(516, 480); return; }
+    addFanXP(ev.viewer.name, 1);
     state.lastShoutout = { name: ev.viewer.name, text: ev.text };
     dgNote(516, 480); dgFloater(516, 430, '📣 ' + ev.viewer.name + '!', '#67e8f9', 44); dgBurst(516, 500, ['#67e8f9', '#f9a8d4', '#fde68a'], 16);
     feed.push({ viewer: ev.viewer, text: '📣 "' + ev.text + '" — shout-out!' });
@@ -372,6 +557,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('follow', function (ev) {
     state.followers++;
     state.lastFollower = ev.viewer.name;
+    addFanXP(ev.viewer.name, 2); addHype(8);
     flashEl.classList.add('ds-flash-on');
     setTimeout(function () { flashEl.classList.remove('ds-flash-on'); }, 1500);
     screenTextEl.textContent = '✨ NEW FOLLOWER: ' + ev.viewer.name + ' ✨';
@@ -384,7 +570,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     state.shares++;
-    state.energy = Math.min(100, state.energy + 5);
+    state.energy = Math.min(100, state.energy + 5 * energyMult());
+    addFanXP(ev.viewer.name, 2); addHype(10);
     dgNote(516, 420); dgFloater(516, 380, '🎊 SHARED! +ENERGY', '#fde047', 48); dgBurst(516, 460, ['#ffd32a', '#ff2d78', '#22d3ee'], 28); dgComboBump(516, 520);
     feed.push({ viewer: ev.viewer, text: 'shared the stage! 🎊' });
     renderEnergy();
@@ -409,6 +596,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     // energy slowly drains so the room has to keep it up
     state.energy = Math.max(0, state.energy - SETTINGS.energyDecayPerSec * 0.25);
     renderEnergy();
+    if (state.goldenMic && now >= state.goldenMic.expiresAt) {
+      state.goldenMic = null; state.micsLost++;
+      dgCallout('🎤 The Golden Mic sank back under the stage…', true);
+      activateMic();
+    }
+    if (state.beatDropUntil && now >= state.beatDropUntil) state.beatDropUntil = 0;
+    renderDepth();
     dgTick(now);
     // optional per-show segment: every showLengthMinutes, end with a group dance
     if (now - state.showStartedAt > SETTINGS.showLengthMinutes * 60 * 1000) {
@@ -424,6 +618,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
 
   // ------------------------------------------------------------ boot
   buildDancers();
+  renderDepth();
   renderEnergy();
   renderQueue();
   renderBanner();
@@ -454,7 +649,32 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         groupDances: state.groupDances, twerkShows: state.twerkShows,
         followers: state.followers, shares: state.shares,
         lastGifter: state.lastGifter, lastShoutout: state.lastShoutout, lastFollower: state.lastFollower,
-        viewersJoined: state.viewersJoined
+        viewersJoined: state.viewersJoined,
+        // depth pass
+        requests: { Ruby: state.requests[0], Kai: state.requests[1], Luna: state.requests[2], Milo: state.requests[3] },
+        requestLeader: state.requestLeader >= 0 ? SETTINGS.dancers[state.requestLeader].name : null,
+        encores: state.encores, encoreVotes: Object.keys(state.encoreVoters).length,
+        currentExtended: !!(state.current && state.current.extended),
+        currentSecsLeft: state.current ? Math.round((state.current.endsAt - Date.now()) / 100) / 10 : 0,
+        queuedDancers: state.queue.map(function (j) { return j.dancerIdx >= 0 ? SETTINGS.dancers[j.dancerIdx].name : 'all'; }),
+        queuedKinds: state.queue.map(function (j) { return j.kind; }),
+        hype: state.hype, beatDrops: state.beatDrops, speakerCrashes: state.speakerCrashes,
+        energyMult: energyMult(),
+        beatDropSecsLeft: Math.max(0, Math.ceil((state.beatDropUntil - Date.now()) / 1000)),
+        energyExact: Math.round(state.energy * 10) / 10,
+        totalCoins: state.totalCoins,
+        goldenMic: state.goldenMic ? { secsLeft: Math.max(0, Math.ceil((state.goldenMic.expiresAt - Date.now()) / 1000)) } : null,
+        micPending: state.micPending, nextMicAt: state.nextMicAt,
+        micsClaimed: state.micsClaimed, micsLost: state.micsLost,
+        fans: Object.keys(state.fans).reduce(function (o, n) {
+          o[n] = { xp: state.fans[n].xp, rank: state.fans[n].rank, rankName: FAN_RANKS[state.fans[n].rank][1] }; return o;
+        }, {}),
+        topFan: (function () {
+          var top = null;
+          Object.keys(state.fans).forEach(function (n) { if (!top || state.fans[n].xp > top.xp) top = { name: n, xp: state.fans[n].xp, rank: FAN_RANKS[state.fans[n].rank][1] }; });
+          return top;
+        })(),
+        rankUps: state.rankUps
       };
     },
     reset: function () {
@@ -473,7 +693,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.shares = 0;
       state.show = 1;
       state.showStartedAt = Date.now();
+      state.requests = [0, 0, 0, 0]; state.requestVoters = {}; state.requestXpGiven = {}; state.requestLeader = -1;
+      state.encores = 0; state.encoreVoters = {};
+      state.hype = 0; state.beatDrops = 0; state.speakerCrashes = 0; state.beatDropUntil = 0;
+      state.totalCoins = 0; state.goldenMic = null; state.micPending = 0; state.nextMicAt = 500;
+      state.micsClaimed = 0; state.micsLost = 0;
+      state.fans = {}; state.rankUps = 0; depthCache = '';
       clearDancing();
+      renderDepth();
       dgFloaters = []; dgBurstQueue = []; dgCombo = 0; dgBestCombo = 0; dgEnergyShown = state.energy;
       dgPrevQueue = -1; dgTensionKey = ''; dgCtaCache = ''; dgDancerStarts = [0, 0, 0, 0]; dgPrevLeader = -1;
       store.clear();

@@ -84,3 +84,25 @@
 #sr-bottom{padding-bottom:120px}
 #sr-bottom{padding-bottom:175px} /* PASS-5: CTA legend fully clear of bottom UI */
 #sr-cta{display:block!important;-webkit-line-clamp:none!important;overflow:visible!important} /* PASS-5: legend not truncated */
+
+/* DEPTH PASS: ONE compact strip (<=54px), single row, no header growth */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px 0 266px; /* clear engine MOOD pill */overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(8,30,55,.94),rgba(60,32,12,.94));
+  border:3px solid rgba(56,189,248,.75);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#e0f2fe;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff;animation:sr-blink .6s steps(2) infinite}
+.d-chip.d-bad{color:#fff;background:#0369a1;border-color:#bae6fd}
+
+/* depth compaction: reclaim the strip's height so the scene does not shrink */
+.p2-hero{padding:5px 22px 7px!important}
+.p2-face{font-size:46px!important}
+.p2-hero-value{font-size:48px!important}
+.p2-hero-label{font-size:23px!important}
+.p2-hero-sub{font-size:22px!important}
+#sr-village{padding-top:10px!important}
+#sr-bottom{padding-bottom:64px!important}
+#sr-cta{font-size:21px!important;padding:10px 12px!important}

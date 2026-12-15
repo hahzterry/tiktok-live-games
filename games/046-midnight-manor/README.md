@@ -24,6 +24,31 @@ Great Lamps and escape before the Night Warden catches them all.
 - **Join (room entry)** — your ghostly face appears at a manor
   window (cosmetic only).
 
+### Depth systems (exact-word chat commands)
+
+- **🌙 MOONLIGHT / `FLARE`** — comments (+3, 5 s per viewer), likes
+  (+1 per 10), gifts (+8/+12/+18), shares and follows charge the
+  moonlight meter. At 60–99, `FLARE` spends it: +10% lamp and the
+  Warden is blinded (next catch delayed). Hitting 100 unspent is a
+  **BLACKOUT**: −8% lamp and the Warden hastens.
+- **🐌 `SNEAK` / 🔥 `BLAZE` vote** — first to 3 (switchable) sets
+  the pace for 45 s: SNEAK slows catches ×1.5 but halves lamp
+  gains; BLAZE multiplies lamp gains ×1.5 but catches come ×0.65.
+- **🦇 `BATS` / `HUSH`** — a bat swarm strikes periodically (and
+  can be chat-summoned with `BATS`, 16 s cooldown, round only).
+  `HUSH` ×3 distinct viewers scatters it (+5% lamp); if it expires
+  (12 s) a lamp dims −10% and the Warden hastens.
+- **🕯️ `REVIVE` comeback** — once per round, when a survivor is
+  caught or the lamps slump 8%+ below their peak, `REVIVE` ×3
+  distinct viewers returns a caught survivor (+5% lamp) or relights
+  the lamps (+10%).
+- **🔑 `KEY`** — every 5th gift drops a Golden Key; first `KEY`
+  claims +8% lamp and +10 s on the round clock.
+- **🏆 Lamp Crew XP** — comments, votes, gifts and depth plays earn
+  XP across 5 ranks (Candlebearer → Dawn Keeper), persisted in
+  `localStorage` (`046-midnight-manor-lamp-crew`); reset clears it.
+  Lamp bonuses earned during results bank into the next round.
+
 ## The loop
 
 Lobby (viewers join, 3 s in the test default; 30 s on a real
@@ -78,6 +103,9 @@ size (top 3).
 ```bash
 bash tests/run-all.sh 046-midnight-manor
 ```
+
+Depth proof: `node tests/depth-046.mjs` (35 checks, screenshots in
+`tests/screenshots/depth/046-*.png`).
 
 Or open `http://127.0.0.1:8901/games/046-midnight-manor/?sim=1` and
 use the simulator panel.

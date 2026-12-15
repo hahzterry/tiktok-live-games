@@ -181,6 +181,11 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (dismissed) {
       state.interruptionsSurvived++;
       state.ignoredStreak = 0;
+      if (typeof D !== 'undefined' && D && D.mode === 'hustle' && state.phase === 'work') {
+        state.progress = Math.min(100, state.progress + 2); // depth: HUSTLE momentum
+        feed.push({ viewer: null, text: '⌨️ HUSTLE momentum — manager dismissed, +2% task progress!' });
+        if (state.progress >= 100) { endRun(true, 'done'); return; }
+      }
       setMoment('✅ Dismissed ' + item.name + ' — back to work!');
       feed.push({ viewer: { name: item.name, photoUrl: item.photoUrl }, text: '✅ interruption dismissed — survived!' });
       TikLive.audio.pop();
@@ -259,6 +264,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
 
   // ------------------------------------------------------------ run flow
   function startWork() {
+    resetSessionDepth(); // depth: fresh coffee/vote/storm/overtime/keycard/shield each task (crew XP persists)
     state.phase = 'work';
     state.progress = 0;
     state.workStartedAt = Date.now();
@@ -376,9 +382,269 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.task = SETTINGS.tasks[state.taskIndex % SETTINGS.tasks.length];
   }
 
+
+  /* ---- DEPTH PASS (bespoke micro-manager): COFFEE charge — COFFEE taps
+     the espresso machine (+6 coffee, 5s per-viewer) and plain chat/
+     likes/gifts/shares/follows also charge it; at 60-99 COFFEE is a
+     DEEP-WORK SPRINT for the claimer (+6% task progress, +3s on the
+     deadline, focus boost), at 100 unspent the caffeine CRASHES
+     (-4% progress, -2s, focus lost). FOCUS vs HUSTLE vote, first to 3,
+     switchable, 45s (focus: likes charge coffee double + focus boost
+     runs 2.4x; hustle: shares/follows charge double + dismissing a
+     manager grants +2% progress). REPLY-ALL STORM hazard (periodic,
+     also chat-spotted STORM once 3+ office crew stand) vs MUTE x3
+     distinct in 8s (+10 coffee, meltdown meter -1) or the storm frays
+     nerves (meltdown meter +1, can end the run). OVERTIME x3 comeback:
+     once 4+ managers crowd the desk (active + queued) or the meltdown
+     meter hits 2, chat works overtime for +6s, meter reset, focus —
+     once per task. A GOLDEN KEYCARD to claim (KEYCARD: instantly
+     dismisses the oldest open interruption, or +4% progress if the
+     desk is clear, + shield vs the next crash/storm penalty) every 5
+     accepted gifts. Office Crew XP ranks persisted in localStorage.
+     All depth words exact-match (plain chat stays sticky notes), no-op
+     outside the work phase; a new task resets depth, crew persists. ---- */
+  var CREW_KEY = '075-micro-manager-crew';
+  var D = { coffee: 0, coffeeClaims: 0, overflows: 0, overflowUntil: 0,
+    focusVotes: 0, hustleVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, mute: null, muteWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, stormCallers: {},
+    overtime: null, overtimeWins: 0, overtimeUsed: false,
+    goldenPending: 0, keycardClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, coffeeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Intern', 'Junior', 'Associate', 'Senior', 'Chief of Staff'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Office Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'work'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden keycard shields the desk from the ' + reason + ' — work holds.' });
+    renderDepth();
+    return true;
+  }
+  function addCoffee(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.coffee + n >= 100) {
+      D.coffee = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '☕ The coffee hit 100 unspent — CAFFEINE CRASH at the desk!' });
+      if (!consumeShield('caffeine crash')) {
+        state.progress = Math.max(0, state.progress - 4);
+        state.phaseEndsAt -= 2000; state.focusUntil = 0;
+        setMoment('☕ Caffeine crash! -4% progress, -2s — claim COFFEE at 60-99 next time!');
+        feed.push({ viewer: null, text: '☕ Hands shaking, report garbled — -4% progress and -2s on the deadline.' });
+        TikLive.audio.sad();
+        renderAll(); save();
+      }
+    } else D.coffee += n;
+    renderDepth();
+  }
+  function checkOvertime() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.overtime || D.overtimeUsed) return;
+    if (state.active.length + state.queue.length < 4 &&
+        state.ignoredStreak < SETTINGS.meltdownThreshold - 1) return;
+    D.overtime = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '⏰ Managers are crowding the desk — chat: OVERTIME x3 for +6s and a calm meter!' });
+    renderDepth();
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.mute = { by: {}, count: 0 };
+    if (caller) D.stormCallers[caller] = (D.stormCallers[caller] || 0) + 1;
+    setMoment('📧 REPLY-ALL STORM incoming — chat MUTE x3 in 8s!');
+    feed.push({ viewer: null, text: '📧 A REPLY-ALL STORM floods the inbox' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: MUTE x3 in 8s or nerves fray (meltdown +1)!' });
+    TikLive.audio.beep(196, 220);
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.coffee = 0; D.overflowUntil = 0;
+    D.focusVotes = 0; D.hustleVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.mute = null; D.nextHazardAt = Date.now() + 50000;
+    D.overtime = null; D.overtimeUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.coffeeAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.coffeeClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.muteWins = 0; D.hazardWins = 0; D.stormCallers = {};
+    D.overtimeWins = 0; D.keycardClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { coffee: document.getElementById('d-coffee'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.coffee, '☕ CAFFEINE CRASH!', 'd-bad');
+    else set(dEls.coffee, D.coffee >= 60 ? '☕ COFFEE ' + D.coffee + '!' : '☕ coffee ' + D.coffee + '/60',
+      D.coffee >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎧FOCUS ' + D.focusVotes + '·⌨️HUSTLE ' + D.hustleVotes +
+      (D.mode === 'focus' ? ' 🎧' : D.mode === 'hustle' ? ' ⌨️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '📧 MUTE ' + (D.mute ? D.mute.count : 0) + '/3', 'd-bad');
+    else if (D.overtime) set(dEls.context, '⏰ OVERTIME ' + D.overtime.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ KEYCARD ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ keycard ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Office Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🧑‍💼 no task running — hold that word for the desk.' }); return; }
+    if (word === 'COFFEE') {
+      if (D.coffee >= 60) {
+        D.coffee = 0; D.coffeeClaims++; awardXP(ev.viewer, 10);
+        state.progress = Math.min(100, state.progress + 6);
+        state.phaseEndsAt += 3000;
+        state.focusUntil = Math.max(state.focusUntil, Date.now() + 6000);
+        setMoment('☕ DEEP-WORK SPRINT! ' + name + ' pours the coffee: +6% progress, +3s, focus!');
+        feed.push({ viewer: null, text: '☕ COFFEE — ' + name +
+          ' triggers a DEEP-WORK SPRINT: +6% task progress, +3s on the deadline, headphones on!' });
+        burst('☕');
+        TikLive.audio.chaChing();
+        if (state.progress >= 100) { endRun(true, 'done'); return; }
+        renderAll(); save();
+      } else if (Date.now() - (D.coffeeAt[name] || 0) >= 5000) {
+        D.coffeeAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '☕ taps the espresso machine — coffee ' + (D.coffee + 6) + '/60 (COFFEE sprints at 60-99).' });
+        addCoffee(6);
+      }
+    } else if (word === 'FOCUS' || word === 'HUSTLE') {
+      var side = word === 'FOCUS' ? 'focus' : 'hustle';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'focus') D.focusVotes--; else if (prev === 'hustle') D.hustleVotes--;
+        D.voters[name] = side;
+        if (side === 'focus') D.focusVotes++; else D.hustleVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'focus' ? '🎧 FOCUS' : '⌨️ HUSTLE') +
+          ' — FOCUS ' + D.focusVotes + ' · HUSTLE ' + D.hustleVotes + ' (first to 3 sets the work style).' });
+        if (D.focusVotes >= 3 || D.hustleVotes >= 3) {
+          D.mode = D.focusVotes >= 3 ? 'focus' : 'hustle';
+          D.modeUntil = Date.now() + 45000;
+          D.focusVotes = 0; D.hustleVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'focus'
+            ? '🎧 FOCUS for 45s — likes charge coffee double and the focus boost runs 2.4×.'
+            : '⌨️ HUSTLE for 45s — shares/follows charge coffee double and dismissing a manager grants +2% progress.' });
+        }
+      }
+    } else if (word === 'STORM') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '📧 inbox quiet — gather 3 office crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '📧 the inbox stands calm — no storm right now.' });
+      else startStorm(name);
+    } else if (word === 'MUTE') {
+      if (Date.now() < D.hazardUntil && D.mute && !D.mute.by[name]) {
+        D.mute.by[name] = 1; D.mute.count++;
+        awardXP(ev.viewer, 5);
+        if (D.mute.count >= 3) {
+          D.hazardUntil = 0; D.mute = null; D.muteWins++;
+          state.ignoredStreak = Math.max(0, state.ignoredStreak - 1);
+          setMoment('📧 Thread muted — inbox calm, back to work!');
+          feed.push({ viewer: null, text: '📧 MUTE — crew mutes the reply-all thread, meltdown meter eases, +10 coffee.' });
+          addCoffee(10);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '📧 MUTE ' + D.mute.count + '/3 — mute the thread!' });
+      }
+    } else if (word === 'OVERTIME') {
+      if (D.overtime && !D.overtime.by[name]) {
+        D.overtime.by[name] = 1; D.overtime.count++;
+        awardXP(ev.viewer, 10);
+        if (D.overtime.count >= 3) {
+          D.overtime = null; D.overtimeUsed = true; D.overtimeWins++;
+          state.phaseEndsAt += 6000; state.ignoredStreak = 0;
+          state.focusUntil = Math.max(state.focusUntil, Date.now() + SETTINGS.focusBoostMs);
+          setMoment('⏰ OVERTIME! +6s on the deadline, meltdown meter reset — work!');
+          feed.push({ viewer: null, text: '⏰ OVERTIME — chat stays late: +6s on the deadline and the meltdown meter resets!' });
+          burst('⏰');
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '⏰ OVERTIME ' + D.overtime.count + '/3 — stay late!' });
+      }
+    } else if (word === 'KEYCARD') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.keycardClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var cleared = state.active.length ? state.active[0].name : null;
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN KEYCARD — ' +
+          (cleared ? 'it badges ' + cleared + ' straight out of the office, '
+                   : 'the desk is clear, so it badges +4% progress, ') +
+          'and its shine shields the desk from the next caffeine crash or reply-all storm.' });
+        burst('✨');
+        if (cleared) closeInterruption(state.active[0], true);
+        else {
+          state.progress = Math.min(100, state.progress + 4);
+          if (state.progress >= 100) { endRun(true, 'done'); return; }
+          renderAll();
+        }
+        save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic reply-all storm, hazard expiry, work-style expiry, overtime watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startStorm(null);
+    if (depthActive() && D.mute && now >= D.hazardUntil) {
+      D.mute = null; D.hazardWins++;
+      if (!consumeShield('reply-all storm')) {
+        state.ignoredStreak++;
+        setMoment('📧 The reply-all storm frays nerves! Meltdown meter ' +
+          state.ignoredStreak + '/' + SETTINGS.meltdownThreshold + '…');
+        feed.push({ viewer: null, text: '📧 The reply-all storm wins — meltdown meter ' +
+          state.ignoredStreak + '/' + SETTINGS.meltdownThreshold + '!' });
+        TikLive.audio.sad();
+        if (state.ignoredStreak >= SETTINGS.meltdownThreshold) { endRun(false, 'meltdown'); }
+        else renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkOvertime();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['COFFEE', 'FOCUS', 'HUSTLE', 'STORM', 'MUTE', 'OVERTIME', 'KEYCARD'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     var text = String(ev.text || '').trim().slice(0, 60);
     if (!text) return;
     state.stickies.push({ name: ev.viewer.name, text: text });
@@ -386,11 +652,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
     feed.push({ viewer: ev.viewer, text: '🗒️ sticky note: “' + text + '”' });
     if (SETTINGS.commentInterruptionTick) state.ignoredStreak = Math.min(
       SETTINGS.meltdownThreshold, state.ignoredStreak); // setting hook, off
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCoffee(3); // depth: plain chat charges the coffee
+    }
     renderHud();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addCoffee(Math.min(D.mode === 'focus' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'focus' ? 2 : 1))); // depth: likes charge coffee (FOCUS doubles)
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerFocus);
     if (batches > 0) {
@@ -405,16 +676,30 @@ release:function(id){if(id&&api())api().release(id);}};})();
       renderAll();
       return;
     }
-    queueInterruption(ev, TikLive.tier(ev.coins));
+    var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: accepted gifts charge coffee, earn XP, drop golden keycards
+      if (tier === 'large') { awardXP(ev.viewer, 20); addCoffee(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addCoffee(10); }
+      else { awardXP(ev.viewer, 5); addCoffee(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN KEYCARD — first KEYCARD takes it (badge a manager out + shield).' });
+      }
+      renderDepth();
+    }
+    queueInterruption(ev, tier);
     TikLive.audio.chaChing();
   });
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addCoffee(D.mode === 'hustle' ? 10 : 5); } // depth: shares charge coffee (HUSTLE doubles)
     addFocus('share', ev);
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addCoffee(D.mode === 'hustle' ? 10 : 5); } // depth: follows charge coffee (HUSTLE doubles)
     addFocus('follow', ev);
     feed.push({ viewer: ev.viewer, text: '➕ followed — new coworker, focus boost!' });
   });
@@ -459,7 +744,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
       if (expired) { closeInterruption(expired, false); return; }
       if (!state.active.length && SETTINGS.progressMode !== 'manual') {
         var rate = 100 / (SETTINGS.workDurationMs * effRoundMs / SETTINGS.deadlineMs) * dt;
-        if (now < state.focusUntil) rate *= SETTINGS.focusMultiplier;
+        if (now < state.focusUntil) rate *= SETTINGS.focusMultiplier +
+          ((typeof D !== 'undefined' && D && D.mode === 'focus') ? 0.6 : 0); // depth: FOCUS deepens the zone
         state.progress = Math.min(100, state.progress + rate);
         if (state.progress >= 100) { endRun(true, 'done'); return; }
       }
@@ -824,12 +1110,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
         stickies: state.stickies.length,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        timeLeftSec: Math.max(0, Math.ceil((state.phaseEndsAt - Date.now()) / 1000)),
+        focusRemainingMs: Math.max(0, state.focusUntil - Date.now()),
+        coffee: D.coffee, coffeeClaims: D.coffeeClaims, overflows: D.overflows,
+        focusVotes: D.focusVotes, hustleVotes: D.hustleVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        mute: D.mute ? D.mute.count : null,
+        muteWins: D.muteWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topStormCaller: (function () { var t = topOf(D.stormCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        overtime: D.overtime ? D.overtime.count : null,
+        overtimeWins: D.overtimeWins, overtimeUsed: D.overtimeUsed,
+        goldenPending: D.goldenPending, keycardClaims: D.keycardClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       var keepIndex = state.taskIndex;
       state = freshState();
+      resetDepthAll();
       state.taskIndex = keepIndex;
       state.task = SETTINGS.tasks[keepIndex % SETTINGS.tasks.length];
       $('mm-results').classList.add('hidden');

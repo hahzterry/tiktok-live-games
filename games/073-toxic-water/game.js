@@ -217,6 +217,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
 
   // ------------------------------------------------------------ run flow
   function startRun() {
+    resetSessionDepth(); // depth: fresh fizz/vote/fog/rope/raft/shield each run (crew XP persists)
     state.phase = 'run';
     state.attempts++;
     state.blockIndex = state.restartIndex;
@@ -289,6 +290,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
     return reason === 'monster' ? 'The monster grabbed the runner! 🐙'
       : reason === 'push' ? 'Pushed clean off the block! 💨'
       : reason === 'sink' ? 'The block sank into the toxic water! 🧱'
+      : reason === 'eruption' ? 'The acid eruption knocked the runner in! ☣️'
+      : reason === 'fog' ? 'The acid fog splash knocked the runner in! 🌫️'
       : reason === 'timeout' ? 'The run timer ran out! ⏱️'
       : 'Splash! The water is lethal. ☣️';
   }
@@ -453,9 +456,265 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.clearTimes = saved.clearTimes || [];
   }
 
+  /* ---- DEPTH PASS (bespoke toxic-water): bubble-FIZZ charge — POP taps
+     the bubbles (+6 fizz, 5s per-viewer) and plain chat/likes/gifts/
+     shares/follows also stir it; at 60-99 POP is an ANTIDOTE POP for
+     the claimer (balance offset cleared, steady buff, +3s on the run
+     clock, queued hazards burst away, sinking block settles — never a
+     free jump), at 100 unspent the water ERUPTS (offset +34 like a
+     push, -2s, can knock the runner in). BOOTS vs BALLOON vote, first
+     to 3, switchable, 45s (boots: likes charge fizz double; balloon:
+     shares/follows charge fizz double). ACID FOG hazard (periodic,
+     also chat-spotted FOG once 3+ toxic crew stand) vs VENT x3
+     distinct in 8s (+10 fizz) or the fog splashes the runner
+     (offset +30, -2s). ROPE x3 comeback: once balance is half gone
+     (offset 50+) or 2+ hazards queue up, chat throws a rope — offset
+     cleared, +4s, steady — once per run. A GOLDEN RAFT to claim
+     (RAFT: shield vs the next eruption/fog splash, steady buff,
+     offset -34) every 5 gifts. Toxic Crew XP ranks persisted in
+     localStorage. All depth words exact-match, no-op outside the run
+     (setup/results guard); a new run resets depth, crew persists. ---- */
+  var CREW_KEY = '073-toxic-water-crew';
+  var D = { fizz: 0, popClaims: 0, overflows: 0, overflowUntil: 0,
+    bootsVotes: 0, balloonVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, vent: null, ventWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, fogCallers: {}, splashCount: 0,
+    rope: null, ropeWins: 0, ropeUsed: false,
+    goldenPending: 0, raftClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, popAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Puddle Watcher', 'Bubble Spotter', 'Block Runner', 'Monster Dodger', 'Exit Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Toxic Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'run'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden raft shields the runner from the ' + reason + ' — the run holds.' });
+    renderDepth();
+    return true;
+  }
+  function addFizz(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.fizz + n >= 100) {
+      D.fizz = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '☣️ The fizz hit 100 unspent — ACID ERUPTION under the blocks!' });
+      if (!consumeShield('acid eruption')) {
+        state.offset = Math.min(130, state.offset + 34);
+        state.runEndsAt -= 2000;
+        setMoment('☣️ Acid eruption! Balance ' + Math.max(0, Math.round(100 - state.offset)) + '%, -2s — POP at 60-99 next time!');
+        feed.push({ viewer: null, text: '☣️ Acid splashes the runner! Balance ' + Math.max(0, Math.round(100 - state.offset)) + '%, -2s.' });
+        TikLive.audio.sad(); burst('☣️', 9);
+        if (state.offset >= 100) { endRun(false, 'eruption'); renderDepth(); return; }
+        renderAll();
+      }
+    } else D.fizz += n;
+    renderDepth();
+  }
+  function checkRope() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.rope || D.ropeUsed) return;
+    if (state.offset < 50 && state.hazardQueue.length < 2) return;
+    D.rope = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🪢 The runner is wobbling — chat: ROPE x3 to throw a rope (+4s, balance restored)!' });
+    renderDepth();
+  }
+  function startFog(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.vent = { by: {}, count: 0 };
+    if (caller) D.fogCallers[caller] = (D.fogCallers[caller] || 0) + 1;
+    setMoment('🌫️ ACID FOG rolling in — chat VENT x3 in 8s!');
+    feed.push({ viewer: null, text: '🌫️ ACID FOG rolls over the course' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: VENT x3 in 8s or it splashes the runner!' });
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.fizz = 0; D.overflowUntil = 0;
+    D.bootsVotes = 0; D.balloonVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.vent = null; D.nextHazardAt = Date.now() + 50000;
+    D.rope = null; D.ropeUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.popAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.popClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.ventWins = 0; D.hazardWins = 0; D.fogCallers = {};
+    D.splashCount = 0; D.ropeWins = 0; D.raftClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { fizz: document.getElementById('d-fizz'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.fizz, '☣️ ACID ERUPTION!', 'd-bad');
+    else set(dEls.fizz, D.fizz >= 60 ? '🫧 FIZZ ' + D.fizz + ' POP!' : '🫧 fizz ' + D.fizz + '/60',
+      D.fizz >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🥾BOOTS ' + D.bootsVotes + '·🎈BALLOON ' + D.balloonVotes +
+      (D.mode === 'boots' ? ' 🥾' : D.mode === 'balloon' ? ' 🎈' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌫️ VENT ' + (D.vent ? D.vent.count : 0) + '/3', 'd-bad');
+    else if (D.rope) set(dEls.context, '🪢 ROPE ' + D.rope.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ RAFT ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden raft shield up', 'd-ready');
+    else set(dEls.context, '✨ raft ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Toxic Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '☣️ no run going — hold that word for the blocks.' }); return; }
+    if (word === 'POP') {
+      if (D.fizz >= 60) {
+        D.fizz = 0; D.popClaims++; awardXP(ev.viewer, 10);
+        var cleared = state.hazardQueue.length;
+        state.hazardQueue = [];
+        state.offset = 0;
+        state.steadyUntil = Math.max(state.steadyUntil, Date.now() + SETTINGS.steadyMs);
+        state.runEndsAt += 3000;
+        state.landedAt = Date.now(); // antidote settles the sinking block
+        record(state.helpers, ev, 0);
+        setMoment('🫧 ANTIDOTE POP! ' + name + ' pops the fizz: balance restored, steady, +3s!');
+        feed.push({ viewer: null, text: '🫧 POP — ' + name +
+          ' lands the ANTIDOTE POP: balance restored, steady buff, +3s' +
+          (cleared ? ', ' + cleared + ' queued hazard(s) burst away' : '') + ' (streamer still jumps)!' });
+        burst('🫧', 10);
+        TikLive.audio.chaChing();
+        renderAll();
+      } else if (Date.now() - (D.popAt[name] || 0) >= 5000) {
+        D.popAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🫧 taps the bubbles — fizz ' + (D.fizz + 6) + '/60 (POP lands at 60-99).' });
+        addFizz(6);
+      }
+    } else if (word === 'BOOTS' || word === 'BALLOON') {
+      var side = word === 'BOOTS' ? 'boots' : 'balloon';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'boots') D.bootsVotes--; else if (prev === 'balloon') D.balloonVotes--;
+        D.voters[name] = side;
+        if (side === 'boots') D.bootsVotes++; else D.balloonVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'boots' ? '🥾 BOOTS' : '🎈 BALLOON') +
+          ' — BOOTS ' + D.bootsVotes + ' · BALLOON ' + D.balloonVotes + ' (first to 3 sets the crossing style).' });
+        if (D.bootsVotes >= 3 || D.balloonVotes >= 3) {
+          D.mode = D.bootsVotes >= 3 ? 'boots' : 'balloon';
+          D.modeUntil = Date.now() + 45000;
+          D.bootsVotes = 0; D.balloonVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'boots'
+            ? '🥾 BOOTS for 45s — every like charges fizz double, grip on the blocks.'
+            : '🎈 BALLOON for 45s — every share/follow charges fizz double, light on the blocks.' });
+        }
+      }
+    } else if (word === 'FOG') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌫️ no fog in sight — gather 3 toxic crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌫️ the air is clear — no acid fog right now.' });
+      else startFog(name);
+    } else if (word === 'VENT') {
+      if (Date.now() < D.hazardUntil && D.vent && !D.vent.by[name]) {
+        D.vent.by[name] = 1; D.vent.count++;
+        awardXP(ev.viewer, 5);
+        if (D.vent.count >= 3) {
+          D.hazardUntil = 0; D.vent = null; D.ventWins++;
+          setMoment('🌫️ Fog vented — air clear, keep jumping!');
+          feed.push({ viewer: null, text: '🌫️ VENT — crew vents the acid fog, the course clears, +10 fizz.' });
+          addFizz(10);
+        } else feed.push({ viewer: ev.viewer, text: '🌫️ VENT ' + D.vent.count + '/3 — vent the fog!' });
+      }
+    } else if (word === 'ROPE') {
+      if (D.rope && !D.rope.by[name]) {
+        D.rope.by[name] = 1; D.rope.count++;
+        awardXP(ev.viewer, 10);
+        if (D.rope.count >= 3) {
+          D.rope = null; D.ropeUsed = true; D.ropeWins++;
+          state.offset = 0;
+          state.runEndsAt += 4000;
+          state.steadyUntil = Math.max(state.steadyUntil, Date.now() + SETTINGS.steadyMs);
+          setMoment('🪢 ROPE! Balance restored, +4s on the run clock — jump!');
+          feed.push({ viewer: null, text: '🪢 ROPE — chat hauls the runner steady: balance restored, +4s, steady buff!' });
+          burst('🪢', 10);
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🪢 ROPE ' + D.rope.count + '/3 — throw the rope!' });
+      }
+    } else if (word === 'RAFT') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.raftClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        state.offset = Math.max(0, state.offset - 34);
+        state.steadyUntil = Math.max(state.steadyUntil, Date.now() + SETTINGS.steadyMs);
+        record(state.helpers, ev, 0);
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN RAFT — steady buff, balance eased, ' +
+          'and its shine shields the runner from the next eruption or fog splash.' });
+        burst('✨', 11);
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic acid fog, hazard expiry, crossing-style expiry, rope watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startFog(null);
+    if (depthActive() && D.vent && now >= D.hazardUntil) {
+      D.vent = null; D.hazardWins++;
+      if (!consumeShield('acid fog splash')) {
+        D.splashCount++;
+        state.offset = Math.min(130, state.offset + 30);
+        state.runEndsAt -= 2000;
+        setMoment('🌫️ Acid fog splashes the runner! Balance ' + Math.max(0, Math.round(100 - state.offset)) + '%, -2s!');
+        feed.push({ viewer: null, text: '🌫️ The acid fog splashes the runner — balance ' +
+          Math.max(0, Math.round(100 - state.offset)) + '%, -2s on the clock!' });
+        TikLive.audio.sad(); burst('🌫️', 8);
+        if (state.offset >= 100) endRun(false, 'fog');
+        else renderAll();
+      }
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRope();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['POP', 'BOOTS', 'BALLOON', 'FOG', 'VENT', 'ROPE', 'RAFT'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addFizz(3); // depth: plain chat stirs the fizz
+    }
     if (!state.cooldowns.check('comment:' + ev.viewer.name, 3000)) return;
     // Cheers and taunts float over the course (escaped, truncated).
     var text = String(ev.text || '').slice(0, 42);
@@ -472,6 +731,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addFizz(Math.min(D.mode === 'boots' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'boots' ? 2 : 1))); // depth: likes stir fizz (BOOTS doubles)
     state.likeRemainder += n;
     if (state.likeRemainder >= SETTINGS.likesPerSteady) {
       state.likeRemainder = state.likeRemainder % SETTINGS.likesPerSteady;
@@ -482,6 +743,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: gifts stir fizz, earn XP, drop golden rafts
+      if (tier === 'large') { awardXP(ev.viewer, 20); addFizz(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addFizz(10); }
+      else { awardXP(ev.viewer, 5); addFizz(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN RAFT — first RAFT takes it (steady + shield).' });
+      }
+      renderDepth();
+    }
     if (!state.cooldowns.check('hazard:' + ev.viewer.name, SETTINGS.hazardCooldownMs)) {
       callout(ev, '☣️ <b>' + TikLive.escapeHtml(ev.viewer.name) +
         '</b> — hazard cooldown, the monsters need a breather!');
@@ -500,10 +772,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addFizz(D.mode === 'balloon' ? 10 : 5); } // depth: shares stir fizz (BALLOON doubles)
     steadyBuff(ev, 'share');
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addFizz(D.mode === 'balloon' ? 10 : 5); } // depth: follows stir fizz (BALLOON doubles)
     steadyBuff(ev, 'follow');
   });
   TikLive.on('join', function (ev) {
@@ -1452,12 +1726,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
         })(),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        timeLeftSec: Math.max(0, Math.ceil(((state.phase === 'run' ? state.runEndsAt : state.phaseEndsAt) - Date.now()) / 1000)),
+        fizz: D.fizz, popClaims: D.popClaims, overflows: D.overflows,
+        bootsVotes: D.bootsVotes, balloonVotes: D.balloonVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        vent: D.vent ? D.vent.count : null,
+        ventWins: D.ventWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topFogCaller: (function () { var t = topOf(D.fogCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        splashCount: D.splashCount,
+        rope: D.rope ? D.rope.count : null,
+        ropeWins: D.ropeWins, ropeUsed: D.ropeUsed,
+        goldenPending: D.goldenPending, raftClaims: D.raftClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       var best = state.bestTimeMs;
       state = freshState();
+      resetDepthAll();
       state.bestTimeMs = best;
       buildCourse();
       $('tw-results').classList.add('hidden');

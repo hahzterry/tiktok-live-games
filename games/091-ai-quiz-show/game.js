@@ -222,6 +222,7 @@
     state.phase = 'intro';
     state.qIndex = 0; state.scores = {}; state.answers = {};
     state.suddenDeath = false; state.winners = []; state.bankedTimeMs = 0;
+    if (typeof D !== 'undefined' && D) { D.rally = null; D.rallyUsed = false; } // depth: RALLY re-arms each game
     $('q-ceremony').className = 'hidden';
     state.phaseEndsAt = now() + SETTINGS.introMs;
     hostSay('Welcome to AI Quiz Show! ' + SETTINGS.questionsPerGame + ' questions — type A, B, C or D!', true);
@@ -267,12 +268,19 @@
       counts[LETTERS.indexOf(ans.letter)]++;
       if (ans.letter === correct) {
         var frac = Math.max(0, 1 - (ans.at - state.questionStartedAt) / state.questionMs);
+        // depth SPEED vote: speed bonus doubled while the mode runs
+        var speedMax = SETTINGS.speedBonusMax *
+          ((typeof D !== 'undefined' && D && D.studioMode === 'speed') ? 2 : 1);
         var pts = SETTINGS.pointsPerCorrect +
-          (SETTINGS.speedBonusEnabled ? Math.round(SETTINGS.speedBonusMax * frac) : 0);
+          (SETTINGS.speedBonusEnabled ? Math.round(speedMax * frac) : 0);
         if (state.doubleNext[n]) { pts *= 2; delete state.doubleNext[n]; }
         ans.points = pts;
         state.scores[n] = (state.scores[n] || 0) + pts;
+        if (typeof D !== 'undefined' && D) awardXP(ans.viewer, 5); // depth XP (bots excluded inside)
         if (!fastest || ans.at < fastest.at) fastest = { name: n, at: ans.at, points: pts };
+      } else if (typeof D !== 'undefined' && D && D.studioMode === 'safety') {
+        ans.points = 25; // depth SAFETY vote: consolation, doubleNext kept
+        state.scores[n] = (state.scores[n] || 0) + 25;
       } else { ans.points = 0; }
     });
     var mostPicked = counts.indexOf(Math.max.apply(null, counts));
@@ -416,10 +424,303 @@
     render();
   }
 
+  /* ---- DEPTH PASS (bespoke ai-quiz-show; intro/question/reveal/
+     ceremony loop, A-D answers, jokers and scoring unchanged):
+     AUDIENCE METER — chat incl. answers (+3, 5s per-viewer gate) and
+     SPOTLIGHT pumps (+6, 5s), likes (+1 per 10 in a bucket, cap 10),
+     gifts (+6/+10/+14 by tier), shares and follows (+5) charge it;
+     at 60-99 SPOTLIGHT claims the spotlight (claimer +75 pts and a
+     50/50 joker), at 100 unspent a STATIC SURGE trims every scorer
+     by 25, floored at their last 100-pt milestone (never negative,
+     nobody removed, progress milestones safe). SPEED vs SAFETY
+     studio vote, first to 3 distinct, switchable, 45s (speed: speed
+     bonus doubled; safety: wrong answers earn +25 consolation).
+     STATIC hazard: 3 distinct viewers chanting STATIC (or the
+     periodic armed static, crew 3+) vs QUIET x3 distinct in 8s
+     (+10 charge) or it bites (every held 50/50 shorts out by one,
+     charge -15, scores safe). RALLY x3 comeback: with 3+ human
+     scorers and the weakest 100+ behind the leader, RALLY x3
+     distinct gives the locked weakest +100 pts and a 50/50 — once
+     per game, re-armed when a new game starts. A GOLDEN TROPHY to
+     claim (TROPHY: +50 pts, double-next armed, shield vs the next
+     surge or static bite) every 5 gifts. Contestant XP ranks
+     persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE JOKER/answer
+     parsing, so a depth word is never an answer, never read aloud
+     by the host, and never enters a new viewer as a contestant
+     (only a successful SPOTLIGHT/TROPHY benefit does, via
+     remember); inactive QUIET/RALLY/TROPHY are no-ops. Studio bots
+     never charge the meter or earn XP. ---- */
+  var CREW_KEY = '091-ai-quiz-show-crew';
+  var D = { charge: 0, spotlightClaims: 0, overflows: 0, overflowUntil: 0,
+    speedVotes: 0, safetyVotes: 0, studioMode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, quiet: null,
+    quietWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, staticBy: {}, staticVotes: 0,
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, trophyClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, spotAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Audience', 'Regular', 'Contestant', 'Finalist', 'Champion'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    if (SETTINGS.botNames.indexOf(viewer.name) >= 0) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the studio.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏆 The golden trophy shields the studio from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Surge trim: -25 per scorer, floored at the last 100-pt milestone
+  // so banked progress is never destroyed and nobody goes negative.
+  function surgeTrim(perScorer) {
+    var trimmed = 0;
+    Object.keys(state.scores).forEach(function (n) {
+      var floor = Math.floor(state.scores[n] / 100) * 100;
+      var cut = Math.min(perScorer, Math.max(0, state.scores[n] - floor));
+      state.scores[n] -= cut; trimmed += cut;
+    });
+    return trimmed;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '📺 Audience meter hit 100 unspent — STATIC SURGE!' });
+      if (!consumeShield('static surge')) {
+        var trimmed = surgeTrim(25);
+        setMoment('📺 STATIC SURGE! Scores trimmed (-' + trimmed + ' pts, milestones safe) — claim SPOTLIGHT at 60-99!');
+        feed.push({ viewer: null, text: '📺 Surge: every scorer trimmed up to 25 pts (floored at their last 100 milestone).' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.rally || D.rallyUsed) return;
+    var humans = Object.keys(state.scores).filter(function (n) {
+      return SETTINGS.botNames.indexOf(n) < 0;
+    });
+    if (humans.length < 3) return;
+    var weakest = null, leader = null;
+    humans.forEach(function (n) {
+      if (!weakest || state.scores[n] < state.scores[weakest] ||
+          (state.scores[n] === state.scores[weakest] && n < weakest)) weakest = n;
+      if (!leader || state.scores[n] > state.scores[leader]) leader = n;
+    });
+    if (!weakest || !leader || state.scores[leader] - state.scores[weakest] < 100) return;
+    D.rally = { target: weakest, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🎺 ' + weakest + ' is ' +
+      (state.scores[leader] - state.scores[weakest]) + ' pts behind ' + leader +
+      ' — chat comeback: RALLY x3 for +100 and a 50/50!' });
+    renderDepth();
+  }
+  function startStatic(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.quiet = { by: {}, count: 0 };
+    D.staticBy = {}; D.staticVotes = 0;
+    setMoment('📺 STATIC! The studio feed crackles — chat QUIET x3 in 8s!');
+    feed.push({ viewer: null, text: '📺 STATIC' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: QUIET x3 in 8s or held 50/50s short out!' });
+    renderDepth();
+  }
+  function staticBite() {
+    D.quiet = null; D.hazardWins++;
+    if (consumeShield('static')) return;
+    var stripped = 0;
+    Object.keys(state.fifty).forEach(function (n) {
+      if (state.fifty[n] > 0) { state.fifty[n]--; stripped++; }
+    });
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('📺 Static shorts out ' + stripped + ' held 50/50s! Meter -15!');
+    feed.push({ viewer: null, text: '📺 Static bite: 1 held 50/50 shorted out for ' +
+      stripped + ' holders, audience meter -15 (scores safe).' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.spotlightClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.speedVotes = 0; D.safetyVotes = 0; D.studioMode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.quiet = null;
+    D.quietWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.staticBy = {}; D.staticVotes = 0;
+    D.rally = null; D.rallyWins = 0; D.rallyUsed = false;
+    D.goldenPending = 0; D.trophyClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.spotAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { spot: document.getElementById('d-spot'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.spot, '📺 SURGE!', 'd-bad');
+    else set(dEls.spot, D.charge >= 60 ? '🔦 SPOTLIGHT ' + D.charge + '!' : '🔦 meter ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡SPEED ' + D.speedVotes + '·🛟SAFETY ' + D.safetyVotes +
+      (D.studioMode === 'speed' ? ' ⚡' : D.studioMode === 'safety' ? ' 🛟' : ''), D.studioMode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '📺 QUIET ' + (D.quiet ? D.quiet.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '🎺 RALLY ' + D.rally.count + '/3 →' + D.rally.target.slice(0, 8), 'd-ready');
+    else if (D.staticVotes > 0) set(dEls.context, '📺 STATIC ' + D.staticVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🏆 TROPHY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏆 golden shield up', 'd-ready');
+    else set(dEls.context, '🏆 trophy ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🌟' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🌟 Contestant XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SPOTLIGHT') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.spotlightClaims++; awardXP(ev.viewer, 10);
+        remember(ev);
+        state.scores[name] = (state.scores[name] || 0) + 75;
+        state.fifty[name] = (state.fifty[name] || 0) + 1;
+        burst('🔦');
+        feed.push({ viewer: null, text: '🔦 SPOTLIGHT — ' + name +
+          ' takes the spotlight: +75 pts and a 50/50 joker!' });
+        setMoment('🔦 SPOTLIGHT! ' + name + ' +75 pts and a 50/50!');
+        TikLive.audio.fanfare();
+        checkRally();
+        render();
+      } else if (Date.now() - (D.spotAt[name] || 0) >= 5000) {
+        D.spotAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🔦 charges the audience meter — ' +
+          (D.charge + 6) + '/60 (SPOTLIGHT claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SPEED' || word === 'SAFETY') {
+      var vside = word === 'SPEED' ? 'speed' : 'safety';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'speed') D.speedVotes--; else if (prev === 'safety') D.safetyVotes--;
+        D.voters[name] = vside;
+        if (vside === 'speed') D.speedVotes++; else D.safetyVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'speed' ? '⚡ SPEED' : '🛟 SAFETY') +
+          ' — SPEED ' + D.speedVotes + ' · SAFETY ' + D.safetyVotes +
+          ' (first to 3 sets the studio).' });
+        if (D.speedVotes >= 3 || D.safetyVotes >= 3) {
+          D.studioMode = D.speedVotes >= 3 ? 'speed' : 'safety';
+          D.modeUntil = Date.now() + 45000;
+          D.speedVotes = 0; D.safetyVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.studioMode === 'speed'
+            ? '⚡ SPEED studio for 45s — speed bonus doubled!'
+            : '🛟 SAFETY studio for 45s — wrong answers earn +25!' });
+          render();
+        }
+      }
+    } else if (word === 'STATIC') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '📺 the feed is clear — no static right now.' });
+      else if (!D.staticBy[name]) {
+        D.staticBy[name] = 1; D.staticVotes++;
+        if (D.staticVotes >= 3) startStatic(name);
+        else feed.push({ viewer: ev.viewer, text: '📺 STATIC ' + D.staticVotes +
+          '/3 — the crowd is calling the static in!' });
+      }
+    } else if (word === 'QUIET') {
+      if (Date.now() < D.hazardUntil && D.quiet && !D.quiet.by[name]) {
+        D.quiet.by[name] = 1; D.quiet.count++;
+        awardXP(ev.viewer, 5);
+        if (D.quiet.count >= 3) {
+          D.hazardUntil = 0; D.quiet = null; D.quietWins++;
+          setMoment('📺 Quiet! The static clears from the studio!');
+          feed.push({ viewer: null, text: '📺 QUIET — chat settles the studio, +10 audience meter.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '📺 QUIET ' + D.quiet.count + '/3 — settle the studio!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        D.rally.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var target = D.rally.target, voters = D.rally.voters;
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          state.scores[target] = (state.scores[target] || 0) + 100;
+          state.fifty[target] = (state.fifty[target] || 0) + 1;
+          burst('🎺');
+          feed.push({ viewer: null, text: '🎺 RALLY — chat comeback! ' +
+            voters.join(', ') + ' rally behind ' + target + ': +100 pts and a 50/50!' });
+          setMoment('🎺 RALLY! ' + target + ' surges +100!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🎺 RALLY ' + D.rally.count + '/3 — rally behind ' + D.rally.target + '!' });
+      }
+    } else if (word === 'TROPHY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.trophyClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        remember(ev);
+        state.scores[name] = (state.scores[name] || 0) + 50;
+        state.doubleNext[name] = true;
+        burst('🏆');
+        feed.push({ viewer: null, text: '🏆 ' + name +
+          ' claims the GOLDEN TROPHY — +50 pts, double-next armed, and its shine shields the studio from the next surge or static.' });
+        setMoment('🏆 GOLDEN TROPHY! ' + name + ' takes the golden trophy!');
+        TikLive.audio.fanfare();
+        checkRally();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic static, hazard expiry, studio-mode expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startStatic(null);
+    if (D.quiet && t >= D.hazardUntil) staticBite();
+    if (D.studioMode && t >= D.modeUntil) { D.studioMode = null; D.modeUntil = 0; }
+    if (D.rally && !(D.rally.target in state.scores)) D.rally = null; // new game wiped scores; re-evaluate
+    checkRally();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var t = String(ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE JOKER/answer parsing: never an
+    // answer, never read aloud, never enter a contestant by themselves
+    if (['SPOTLIGHT', 'SPEED', 'SAFETY', 'STATIC', 'QUIET', 'RALLY', 'TROPHY'].indexOf(t) >= 0) {
+      handleDepthWord(ev, t); render(); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges meter
+    }
     if (t === 'JOKER' || t === '50/50' || t === '5050') { useFifty(ev); return; }
     var letter = parseAnswer(ev.text);
     if (letter && state.phase === 'question') {
@@ -441,6 +742,7 @@
       state.likeBank -= SETTINGS.likesPerTimeBonus;
       addTime(SETTINGS.likeTimeBonusMs, 'from likes ❤️', null);
     }
+    addCharge(Math.min(10, Math.floor(batch / 10))); // depth: likes charge meter
     render();
   });
   TikLive.on('like', function (ev) { remember(ev); likeMeter.add(ev.count || 1); });
@@ -450,6 +752,16 @@
     if (tier === 'small') grantJoker(ev, SETTINGS.smallGiftJoker);
     else if (tier === 'large') grantJoker(ev, SETTINGS.largeGiftJoker);
     else addTime(SETTINGS.extraTimeMs, 'from ' + ev.viewer.name + "'s gift 🎁", ev);
+    // depth: gifts charge meter, earn XP, drop golden trophies
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🏆 Every 5th gift drops a GOLDEN TROPHY — first TROPHY takes it (+50, double-next, shield).' });
+    }
+    renderDepth();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
@@ -460,6 +772,7 @@
       setMoment('➕ ' + ev.viewer.name + ' followed — free 50/50, type JOKER!');
     }
     TikLive.audio.pop(); burst('➕');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge meter
     render();
   });
   TikLive.on('share', function (ev) {
@@ -468,6 +781,7 @@
     feed.push({ viewer: ev.viewer, text: '🔁 shared the show — hype burst! 🎉' });
     setMoment('🔁 ' + ev.viewer.name + ' shared — studio hype!');
     TikLive.audio.pop(); burst('🎉');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge meter
     render();
   });
   TikLive.on('join', function (ev) {
@@ -546,6 +860,7 @@
     var games = state.gamesPlayed;
     state = freshState();
     state.gamesPlayed = games;
+    resetDepthAll();
     startGame();
   }
 
@@ -837,13 +1152,34 @@
         gameNumber: state.gameNumber, qIndex: state.qIndex,
         question: state.question ? state.question.q : null,
         answers: Object.keys(state.answers).length,
+        answerLetters: (function () { var o = {}; for (var n in state.answers)
+          o[n] = state.answers[n].letter; return o; })(),
         scores: state.scores, winners: state.winners,
         fiftyHeld: state.fifty, doubleArmed: Object.keys(state.doubleNext),
         eliminated: state.eliminated, bankedTimeMs: state.bankedTimeMs,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
         totalFollows: state.totalFollows, totalJoins: state.totalJoins,
-        gamesPlayed: state.gamesPlayed
+        gamesPlayed: state.gamesPlayed,
+        charge: D.charge, spotlightClaims: D.spotlightClaims, overflows: D.overflows,
+        speedVotes: D.speedVotes, safetyVotes: D.safetyVotes, studioMode: D.studioMode,
+        modeRemainingMs: D.studioMode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        quiet: D.quiet ? D.quiet.count : null,
+        quietWins: D.quietWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        staticVotes: D.staticVotes,
+        rally: D.rally ? D.rally.count : null,
+        rallyTarget: D.rally ? D.rally.target : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, trophyClaims: D.trophyClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     }
   });

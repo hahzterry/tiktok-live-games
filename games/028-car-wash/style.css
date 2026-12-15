@@ -86,3 +86,25 @@
 
 /* PASS-14: footer/stat clearance */
 #cw-pressure{bottom:92px} /* PASS-14: pressure pill above chat zone */
+
+/* DEPTH PASS: ONE compact strip (<=54px), single row, no header growth */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px 0 266px; /* clear engine MOOD pill */overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(8,47,73,.94),rgba(21,94,117,.94));
+  border:3px solid rgba(34,211,238,.75);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#cffafe;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#082f49;background:#22d3ee;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#b45309;border-color:#fde68a}
+
+/* depth compaction: reclaim the strip's height from hero + spare bottom, scene not shrunk */
+.p2-hero{padding:5px 22px 7px!important}
+.p2-face{font-size:46px!important}
+.p2-hero-value{font-size:48px!important}
+.p2-hero-label{font-size:23px!important}
+.p2-hero-sub{font-size:22px!important}
+.p2-tension{top:560px!important}
+#cw-bottom{padding-bottom:24px!important}
+#cw-cta{font-size:21px!important;padding:10px 12px!important}

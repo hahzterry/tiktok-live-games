@@ -92,3 +92,29 @@
 
 /* PASS14: status bar out of chat zone (was bottom 1446), stack preserved */
 #stage #tp-status,#stage #tp-moment{translate:0 -80px}
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 1432px; header tightened to reclaim the footprint) */
+#depth-strip{position:relative;z-index:10000;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#082f49,#0369a1);
+  border:3px solid rgba(253,224,71,.95);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(0,0,0,.35);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#082f49;background:#fde047;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#tp-header{padding-top:4px}
+#tp-title{font-size:44px;line-height:1.05}
+#tp-subtitle{font-size:25px}
+#tp-hud{margin-top:6px}
+.tp-hud-box{padding:6px 10px}
+.tp-hud-v{font-size:32px}
+#tp-countries{margin-top:7px}
+.tp-country{padding:7px 4px 8px}
+.tp-country-num{font-size:31px}
+.tp-country-name{font-size:21px}
+.tp-country-meta{font-size:19px}
+.tp-country-bar{height:10px;margin-top:4px}
+#tp-cta{font-size:22px!important;line-height:1.25}

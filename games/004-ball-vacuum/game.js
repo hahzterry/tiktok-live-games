@@ -47,7 +47,19 @@ var SETTINGS = {
   shareVacuumBalls: 3,        // share: confetti + vacuum N balls
   roundTimerSec: 0,           // optional countdown (0 = off): room refills when it expires
   winScreenMs: 5000,          // win screen length before the next round
-  saveIntervalMs: 10000
+  saveIntervalMs: 10000,
+  // --- depth pass (bespoke systems, all default-on, tunable) ---
+  aimCooldownMs: 2000,        // LEFT/MID/RIGHT hose-aim chat command cooldown
+  shakeCooldownMs: 15000,     // SHAKE rattles the whole pit
+  saveShieldSec: 8,           // SAVE bubbles your named ball (once per ball)
+  survivorEverySec: 10,       // named ball still in pit: owner points per tier
+  survivorPoints: 5,
+  betWinPoints: 50,           // last-ball colour bet winners
+  betLockAtBalls: 10,         // bets lock in the final stretch
+  prizeEvery: 25,             // vacuumed this round per PRIZE ball drop
+  prizeWindowSec: 12,         // grab it (gift/share burst) before it pops
+  prizeBonusBalls: 5,         // prize grabbed: extra balls vacuumed
+  prizePopBalls: 3            // prize ignored: pops into this many balls
 };
 
 var GAME_ID = '004-ball-vacuum';
@@ -84,7 +96,70 @@ var state = {
   likeBoost: 0,           // suction points from recent likes, decays
   helpers: {}             // name -> {name, photoUrl, value}
 };
-var balls = [];           // {x,y,vx,vy,r,color,name,golden,sucked}
+var balls = [];           // {x,y,vx,vy,r,color,name,golden,sucked,...depth fields}
+// ---- DEPTH (004 bespoke): hose aim lanes, SHAKE, survivor+SAVE shield,
+// last-ball colour bet, milestone PRIZE ball. Defaults unchanged until chat acts.
+var AIM_LANES = [{ name: 'LEFT', x: 270 }, { name: 'MID', x: 540 }, { name: 'RIGHT', x: 810 }];
+var BET_COLORS = { RED: '#ef4444', ORANGE: '#f97316', YELLOW: '#facc15', GREEN: '#22c55e',
+  CYAN: '#06b6d4', BLUE: '#3b82f6', PURPLE: '#a855f7', PINK: '#ec4899', GOLD: '#facc15', WHITE: '#f8fafc' };
+var DEPTH = {
+  aimLane: 1, aimReadyAt: 0, aims: 0, lastAimer: null,
+  shakes: 0, shakeReadyAt: 0, lastShaker: null,
+  saves: 0, survivorPoints: 0,
+  bets: {}, betWinners: [], lastBallColor: null, lastCollected: null,
+  vacuumedThisRound: 0, nextPrizeAt: SETTINGS.prizeEvery,
+  prizeSpawned: 0, prizeCollected: 0, prizePopped: 0, prizeBonusPending: 0
+};
+function colorNameOf(ball) {
+  if (!ball) return null;
+  if (ball.golden) return 'GOLD';
+  if (ball.prize) return 'WHITE';
+  for (var k in BET_COLORS) if (BET_COLORS[k] === ball.color && k !== 'GOLD') return k;
+  return 'WHITE';
+}
+function prizeBall() { for (var i = 0; i < balls.length; i++) if (balls[i].prize) return balls[i]; return null; }
+function shieldedCount() { var n = 0, now = Date.now();
+  balls.forEach(function (b) { if (b.shieldUntil > now) n++; }); return n; }
+function topSurvivor() {
+  var best = null, now = Date.now();
+  balls.forEach(function (b) {
+    if (!b.name || b.prize) return;
+    var sec = Math.floor((now - (b.bornAt || now)) / 1000);
+    if (!best || sec > best.sec) best = { name: b.name, sec: sec };
+  });
+  return best;
+}
+function betTally() {
+  var tally = {}, total = 0, leader = null;
+  Object.keys(DEPTH.bets).forEach(function (name) {
+    var c = DEPTH.bets[name]; tally[c] = (tally[c] || 0) + 1; total++;
+    if (!leader || tally[c] > tally[leader]) leader = c;
+  });
+  return { tally: tally, total: total, leader: leader };
+}
+function depthRoundReset() {
+  DEPTH.bets = {}; DEPTH.vacuumedThisRound = 0;
+  DEPTH.nextPrizeAt = SETTINGS.prizeEvery; DEPTH.prizeBonusPending = 0;
+}
+function renderDepth() {
+  var el = document.getElementById('depth-strip'); if (!el) return;
+  var now = Date.now(), top = topSurvivor(), bt = betTally(), prize = prizeBall();
+  document.getElementById('d-aim').textContent = '🎯 HOSE ' + AIM_LANES[DEPTH.aimLane].name +
+    (DEPTH.lastAimer ? ' · ' + DEPTH.lastAimer : '');
+  document.getElementById('d-save').textContent = shieldedCount()
+    ? '🫧 SHIELDED ×' + shieldedCount() : top ? '🫧 ' + top.name + ' ' + top.sec + 's ⭐' : '🫧 SAVE your ball';
+  document.getElementById('d-bet').textContent = bt.total
+    ? '🎱 BET ' + bt.leader + '×' + bt.tally[bt.leader] + ' (' + bt.total + ')' +
+      (ballsLeft() <= SETTINGS.betLockAtBalls && state.phase === 'run' ? ' 🔒' : '')
+    : '🎱 BET A COLOUR';
+  var dPrize = document.getElementById('d-prize');
+  dPrize.textContent = prize
+    ? '🎁 PRIZE ' + Math.max(0, Math.ceil((prize.prizeUntil - now) / 1000)) + 's GRAB!'
+    : '🎁 PRIZE ' + Math.min(DEPTH.vacuumedThisRound, DEPTH.nextPrizeAt) + '/' + DEPTH.nextPrizeAt;
+  dPrize.className = 'd-chip' + (prize ? ' d-ready' : '');
+  document.getElementById('d-shake').textContent = now >= DEPTH.shakeReadyAt
+    ? '🫨 SHAKE ready' : '🫨 SHAKE ' + Math.ceil((DEPTH.shakeReadyAt - now) / 1000) + 's';
+}
 var confetti = [];
 var inHose = [];
 var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -135,13 +210,14 @@ function spawnBall(named, viewer) {
     vx: (Math.random() - 0.5) * 30, vy: (Math.random() - 0.5) * 30,
     r: r, color: named ? (viewer && viewer.color) || COLORS[Math.floor(Math.random() * COLORS.length)] : COLORS[Math.floor(Math.random() * COLORS.length)],
     name: named && viewer ? viewer.name : null,
-    golden: false, sucked: 0
+    golden: false, sucked: 0, prize: false,
+    bornAt: Date.now(), shieldUntil: 0, saveUsed: false, survivorTier: 0
   });
   return true;
 }
 function spawnGolden(viewer) {
   if (balls.length >= SETTINGS.roomBallCap) return false;
-  balls.push({ x: 200 + Math.random() * 680, y: 500 + Math.random() * 400, vx: 0, vy: 0, r: 34, color: '#facc15', name: viewer ? viewer.name : null, golden: true, sucked: 0 });
+  balls.push({ x: 200 + Math.random() * 680, y: 500 + Math.random() * 400, vx: 0, vy: 0, r: 34, color: '#facc15', name: viewer ? viewer.name : null, golden: true, sucked: 0, prize: false, bornAt: Date.now(), shieldUntil: 0, saveUsed: false, survivorTier: 0 });
   return true;
 }
 function fillRoom(n) {
@@ -149,10 +225,26 @@ function fillRoom(n) {
   inHose = [];
   for (var i = 0; i < n; i++) spawnBall(false, null);
 }
+function spawnPrize() {
+  if (balls.length >= SETTINGS.roomBallCap || prizeBall()) return false;
+  var x = DEPTH.prizeSpawned % 2 ? 860 : 220;
+  balls.push({ x: x, y: 770, vx: 0, vy: 0, r: 42, color: '#f8fafc', name: null,
+    golden: false, sucked: 0, prize: true, prizeX: x,
+    prizeUntil: Date.now() + SETTINGS.prizeWindowSec * 1000,
+    bornAt: Date.now(), shieldUntil: 0, saveUsed: false, survivorTier: 0 });
+  DEPTH.prizeSpawned++;
+  DEPTH.nextPrizeAt += SETTINGS.prizeEvery;
+  showBanner('🎁 PRIZE BALL! Gift/share to grab it in ' + SETTINGS.prizeWindowSec + 's!', 2600);
+  pushFeed(null, '🎁 PRIZE ball dropped — grab it for +' + SETTINGS.prizeBonusBalls + ' vacuumed!');
+  spawnFx('star', x, 770, 22, '#fde047');
+  TikLive.audio.chaChing();
+  renderDepth();
+  return true;
+}
 function vacuumBalls(n, why) {
   var removed = 0;
   for (var i = balls.length - 1; i >= 0 && removed < n; i--) {
-    var b = balls[i];
+    if (balls[i].shieldUntil > Date.now()) continue; // SAVE bubble blocks bursts too
     collectBall(i, HOSE, false);
     removed++;
   }
@@ -162,6 +254,18 @@ function vacuumBalls(n, why) {
 function collectBall(index, hose, physical) {
   var ball = balls.splice(index, 1)[0];
   state.vacuumed++;
+  DEPTH.vacuumedThisRound++;
+  DEPTH.lastCollected = { color: colorNameOf(ball), name: ball.name, golden: !!ball.golden, prize: !!ball.prize };
+  if (ball.prize) {
+    DEPTH.prizeCollected++;
+    DEPTH.prizeBonusPending += SETTINGS.prizeBonusBalls; // deferred: no recursion mid-burst
+    burstConfetti(ball.x, ball.y, '#fde047', 36);
+    showBanner('🎁 PRIZE GRABBED! +' + SETTINGS.prizeBonusBalls + ' balls vacuumed!', 2400);
+    pushFeed(null, '🎁 Prize grabbed — bonus burst incoming!');
+    TikLive.audio.fanfare();
+  } else if (DEPTH.vacuumedThisRound >= DEPTH.nextPrizeAt && state.phase === 'run' && ballsLeft() > 0) {
+    spawnPrize();
+  }
   if (ball.golden) {
     state.goldenCollected++;
     TikLive.audio.chaChing();
@@ -208,9 +312,17 @@ function checkWin() {
   if (Date.now() < state.clogUntil || inHose.length) return; // finish the last intake before celebrating
   state.phase = 'win';
   state.winUntil = Date.now() + SETTINGS.winScreenMs;
+  DEPTH.prizeBonusPending = 0;
+  DEPTH.lastBallColor = DEPTH.lastCollected ? DEPTH.lastCollected.color : null;
+  DEPTH.betWinners = Object.keys(DEPTH.bets).filter(function (name) {
+    return DEPTH.bets[name] === DEPTH.lastBallColor;
+  });
+  DEPTH.betWinners.forEach(function (name) { helperScore({ name: name }, SETTINGS.betWinPoints); });
   TikLive.audio.fanfare();
   document.getElementById('win-detail').textContent =
-    'Round ' + state.round + ' clear in ' + TikLive.fmtNum(state.vacuumed) + ' balls vacuumed!';
+    'Round ' + state.round + ' clear in ' + TikLive.fmtNum(state.vacuumed) + ' balls vacuumed!' +
+    (DEPTH.lastBallColor ? ' Last ball: ' + DEPTH.lastBallColor + ' — ' +
+      (DEPTH.betWinners.length ? 'bet winners ' + DEPTH.betWinners.join(', ') + ' (+' + SETTINGS.betWinPoints + ')' : 'no winning bets') + '!' : '');
   document.getElementById('win-screen').classList.remove('hidden');
   pushFeed(null, '🎉 ROOM CLEAR! Round ' + state.round + ' done!');
   burstConfetti(540, 800, null, 70); spawnFx('star', 540, 900, 30, '#fde047');
@@ -227,7 +339,66 @@ function addLikes(n, viewer) {
 }
 TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
 
+function handleDepthCommand(ev) {
+  var text = String(ev.text || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  var now = Date.now(), name = ev.viewer.name;
+  var aim = text.match(/^(?:AIM )?(LEFT|MID|CENTER|RIGHT)$/);
+  var bet = text.match(/^(?:BET )?([A-Z]+)$/);
+  var isBet = !!(bet && BET_COLORS[bet[1]]);
+  if (!aim && text !== 'SHAKE' && text !== 'SAVE' && !isBet) return false;
+  if (state.phase !== 'run') { pushFeed(ev.viewer, '⏳ Round changing — command held'); return true; }
+  if (aim) {
+    var lane = aim[1] === 'LEFT' ? 0 : aim[1] === 'RIGHT' ? 2 : 1;
+    if (lane === DEPTH.aimLane) { pushFeed(ev.viewer, '🎯 Hose already ' + AIM_LANES[lane].name); return true; }
+    if (now < DEPTH.aimReadyAt) { pushFeed(ev.viewer, '🎯 Hose still swinging…'); return true; }
+    DEPTH.aimLane = lane; DEPTH.aimReadyAt = now + SETTINGS.aimCooldownMs;
+    DEPTH.aims++; DEPTH.lastAimer = name;
+    spawnFx('ring', AIM_LANES[lane].x, HOSE.y - 90, 1, '#7dd3fc');
+    pushFeed(ev.viewer, '🎯 aimed the hose ' + AIM_LANES[lane].name + '!');
+    TikLive.audio.pop();
+  } else if (text === 'SHAKE') {
+    if (now < DEPTH.shakeReadyAt) {
+      pushFeed(ev.viewer, '🫨 Pit still settling (' + Math.ceil((DEPTH.shakeReadyAt - now) / 1000) + 's)');
+      return true;
+    }
+    DEPTH.shakeReadyAt = now + SETTINGS.shakeCooldownMs;
+    DEPTH.shakes++; DEPTH.lastShaker = name;
+    balls.forEach(function (b) { // risk: scatters balls AWAY from the mouth too
+      var boost = (b.name || b.golden || b.prize) ? 1.35 : 1;
+      b.vx += (Math.random() - 0.5) * 980 * boost;
+      b.vy += (-240 - Math.random() * 520) * boost;
+    });
+    showBanner('🫨 ' + name + ' SHAKES THE PIT!', 1800);
+    spawnFx('confetti', 540, 900, 34); spawnFx('star', 540, 760, 18, '#f0abfc');
+    pushFeed(ev.viewer, '🫨 shook the pit — balls everywhere!');
+    TikLive.audio.thud(); reactUntil = now + 1400;
+  } else if (text === 'SAVE') {
+    var mine = null;
+    balls.forEach(function (b) { if (b.name === name && !b.prize) mine = b; }); // newest named ball
+    if (!mine) { pushFeed(ev.viewer, '🫧 No ball of yours in the pit — comment first!'); return true; }
+    if (mine.saveUsed) { pushFeed(ev.viewer, '🫧 SAVE already used on that ball!'); return true; }
+    mine.saveUsed = true; mine.shieldUntil = now + SETTINGS.saveShieldSec * 1000;
+    mine.vy = -300; mine.vx += (mine.x < HOSE.x ? -1 : 1) * 160;
+    DEPTH.saves++;
+    spawnFx('ring', mine.x, mine.y, 1, '#67e8f9'); spawnFx('star', mine.x, mine.y - 40, 10, '#67e8f9');
+    pushFeed(ev.viewer, '🫧 SAVE! Their ball is bubbled for ' + SETTINGS.saveShieldSec + 's!');
+    TikLive.audio.pop();
+  } else if (isBet) {
+    if (ballsLeft() <= SETTINGS.betLockAtBalls) {
+      pushFeed(ev.viewer, '🎱 Bets locked — final ' + SETTINGS.betLockAtBalls + ' balls!');
+      return true;
+    }
+    var had = DEPTH.bets[name];
+    DEPTH.bets[name] = bet[1];
+    pushFeed(ev.viewer, '🎱 ' + (had && had !== bet[1] ? 'moved their bet to ' : 'bets ') + bet[1] + ' for the last ball!');
+    TikLive.audio.pop();
+  }
+  renderDepth();
+  return true;
+}
+
 TikLive.on('comment', function (ev) {
+  if (handleDepthCommand(ev)) return; // commands never drop a ball / eat the cooldown
   if (!cooldowns.check('ball:' + ev.viewer.name, SETTINGS.commentCooldownMs)) return;
   if (balls.length >= SETTINGS.roomBallCap) {
     pushFeed(ev.viewer, '🎱 Room is full — your ball waits!');
@@ -492,6 +663,40 @@ function drawBall(b) {
     ctx.restore();
   }
   ctx.restore();
+  // depth: survivor tier stars, SAVE bubble, PRIZE ring + countdown
+  if (b.survivorTier > 0 && !b.prize) {
+    for (var stp = 0; stp < Math.min(3, b.survivorTier); stp++) {
+      starPath(b.x - b.r - 6 + stp * 22, b.y - b.r - 12, 11, stp * 0.5);
+      ctx.fillStyle = '#fde047'; ctx.fill();
+      ctx.strokeStyle = '#b45309'; ctx.lineWidth = 2; ctx.stroke();
+    }
+  }
+  if (b.shieldUntil > now) {
+    var pulse = reducedMotion.matches ? 0 : Math.sin(now / 180) * 4;
+    ctx.save();
+    ctx.globalAlpha = 0.28; circ(b.x, b.y, b.r + 17 + pulse, '#67e8f9');
+    ctx.globalAlpha = 0.95; ctx.strokeStyle = '#a5f3fc'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 17 + pulse, 0, 6.2832); ctx.stroke();
+    ell(b.x - b.r * 0.45, b.y - b.r * 0.62, b.r * 0.34, b.r * 0.15, 'rgba(255,255,255,.9)', -0.6);
+    ctx.restore();
+  }
+  if (b.prize) {
+    var left = Math.max(0, Math.ceil((b.prizeUntil - now) / 1000));
+    ctx.save();
+    ctx.strokeStyle = left <= 4 ? '#f87171' : '#facc15'; ctx.lineWidth = 8;
+    ctx.setLineDash([18, 12]); ctx.lineDashOffset = reducedMotion.matches ? 0 : -now / 28;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 20, 0, 6.2832); ctx.stroke();
+    ctx.setLineDash([]);
+    starPath(b.x, b.y - 4, 26, reducedMotion.matches ? 0 : now / 500);
+    ctx.fillStyle = '#f59e0b'; ctx.fill(); ctx.strokeStyle = '#92400e'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.font = '900 27px system-ui, sans-serif'; ctx.textAlign = 'center';
+    var pl = '🎁 PRIZE ' + left + 's', pw = ctx.measureText(pl).width + 40;
+    ctx.fillStyle = left <= 4 ? 'rgba(153,27,27,.94)' : 'rgba(146,64,14,.94)';
+    roundRect(b.x - pw / 2, b.y - b.r - 86, pw, 52, 26); ctx.fill();
+    ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillText(pl, b.x, b.y - b.r - 50);
+    ctx.restore();
+  }
   // name tag pill
   if (b.name && b.y > 100 && (b.golden || (window.__p14BallPills = (window.__p14BallPills || 0) + 1) <= 10)) { // pass14: cap named-ball pills/discs
     ctx.save();
@@ -1062,6 +1267,7 @@ function tick() {
       state.timerLeftMs -= dt * 1000;
       if (state.timerLeftMs <= 0) {
         fillRoom(roundBallCount(state.round));
+        depthRoundReset();
         state.ballsTotal = ballsLeft();
         SETTINGS.roundTimerSec = TikLive.roundSeconds(0); // pass13: host round length (0=config default 0s)
         state.timerLeftMs = SETTINGS.roundTimerSec * 1000;
@@ -1070,22 +1276,62 @@ function tick() {
       }
     }
     var rate = suctionRate();
+    // depth: deferred prize bonus burst
+    if (DEPTH.prizeBonusPending > 0 && state.phase === 'run') {
+      var bonus = DEPTH.prizeBonusPending; DEPTH.prizeBonusPending = 0;
+      vacuumBalls(bonus, 'prize bonus');
+    }
+    // depth: prize expiry pops into extra balls (risk of ignoring it)
+    var prizeNow = prizeBall();
+    if (prizeNow && now >= prizeNow.prizeUntil) {
+      balls.splice(balls.indexOf(prizeNow), 1);
+      DEPTH.prizePopped++;
+      var popped = 0;
+      for (var pp = 0; pp < SETTINGS.prizePopBalls; pp++) if (spawnBall(false, null)) popped++;
+      burstConfetti(prizeNow.x, prizeNow.y, '#f8fafc', 26);
+      showBanner('💥 PRIZE POPPED! +' + popped + ' balls!', 2200);
+      pushFeed(null, '💥 Prize ball popped into ' + popped + ' balls!');
+      TikLive.audio.thud();
+    }
+    // depth: survivor tiers pay the named ball's owner
+    balls.forEach(function (b) {
+      if (!b.name || b.prize) return;
+      var tier = Math.floor((now - (b.bornAt || now)) / (SETTINGS.survivorEverySec * 1000));
+      if (tier > b.survivorTier) {
+        var gain = (tier - b.survivorTier) * SETTINGS.survivorPoints;
+        b.survivorTier = tier; DEPTH.survivorPoints += gain;
+        helperScore({ name: b.name }, gain);
+        spawnFx('star', b.x, b.y - b.r - 24, 7, '#fde047');
+        if (tier === 1 || tier % 3 === 0)
+          pushFeed({ name: b.name }, '⭐ survived ' + tier * SETTINGS.survivorEverySec + 's in the pit (+' + gain + ')!');
+      }
+    });
+    // depth: hose slides toward the aimed lane
+    var aimX = AIM_LANES[DEPTH.aimLane].x;
+    HOSE.x += (aimX - HOSE.x) * Math.min(1, dt * 3.5);
+    if (Math.abs(aimX - HOSE.x) < 2) HOSE.x = aimX;
     // ball physics: gentle drift, bounce off walls/floor, suction pull near hoses
     var mouths = [HOSE];
     if (now < state.secondHoseUntil) mouths.push(HOSE2);
     var pull = rate > 0 ? 900 + rate * 260 : 0;
     balls.forEach(function (b) {
+      if (b.prize) { // prize hovers, sinking slowly as its window runs out
+        b.vx *= (1 - dt * 2.2);
+        b.vx += ((b.prizeX || b.x) - b.x) * dt * 1.6;
+        b.vy = 44 + (reducedMotion.matches ? 0 : Math.sin(now / 420) * 16);
+      }
+      if (b.shieldUntil > now) b.vy -= 150 * dt; // SAVE bubble is buoyant
       b.x += b.vx * dt; b.y += b.vy * dt;
-      b.vx *= (1 - dt * 0.8); b.vy *= (1 - dt * 0.8);
+      b.vx *= (1 - dt * 0.8); if (!b.prize) b.vy *= (1 - dt * 0.8);
       // nearest mouth always pulls a little so the room always clears
-      if (rate > 0) {
+      if (rate > 0 && b.shieldUntil <= now) {
         var nearest = null, nd = Infinity;
         mouths.forEach(function (m) {
           var dx = m.x - b.x, dy = m.y - 90 - b.y;
           var d = Math.sqrt(dx * dx + dy * dy) || 1;
           if (d < nd) { nd = d; nearest = { dx: dx, dy: dy, d: d }; }
         });
-        if (nearest) {
+        if (nearest && !(b.prize && nearest.d >= 420)) {
           var strength = nearest.d < 420 ? pull : 60; // gentle global pull, strong near the mouth
           b.vx += (nearest.dx / nearest.d) * strength * dt;
           b.vy += (nearest.dy / nearest.d) * strength * dt;
@@ -1100,7 +1346,7 @@ function tick() {
     for (var i = balls.length - 1; i >= 0; i--) {
       var b2 = balls[i];
       var intake = null;
-      if (rate > 0) {
+      if (rate > 0 && b2.shieldUntil <= now) {
         for (var m2 = 0; m2 < mouths.length; m2++) {
           var dx2 = mouths[m2].x - b2.x, dy2 = mouths[m2].y - 90 - b2.y;
           if (dx2 * dx2 + dy2 * dy2 < 55 * 55) { intake = mouths[m2]; break; }
@@ -1115,6 +1361,7 @@ function tick() {
     state.round++;
     state.ballsTotal = roundBallCount(state.round);
     fillRoom(state.ballsTotal);
+    depthRoundReset();
     state.phase = 'run';
     SETTINGS.roundTimerSec = TikLive.roundSeconds(0); // pass13: host round length (0=config default 0s)
     state.timerLeftMs = SETTINGS.roundTimerSec * 1000;
@@ -1136,6 +1383,7 @@ function tick() {
   else if (now < state.doubleUntil) status.textContent = '⚡ Double suction running!';
   else if (now < state.secondHoseUntil) status.textContent = '🌀 Two hoses running!';
   else status.textContent = state.likeBoost > 0.5 ? '♥ Likes powering the vacuum!' : 'Vacuum running…';
+  if (!tick._depthAt || now - tick._depthAt > 220) { tick._depthAt = now; renderDepth(); }
   draw(connected ? dt : 0);
   requestAnimationFrame(tick);
 }
@@ -1160,7 +1408,7 @@ setInterval(save, SETTINGS.saveIntervalMs);
   SETTINGS.roundTimerSec = TikLive.roundSeconds(0); // pass13: host round length (0=config default 0s)
   state.timerLeftMs = SETTINGS.roundTimerSec * 1000;
   pushFeed(null, '🎱 Ball Vacuum! Comment to drop YOUR ball — clear the room to win!');
-  renderLb();
+  renderLb(); renderDepth();
   requestAnimationFrame(tick);
 })();
 
@@ -1173,7 +1421,21 @@ TikLive.registerGame(GAME_ID, {
       goldenCollected: state.goldenCollected, clogs: state.clogs,
       likes: state.likes, phase: state.phase,
       suction: Math.round(suctionRate() * 10) / 10,
-      likeBoost: Math.round(state.likeBoost * 10) / 10
+      likeBoost: Math.round(state.likeBoost * 10) / 10,
+      aimLane: AIM_LANES[DEPTH.aimLane].name, hoseX: Math.round(HOSE.x),
+      hoseTargetX: AIM_LANES[DEPTH.aimLane].x, aims: DEPTH.aims, lastAimer: DEPTH.lastAimer,
+      shakes: DEPTH.shakes, lastShaker: DEPTH.lastShaker,
+      shakeReadyInMs: Math.max(0, DEPTH.shakeReadyAt - Date.now()),
+      saves: DEPTH.saves, shieldedBalls: shieldedCount(),
+      namedBalls: balls.filter(function (b) { return b.name && !b.prize; }).length,
+      survivorPoints: DEPTH.survivorPoints,
+      topSurvivor: topSurvivor(),
+      bets: betTally().total, betsByColor: betTally().tally, betLeader: betTally().leader,
+      lastBallColor: DEPTH.lastBallColor, betWinners: DEPTH.betWinners.slice(),
+      vacuumedThisRound: DEPTH.vacuumedThisRound, nextPrizeAt: DEPTH.nextPrizeAt,
+      prizeActive: !!prizeBall(),
+      prizeInSec: prizeBall() ? Math.max(0, Math.ceil((prizeBall().prizeUntil - Date.now()) / 1000)) : 0,
+      prizeSpawned: DEPTH.prizeSpawned, prizeCollected: DEPTH.prizeCollected, prizePopped: DEPTH.prizePopped
     };
   },
   reset: function () {
@@ -1181,12 +1443,19 @@ TikLive.registerGame(GAME_ID, {
     state.likes = 0; state.helpers = {}; state.likeBoost = 0;
     state.doubleUntil = 0; state.secondHoseUntil = 0; state.clogUntil = 0;
     state.phase = 'run';
+    DEPTH.aimLane = 1; DEPTH.aimReadyAt = 0; DEPTH.aims = 0; DEPTH.lastAimer = null;
+    DEPTH.shakes = 0; DEPTH.shakeReadyAt = 0; DEPTH.lastShaker = null;
+    DEPTH.saves = 0; DEPTH.survivorPoints = 0;
+    DEPTH.betWinners = []; DEPTH.lastBallColor = null; DEPTH.lastCollected = null;
+    DEPTH.prizeSpawned = 0; DEPTH.prizeCollected = 0; DEPTH.prizePopped = 0;
+    HOSE.x = AIM_LANES[1].x;
+    depthRoundReset();
     state.ballsTotal = roundBallCount(1);
     fillRoom(state.ballsTotal);
     SETTINGS.roundTimerSec = TikLive.roundSeconds(0); // pass13: host round length (0=config default 0s)
     state.timerLeftMs = SETTINGS.roundTimerSec * 1000;
     document.getElementById('win-screen').classList.add('hidden');
-    renderLb();
+    renderLb(); renderDepth();
     save();
   }
 });
@@ -1207,18 +1476,24 @@ window.__tikliveDemoSequence = [
 (function () {
   'use strict';
   var CFG = {
-  heroTop: 452, shape: 'ball', physics: 'bounce', floorY: 1420, likeY: 1380,
+  heroTop: 668, shape: 'ball', physics: 'bounce', floorY: 1420, likeY: 1380,
   colors: ['#f87171','#fbbf24','#4ade80','#38bdf8','#c084fc','#f9a8d4'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: null, muteBtn: true,
-  teach: ['Tap LIKE to speed the vacuum!','Comment = drop YOUR named ball!','Small gift = burst of 5 balls!','⚠️ Sabotage gifts clog the hose!'],
+  teach: ['Tap LIKE to speed the vacuum!','Comment = drop YOUR named ball!','LEFT / RIGHT aims the hose! 🎯','SHAKE rattles the pit! 🫨 SAVE bubbles your ball!','Bet a COLOUR for the last ball! 🎱','Small gift = burst of 5 balls!','⚠️ Sabotage gifts clog the hose!'],
   target: function(){ return {x:540,y:900}; },
   dizzy: function(ev){ return ev.type==='gift'&&/clog|sabotage|boom|block|jam/i.test(ev.text||''); },
   label: function(ev){
     var sab=/clog|sabotage|boom|block|jam/i.test(ev.text||'');
     if (ev.type==='gift'&&sab) return ev.tier==='large'?'🚫 HOSE CLOGGED!':'😈 +10 SABOTAGE BALLS!';
     if (ev.type==='gift') return ev.tier==='large'?'🌀 SECOND HOSE!':ev.tier==='medium'?'🌀 DOUBLE SUCTION 10s!':'💨 BURST −5 BALLS!';
-    if (ev.type==='comment') return '🔴 '+ev.viewer.name+"'s ball!";
+    if (ev.type==='comment'){ var ct=String(ev.text||'').trim().toUpperCase();
+      if (/^(AIM )?(LEFT|MID|CENTER|RIGHT)$/.test(ct)) return '🎯 HOSE '+ct.replace('AIM ','')+'!';
+      if (ct==='SHAKE') return '🫨 SHAKE THE PIT!';
+      if (ct==='SAVE') return '🫧 SAVE BUBBLE!';
+      if (/^(BET )?(RED|ORANGE|YELLOW|GREEN|CYAN|BLUE|PURPLE|PINK|GOLD|WHITE)$/.test(ct))
+        return '🎱 BET '+ct.replace('BET ','')+'!';
+      return '🔴 '+ev.viewer.name+"'s ball!"; }
     if (ev.type==='follow') return '⭐ GOLDEN BALL!';
     if (ev.type==='share') return '🎉 CONFETTI BURST!';
     if (ev.type==='like') return '🌀 SUCTION UP!';

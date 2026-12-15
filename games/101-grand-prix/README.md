@@ -131,3 +131,34 @@ under a compact card: top-3 drivers in race suits with faces,
 caps and medals on the steps, winner lifting the trophy,
 champagne spray, confetti and parked cars — no external assets,
 fully offline.
+
+## Depth pass (2026-12-15)
+
+Bespoke depth systems on the unchanged race loop, shown on one
+compact 48px strip between header and scene (scene height unchanged
+at 1531px; header tightened to reclaim the footprint). All depth
+words exact-match (case-insensitive) and are intercepted before the
+any-comment-claims-a-car path, so a depth word never claims a car by
+itself (only a successful ERS/WHEEL benefit claims one); inactive
+INTERS/TOW/WHEEL are no-ops with no XP.
+
+- **ERS battery / ERS** — likes (+1 per 10), plain chat (+3, 5s
+  per-viewer gate) and ERS pumps (+6, 5s) raise it; gifts
+  +6/+10/+14 by tier, shares/follows +5. At 60–99 ERS claims it:
+  claimer takes a car and surges +90 units (banked nitro if queued).
+  At 100 unspent a thermal runaway: leader −120 units, floored at
+  the current lap start; wins/sponsors never taken.
+- **SOFT vs HARD tyre vote** — first to 3 distinct, switchable, 45s.
+  Soft: pace ×1.10, boost ×0.90, fuel drain ×1.30. Hard: pace
+  ×0.96, boost ×1.25, fuel drain ×0.70.
+- **RAIN vs INTERS** — 3 distinct RAIN chants (or periodic armed
+  rain, 2+ humans racing) vs INTERS ×3 distinct in 8s (+10 charge),
+  or it bites: charge −15, whole grid aquaplanes slow for 2s.
+- **TOW comeback** — a human car in the bottom two trailing by 120+
+  once the leader passes 500: TOW ×3 distinct tows them +180 (never past
+  leader−25), once per race, re-armed on each new grid.
+- **Golden wheel / WHEEL** — every 5 gifts; claimer takes a car,
+  surges +40, and shields the grid from the next runaway/rain bite.
+- **Pit Crew XP** — Rookie → Tyre Gunner → Race Engineer →
+  Strategist → Team Principal, persisted in localStorage
+  (`101-grand-prix-crew`); reset clears it.

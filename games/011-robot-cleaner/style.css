@@ -105,3 +105,14 @@
 /* PASS-5: status bar duplicates dirt hero; feed strip out; scene grows, prompt clear of bottom UI */
 #rc-status,#rc-feed{display:none!important}
 #rc-bottom{padding-bottom:120px}
+
+/* ==== DEPTH PASS: battery/dock, AIM zones, golden/stain, tug, shine rush ==== */
+#depth-strip{margin:176px auto 2px; /* clears engine legend+MVP+MOOD stack */width:96%;background:linear-gradient(170deg,rgba(69,26,3,.94),rgba(124,45,18,.94));
+  border:2.5px solid rgba(253,230,138,.6);border-radius:18px;padding:8px 12px 7px;box-shadow:0 8px 22px rgba(124,45,18,.45)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.d-chip{font-size:20px;font-weight:900;color:#fef3c7;background:rgba(255,255,255,.13);
+  border:2px solid rgba(253,230,138,.4);border-radius:999px;padding:2px 11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.d-chip.d-ready{color:#451a03;background:#facc15;border-color:#fff;animation:rc-jampulse .7s ease-in-out infinite alternate}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca;animation:rc-jampulse .5s ease-in-out infinite alternate}
+.d-cmds{text-align:center;font-size:19px;font-weight:700;color:#fde68a;margin-top:6px;white-space:nowrap}
+.d-cmds b{color:#fff;background:rgba(220,38,38,.85);border-radius:6px;padding:0 7px}

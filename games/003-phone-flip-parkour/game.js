@@ -106,6 +106,99 @@ var clouds = [];
 var particles = [];
 var bannerTimer = null;
 var lastTick = Date.now();
+// ---- DEPTH (003 bespoke): flip tricks/style, drive modes, guard pool,
+// co-pilot double vote, clean-jump streak. Defaults unchanged until chat acts.
+var DEPTH = {
+  style: 0, flips: 0, gapFlips: 0, lastFlipper: null, flipStart: 0, flipUntil: 0,
+  flipBonusDone: true, flipReadyAt: 0, styleMilestone: 0,
+  mode: 'normal', // normal 150px/s drain2 | eco 135 drain1.1 | sport 215 drain3.6
+  modeVotes: { eco: {}, sport: {}, normal: {} },
+  guard: {}, guardCount: 0, guardNeed: 5, resetsBlocked: 0,
+  winSteers: {}, coPilot: null, coPilotWins: 0,
+  cleanJumps: 0, jumpStreak: 0, wasInGap: false
+};
+var MODES = { normal: { speed: 150, drain: 2, label: 'NORMAL' },
+              eco: { speed: 135, drain: 1.1, label: 'ECO 🍃' },
+              sport: { speed: 215, drain: 3.6, label: 'SPORT 🏎️' } };
+function addStyle(n, why) {
+  DEPTH.style += n;
+  [100, 250, 500, 1000].forEach(function (m) {
+    if (DEPTH.style >= m && DEPTH.styleMilestone < m) {
+      DEPTH.styleMilestone = m;
+      state.battery = Math.min(100, state.battery + 10);
+      showBanner('⭐ STYLE ' + m + '! +10% battery', 2600);
+      spawnFx('star', 540, 760, 30, '#fde047');
+    }
+  });
+  renderDepth();
+}
+function renderDepth() {
+  var el = document.getElementById('depth-strip'); if (!el) return;
+  var mv = DEPTH.modeVotes;
+  document.getElementById('d-mode').textContent = '🏎️ ' + MODES[DEPTH.mode].label +
+    ' · ECO ' + Object.keys(mv.eco).length + ' SPORT ' + Object.keys(mv.sport).length;
+  document.getElementById('d-style').textContent = '⭐ ' + DEPTH.style + ' · FLIPS ' + DEPTH.flips;
+  document.getElementById('d-guard').textContent = DEPTH.guardCount >= DEPTH.guardNeed
+    ? '🛡️ GUARD READY!' : '🛡️ GUARD ' + DEPTH.guardCount + '/' + DEPTH.guardNeed;
+  document.getElementById('d-guard').className = 'd-chip' + (DEPTH.guardCount >= DEPTH.guardNeed ? ' d-ready' : '');
+  document.getElementById('d-copilot').textContent = DEPTH.coPilot
+    ? '🧭 ' + DEPTH.coPilot + ' ×2 vote' : '🧭 CO-PILOT: 3 wins';
+  document.getElementById('d-jump').textContent = '🦘 JUMPS ' + DEPTH.cleanJumps +
+    (DEPTH.jumpStreak > 1 ? ' · STREAK ×' + DEPTH.jumpStreak : '');
+}
+function doFlip(viewer) {
+  var now = Date.now();
+  if (state.phase !== 'run') return;
+  if (now < DEPTH.flipReadyAt) { pushFeed(viewer, '🌀 Flip recharging…'); return; }
+  if (state.battery <= 6) { pushFeed(viewer, '🌀 Flip needs >6% battery!'); say('No charge to flip! 🪫', 1500); return; }
+  state.battery -= 6; // risk: cost can drop speed below gap-clearing 130
+  DEPTH.flips++; DEPTH.lastFlipper = viewer.name;
+  DEPTH.flipStart = now; DEPTH.flipUntil = now + 700; DEPTH.flipReadyAt = now + 3000;
+  DEPTH.flipBonusDone = false;
+  say('FLIP! 🌀 ' + viewer.name, 1600); reactUntil = now + 1200;
+  spawnFx('star', 330, roadAt(state.phoneX).y - 380, 16, '#67e8f9');
+  TikLive.audio.pop();
+  if (!segAt(state.phoneX)) awardGapFlip(viewer.name); // already airborne over a gap
+  else { addStyle(10); pushFeed(viewer, '🌀 FLIP! −6% battery, +10 style'); }
+  renderDepth();
+}
+function awardGapFlip(name) {
+  if (DEPTH.flipBonusDone) return;
+  DEPTH.flipBonusDone = true; DEPTH.gapFlips++;
+  state.battery = Math.min(100, state.battery + 12);
+  addStyle(40);
+  showBanner('🌀 GAP FLIP by ' + name + '! +12% battery, +40 style', 2600);
+  pushFeed(null, '🌀 GAP FLIP! +12% battery');
+  spawnFx('confetti', 420, 820, 34);
+}
+function voteMode(viewer, mode) {
+  ['eco', 'sport', 'normal'].forEach(function (m) { delete DEPTH.modeVotes[m][viewer.name]; });
+  DEPTH.modeVotes[mode][viewer.name] = 1;
+  var n = Object.keys(DEPTH.modeVotes[mode]).length;
+  if (n >= 3 && DEPTH.mode !== mode) {
+    DEPTH.mode = mode;
+    DEPTH.modeVotes = { eco: {}, sport: {}, normal: {} };
+    showBanner(MODES[mode].label + ' MODE! ' + MODES[mode].speed + 'px/s · drain ' + MODES[mode].drain + '%/s', 2600);
+    say(mode === 'eco' ? 'Eco cruising 🍃' : mode === 'sport' ? 'SPORT MODE! 🏎️' : 'Normal drive', 1800);
+    pushFeed(viewer, '🏎️ Chat set ' + MODES[mode].label + ' mode');
+    spawnFx('bolt', 330, 700, 14);
+  } else if (DEPTH.mode !== mode) {
+    pushFeed(viewer, '🏎️ ' + MODES[mode].label + ' vote ' + n + '/3');
+  }
+  renderDepth();
+}
+function voteGuard(viewer) {
+  if (DEPTH.guard[viewer.name]) return;
+  if (DEPTH.guardCount >= DEPTH.guardNeed) { pushFeed(viewer, '🛡️ Guard already ready!'); return; }
+  DEPTH.guard[viewer.name] = 1; DEPTH.guardCount++;
+  pushFeed(viewer, '🛡️ Guard ' + DEPTH.guardCount + '/' + DEPTH.guardNeed +
+    (DEPTH.guardCount >= DEPTH.guardNeed ? ' — RESET BLOCK ARMED!' : ''));
+  if (DEPTH.guardCount >= DEPTH.guardNeed) {
+    showBanner('🛡️ GUARD READY — next big-gift RESET will be BLOCKED!', 3000);
+    say('Guard up! 🛡️', 1800); spawnFx('star', 540, 780, 26, '#4ade80');
+  }
+  renderDepth();
+}
 var lowBeepAt = 0;
 
 function fmtTime(ms) {
@@ -199,6 +292,7 @@ function doFall(reason) {
   say('Waaah!', 1200); spawnFx('star', 330, fallStartY - 120, 12);
   state.phase = 'falling';
   state.fallT = 0;
+  DEPTH.jumpStreak = 0; DEPTH.wasInGap = false; DEPTH.flipUntil = 0; renderDepth();
   state.falls++;
   TikLive.audio.sad();
   TikLive.audio.thud();
@@ -229,6 +323,7 @@ function fullReset(viewer, reason) {
 
 function completeCourse() {
   state.coursesCleared++;
+  DEPTH.wasInGap = false; addStyle(25);
   TikLive.audio.fanfare();
   spawnFx('confetti', 540, 700, 56); say('Course clear!', 2000); reactUntil = Date.now() + 2000;
   if (state.course >= SETTINGS.courseCount) {
@@ -268,15 +363,20 @@ TikLive.on('like', function (ev) {
 TikLive.on('comment', function (ev) {
   lastActor = ev.viewer;
   var t = (ev.text || '').trim().toLowerCase();
+  var cmd = t.replace(/[!?.]+$/, '');
+  if (cmd === 'flip' || t.indexOf('🌀') !== -1 || t.indexOf('🔄') !== -1) { doFlip(ev.viewer); return; }
+  if (cmd === 'eco' || cmd === 'sport' || cmd === 'normal') { voteMode(ev.viewer, cmd); return; }
+  if (cmd === 'guard' || t.indexOf('🛡') !== -1) { voteGuard(ev.viewer); return; }
   var dir = null;
   if (t === 'left' || t === 'l' || t.indexOf('⬅') !== -1 || t.indexOf('👈') !== -1) dir = 'left';
   else if (t === 'right' || t === 'r' || t.indexOf('➡') !== -1 || t.indexOf('👉') !== -1) dir = 'right';
   if (!dir) return;
+  var weight = ev.viewer.name === DEPTH.coPilot ? 2 : 1; // co-pilot vote counts double
   if (voters[ev.viewer.name]) {
-    votes[voters[ev.viewer.name]]--; // one vote per viewer per window: latest wins
+    votes[voters[ev.viewer.name].dir] -= voters[ev.viewer.name].w; // latest wins
   }
-  voters[ev.viewer.name] = dir;
-  votes[dir]++;
+  voters[ev.viewer.name] = { dir: dir, w: weight };
+  votes[dir] += weight;
   renderVotes();
 });
 
@@ -299,6 +399,13 @@ TikLive.on('gift', function (ev) {
       if (SETTINGS.largeGiftAction === 'skip') {
         pushFeed(ev.viewer, '⏭️ Skipped to the next course!');
         completeCourse();
+      } else if (DEPTH.guardCount >= DEPTH.guardNeed) {
+        DEPTH.guard = {}; DEPTH.guardCount = 0; DEPTH.resetsBlocked++;
+        showBanner('🛡️ GUARD BLOCKED ' + ev.viewer.name + "'s RESET! Course " + state.course + ' saved!', 3500);
+        say('Reset blocked! 🛡️', 2000); reactUntil = Date.now() + 2000;
+        spawnFx('confetti', 540, 840, 44); TikLive.audio.fanfare();
+        pushFeed(ev.viewer, '🛡️ RESET BLOCKED by chat GUARD!');
+        renderDepth();
       } else {
         if (!cooldowns.check('reset', SETTINGS.resetCooldownMs)) {
           pushFeed(ev.viewer, '💥 Reset on cooldown — try again soon');
@@ -343,9 +450,26 @@ function renderVotes() {
 setInterval(function () {
   voteEndsAt = Date.now() + SETTINGS.voteWindowMs;
   if (state.phase !== 'run' || !TikLive.isConnected()) { votes = { left: 0, right: 0 }; voters = Object.create(null); renderVotes(); return; }
-  if (votes.left === votes.right) { /* tie = straight */ }
-  else if (votes.left > votes.right) { state.lateral = Math.max(-1, state.lateral - SETTINGS.nudgeAmount); pushFeed(null, '⬅️ Chat steers LEFT'); }
-  else { state.lateral = Math.min(1, state.lateral + SETTINGS.nudgeAmount); pushFeed(null, '➡️ Chat steers RIGHT'); }
+  var winDir = votes.left === votes.right ? null : (votes.left > votes.right ? 'left' : 'right');
+  if (!winDir) { /* tie = straight */ }
+  else {
+    state.lateral = Math.max(-1, Math.min(1, state.lateral + (winDir === 'left' ? -SETTINGS.nudgeAmount : SETTINGS.nudgeAmount)));
+    pushFeed(null, winDir === 'left' ? '⬅️ Chat steers LEFT' : '➡️ Chat steers RIGHT');
+    Object.keys(voters).forEach(function (name) {
+      if (voters[name].dir !== winDir) return;
+      DEPTH.winSteers[name] = (DEPTH.winSteers[name] || 0) + 1;
+      if (DEPTH.winSteers[name] >= 3 && DEPTH.winSteers[name] > DEPTH.coPilotWins) {
+        var isNew = DEPTH.coPilot !== name;
+        DEPTH.coPilot = name; DEPTH.coPilotWins = DEPTH.winSteers[name];
+        if (isNew) {
+          showBanner('🧭 ' + name + ' is CO-PILOT — their steer vote counts ×2!', 3000);
+          say('Co-pilot ' + name + '! 🧭', 1800);
+          pushFeed(null, '🧭 ' + name + ' earned CO-PILOT (×2 vote)');
+        }
+      }
+    });
+    renderDepth();
+  }
   votes = { left: 0, right: 0 };
   voters = Object.create(null);
   renderVotes();
@@ -1327,6 +1451,7 @@ function draw() {
   // hero
   var track = roadAt(state.phoneX);
   var phoneRot = track.pitch + bank;
+  if (now < DEPTH.flipUntil) phoneRot -= ((now - DEPTH.flipStart) / 700) * Math.PI * 2; // backflip
   var phoneScreenY;
   if (state.phase === 'falling') {
     phoneRot = visualMotion.matches ? 0 : state.fallT * 4.4;
@@ -1356,13 +1481,13 @@ function draw() {
   var label = '🏁 ' + TikLive.fmtNum(dist) + ' px to the flag';
   var dw = ctx.measureText(label).width + 52;
   ctx.fillStyle = 'rgba(10,30,66,.78)';
-  roundRect(36, 412, dw, 60, 30); ctx.fill();
+  roundRect(36, 592, dw, 60, 30); ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 3; ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
-  ctx.fillText(label, 62, 452);
+  ctx.fillText(label, 62, 632);
   // course progress dots
   for (var d = 0; d < SETTINGS.courseCount; d++) {
-    var dx = 52 + d * 34, dy = 506;
+    var dx = 52 + d * 34, dy = 688;
     circ(dx, dy, d + 1 === state.course ? 13 : 9,
       d + 1 < state.course ? '#4ade80' : d + 1 === state.course ? '#facc15' : 'rgba(255,255,255,.55)');
     if (d + 1 === state.course) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.arc(dx, dy, 13, 0, 6.2832); ctx.stroke(); }
@@ -1389,8 +1514,8 @@ function tick() {
     state.runTimeMs += dt * 1000;
     var moving = state.battery > 0;
     if (moving) {
-      state.battery = Math.max(0, state.battery - SETTINGS.batteryDrainPerSec * dt);
-      var target = state.battery < SETTINGS.lowBatteryWarn ? SETTINGS.lowBatterySpeed : SETTINGS.baseSpeed;
+      state.battery = Math.max(0, state.battery - (DEPTH.mode === 'normal' ? SETTINGS.batteryDrainPerSec : MODES[DEPTH.mode].drain) * dt);
+      var target = state.battery < SETTINGS.lowBatteryWarn ? SETTINGS.lowBatterySpeed : (DEPTH.mode === 'normal' ? SETTINGS.baseSpeed : MODES[DEPTH.mode].speed);
       if (now < state.boostUntil) target = Math.max(target, 260);
       state.speed = target;
       state.phoneX += state.speed * dt;
@@ -1403,6 +1528,19 @@ function tick() {
         lowBeepAt = now;
         TikLive.audio.beep(880, 120);
       }
+      // clean-jump streak: gap -> island landing without falling
+      var segNow = segAt(state.phoneX);
+      if (!segNow) DEPTH.wasInGap = true;
+      else if (DEPTH.wasInGap) {
+        DEPTH.wasInGap = false; DEPTH.cleanJumps++; DEPTH.jumpStreak++;
+        var jumpBonus = Math.min(6, 2 * DEPTH.jumpStreak);
+        state.battery = Math.min(100, state.battery + jumpBonus);
+        addStyle(15);
+        pushFeed(null, '🦘 Clean jump ×' + DEPTH.jumpStreak + '! +' + jumpBonus + '% battery');
+        say('Clean jump! 🦘', 1300); spawnFx('star', 330, roadAt(state.phoneX).y - 300, 10, '#4ade80');
+        if (Date.now() < DEPTH.flipUntil) awardGapFlip(DEPTH.lastFlipper || 'chat');
+        renderDepth();
+      }
       // edge check
       var seg = segAt(state.phoneX);
       if (seg) {
@@ -1410,7 +1548,7 @@ function tick() {
         if (off > seg.half - 0.08 && now - state.nearMissAt > 3000) {
           state.nearMissAt = now;
           TikLive.audio.beep(300, 200); // crowd gasp
-          pushFeed(null, '😮 Near miss!');
+          pushFeed(null, '😮 Near miss! +10 style'); addStyle(10);
         }
         if (off > seg.half) doFall('Steered off the edge!');
       } else {
@@ -1478,6 +1616,7 @@ setInterval(save, SETTINGS.saveIntervalMs);
     if (saved.coursesCleared) state.coursesCleared = saved.coursesCleared;
   }
   startCourse(1);
+  renderDepth();
   pushFeed(null, '📱 Phone Flip Parkour! Likes charge the battery, chat steers!');
   renderVotes();
   requestAnimationFrame(tick);
@@ -1494,7 +1633,16 @@ TikLive.registerGame(GAME_ID, {
       bestTimeSec: Math.round(state.bestTimeMs / 1000),
       falls: state.falls, resets: state.resets, wins: state.wins,
       coursesCleared: state.coursesCleared, likes: state.likes,
-      topLiker: state.topLiker, votesLeft: votes.left, votesRight: votes.right
+      topLiker: state.topLiker, votesLeft: votes.left, votesRight: votes.right,
+      style: DEPTH.style, flips: DEPTH.flips, gapFlips: DEPTH.gapFlips, lastFlipper: DEPTH.lastFlipper,
+      flipping: Date.now() < DEPTH.flipUntil, flipReadyInMs: Math.max(0, DEPTH.flipReadyAt - Date.now()),
+      driveMode: DEPTH.mode, speed: Math.round(state.speed),
+      drainRate: DEPTH.mode === 'normal' ? SETTINGS.batteryDrainPerSec : MODES[DEPTH.mode].drain,
+      modeVotes: { eco: Object.keys(DEPTH.modeVotes.eco).length, sport: Object.keys(DEPTH.modeVotes.sport).length, normal: Object.keys(DEPTH.modeVotes.normal).length },
+      guard: DEPTH.guardCount, guardNeed: DEPTH.guardNeed, guardReady: DEPTH.guardCount >= DEPTH.guardNeed,
+      resetsBlocked: DEPTH.resetsBlocked, coPilot: DEPTH.coPilot, coPilotWins: DEPTH.coPilotWins,
+      winSteers: Object.assign({}, DEPTH.winSteers),
+      cleanJumps: DEPTH.cleanJumps, jumpStreak: DEPTH.jumpStreak, inGap: !segAt(state.phoneX)
     };
   },
   reset: function () {
@@ -1503,6 +1651,13 @@ TikLive.registerGame(GAME_ID, {
     state.falls = 0; state.resets = 0; state.wins = 0; state.coursesCleared = 0;
     state.likes = 0; state.topLiker = null; state.topLikerCount = 0; likeCounts.clear();
     state.phase = 'run'; state.autoBalanceUntil = 0; state.boostUntil = 0; state.stallMs = 0;
+    DEPTH.style = 0; DEPTH.flips = 0; DEPTH.gapFlips = 0; DEPTH.lastFlipper = null;
+    DEPTH.flipUntil = 0; DEPTH.flipReadyAt = 0; DEPTH.styleMilestone = 0;
+    DEPTH.mode = 'normal'; DEPTH.modeVotes = { eco: {}, sport: {}, normal: {} };
+    DEPTH.guard = {}; DEPTH.guardCount = 0; DEPTH.resetsBlocked = 0;
+    DEPTH.winSteers = {}; DEPTH.coPilot = null; DEPTH.coPilotWins = 0;
+    DEPTH.cleanJumps = 0; DEPTH.jumpStreak = 0; DEPTH.wasInGap = false;
+    votes = { left: 0, right: 0 }; voters = Object.create(null); renderVotes(); renderDepth();
     document.getElementById('win-screen').classList.add('hidden');
     document.getElementById('stall-prompt').classList.add('hidden');
     startCourse(1);
@@ -1526,11 +1681,11 @@ window.__tikliveDemoSequence = [
 (function () {
   'use strict';
   var CFG = {
-  heroTop: 448, shape: 'streak', physics: 'rise', ambientDir: -1, likeY: 1250,
+  heroTop: 688, shape: 'streak', physics: 'rise', ambientDir: -1, likeY: 1250,
   colors: ['#38bdf8','#fde047','#f9a8d4','#ffffff'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: null, muteBtn: true,
-  teach: ['Tap LIKE = battery fuel!','Comment LEFT or RIGHT to steer!','Medium gift = auto-balance shield!','⚠️ Big gift RESETS to Course 1!'],
+  teach: ['Tap LIKE = battery fuel!','Comment LEFT or RIGHT to steer!','Comment FLIP for tricks · GUARD blocks a RESET!','⚠️ Big gift RESETS to Course 1!'],
   target: function(ev){ var t=(ev.text||'').toLowerCase();
     if (/left|⬅|👈/.test(t)||t==='l') return {x:250,y:900};
     if (/right|➡|👉/.test(t)||t==='r') return {x:830,y:900};

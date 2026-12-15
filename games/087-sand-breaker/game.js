@@ -134,7 +134,9 @@
     opts = opts || {};
     for (var i = 0; i < n; i++) {
       state.queue.push({ name: viewer.name, photoUrl: viewer.photoUrl || '',
-        gold: !!opts.gold });
+        gold: !!opts.gold,
+        wet: opts.wet !== undefined ? !!opts.wet
+          : (typeof D !== 'undefined' && D && D.sandMode === 'wet') }); // depth WET vote
     }
     credit(state.contributors, viewer, n);
     credit(state.roundContributors, viewer, n);
@@ -144,7 +146,7 @@
     if (state.phase !== 'digging' || !state.queue.length) return;
     var q = state.queue.shift();
     state.blocks.push({ id: state.nextBlockId++, name: q.name,
-      photoUrl: q.photoUrl, gold: q.gold, landedAt: now() });
+      photoUrl: q.photoUrl, gold: q.gold, wet: !!q.wet, landedAt: now() });
     TikLive.audio.thud();
     if (state.blocks.length >= SETTINGS.pileLimit) {
       renderAll();
@@ -156,8 +158,15 @@
   function digBlocks(index, count, source) {
     if (state.phase !== 'digging' || !state.blocks.length) return 0;
     index = Math.max(0, Math.min(index, state.blocks.length - 1));
-    var removed = state.blocks.splice(index, count);
-    if (!removed.length) return 0;
+    // depth WET vote: a wet block's first dig only cracks it dry
+    // (harder to dig, no combo credit); dry blocks dig as before.
+    var selected = state.blocks.slice(index, index + count);
+    var removed = [], cracked = 0;
+    for (var di = selected.length - 1; di >= 0; di--) {
+      if (selected[di].wet) { selected[di].wet = false; cracked++; }
+      else removed.unshift(state.blocks.splice(index + di, 1)[0]);
+    }
+    if (!removed.length && !cracked) return 0;
     state.dugThisRound += removed.length;
     state.totalDug += removed.length;
     var t = now();
@@ -166,7 +175,10 @@
     state.lastDigAt = t;
     swingShovel();
     TikLive.audio.pop();
-    if (source === 'streamer') {
+    if (source === 'streamer' && cracked && !removed.length) {
+      setMoment('💧 Wet sand! The dig only cracks it dry — dig again! ' +
+        state.blocks.length + ' left.');
+    } else if (source === 'streamer') {
       setMoment('⛏️ Dig! ' + removed.length + ' block' +
         (removed.length > 1 ? 's' : '') + ' cleared' +
         (state.combo > 2 ? ' — combo ×' + state.combo + '!' : '!') +
@@ -174,7 +186,8 @@
     }
     renderAll();
     checkCleared();
-    return removed.length;
+    if (typeof D !== 'undefined' && D) checkDump(); // depth comeback watch
+    return removed.length + cracked;
   }
   function checkCleared() {
     if (state.phase !== 'digging') return;
@@ -198,6 +211,7 @@
       state.blocks.push({ id: state.nextBlockId++, name: SETTINGS.tideName,
         photoUrl: '', gold: false, landedAt: 0 });
     }
+    if (typeof D !== 'undefined' && D) { D.dump = null; D.dumpUsed = false; } // depth: DUMP re-arms each round; charge/XP persist
     $('sdb-ceremony').classList.add('hidden');
     setMoment('🏖️ Round ' + round + ' — every comment buries the streamer in sand!');
     feed.push({ viewer: null, text: '🏖️ Round ' + round +
@@ -315,12 +329,12 @@
     }
     var t = now();
     field.innerHTML = state.blocks.map(function (b) {
-      return '<div class="sdb-block' + (b.gold ? ' gold' : '') +
+      return '<div class="sdb-block' + (b.gold ? ' gold' : '') + (b.wet ? ' wet' : '') +
         (t - b.landedAt < 350 ? ' fresh' : '') + '" data-id="' + b.id +
         '" title="Click to dig">' +
         TikLive.avatarHTML({ name: b.name, photoUrl: b.photoUrl }, 44) +
         '<span class="sdb-block-name">' + TikLive.escapeHtml(b.name) +
-        (b.gold ? ' ✨' : '') + '</span></div>';
+        (b.gold ? ' ✨' : '') + (b.wet ? ' 💧' : '') + '</span></div>';
     }).join('');
   }
   function renderLeaderboard() {
@@ -352,6 +366,275 @@
     state.contributors = saved.contributors || {};
     state.lastResult = saved.lastResult || null;
   }
+
+  /* ---- DEPTH PASS (bespoke sand-breaker; viewers drive depth, the
+     streamer's dig controls and auto-dig are untouched): DUNE charge
+     — plain chat (+3, 5s per-viewer gate) and DUNE pumps (+6, 5s),
+     likes (+1 per 10), gifts (+6/+10/+14 by tier), shares and
+     follows (+5) charge it; at 60-99 DUNE claims a DUNE SURGE
+     (claimer queues +8 gold-trimmed blocks through the never-drop
+     queue), at 100 unspent the TIDE WASHES IN (up to 8 landed
+     blocks washed away, floor 1, combo reset; queued blocks are
+     never touched). WET vs DRY sand vote, first to 3, switchable,
+     45s (wet: blocks queued while WET land wet — first dig only
+     cracks them dry, no combo credit; dry: every comment queues
+     +2 blocks instead of +1). SEAGULL RAID hazard: 3 distinct
+     viewers chanting GULL (or the periodic armed raid, crew 3+)
+     vs SCARE x3 distinct in 8s (+10 charge) or it bites (gulls
+     scatter up to 6 landed blocks, floor 1, charge -15, combo
+     reset). DUMP x3 comeback: when the streamer has nearly cleared
+     the field (<=4 landed, <=2 queued, 8+ dug) chat can DUMP x3
+     distinct — each voter queues +4 blocks (12 total) — once per
+     round, re-armed by the next round. A GOLDEN SHELL to claim
+     (SHELL: +5 gold blocks queued + shield vs the next tide wash
+     or gull bite) every 5 gifts. Beach Crew XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive)
+     and are intercepted BEFORE the any-comment block, so a depth
+     word drops no block itself (only a successful DUNE/SHELL/DUMP
+     effect queues blocks); inactive SCARE/DUMP/SHELL are no-ops.
+     Depth charge/XP/vote/shield/shells persist across rounds and
+     queued blocks still carry over; hazard/vote timers pause
+     during the celebration. ---- */
+  var CREW_KEY = '087-sand-breaker-crew';
+  var D = { charge: 0, duneClaims: 0, overflows: 0, overflowUntil: 0,
+    wetVotes: 0, dryVotes: 0, sandMode: null, sandUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, gullScare: null,
+    scareWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, gullBy: {}, gullVotes: 0,
+    dump: null, dumpWins: 0, dumpUsed: false,
+    goldenPending: 0, shellClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, duneAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Sand Sprat', 'Beach Regular', 'Dune Builder', 'Tide Rider', 'Sand Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Beach Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🐚 The golden shell shields the pile from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Wash/scatter landed blocks off the top, floor 1 so a penalty can
+  // never clear the field by itself; the queue is never touched.
+  function washBlocks(maxN) {
+    var n = Math.min(maxN, Math.max(0, state.blocks.length - 1));
+    if (n > 0) state.blocks.splice(state.blocks.length - n, n);
+    state.combo = 0;
+    return n;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌊 Dune charge hit 100 unspent — THE TIDE WASHES IN!' });
+      if (!consumeShield('tide wash')) {
+        var washed = washBlocks(8);
+        setMoment('🌊 TIDE WASH! ' + washed + ' blocks washed away — claim DUNE at 60-99!');
+        feed.push({ viewer: null, text: '🌊 Tide wash: ' + washed +
+          ' landed blocks washed away, combo reset (queued blocks safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkDump() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.dump || D.dumpUsed || state.phase !== 'digging') return;
+    if (state.blocks.length > 4 || state.queue.length > 2 || state.dugThisRound < 8) return;
+    D.dump = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🏖️ The field is nearly clear — chat comeback: DUMP x3 to dump 12 blocks back on!' });
+    renderDepth();
+  }
+  function startGull(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.gullScare = { by: {}, count: 0 };
+    D.gullBy = {}; D.gullVotes = 0;
+    setMoment('🐦 SEAGULL RAID! Gulls dive on the pile — chat SCARE x3 in 8s!');
+    feed.push({ viewer: null, text: '🐦 SEAGULL RAID' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SCARE x3 in 8s or the gulls scatter the pile!' });
+    renderDepth();
+  }
+  function gullBite() {
+    D.gullScare = null; D.hazardWins++;
+    if (consumeShield('seagull raid')) return;
+    var scattered = washBlocks(6);
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('🐦 The gulls scatter ' + scattered + ' blocks! Charge -15!');
+    feed.push({ viewer: null, text: '🐦 Gull bite: ' + scattered +
+      ' landed blocks scattered, dune charge -15, combo reset.' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.duneClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.wetVotes = 0; D.dryVotes = 0; D.sandMode = null; D.sandUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.gullScare = null;
+    D.scareWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.gullBy = {}; D.gullVotes = 0;
+    D.dump = null; D.dumpWins = 0; D.dumpUsed = false;
+    D.goldenPending = 0; D.shellClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.duneAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { dune: document.getElementById('d-dune'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.dune, '🌊 TIDE WASH!', 'd-bad');
+    else set(dEls.dune, D.charge >= 60 ? '🏜️ DUNE ' + D.charge + '!' : '🏜️ dune ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '💧WET ' + D.wetVotes + '·☀️DRY ' + D.dryVotes +
+      (D.sandMode === 'wet' ? ' 💧' : D.sandMode === 'dry' ? ' ☀️' : ''), D.sandMode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐦 SCARE ' + (D.gullScare ? D.gullScare.count : 0) + '/3', 'd-bad');
+    else if (D.dump) set(dEls.context, '🏖️ DUMP ' + D.dump.count + '/3!', 'd-ready');
+    else if (D.gullVotes > 0) set(dEls.context, '🐦 GULL ' + D.gullVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🐚 SHELL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🐚 golden shield up', 'd-ready');
+    else set(dEls.context, '🐚 shell ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Beach Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'DUNE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.duneClaims++; awardXP(ev.viewer, 10);
+        queueBlocks(ev.viewer, 8, { gold: true });
+        burst('🏜️');
+        feed.push({ viewer: null, text: '🏜️ DUNE SURGE — ' + name +
+          ' queues +8 gold-trimmed blocks on the pile!' });
+        setMoment('🏜️ DUNE SURGE! ' + name + ' dumps +8 gold blocks!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.duneAt[name] || 0) >= 5000) {
+        D.duneAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🏜️ piles the dune — ' +
+          (D.charge + 6) + '/60 (DUNE surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'WET' || word === 'DRY') {
+      var vside = word === 'WET' ? 'wet' : 'dry';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'wet') D.wetVotes--; else if (prev === 'dry') D.dryVotes--;
+        D.voters[name] = vside;
+        if (vside === 'wet') D.wetVotes++; else D.dryVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'wet' ? '💧 WET' : '☀️ DRY') +
+          ' — WET ' + D.wetVotes + ' · DRY ' + D.dryVotes +
+          ' (first to 3 sets the sand).' });
+        if (D.wetVotes >= 3 || D.dryVotes >= 3) {
+          D.sandMode = D.wetVotes >= 3 ? 'wet' : 'dry';
+          D.sandUntil = Date.now() + 45000;
+          D.wetVotes = 0; D.dryVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.sandMode === 'wet'
+            ? '💧 WET sand for 45s — new blocks land wet, first dig only cracks them dry!'
+            : '☀️ DRY sand for 45s — every comment queues +2 blocks!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'GULL') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐦 the gulls are calm — no raid right now.' });
+      else if (!D.gullBy[name]) {
+        D.gullBy[name] = 1; D.gullVotes++;
+        if (D.gullVotes >= 3) startGull(name);
+        else feed.push({ viewer: ev.viewer, text: '🐦 GULL ' + D.gullVotes +
+          '/3 — the crowd is calling the seagulls in!' });
+      }
+    } else if (word === 'SCARE') {
+      if (Date.now() < D.hazardUntil && D.gullScare && !D.gullScare.by[name]) {
+        D.gullScare.by[name] = 1; D.gullScare.count++;
+        awardXP(ev.viewer, 5);
+        if (D.gullScare.count >= 3) {
+          D.hazardUntil = 0; D.gullScare = null; D.scareWins++;
+          setMoment('🐦 Scared off! The gulls scatter empty-beaked!');
+          feed.push({ viewer: null, text: '🐦 SCARE — chat scares the gulls off, +10 dune charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🐦 SCARE ' + D.gullScare.count + '/3 — scare the gulls!' });
+      }
+    } else if (word === 'DUMP') {
+      if (D.dump && !D.dump.by[name]) {
+        D.dump.by[name] = 1; D.dump.count++;
+        D.dump.voters.push({ name: name, photoUrl: ev.viewer.photoUrl || '' });
+        awardXP(ev.viewer, 10);
+        if (D.dump.count >= 3) {
+          var voters = D.dump.voters;
+          D.dump = null; D.dumpUsed = true; D.dumpWins++;
+          voters.forEach(function (v) { queueBlocks(v, 4); });
+          burst('🏖️');
+          feed.push({ viewer: null, text: '🏖️ DUMP — chat comeback! ' +
+            voters.map(function (v) { return v.name; }).join(', ') +
+            ' each dump +4 blocks back on the field!' });
+          setMoment('🏖️ DUMP! Chat piles 12 blocks back on!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🏖️ DUMP ' + D.dump.count + '/3 — dump the sand back!' });
+      }
+    } else if (word === 'SHELL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.shellClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        queueBlocks(ev.viewer, 5, { gold: true });
+        burst('🐚');
+        feed.push({ viewer: null, text: '🐚 ' + name +
+          ' claims the GOLDEN SHELL — +5 gold blocks queued, and its shine shields the pile from the next tide wash or gull raid.' });
+        setMoment('🐚 GOLDEN SHELL! ' + name + ' takes the golden shell!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic gull raid, hazard expiry, sand expiry, dump watch;
+  // timers pause during the celebration so a round break eats nothing
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'celebration') {
+      if (D.hazardUntil) D.hazardUntil += 250;
+      if (D.sandUntil) D.sandUntil += 250;
+      D.nextHazardAt += 250;
+      renderDepth();
+      return;
+    }
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startGull(null);
+    if (D.gullScare && t >= D.hazardUntil) gullBite();
+    if (D.sandMode && t >= D.sandUntil) { D.sandMode = null; D.sandUntil = 0; }
+    checkDump();
+    renderDepth();
+  }, 250);
 
   // ------------------------------------------------------------ streamer input
   function streamerDig(index, charged) {
@@ -392,10 +675,19 @@
   TikLive.on('comment', function (ev) {
     human(ev);
     state.totalComments++;
+    // depth words are intercepted BEFORE the any-comment block
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['DUNE', 'WET', 'DRY', 'GULL', 'SCARE', 'DUMP', 'SHELL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     if (!state.cooldowns.check('comment:' + ev.viewer.name,
         SETTINGS.commentCooldownMs)) return;
-    queueBlocks(ev.viewer, SETTINGS.blocksPerComment);
-    feed.push({ viewer: ev.viewer, text: '💬 +1 sand block! 🧱' });
+    var perComment = SETTINGS.blocksPerComment + (D.sandMode === 'dry' ? 1 : 0); // depth DRY vote
+    queueBlocks(ev.viewer, perComment);
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges dune
+    }
+    feed.push({ viewer: ev.viewer, text: '💬 +' + perComment + ' sand block' + (perComment > 1 ? 's (DRY!)' : '') + '! 🧱' });
     setMoment('🧱 ' + ev.viewer.name + ' drops a sand block — pile at ' +
       state.blocks.length + '/' + SETTINGS.pileLimit + '!');
     renderAll();
@@ -404,6 +696,7 @@
     human(ev);
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(10, Math.floor(n / 10))); // depth: likes charge dune
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerBlock);
@@ -441,6 +734,16 @@
       feed.push({ viewer: ev.viewer, text: '🎁 small gift — +' + n + ' blocks! 🧱' });
       setMoment('🎁 ' + ev.viewer.name + ' adds ' + n + ' sand blocks!');
     }
+    // depth: gifts charge dune, earn XP, drop golden shells
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🐚 Every 5th gift drops a GOLDEN SHELL — first SHELL takes it (+5 gold blocks, shield).' });
+    }
+    renderDepth();
     renderAll(); save();
   });
   TikLive.on('share', function (ev) {
@@ -454,6 +757,7 @@
     setMoment('🔁 ' + ev.viewer.name + ' shares — +' + SETTINGS.shareBlocks +
       ' sand blocks!');
     TikLive.audio.pop();
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge dune
     renderAll();
   });
   TikLive.on('follow', function (ev) {
@@ -465,6 +769,7 @@
     setMoment('➕ ' + ev.viewer.name + ' follows — gold-trimmed blocks incoming! ✨');
     TikLive.audio.chaChing();
     burst('✨');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge dune
     renderAll();
   });
   TikLive.on('join', function (ev) {
@@ -637,6 +942,7 @@
     if (b.gold) { g.addColorStop(0, '#fef08a'); g.addColorStop(0.55, '#facc15'); g.addColorStop(1, '#d97706'); }
     else { g.addColorStop(0, ['#fde68a', '#fef3c7', '#fcd34d'][h % 3]); g.addColorStop(0.6, '#fbbf24'); g.addColorStop(1, '#d97706'); }
     rr(0, 6, BW, BH - 6, 14); cx.fillStyle = g; cx.fill();
+    if (b.wet) { rr(0, 6, BW, BH - 6, 14); cx.fillStyle = 'rgba(2,132,199,.48)'; cx.fill(); } // depth WET
     cx.lineWidth = b.gold ? 5 : 3; cx.strokeStyle = b.gold ? '#fff7ed' : 'rgba(146,64,14,.8)'; cx.stroke();
     if (b.gold) { cx.shadowColor = 'rgba(250,204,21,.95)'; cx.shadowBlur = 18 + Math.sin(t * 5 + i) * 7; rr(0, 6, BW, BH - 6, 14); cx.stroke(); cx.shadowBlur = 0; }
     // top face + bevel
@@ -660,7 +966,7 @@
     } else avatar(BW / 2, 36, 23, b.name, b.photoUrl);
     // name plate
     rr(7, BH - 34, BW - 14, 24, 12); cx.fillStyle = 'rgba(69,26,3,.82)'; cx.fill();
-    var label = b.name.replace(/\s*🌊$/, '') + (b.gold ? ' ✨' : '');
+    var label = b.name.replace(/\s*🌊$/, '') + (b.gold ? ' ✨' : '') + (b.wet ? ' 💧' : '');
     var fs = 19; cx.font = '900 ' + fs + 'px system-ui, sans-serif';
     while (cx.measureText(label).width > BW - 26 && fs > 11) { fs--; cx.font = '900 ' + fs + 'px system-ui, sans-serif'; }
     txt(label, BW / 2, BH - 21, fs, b.gold ? '#fde047' : '#fff7ed');
@@ -947,8 +1253,10 @@
         blocksOnField: state.blocks.length, pileLimit: SETTINGS.pileLimit,
         queueLength: state.queue.length,
         blocks: state.blocks.map(function (b) {
-          return { name: b.name, gold: b.gold };
+          return { name: b.name, gold: b.gold, wet: !!b.wet };
         }),
+        queuedGold: state.queue.filter(function (q) { return q.gold; }).length,
+        queuedWet: state.queue.filter(function (q) { return q.wet; }).length,
         dugThisRound: state.dugThisRound, totalDug: state.totalDug,
         combo: state.combo,
         streamerWins: state.streamerWins, chatWins: state.chatWins,
@@ -957,17 +1265,37 @@
         contributors: Object.keys(state.contributors).map(function (n) {
           return { name: n, blocks: state.contributors[n].blocks };
         }).sort(function (a, b) { return b.blocks - a.blocks; }),
-        autoDigEnabled: SETTINGS.autoDigEnabled,
+        autoDigEnabled: SETTINGS.autoDigEnabled, autoDigMs: SETTINGS.autoDigMs,
+        chargedDigBlocks: SETTINGS.chargedDigBlocks, digPower: SETTINGS.digPower,
         autoDigPaused: now() < state.autoDigPausedUntil,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, duneClaims: D.duneClaims, overflows: D.overflows,
+        wetVotes: D.wetVotes, dryVotes: D.dryVotes, sandMode: D.sandMode,
+        sandRemainingMs: D.sandMode ? Math.max(0, D.sandUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        gullScare: D.gullScare ? D.gullScare.count : null,
+        scareWins: D.scareWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        gullVotes: D.gullVotes,
+        dump: D.dump ? D.dump.count : null,
+        dumpWins: D.dumpWins, dumpUsed: D.dumpUsed,
+        goldenPending: D.goldenPending, shellClaims: D.shellClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
       state = freshState();
       $('sdb-last').textContent = '🏖️ No round finished yet — chat piles the sand, the streamer digs it clear!';
       store.clear();
+      resetDepthAll();
       startRound(1);
     }
   });
@@ -979,7 +1307,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "sdb-scene", "cta": "sdb-cta", "board": "sdb-leaderboard", "colors": ["#fbbf24", "#fde68a", "#fb923c", "#ffffff", "#38bdf8"], "shape": "tile", "scale": 466, "combo": "🏖️ BURY STREAK", "prompt": "💬 Every comment <b>buries the streamer</b> in a sand block with your name!<small>🎁 small +5 · medium +15 cluster · large +40 SANDSTORM · streamer digs to survive</small>", "teach": ["💬 Comment — a sand block with YOUR name drops", "🏖️ Bury the streamer before they dig clear!", "🎁 Large gift = 🌪️ SANDSTORM of 40 blocks!"], "giftText": {"small": "🏖️ {name}: +5 BLOCKS!", "medium": "🧱 {name} dumps a +15 cluster!", "large": "🌪️ {name}: SANDSTORM +40!!"}, "socialText": {"share": "🏖️ {name}: +3 blocks!", "follow": "✨ {name}: +5 GOLD blocks!"},hero:function(s){return ['🧱 BLOCKS TO BURY HIM',Math.max(0,s.pileLimit-s.blocksOnField),'','pile '+s.blocksOnField+'/'+s.pileLimit+' · ⛏️ dug '+s.dugThisRound+' · score '+s.streamerWins+'–'+s.chatWins]},tension:function(s){if(s.phase!=='digging')return null;var left=s.pileLimit-s.blocksOnField;if(left>0&&left<=5)return '⚠️ ONLY '+left+' BLOCKS FROM BURIED — COMMENT NOW!';if(s.queueLength>=10&&s.blocksOnField>=s.pileLimit*0.6)return '🌧️ '+s.queueLength+' BLOCKS RAINING DOWN!';if(s.blocksOnField<=3&&s.dugThisRound>5)return '⛏️ ALMOST CLEAR — CHAT, PILE IT BACK UP!';return null},recap:function(p,s){if(p.phase==='digging'&&s.phase!=='digging')return '🎉 RECAP: Round '+s.round+' over! Top burier '+(s.topBurier||'—')+' · dug '+s.dugThisRound+' · score streamer '+s.streamerWins+' – chat '+s.chatWins;return null}};
+  var C = {"scene": "sdb-scene", "cta": "sdb-cta", "board": "sdb-leaderboard", "colors": ["#fbbf24", "#fde68a", "#fb923c", "#ffffff", "#38bdf8"], "shape": "tile", "scale": 466, "combo": "🏖️ BURY STREAK", "prompt": "💬 Every comment <b>buries the streamer</b> in a sand block with your name!<small>🎁 small +5 · medium +15 · large +40 SANDSTORM · 🏜️ DUNE 60-99 · 🐦 SCARE x3 · 🐚 SHELL</small>", "teach": ["💬 Comment — a sand block with YOUR name drops", "🏖️ Bury the streamer before they dig clear!", "🎁 Large gift = 🌪️ SANDSTORM of 40 blocks!"], "giftText": {"small": "🏖️ {name}: +5 BLOCKS!", "medium": "🧱 {name} dumps a +15 cluster!", "large": "🌪️ {name}: SANDSTORM +40!!"}, "socialText": {"share": "🏖️ {name}: +3 blocks!", "follow": "✨ {name}: +5 GOLD blocks!"},hero:function(s){return ['🧱 BLOCKS TO BURY HIM',Math.max(0,s.pileLimit-s.blocksOnField),'','pile '+s.blocksOnField+'/'+s.pileLimit+' · ⛏️ dug '+s.dugThisRound+' · score '+s.streamerWins+'–'+s.chatWins]},tension:function(s){if(s.phase!=='digging')return null;var left=s.pileLimit-s.blocksOnField;if(left>0&&left<=5)return '⚠️ ONLY '+left+' BLOCKS FROM BURIED — COMMENT NOW!';if(s.queueLength>=10&&s.blocksOnField>=s.pileLimit*0.6)return '🌧️ '+s.queueLength+' BLOCKS RAINING DOWN!';if(s.blocksOnField<=3&&s.dugThisRound>5)return '⛏️ ALMOST CLEAR — CHAT, PILE IT BACK UP!';return null},recap:function(p,s){if(p.phase==='digging'&&s.phase!=='digging')return '🎉 RECAP: Round '+s.round+' over! Top burier '+(s.topBurier||'—')+' · dug '+s.dugThisRound+' · score streamer '+s.streamerWins+' – chat '+s.chatWins;return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

@@ -25,6 +25,34 @@ hearts.
   follower's audience character waves.
 - **Join** — takes an audience seat silently.
 
+## Depth pass (2026-12-15)
+
+One compact 48px strip under the header (scene grew 1462→1485px, not shrunk):
+
+- **Cupid Spark + `KISS`** — comments (+3, per-viewer 5s), likes, gifts,
+  shares and follows charge the spark. `KISS` at 60–99 fires Cupid's arrow
+  (+15 match); hitting 100 unspent is an **Awkward Silence** (−12 match).
+  Bonuses earned between dates bank into the next date's starting meter.
+- **`CANDLE` / `KARAOKE` vibe vote** — first side to 3 votes sets the vibe
+  for 45s: candlelit slows match-meter decay, karaoke doubles likes.
+- **The Ex Walks In** — periodic hazard during a date (also chat-summoned
+  with `EX`, 20s cooldown) drains the meter; `DOOR` ×3 distinct viewers
+  shows the ex out (+5 match). Uncountered in 15s: −10 match.
+- **`CHANCE` ×3 comeback** — when the meter fades to 20 or below, three
+  distinct `CHANCE` comments give the couple a second chance (+12 match,
+  once per date).
+- **Golden Rose** — every 5th gift drops one; first `ROSE` claims +10 match.
+- **Cupid Crew ranks** — XP for comments/votes/gifts/saves and for the
+  daters themselves; Audience Guest → Matchmaker → Cupid → Love Guru →
+  Legend of Love, persisted in localStorage.
+
+Depth words are exact-match only (`kiss please` stays a normal comment) and
+never collide with `DATE`/`ME`. Also fixed: a lone `DATE` volunteer was
+consumed by `pickDaters` before a pair existed, so no date could ever start;
+the volunteer now stays queued until a second arrives.
+Proof: `node tests/depth-040.mjs` — 34/34, screenshots
+`tests/screenshots/depth/040-{idle,feature,ex,chance,flood,phone}.png`.
+
 ## The loop
 
 Two volunteers take the seats → 5s intro (spotlight, names shown;

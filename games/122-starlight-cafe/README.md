@@ -108,3 +108,35 @@ cast/stage life (Mochi whiskers/tail/blink/cup steam, Bolt spinning
 turntable + speaker rings, Fern cymbal, Hoot spellbook page turns,
 string lights, audience phone torches). Keys: H help, L spotlight.
 AssemblyAI still $0 mock/Web Speech default; live path untested, no key.
+
+## Pass 5 depth (2026-12-15, local, not pushed)
+New systems (exact-match depth words intercepted before feed/vote/mini/
+duet/command handling — never queued, never in feed, never read aloud;
+checked against all commands + 24 song titles, "SONG electric" still
+title-requests): 🥛 FROTH charge (chat +3, gifts +6/+10/+14, likes
++1/10, follow/share +5, join +1, FROTH pumps +6 below 60; claim
+60–99 = queue jump front-or-banked +15 star +25 duet; 100 unclaimed =
+BOIL-OVER, star halved floored at 10, queue/tip/regulars safe);
+🎻 ACOUSTIC / 🎹 SYNTH first-to-3 switchable show-mood vote 45s
+(acoustic star ×1.25 + queue gap ×1.15, synth star ×0.85 + gap ×0.7);
+💨 STEAM LEAK hazard (HISS ×3 chant or periodic ~45s, queue paused 8s,
+VENT ×3 seals it +10 charge + front request golden, expiry −15
+charge/hype floored); ↩ REFILL ×3 lifts back-of-queue requester to
+front golden, once per rush, re-armed by finale or queue drain;
+🫘 GOLDEN BEAN every 5 gifts, BEAN claims boil-over shield + queue
+jump; 🎬 backstage Crew XP (depth verbs only — vote 2, vent 5,
+froth/refill 10, bean 15; ranks Froth Rookie → Barista Buddy →
+Stagehand → Show Runner → Café Producer, persisted; distinct from
+regulars loyalty/badges which already cover chat/gift points).
+One 48px depth strip under the prompt (stage/avatar unshrunk).
+VIP/MVP fix (measured flood): header was 490px (engine button sizing
+inflated controls, tip row wrapped), legend y500–551, MVP y561–620,
+VIP card y457–902 = 774×59px overlap with MVP hiding the fan name.
+Header rows restored to designed size (369px, legend y379–430, MVP
+y440–499), VIP is now a compact banner at top 706 below queue ticker
+(y696–917 measured, 0px overlap with MVP/legend/queue), side-shifted
+right when a vote/mini/board/help card is up; event chip to right
+rail under cast, feed below it, subtitle clamped to 3 lines clear of
+prompt/strip, walk-ins parade lower so labels clear the strip.
+Proof: tests/depth-122.mjs, screenshots tests/screenshots/depth/122-*.png.
+AssemblyAI still $0 mock/Web Speech default; live path untested, no key.

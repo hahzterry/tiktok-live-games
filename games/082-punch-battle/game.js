@@ -320,6 +320,7 @@
     state.phaseEndsAt = now() + SETTINGS.introMs;
     state.hp = { 1: SETTINGS.fighterHealth, 2: SETTINGS.fighterHealth };
     state.hype = { 1: 0, 2: 0 };
+    if (typeof D !== 'undefined' && D) { D.corner = null; D.cornerTarget = null; D.cornerUsed = false; } // depth: CORNER re-arms each round
     $('pb-ceremony').classList.add('hidden');
     $('pb-last').textContent = '🥊 Round ' + state.round +
       ' — type 1 for RUBY or 2 for AZURE! Score ' +
@@ -467,11 +468,276 @@
     });
   }
 
+  /* ---- DEPTH PASS (bespoke punch-battle): crowd CHARGE — HAYMAKER
+     pumps the crowd (+6 charge, 5s per viewer) and plain chat (incl.
+     1/2 picks), likes, gifts, shares and follows also charge it; at
+     60-99 HAYMAKER claims the haymaker for the claimer's fighter
+     (+6 HP, cap 65 overheal, and 10 damage if mid-fight; an unsided
+     claimer auto-backs the trailing side, like a gift), at 100
+     unspent the crowd OVERCHARGES (both fighters winded -6 HP,
+     floor 1, never a K.O., and only mid-fight). JAB vs HOOK corner
+     style vote, first to 3, switchable, 45s (jab: shares/follows
+     charge double and a HAYMAKER claim heals +12; hook: likes charge
+     double and a HAYMAKER claim hits for 16). BOTTLE hazard: 3
+     distinct viewers chanting BOTTLE (or the periodic armed throw,
+     crew 3+) hurls a bottle into the ring vs DUCK x3 distinct in 8s
+     (+10 charge) or it smashes down (both fighters -8 HP, floor 1,
+     mid-fight only). CORNER x3 comeback: once a fighter trails by
+     20+ HP mid-fight, chat works their corner (+18 HP, cap 65),
+     once per round. A GOLDEN BELT to claim (BELT: claimer's fighter
+     +12 HP cap 65 + shield vs the next overcharge/bottle) every 5
+     gifts. Corner Crew XP ranks persisted in localStorage. All depth
+     words exact-match and none collide with 1/2; a depth word is a
+     command, not a punch, and unsided voters/duckers/corner crew
+     join in without being sided. Depth is live in every phase; a new
+     round re-arms CORNER only, crew/charge persist. ---- */
+  var CREW_KEY = '082-punch-battle-crew';
+  var D = { charge: 0, claims: 0, overflows: 0, overflowUntil: 0,
+    jabVotes: 0, hookVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, duck: null, duckWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, bottleBy: {}, bottleVotes: 0,
+    corner: null, cornerTarget: null, cornerWins: 0, cornerUsed: false,
+    goldenPending: 0, beltClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, pumpAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Cornerman', 'Cutman', 'Trainer', 'Ring Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Corner Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function windBoth(n) { // depth penalty: HP loss that never K.O.s (floor 1)
+    [1, 2].forEach(function (side) { state.hp[side] = Math.max(1, state.hp[side] - n); });
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏆 The golden belt shields the ring from the ' + reason + ' — nobody is winded.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔥 The crowd charge hit 100 unspent — it OVERCHARGES!' });
+      if (state.phase === 'fight' && !consumeShield('overcharge')) {
+        windBoth(6);
+        setMoment('🔥 OVERCHARGE! Both fighters winded -6 HP — claim HAYMAKER at 60-99!');
+        feed.push({ viewer: null, text: '🔥 Overcharge! Both fighters are winded (-6 HP, never a K.O.).' });
+        TikLive.audio.sad();
+        renderAll();
+      } else if (state.phase !== 'fight') {
+        feed.push({ viewer: null, text: '🔥 Overcharge fizzles between rounds — nobody is winded.' });
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkCorner() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.corner || D.cornerUsed || state.phase !== 'fight') return;
+    var diff = Math.abs(state.hp[1] - state.hp[2]);
+    if (diff < 20) return;
+    D.corner = { by: {}, count: 0 };
+    D.cornerTarget = state.hp[1] < state.hp[2] ? 1 : 2;
+    feed.push({ viewer: null, text: '📣 ' + SETTINGS.fighterNames[D.cornerTarget] +
+      ' trails by ' + diff + ' HP — chat: CORNER x3 to work their corner!' });
+    renderDepth();
+  }
+  function startBottle(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.duck = { by: {}, count: 0 };
+    D.bottleBy = {}; D.bottleVotes = 0;
+    setMoment('🍾 A BOTTLE flies into the ring — chat DUCK x3 in 8s!');
+    feed.push({ viewer: null, text: '🍾 A BOTTLE is hurled into the ring' +
+      (caller ? ' (chanted in by ' + caller + ')' : '') + ' — chat: DUCK x3 in 8s or it smashes down!' });
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.claims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.jabVotes = 0; D.hookVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.duck = null;
+    D.duckWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.bottleBy = {}; D.bottleVotes = 0;
+    D.corner = null; D.cornerTarget = null; D.cornerWins = 0; D.cornerUsed = false;
+    D.goldenPending = 0; D.beltClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.pumpAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.charge, '🔥 OVERCHARGED!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '🥊 HAYMAKER ' + D.charge + '!' : '🥊 charge ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '👊JAB ' + D.jabVotes + '·🪝HOOK ' + D.hookVotes +
+      (D.mode === 'jab' ? ' 👊' : D.mode === 'hook' ? ' 🪝' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🍾 DUCK ' + (D.duck ? D.duck.count : 0) + '/3', 'd-bad');
+    else if (D.corner) set(dEls.context, '📣 CORNER ' + D.corner.count + '/3!', 'd-ready');
+    else if (D.bottleVotes > 0) set(dEls.context, '🍾 BOTTLE ' + D.bottleVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🏆 BELT ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏆 golden shield up', 'd-ready');
+    else set(dEls.context, '🏆 belt ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Corner Crew XP', '');
+  }
+  function claimSide(ev) { // sided claimer keeps their fighter; unsided auto-backs trailing, like a gift
+    return state.sides[ev.viewer.name] || pickSide(ev, trailingSide());
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'HAYMAKER') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.claims++; awardXP(ev.viewer, 10);
+        var side = claimSide(ev);
+        var heal = D.mode === 'jab' ? 12 : 6;
+        var dmg = D.mode === 'hook' ? 16 : 10;
+        state.hp[side] = Math.min(65, state.hp[side] + heal);
+        burst('🥊');
+        setMoment('🥊 HAYMAKER! ' + name + ' swings for ' + SETTINGS.fighterNames[side] +
+          ': +' + heal + ' HP' + (state.phase === 'fight' ? ', ' + dmg + ' damage!' : '!'));
+        feed.push({ viewer: null, text: '🥊 HAYMAKER — ' + name + ' claims the charge for ' +
+          SETTINGS.fighterNames[side] + ': +' + heal + ' HP' +
+          (state.phase === 'fight' ? ' and a ' + dmg + '-damage haymaker!' : ' (banked for the round)!') });
+        TikLive.audio.chaChing();
+        if (state.phase === 'fight') dealDamage(ev, side, dmg, 'HAYMAKER');
+        renderAll();
+      } else if (Date.now() - (D.pumpAt[name] || 0) >= 5000) {
+        D.pumpAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🥊 pumps up the crowd — charge ' + (D.charge + 6) + '/60 (HAYMAKER claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'JAB' || word === 'HOOK') {
+      var style = word === 'JAB' ? 'jab' : 'hook';
+      var prev = D.voters[name];
+      if (prev !== style) {
+        if (prev === 'jab') D.jabVotes--; else if (prev === 'hook') D.hookVotes--;
+        D.voters[name] = style;
+        if (style === 'jab') D.jabVotes++; else D.hookVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (style === 'jab' ? '👊 JAB' : '🪝 HOOK') +
+          ' — JAB ' + D.jabVotes + ' · HOOK ' + D.hookVotes + ' (first to 3 sets the corner style).' });
+        if (D.jabVotes >= 3 || D.hookVotes >= 3) {
+          D.mode = D.jabVotes >= 3 ? 'jab' : 'hook';
+          D.modeUntil = Date.now() + 45000;
+          D.jabVotes = 0; D.hookVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'jab'
+            ? '👊 JAB style for 45s — shares/follows charge double, HAYMAKER claims heal +12.'
+            : '🪝 HOOK style for 45s — likes charge double, HAYMAKER claims hit for 16.' });
+        }
+      }
+    } else if (word === 'BOTTLE') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🍾 security has the bottles locked down — not right now.' });
+      else if (!D.bottleBy[name]) {
+        D.bottleBy[name] = 1; D.bottleVotes++;
+        if (D.bottleVotes >= 3) startBottle(name);
+        else feed.push({ viewer: ev.viewer, text: '🍾 BOTTLE ' + D.bottleVotes + '/3 — the crowd wants a bottle thrown!' });
+      }
+    } else if (word === 'DUCK') {
+      if (Date.now() < D.hazardUntil && D.duck && !D.duck.by[name]) {
+        D.duck.by[name] = 1; D.duck.count++;
+        awardXP(ev.viewer, 5);
+        if (D.duck.count >= 3) {
+          D.hazardUntil = 0; D.duck = null; D.duckWins++;
+          setMoment('🍾 Bottle ducked — it clatters out of the ring, keep punching!');
+          feed.push({ viewer: null, text: '🦆 DUCK — both fighters duck, the bottle misses, +10 charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🦆 DUCK ' + D.duck.count + '/3 — duck the bottle!' });
+      }
+    } else if (word === 'CORNER') {
+      if (D.corner && state.phase === 'fight' && !D.corner.by[name]) {
+        D.corner.by[name] = 1; D.corner.count++;
+        awardXP(ev.viewer, 10);
+        if (D.corner.count >= 3) {
+          var target = D.cornerTarget;
+          D.corner = null; D.cornerTarget = null; D.cornerUsed = true; D.cornerWins++;
+          state.hp[target] = Math.min(65, state.hp[target] + 18);
+          burst('📣');
+          setMoment('📣 CORNER! Chat works ' + SETTINGS.fighterNames[target] + "'s corner: +18 HP!");
+          feed.push({ viewer: null, text: '📣 CORNER — chat lifts trailing ' +
+            SETTINGS.fighterNames[target] + ' with +18 HP of corner work!' });
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '📣 CORNER ' + D.corner.count + '/3 — work ' +
+          SETTINGS.fighterNames[D.cornerTarget] + "'s corner!" });
+      }
+    } else if (word === 'BELT') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.beltClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var bside = claimSide(ev);
+        state.hp[bside] = Math.min(65, state.hp[bside] + 12);
+        burst('🏆');
+        feed.push({ viewer: null, text: '🏆 ' + name + ' claims the GOLDEN BELT for ' +
+          SETTINGS.fighterNames[bside] + ' — +12 HP, and its shine shields the ring from the next overcharge or bottle.' });
+        setMoment('🏆 GOLDEN BELT! ' + name + ' raises the belt for ' + SETTINGS.fighterNames[bside] + '!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic bottle, hazard expiry, style expiry, corner watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startBottle(null);
+    if (D.duck && t >= D.hazardUntil) {
+      D.duck = null; D.hazardWins++;
+      if (state.phase === 'fight' && !consumeShield('bottle')) {
+        windBoth(8);
+        setMoment('🍾 The bottle smashes down — both fighters -8 HP!');
+        feed.push({ viewer: null, text: '🍾 The bottle smashes into the ring — both fighters -8 HP (never a K.O.)!' });
+        TikLive.audio.sad();
+        renderAll();
+      } else if (state.phase !== 'fight') {
+        feed.push({ viewer: null, text: '🍾 The bottle smashes harmlessly between rounds.' });
+      }
+    }
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkCorner();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var name = ev.viewer.name;
     ensureViewer(ev);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['HAYMAKER', 'JAB', 'HOOK', 'BOTTLE', 'DUCK', 'CORNER', 'BELT'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges the crowd
+    }
     var text = String(ev.text || '').trim();
     var pick = SETTINGS.sideKeywords[text];
     if (pick) {
@@ -498,6 +764,8 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(D.mode === 'hook' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'hook' ? 2 : 1))); // depth: likes charge (HOOK doubles)
     ensureViewer(ev);
     var side = state.sides[ev.viewer.name] || trailingSide();
     state.hype[side] += n;
@@ -527,6 +795,16 @@
     ensureViewer(ev);
     var tier = TikLive.tier(ev.coins);
     state.lastGifter = { name: ev.viewer.name, tier: tier };
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); } // depth: gifts charge + XP
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🏆 A GOLDEN BELT drops into the ring — chat BELT to claim it for your fighter!' });
+      setMoment('🏆 GOLDEN BELT in the ring — type BELT to claim it!');
+    }
+    renderDepth();
     var side = state.sides[ev.viewer.name];
     if (!side && SETTINGS.giftAutoSide) {
       side = pickSide(ev, trailingSide());
@@ -577,6 +855,7 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(D.mode === 'jab' ? 10 : 5); // depth: shares charge (JAB doubles)
     ensureViewer(ev);
     var side = state.sides[ev.viewer.name];
     if (side && state.phase === 'fight') {
@@ -594,6 +873,7 @@
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     ensureViewer(ev);
+    awardXP(ev.viewer, 5); addCharge(D.mode === 'jab' ? 10 : 5); // depth: follows charge (JAB doubles)
     var side = state.sides[ev.viewer.name];
     if (side && state.phase === 'fight') {
       feed.push({ viewer: ev.viewer, text: '➕ followed — heavy punch for ' +
@@ -1429,7 +1709,25 @@
         pendingHeavy: Object.keys(state.pendingHeavy),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, claims: D.claims, overflows: D.overflows,
+        jabVotes: D.jabVotes, hookVotes: D.hookVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        duck: D.duck ? D.duck.count : null,
+        duckWins: D.duckWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        bottleVotes: D.bottleVotes,
+        corner: D.corner ? D.corner.count : null, cornerTarget: D.cornerTarget,
+        cornerWins: D.cornerWins, cornerUsed: D.cornerUsed,
+        goldenPending: D.goldenPending, beltClaims: D.beltClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1438,6 +1736,7 @@
       $('pb-ceremony').classList.add('hidden');
       $('pb-last').textContent = '🥊 No punches yet — type 1 or 2, then every comment punches!';
       store.clear();
+      resetDepthAll();
       setMoment('🥊 Type 1 for RUBY or 2 for AZURE — then chat to punch!');
       renderAll();
     }
@@ -1450,7 +1749,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "pb-scene", "cta": "pb-cta", "board": "pb-leaderboard", "colors": ["#fde047", "#ef4444", "#3b82f6", "#ffffff", "#f97316"], "shape": "star", "scale": 392, "combo": "👊 PUNCH COMBO", "prompt": "💬 Type <b>1</b> for RUBY 🔴 or <b>2</b> for AZURE 🔵 — then every comment PUNCHES!<small>🎁 small = heavy 5 · medium = combo 15 · large = 🌟 SUPER 30 · ❤️ likes build combo flurries</small>", "teach": ["💬 Type <b>1</b> or <b>2</b> to pick your fighter", "👊 Every comment from your side throws a punch", "🎁 Big gift = 🌟 SUPER attack — watch the HP bars!"], "giftText": {"small": "👊 {name}: HEAVY PUNCH!", "medium": "💥 {name}: SPECIAL COMBO!", "large": "🌟 {name}: SUPER ATTACK!!"}, "socialText": {"share": "🥊 {name} throws a jab!", "follow": "👊 {name} is saving a HEAVY punch!"},hero:function(s){var lo=Math.min(s.hp[1],s.hp[2]);return ['❤️ LOWEST HP — KO WATCH',lo,' HP','🔴 RUBY '+s.hp[1]+' vs 🔵 AZURE '+s.hp[2]+' · round '+s.round]},tension:function(s){if(s.phase!=='fight')return null;var lo=Math.min(s.hp[1],s.hp[2]);if(lo<=5)return '💥 ONE PUNCH FROM A K.O.!!';if(s.hp[1]<=25&&s.hp[2]<=25)return '🔥 BOTH FIGHTERS ON THE ROPES!';if(Math.abs(s.hp[1]-s.hp[2])<=3&&s.hp[1]<s.fighterHealth)return '⚔️ DEAD EVEN — NEXT COMBO DECIDES IT!';return null},recap:function(p,s){if(p.phase==='fight'&&(s.phase==='ko'||s.phase==='match-end')&&s.lastWinner){var top=s.punchers[0];return '🏆 RECAP: '+(s.lastWinner.side===1?'🔴 RUBY':s.lastWinner.side===2?'🔵 AZURE':'DRAW')+' takes it by '+s.lastWinner.how+'! Top puncher '+(top?top.name+' ('+top.damage+' dmg)':'—')+' · wins '+s.wins[1]+'–'+s.wins[2]}return null}};
+  var C = {"scene": "pb-scene", "cta": "pb-cta", "board": "pb-leaderboard", "colors": ["#fde047", "#ef4444", "#3b82f6", "#ffffff", "#f97316"], "shape": "star", "scale": 392, "combo": "👊 PUNCH COMBO", "prompt": "💬 Type <b>1</b> for RUBY 🔴 or <b>2</b> for AZURE 🔵 — then every comment PUNCHES!<small>🎁 small = heavy 5 · medium = combo 15 · large = 🌟 SUPER 30 · 🥊 HAYMAKER at 60+ charge · 🦆 DUCK the bottle · 🏆 BELT every 5 gifts</small>", "teach": ["💬 Type <b>1</b> or <b>2</b> to pick your fighter", "👊 Every comment from your side throws a punch", "🎁 Big gift = 🌟 SUPER attack — watch the HP bars!"], "giftText": {"small": "👊 {name}: HEAVY PUNCH!", "medium": "💥 {name}: SPECIAL COMBO!", "large": "🌟 {name}: SUPER ATTACK!!"}, "socialText": {"share": "🥊 {name} throws a jab!", "follow": "👊 {name} is saving a HEAVY punch!"},hero:function(s){var lo=Math.min(s.hp[1],s.hp[2]);return ['❤️ LOWEST HP — KO WATCH',lo,' HP','🔴 RUBY '+s.hp[1]+' vs 🔵 AZURE '+s.hp[2]+' · round '+s.round]},tension:function(s){if(s.phase!=='fight')return null;var lo=Math.min(s.hp[1],s.hp[2]);if(lo<=5)return '💥 ONE PUNCH FROM A K.O.!!';if(s.hp[1]<=25&&s.hp[2]<=25)return '🔥 BOTH FIGHTERS ON THE ROPES!';if(Math.abs(s.hp[1]-s.hp[2])<=3&&s.hp[1]<s.fighterHealth)return '⚔️ DEAD EVEN — NEXT COMBO DECIDES IT!';return null},recap:function(p,s){if(p.phase==='fight'&&(s.phase==='ko'||s.phase==='match-end')&&s.lastWinner){var top=s.punchers[0];return '🏆 RECAP: '+(s.lastWinner.side===1?'🔴 RUBY':s.lastWinner.side===2?'🔵 AZURE':'DRAW')+' takes it by '+s.lastWinner.how+'! Top puncher '+(top?top.name+' ('+top.damage+' dmg)':'—')+' · wins '+s.wins[1]+'–'+s.wins[2]}return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

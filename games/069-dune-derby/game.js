@@ -294,6 +294,7 @@
       ' mode) — comment ME to join!');
     feed.push({ viewer: null, text: animal() + ' Race #' + state.raceNumber +
       ' lobby open — ' + state.mode + ' mode!' });
+    resetSessionDepth(); // depth: fresh dust/vote/storm/caravan/saddle/shield each race (crew XP persists)
     renderAll(); save();
   }
 
@@ -388,9 +389,259 @@
     state.raceNumber = saved.raceNumber || 1;
   }
 
+  /* ---- DEPTH PASS (bespoke dune-derby): DUST charge — GALLOP taps the
+     dust up (+6 dust, 5s per-viewer) and normal chat/likes/gifts/shares/
+     follows also charge it; at 60-99 GALLOP is a dust surge for the
+     claimer (medium surge +10m, capped short of the line), at 100 unspent
+     a DUST DEVIL blows the leader back 8m. OASIS vs MIRAGE vote, first
+     to 3, switchable, 45s (oasis: likes charge dust double; mirage:
+     shares/follows charge dust double). SANDSTORM hazard (periodic,
+     also chat-spotted STORM once 3+ derby crew stand, racing only) vs
+     SHADE x3 distinct in 8s (+10 dust) or the storm buries the leader
+     back 10m. CARAVAN x3 comeback: once the last racer trails 18m+
+     (or 2+ queue for next race) chat caravans them +14m, once per race.
+     A GOLDEN SADDLE to claim (SADDLE: free boost + shield vs the next
+     dust-devil/sandstorm penalty) every 5 gifts. Derby Crew XP ranks
+     persisted in localStorage. All depth words exact-match (no clash
+     with ME/HORSE/CAMEL), no-op on the podium (celebration guard); a
+     new race resets depth, crew persists. ---- */
+  var CREW_KEY = '069-dune-derby-crew';
+  var D = { dust: 0, dustClaims: 0, overflows: 0, overflowUntil: 0,
+    oasisVotes: 0, mirageVotes: 0, style: null, styleUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shade: null, shadeWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, stormCallers: {}, leaderPenalties: 0,
+    caravan: null, caravanTarget: null, caravanWins: 0, caravanUsed: false,
+    goldenPending: 0, saddleClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, dustAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Saddle Rookie', 'Dune Rider', 'Derby Pro', 'Caravan Captain', 'Desert Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Derby Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'lobby' || state.phase === 'racing'; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden saddle shields the field from the ' + reason + ' — the race holds.' });
+    renderDepth();
+    return true;
+  }
+  function penalizeLeader(m, reason) {
+    var lead = leader();
+    D.leaderPenalties++;
+    if (lead) lead.distance = Math.max(0, lead.distance - m);
+    feed.push({ viewer: null, text: '🌪️ ' + reason + (lead ? ' — ' + lead.name + ' is blown back ' + m + 'm!' : '!') });
+    renderAll();
+  }
+  function addDust(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.dust + n >= 100) {
+      D.dust = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '💨 The dust hit 100 unspent — DUST DEVIL across the track!' });
+      if (!consumeShield('dust devil')) penalizeLeader(8, 'A dust devil tears through the pack');
+    } else D.dust += n;
+    renderDepth();
+  }
+  function checkCaravan() {
+    if (typeof D === 'undefined' || !D) return;
+    if (state.phase !== 'racing' || D.caravan || D.caravanUsed) return;
+    var ranked = sortedRacers();
+    if (ranked.length < 2) return;
+    var gap = ranked[0].distance - ranked[ranked.length - 1].distance;
+    if (gap < 18 && state.nextRaceQueue.length < 2) return;
+    D.caravan = { by: {}, count: 0 };
+    D.caravanTarget = ranked[ranked.length - 1].name;
+    feed.push({ viewer: null, text: '🐪 ' + D.caravanTarget + ' trails the pack — chat: CARAVAN x3 to haul them +14m!' });
+    renderDepth();
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.shade = { by: {}, count: 0 };
+    if (caller) D.stormCallers[caller] = (D.stormCallers[caller] || 0) + 1;
+    setMoment('🌪️ SANDSTORM rolling in — chat SHADE x3 in 8s!');
+    feed.push({ viewer: null, text: '🌪️ A SANDSTORM rolls over the dunes' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: SHADE x3 in 8s or the leader is buried back 10m!' });
+    burst('🌪️');
+    renderDepth();
+  }
+  function resetSessionDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.dust = 0; D.overflowUntil = 0;
+    D.oasisVotes = 0; D.mirageVotes = 0; D.style = null; D.styleUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.shade = null; D.nextHazardAt = Date.now() + 50000;
+    D.caravan = null; D.caravanTarget = null; D.caravanUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.dustAt = {};
+    renderDepth();
+  }
+  function resetDepthAll() {
+    resetSessionDepth();
+    D.dustClaims = 0; D.overflows = 0;
+    D.hazards = 0; D.lastHazardAt = 0; D.shadeWins = 0; D.hazardWins = 0;
+    D.stormCallers = {}; D.leaderPenalties = 0;
+    D.caravanWins = 0; D.saddleClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { dust: document.getElementById('d-dust'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.dust, '💨 DUST DEVIL!', 'd-bad');
+    else set(dEls.dust, D.dust >= 60 ? '💨 GALLOP ' + D.dust + '!' : '💨 dust ' + D.dust + '/60',
+      D.dust >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌴OASIS ' + D.oasisVotes + '·🏜️MIRAGE ' + D.mirageVotes +
+      (D.style === 'oasis' ? ' 🌴' : D.style === 'mirage' ? ' 🏜️' : ''), D.style ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⛱️ SHADE ' + (D.shade ? D.shade.count : 0) + '/3', 'd-bad');
+    else if (D.caravan) set(dEls.context, '🐪 CARAVAN ' + D.caravan.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ SADDLE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ golden shield up', 'd-ready');
+    else set(dEls.context, '✨ saddle ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Derby Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: viewerObj(ev), text: animal() + ' podium time — hold that word for the next race.' }); return; }
+    if (word === 'GALLOP') {
+      if (D.dust >= 60) {
+        D.dust = 0; D.dustClaims++; awardXP(ev.viewer, 10);
+        var r = ensureRacerForBoost(ev);
+        if (r) {
+          applySurge(r, 'medium');
+          if (state.phase === 'racing')
+            r.distance = Math.min(SETTINGS.trackLengthM - 1, r.distance + 10);
+        }
+        setMoment('💨 GALLOP! ' + name + ' rides the dust surge!');
+        feed.push({ viewer: null, text: '💨 GALLOP — ' + name +
+          ' spends the dust on a surge for their ' + state.mode + '!' });
+        burst('💨');
+        TikLive.audio.beep(880, 300);
+        renderAll(); save();
+      } else if (Date.now() - (D.dustAt[name] || 0) >= 5000) {
+        D.dustAt[name] = Date.now();
+        feed.push({ viewer: viewerObj(ev), text: '💨 kicks up dust — dust ' + (D.dust + 6) + '/60 (GALLOP lands at 60-99).' });
+        addDust(6);
+      }
+    } else if (word === 'OASIS' || word === 'MIRAGE') {
+      var side = word === 'OASIS' ? 'oasis' : 'mirage';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'oasis') D.oasisVotes--; else if (prev === 'mirage') D.mirageVotes--;
+        D.voters[name] = side;
+        if (side === 'oasis') D.oasisVotes++; else D.mirageVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: viewerObj(ev), text: (side === 'oasis' ? '🌴 OASIS' : '🏜️ MIRAGE') +
+          ' — OASIS ' + D.oasisVotes + ' · MIRAGE ' + D.mirageVotes + ' (first to 3 sets the desert mood).' });
+        if (D.oasisVotes >= 3 || D.mirageVotes >= 3) {
+          D.style = D.oasisVotes >= 3 ? 'oasis' : 'mirage';
+          D.styleUntil = Date.now() + 45000;
+          D.oasisVotes = 0; D.mirageVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.style === 'oasis'
+            ? '🌴 OASIS mood for 45s — every like charges dust double, palm shade for all.'
+            : '🏜️ MIRAGE mood for 45s — every share/follow charges dust double, heat shimmer rising.' });
+        }
+      }
+    } else if (word === 'STORM') {
+      if (state.phase !== 'racing')
+        feed.push({ viewer: viewerObj(ev), text: '🌪️ no storm until the race is running.' });
+      else if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: viewerObj(ev), text: '🌪️ clear skies — gather 3 derby crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: viewerObj(ev), text: '🌪️ the dunes are calm — no storm right now.' });
+      else startStorm(name);
+    } else if (word === 'SHADE') {
+      if (Date.now() < D.hazardUntil && D.shade && !D.shade.by[name]) {
+        D.shade.by[name] = 1; D.shade.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shade.count >= 3) {
+          D.hazardUntil = 0; D.shade = null; D.shadeWins++;
+          setMoment('⛱️ Shade raised — the field weathers the sandstorm!');
+          feed.push({ viewer: null, text: '⛱️ SHADE — crew raises shade against the storm, the field stands, +10 dust.' });
+          addDust(10);
+        } else feed.push({ viewer: viewerObj(ev), text: '⛱️ SHADE ' + D.shade.count + '/3 — shade the field!' });
+      }
+    } else if (word === 'CARAVAN') {
+      if (D.caravan && !D.caravan.by[name]) {
+        D.caravan.by[name] = 1; D.caravan.count++;
+        awardXP(ev.viewer, 10);
+        if (D.caravan.count >= 3) {
+          var target = state.racers[D.caravanTarget];
+          var lead = leader();
+          if (target) target.distance = Math.min(lead ? lead.distance : target.distance + 14,
+            target.distance + 14);
+          D.caravan = null; D.caravanUsed = true; D.caravanWins++;
+          setMoment('🐪 CARAVAN! ' + D.caravanTarget + ' is hauled back into the race!');
+          feed.push({ viewer: null, text: '🐪 CARAVAN — chat hauls ' + D.caravanTarget + ' +14m back into contention!' });
+          burst('🐪');
+          renderAll(); save();
+        } else feed.push({ viewer: viewerObj(ev), text: '🐪 CARAVAN ' + D.caravan.count + '/3 — haul them back!' });
+      }
+    } else if (word === 'SADDLE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.saddleClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var sr = ensureRacerForBoost(ev);
+        if (sr) applySurge(sr, 'free');
+        setMoment('✨ ' + name + ' claims the GOLDEN SADDLE!');
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN SADDLE — a free boost, and its shine shields the field from the next dust devil or sandstorm.' });
+        burst('✨');
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic sandstorm, hazard expiry, desert-mood expiry, caravan watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (state.phase === 'racing' && Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startStorm(null);
+    if (D.shade && now >= D.hazardUntil) {
+      D.shade = null; D.hazardWins++;
+      if (!consumeShield('sandstorm')) {
+        setMoment('🌪️ The sandstorm buries the leader!');
+        penalizeLeader(10, 'The sandstorm buries the front of the pack');
+      }
+      save();
+    }
+    if (D.style && now >= D.styleUntil) { D.style = null; D.styleUntil = 0; }
+    checkCaravan();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['GALLOP', 'OASIS', 'MIRAGE', 'STORM', 'SHADE', 'CARAVAN', 'SADDLE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
     var text = String(ev.text || '').trim().toLowerCase();
     var words = text.split(/[^a-z]+/).filter(Boolean);
     // Mode switch between races (lobby / podium only).
@@ -411,6 +662,12 @@
       joinRace(ev);
       return;
     }
+    if (depthActive() && words.indexOf(SETTINGS.joinKeyword) === -1 &&
+        words.indexOf(SETTINGS.modeKeywords.horse) === -1 &&
+        words.indexOf(SETTINGS.modeKeywords.camel) === -1 &&
+        Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addDust(3); // depth: chat charges the dust
+    }
     var r = state.racers[ev.viewer.name];
     feed.push({ viewer: ev.viewer, text: r
       ? '📣 cheers their ' + state.mode + ' on!'
@@ -419,6 +676,8 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addDust(Math.min(D.style === 'oasis' ? 20 : 10,
+      Math.floor(n / 20) * (D.style === 'oasis' ? 2 : 1))); // depth: likes charge dust (OASIS doubles)
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerNudge);
@@ -440,6 +699,17 @@
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var tier = TikLive.tier(ev.coins);
+    if (depthActive()) { // depth: gifts charge dust, earn XP, drop golden saddles
+      if (tier === 'large') { awardXP(ev.viewer, 20); addDust(14); }
+      else if (tier === 'medium') { awardXP(ev.viewer, 8); addDust(10); }
+      else { awardXP(ev.viewer, 5); addDust(6); }
+      D.giftsSeen++;
+      if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+        D.goldenPending++;
+        feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN SADDLE — first SADDLE takes it (free boost + shield).' });
+      }
+      renderDepth();
+    }
     var r = ensureRacerForBoost(ev);
     if (!r) return;
     r.giftValue += ev.coins || 0;
@@ -465,10 +735,12 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addDust(D.style === 'mirage' ? 10 : 5); } // depth: shares charge dust (MIRAGE doubles)
     freeBoost(ev, '🔁', 'shared the derby');
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addDust(D.style === 'mirage' ? 10 : 5); } // depth: follows charge dust (MIRAGE doubles)
     freeBoost(ev, '➕', 'followed');
   });
   TikLive.on('join', function (ev) {
@@ -1331,11 +1603,31 @@
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        dust: D.dust, dustClaims: D.dustClaims, overflows: D.overflows,
+        oasisVotes: D.oasisVotes, mirageVotes: D.mirageVotes, style: D.style,
+        styleRemainingMs: D.style ? Math.max(0, D.styleUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        shade: D.shade ? D.shade.count : null,
+        shadeWins: D.shadeWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        leaderPenalties: D.leaderPenalties,
+        topStormCaller: (function () { var t = topOf(D.stormCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        caravan: D.caravan ? D.caravan.count : null, caravanTarget: D.caravanTarget,
+        caravanWins: D.caravanWins, caravanUsed: D.caravanUsed,
+        goldenPending: D.goldenPending, saddleClaims: D.saddleClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       bootAt = Date.now();
       $('dd-podium').classList.add('hidden');
       store.clear();

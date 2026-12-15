@@ -21,6 +21,38 @@ sabotages with crystal showers, avalanches and power cuts.
 - **Follow** — gem sparkle burst. **Share** — 25 diamonds vacuumed
   instantly. **Join** — welcome only.
 
+## Depth systems (chat commands)
+
+Six cave systems on top of the vacuum loop, all shown in the depth strip
+under the counter. Commands are exact comment words; they never drop a
+named diamond or burn the comment cooldown.
+
+- **💎 Crystal vein cycle** — suction multiplier rotates every 20–25s:
+  **RICH VEIN ×2** (25s, gold sparkles on the pile) → **HARD ROCK ×0.5**
+  (20s, grey wash — hold big gifts) → **GLITTER VEIN ×1.25** (25s). Applies
+  to the whole vacuum rate (base, likes, drones, tornado).
+- **🥚 Geode — comment `CRACK`** — at 75%, 50% and 25% of the mountain
+  left, a giant geode cracks open in the cave wall for 45s. First `CRACK`
+  vacuums 3% of the mountain (+15 miner XP); unclaimed, it seals shut.
+- **🌀 Filter clog — comment `FLUSH`** — gifts strain the vacuum filter
+  (small +6, medium +12, large +18; likes a trickle). At 70+ the machine
+  smokes and `FLUSH` bursts `clog × mountain × 0.0004 × vein` diamonds out
+  (+10 XP). Hit 100 unflushed and the filter **clogs**: suction halved
+  for 10s.
+- **⛏️ Miner ranks** — XP for everything (comment/like +1, follow/share
+  +5, gifts 5/10/20, CRACK +15, FLUSH +10, LIGHT +2, fork vote +3):
+  Pebble Picker → Gem Hunter (10) → Crystal Cutter (30) → Diamond Baron
+  (75) → Cave Legend (150). Persists across mountains; top miner in the
+  strip and on the win screen.
+- **🔦 Lantern comeback — comment `LIGHT`** — during a power cut, 5 unique
+  viewers commenting `LIGHT` restore power early (drones/tornado un-freeze
+  for the unused cut time). Duplicates don't count.
+- **🛤️ Cave fork vote — comment `LEFT` / `RIGHT`** — a crystal shower or
+  avalanche splits the cave (60s cooldown): 20s vote, resolves early at 5
+  votes, tie goes safe. **LEFT** = safe tunnel, vacuums 1% of the
+  mountain. **RIGHT** = gamble: 50% jackpot vein vacuums 6%, 50% cave-in
+  adds 3% back (capped at mountain size). Voters +3 XP either way.
+
 ## Win / mountains
 
 Objective: vacuum the mountain (100,000 diamonds) down to 0 — that is the
@@ -48,6 +80,8 @@ diamonds is greyed out, no error.
 ## Streamer controls
 
 Edit the `SETTINGS` object at the top of `game.js`: starting mountain size,
+depth knobs (vein phases, geode thresholds/window/bonus, clog per gift,
+flush threshold, lights needed, fork vote window/payouts),
 like → suction value, gift-tier mapping, power-cut duration, shop ladder
 (six vacuums, six upgrades, prices), auto-buy toggle, mute
 (`TikLive.audio.setMuted(true)` from the `?sim=1` panel).
@@ -56,6 +90,7 @@ like → suction value, gift-tier mapping, power-cut duration, shop ladder
 
 ```bash
 bash tests/run-all.sh 015-diamond-cave
+node tests/depth-015.mjs   # depth systems proof (vein/geode/clog/ranks/LIGHT/fork)
 ```
 
 Or open `http://127.0.0.1:8901/games/015-diamond-cave/?sim=1` and use the

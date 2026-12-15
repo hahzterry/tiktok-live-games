@@ -76,3 +76,16 @@
 
 /* PASS-7: one source per fact */
 #pp-santa-line{display:none!important} /* speech bubble carries santa lines */
+
+/* ==== DEPTH PASS: golden / jingle / grinch / vote / elf strip ==== */
+/* margin-top clears the engine legend+MVP+MOOD stack fixed above the scene */
+#depth-strip{margin:208px auto 0;max-width:1020px;background:linear-gradient(170deg,rgba(69,10,10,.94),rgba(20,83,45,.94));
+  border:2.5px solid rgba(251,191,36,.65);border-radius:18px;padding:9px 12px 8px;
+  box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.d-chip{font-size:21px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(251,191,36,.45);border-radius:999px;padding:2px 12px;white-space:nowrap}
+.d-chip.d-ready{color:#451a03;background:#facc15;border-color:#fff;animation:pp-cta-pulse 1s ease-in-out infinite alternate}
+.d-chip.d-bad{color:#fff;background:#16a34a;border-color:#bbf7d0}
+.d-cmds{text-align:center;font-size:20px;font-weight:700;color:#fde68a;margin-top:7px}
+.d-cmds b{color:#fff}

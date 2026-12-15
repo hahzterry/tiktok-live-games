@@ -57,3 +57,30 @@ Session strip shows verdicts / approved / banned / waiting / likes.
 Cast: Mya (instructor, cap + blazer + glasses, mouth animates while reading,
 stamp paw raised on card), Tilly the nervous turtle student (L plate, steering
 wheel, sweat drops), Felix the cool fox examiner (sunglasses, clipboard).
+
+## Depth pass (chat systems)
+- **🖋️ Ink charge:** STAMP pumps (+6), confessions (+3), gifts
+  (+6/+10/+14 by tier), likes (+1 per 10), follows/shares (+5) raise it.
+  At 60–99 STAMP claims the GOLDEN STAMP: queue priority 80 + golden
+  licence card (banked if you have not confessed yet). At 100 unspent
+  the INK BURSTS: next verdict delayed, location progress halved
+  (floored at 0) — verdict counts, queue, paid boosts and donator
+  totals are never touched.
+- **😺/😾 GENTLE vs STRICT vote:** first to 3 distinct, switchable, 45s.
+  GENTLE = verdict score +1, judging x1.15 slower; STRICT = score −1,
+  judging x0.7 faster.
+- **🛞 SKID hazard:** 3 distinct chanting SKID (or a periodic skid while
+  drivers wait) vs STEADY x3 in 8s (+10 ink, front driver golden) or it
+  bites (ink −15 floored, next verdict delayed). Judging pauses mid-skid.
+- **🔁 RETEST comeback:** opens at 4+ waiting, RETEST x3 lifts the
+  back-of-queue driver to priority 90 + golden, once per location.
+- **🛞 GOLDWHEEL:** a golden steering wheel to claim every 5 gifts —
+  priority 90 + golden card + shield vs the next ink burst/skid bite.
+- **🏆 Driving Crew XP ranks** (Learner → Head Instructor) in the one
+  48px depth strip, persisted in localStorage; reset clears them.
+  Depth words exact-match before confession enqueue and none is a
+  safe/chaos scoring keyword, so a depth word never queues, is never
+  read aloud and never gets a verdict by itself.
+- Proof: `node tests/depth-120.mjs` (46 checks), screenshots
+  `tests/screenshots/depth/120-*.png`. Scene height unchanged 1357px
+  (1311px with the 2-line flavour banner — both states before/after).

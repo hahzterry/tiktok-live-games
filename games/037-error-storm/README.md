@@ -21,6 +21,40 @@ opposite of most games in this set.
 - Each window's title bar shows the gifter's name and photo, plus a
   funny, safe error message from a configurable list.
 
+## Depth systems (chat keywords, exact-word only)
+
+One compact strip under the HUD tracks all of these. Keywords never
+collide with the `MORE` comment rule.
+
+- **⚡ GLITCH meter** — charged by chat action (normal comment +3,
+  likes +1 per 20, share/follow +8, gifts +8/+12/+18 by tier).
+  Commenting exactly `GLITCH` at **60–99** unleashes a wave of 4 extra
+  error windows. Hitting **100** unspent **reboots the desktop**:
+  the 6 oldest windows and the whole spawn queue are wiped (boss and
+  golden windows are wiped last).
+- **🗳 Mode vote** — `CHAOS` vs `SHIELD`, switchable votes, **3 votes
+  switch the mode** (votes then reset). CHAOS: every gift spawns +1
+  extra error. SHIELD: ambient drip halved and the GLITCH wave drops
+  to 2 windows.
+- **🦠 VIRUS hazard** — strikes periodically (~35s into play, then
+  every ~45s) or when a viewer comments `VIRUS` (20s cooldown). For
+  15s it spawns a virus window every 2.5s; **`ANTIVIRUS` ×3 distinct
+  viewers** purges it, expiry drops a boss window.
+- **💾 RESTORE comeback** — after a reboot, `RESTORE` ×3 distinct
+  viewers within 20s respawns 3 of the wiped windows; after game
+  over, `RESTORE` ×3 within 25s revives the round with 10s on the
+  clock.
+- **🌟 Golden error** — every 5th gift also drops a golden window.
+  Closing it pays **+5s** on the round clock and **+4 bonus score**.
+- **👑 Storm Crew ranks** — XP from actions (comment +1, vote +2,
+  gift +5/+8/+20, share/follow/VIRUS/ANTIVIRUS +5, GLITCH/RESTORE
+  +10): Script Kiddie → Popup Pusher (10) → Glitch Gremlin (25) →
+  Virus Baron (50) → Storm Overlord (100). XP persists in
+  localStorage across sessions; RESET clears it.
+
+Proof: `node tests/depth-037.mjs` (36 checks, screenshots in
+`tests/screenshots/depth/037-*.png`).
+
 ## The loop
 
 Round starts with a clean desktop (first gift auto-starts round 1;

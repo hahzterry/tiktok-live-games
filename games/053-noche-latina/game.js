@@ -81,6 +81,228 @@ release:function(id){if(id&&api())api().release(id);}};})();
   document.getElementById('nl-feed').appendChild(feed.root);
   document.getElementById('nl-leaderboard').appendChild(board.root);
 
+  /* ---- DEPTH PASS (bespoke noche latina): RITMO charge — DALE calls the
+     beat (+6, 5s per-viewer) and normal comments/likes/gifts also charge
+     it; at 60-99 DALE drops the beat (+15 pts, +10% energy, spotlight),
+     at 100 unspent the speakers BLOW OUT (-15% energy). LUCES vs TAMBOR
+     vote, first to 3, switchable, 45s (luces: likes 13 per +1% energy and
+     share/follow +10 pts; tambor: comment +3 pts and style vote +4 pts).
+     Periodic APAGON blackout (also chat-summoned APAGON when the club is
+     hot) vs VELA x3 distinct in 8s (+6% energy, +5 pts each) or the club
+     loses -15% energy. FUEGO x3 comeback (+18% energy, +5 pts each) when
+     energy crashes to 30% or below, once per song. A ROSA DORADA to claim
+     (ROSA, +20 pts, +8% energy, spotlight and a shield vs the next energy
+     penalty) every 5 gifts. Bailador XP ranks persisted in localStorage.
+     All depth words exact-match, no-op in the crowning phase. ---- */
+  var CREW_KEY = '053-noche-latina-crew';
+  var D = { ritmo: 0, dales: 0, blowouts: 0, blowoutUntil: 0,
+    lucesVotes: 0, tamborVotes: 0, mode: null, modeUntil: 0, voters: {},
+    apagons: 0, lastApagonAt: 0, hazardUntil: 0, vela: null, velaWins: 0, apagonWins: 0,
+    nextApagonAt: Date.now() + 50000, apagonCallers: {},
+    fuego: null, fuegoWins: 0, fuegoUsed: false,
+    rosasPending: 0, rosasClaimed: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, daleAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Novato', 'Bailador', 'Salsero', 'Estrella', 'Leyenda'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' of the Noche Latina!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase === 'song'; }
+  function checkComeback() {
+    if (!depthActive()) { D.fuego = null; return; }
+    if (D.fuego) {
+      if (state.energy >= 45) D.fuego = null; // floor recovered on its own
+      return;
+    }
+    if (D.fuegoUsed || state.energy > 30) return;
+    D.fuego = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🥶 Energy crashed to ' + Math.round(state.energy) +
+      '% — chat: FUEGO x3 to reignite the floor (+18% energy)!' });
+  }
+  function applyEnergyPenalty(n, reason) {
+    if (n <= 0 || !depthActive()) return 0;
+    if (D.shield) {
+      D.shield = false; D.shieldedPenalties++;
+      feed.push({ viewer: null, text: '🌹 The rosa dorada shield absorbs the ' + reason + ' — the party holds!' });
+      renderAll(); return 0;
+    }
+    var before = state.energy;
+    state.energy = Math.max(10, state.energy - n);
+    state.levelName = levelFor(state.energy).name;
+    checkComeback();
+    renderAll();
+    return before - state.energy;
+  }
+  function addCharge(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.ritmo + n >= 100) {
+      D.ritmo = 0; D.blowouts++; D.blowoutUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔊💥 SPEAKER BLOWOUT! The ritmo hit 100 unspent — the stacks pop and energy crashes -15%!' });
+      banner('🔊💥 SPEAKER BLOWOUT! Energy -15%');
+      TikLive.audio.thud();
+      applyEnergyPenalty(15, 'speaker blowout');
+    } else D.ritmo += n;
+    renderDepth();
+  }
+  function startApagon(caller) {
+    var now = Date.now();
+    D.lastApagonAt = now; D.hazardUntil = now + 8000; D.apagons++;
+    D.nextApagonAt = now + 60000;
+    D.vela = { by: {}, count: 0 };
+    if (caller) D.apagonCallers[caller] = (D.apagonCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌑 ¡APAGÓN! The lights cut out' + (caller ? ' (called by ' + caller + ')' : '') +
+      ' — chat: VELA x3 in 8s or the club loses -15% energy!' });
+    banner('🌑 ¡APAGÓN! — VELA x3!');
+    TikLive.audio.thud();
+    renderDepth();
+  }
+  function resetSongDepth() {
+    D.ritmo = 0; D.blowoutUntil = 0;
+    D.lucesVotes = 0; D.tamborVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.vela = null; D.nextApagonAt = Date.now() + 50000;
+    D.fuego = null; D.fuegoUsed = false;
+    D.rosasPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.daleAt = {};
+  }
+  function resetDepthAll() {
+    resetSongDepth();
+    D.dales = 0; D.blowouts = 0;
+    D.apagons = 0; D.lastApagonAt = 0; D.velaWins = 0; D.apagonWins = 0; D.apagonCallers = {};
+    D.fuegoWins = 0; D.rosasClaimed = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { ritmo: document.getElementById('d-ritmo'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.blowoutUntil) set(dEls.ritmo, '🔊💥 BLOWOUT!', 'd-bad');
+    else set(dEls.ritmo, D.ritmo >= 60 ? '🥁 DALE ' + D.ritmo + '!' : '🥁 ritmo ' + D.ritmo + '/60',
+      D.ritmo >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '✨LUCES ' + D.lucesVotes + '·🥁TAMBOR ' + D.tamborVotes +
+      (D.mode === 'luces' ? ' ✨' : D.mode === 'tambor' ? ' 🥁' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌑 VELA ' + (D.vela ? D.vela.count : 0) + '/3', 'd-bad');
+    else if (D.fuego) set(dEls.context, '🔥 FUEGO ' + D.fuego.count + '/3!', 'd-ready');
+    else if (D.rosasPending > 0) set(dEls.context, '🌹 ROSA ×' + D.rosasPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🌹 rosa shield up', 'd-ready');
+    else set(dEls.context, '🌹 rosa ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Bailador XP', '');
+  }
+  // Depth words are exact-match only ("dale fuego" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '💬 crowning in progress — hold that shout for the next song!' }); return; }
+    if (word === 'DALE') {
+      ensureDancer(ev);
+      if (D.ritmo >= 60) {
+        D.ritmo = 0; D.dales++; awardXP(ev.viewer, 10);
+        state.spotlightName = name;
+        state.spotlightUntil = Date.now() + SETTINGS.spotlightMs;
+        feed.push({ viewer: null, text: '🥁 ¡DALE! ' + name + ' drops the beat — +15 pts, +10% energy, spotlight!' });
+        banner('🥁 ¡DALE! ' + name + ' drops the beat!');
+        burst('🥁', 5); burst('🔥', 4); TikLive.audio.fanfare();
+        addPoints(name, 15);
+        addEnergy(10, 'dale');
+      } else if (Date.now() - (D.daleAt[name] || 0) >= 5000) {
+        D.daleAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🥁 calls the beat — ritmo ' + (D.ritmo + 6) + '/60 (DALE drops it at 60-99!)' });
+        addCharge(6);
+      }
+    } else if (word === 'LUCES' || word === 'TAMBOR') {
+      ensureDancer(ev);
+      var side = word === 'LUCES' ? 'luces' : 'tambor';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'luces') D.lucesVotes--; else if (prev === 'tambor') D.tamborVotes--;
+        D.voters[name] = side;
+        if (side === 'luces') D.lucesVotes++; else D.tamborVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'luces' ? '✨ LUCES' : '🥁 TAMBOR') +
+          ' — LUCES ' + D.lucesVotes + ' · TAMBOR ' + D.tamborVotes + ' (first to 3 sets the vibe!)' });
+        if (D.lucesVotes >= 3 || D.tamborVotes >= 3) {
+          D.mode = D.lucesVotes >= 3 ? 'luces' : 'tambor';
+          D.modeUntil = Date.now() + 45000;
+          D.lucesVotes = 0; D.tamborVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'luces'
+            ? '✨ LUCES for 45s — likes raise energy at 13 per +1%, share/follow +10 pts!'
+            : '🥁 TAMBOR for 45s — comments +3 pts, style votes +4 pts!' });
+          banner(D.mode === 'luces' ? '✨ LUCES! Likes supercharged' : '🥁 TAMBOR! Comments +3');
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'APAGON') {
+      if (state.energy < 40)
+        feed.push({ viewer: ev.viewer, text: '🌑 the club is too quiet for an apagón — raise the energy to 40% first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastApagonAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌑 the fuse box needs a breather — recharging!' });
+      else startApagon(name);
+    } else if (word === 'VELA') {
+      if (Date.now() < D.hazardUntil && D.vela && !D.vela.by[name]) {
+        ensureDancer(ev);
+        D.vela.by[name] = 1; D.vela.count++;
+        awardXP(ev.viewer, 5);
+        addPoints(name, 5);
+        if (D.vela.count >= 3) {
+          D.hazardUntil = 0; D.vela = null; D.velaWins++;
+          feed.push({ viewer: null, text: '🕯️ VELAS LIT! Candlelight saves the night — +6% energy, the DJ spins on!' });
+          banner('🕯️ VELAS LIT! Energy +6%');
+          burst('🕯️', 5); TikLive.audio.pop();
+          addEnergy(6, 'vela');
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ VELA ' + D.vela.count + '/3 — light another candle!' });
+      }
+    } else if (word === 'FUEGO') {
+      if (D.fuego && !D.fuego.by[name]) {
+        ensureDancer(ev);
+        D.fuego.by[name] = 1; D.fuego.count++;
+        awardXP(ev.viewer, 10);
+        addPoints(name, 5);
+        if (D.fuego.count >= 3) {
+          D.fuego = null; D.fuegoUsed = true; D.fuegoWins++;
+          feed.push({ viewer: null, text: '🔥 ¡FUEGO! The floor reignites — +18% energy!' });
+          banner('🔥 ¡FUEGO! Energy +18%');
+          burst('🔥', 6); TikLive.audio.fanfare();
+          addEnergy(18, 'fuego');
+        } else feed.push({ viewer: ev.viewer, text: '🔥 FUEGO ' + D.fuego.count + '/3 — shout it again!' });
+      }
+    } else if (word === 'ROSA') {
+      if (D.rosasPending > 0) {
+        ensureDancer(ev);
+        D.rosasPending--; D.rosasClaimed++; D.shield = true;
+        state.spotlightName = name;
+        state.spotlightUntil = Date.now() + SETTINGS.spotlightMs;
+        awardXP(ev.viewer, 15);
+        burst('🌹', 5);
+        feed.push({ viewer: null, text: '🌹 ' + name + ' claimed the ROSA DORADA — +20 pts, +8% energy, spotlight and a shield vs the next penalty!' });
+        banner('🌹 ROSA DORADA! ' + name);
+        TikLive.audio.chaChing();
+        addPoints(name, 20);
+        addEnergy(8, 'rosa');
+      }
+    }
+    renderDepth(); renderAll();
+  }
+
   function freshState() {
     return {
       phase: 'song',               // song | crowning
@@ -184,6 +406,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       lightShow();
       TikLive.audio.fanfare();
     }
+    checkComeback(); // depth: FUEGO opens/closes with the energy crash
   }
   function addPoints(name, n) {
     var d = state.dancers[name];
@@ -214,6 +437,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     save();
   }
   function endSong() {
+    D.hazardUntil = 0; D.vela = null; D.fuego = null; // depth: no hazard/comeback into crowning
     var top = topContributor();
     state.phase = 'crowning';
     state.crowningEndsAt = Date.now() + SETTINGS.crowningMs;
@@ -253,6 +477,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       state.dancers[n].points = 0;
       state.dancers[n].giftCoins = 0;
     });
+    resetSongDepth(); // depth: fresh ritmo/vote/hazard/fuego/rosa/shield each song (crew persists)
     state.phase = 'song';
     state.songEndsAt = Date.now() + armRoundMs();
     els.crowning.classList.add('hidden');
@@ -313,7 +538,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     });
     board.render(rows);
   }
-  function renderAll() { renderHud(); renderFloor(); renderLeaderboard(); }
+  function renderAll() { renderHud(); renderFloor(); renderLeaderboard(); renderDepth(); }
 
   // ------------------------------------------------------------ events
   function styleFromText(text) {
@@ -325,6 +550,13 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (depthWord === 'DALE' || depthWord === 'LUCES' || depthWord === 'TAMBOR' ||
+        depthWord === 'APAGON' || depthWord === 'VELA' || depthWord === 'FUEGO' || depthWord === 'ROSA') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     var res = ensureDancer(ev);
     if (res.isNew) {
       feed.push({ viewer: ev.viewer, text: '💃 hits the dance floor!' });
@@ -341,12 +573,16 @@ release:function(id){if(id&&api())api().release(id);}};})();
         if (!state.firstVoteAt[voted.id]) state.firstVoteAt[voted.id] = Date.now();
         feed.push({ viewer: ev.viewer, text: '🗳️ votes ' + voted.emoji + ' ' + voted.name +
           ' for the next song! (' + state.votes[voted.id] + ')' });
-        addPoints(ev.viewer.name, SETTINGS.votePoints);
+        addPoints(ev.viewer.name, D.mode === 'tambor' ? 4 : SETTINGS.votePoints); // depth: TAMBOR votes
       }
     }
     if (cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
-      addPoints(ev.viewer.name, SETTINGS.commentPoints);
+      // depth: TAMBOR comments hit harder
+      addPoints(ev.viewer.name, D.mode === 'tambor' ? 3 : SETTINGS.commentPoints);
       addEnergy(SETTINGS.commentEnergy, 'comment');
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: comments charge ritmo
     }
     renderAll();
   });
@@ -355,13 +591,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalLikes += n;
     ensureDancer(ev);
     state.likeRemainder += n;
-    var gain = Math.floor(state.likeRemainder / SETTINGS.likesPerEnergy);
+    var perEnergy = D.mode === 'luces' ? 13 : SETTINGS.likesPerEnergy; // depth: LUCES likes
+    var gain = Math.floor(state.likeRemainder / perEnergy);
     if (gain > 0) {
-      state.likeRemainder -= gain * SETTINGS.likesPerEnergy;
+      state.likeRemainder -= gain * perEnergy;
       addEnergy(gain, 'like');
       addPoints(ev.viewer.name, gain);
       feed.push({ viewer: ev.viewer, text: '❤️ likes raise the energy +' + gain + '%!' });
     }
+    if (depthActive()) addCharge(Math.min(25, Math.floor(n / 10))); // depth: likes charge ritmo
     renderAll();
   });
   TikLive.on('gift', function (ev) {
@@ -370,6 +608,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
       var res = ensureDancer(ev);
       var tier = TikLive.tier(ev.coins);
       var m = SETTINGS.giftMoments[tier];
+      if (depthActive()) { // depth: gifts charge ritmo, earn XP, drop rosas
+        if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(18); }
+        else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(12); }
+        else { awardXP(ev.viewer, 5); addCharge(8); }
+        D.giftsSeen++;
+        if (D.giftsSeen % 5 === 0 && D.rosasPending < 3) {
+          D.rosasPending++;
+          feed.push({ viewer: null, text: '🌹 Every 5th gift drops a ROSA DORADA — first ROSA claims +20 pts + shield!' });
+        }
+        renderDepth();
+      }
       state.momentsFired[tier]++;
       res.dancer.giftCoins += ev.coins;
       addPoints(ev.viewer.name, m.points);
@@ -402,7 +651,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalShares++;
     ensureDancer(ev);
     addEnergy(SETTINGS.shareEnergy, 'share');
-    addPoints(ev.viewer.name, 5);
+    addPoints(ev.viewer.name, D.mode === 'luces' ? 10 : 5); // depth: LUCES support
+    if (depthActive()) awardXP(ev.viewer, 3);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the club! Energy +' + SETTINGS.shareEnergy + '%! 🪩' });
     burst('🪩', 3);
     renderAll();
@@ -411,7 +661,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalFollows++;
     var res = ensureDancer(ev, { glowing: true });
     res.dancer.glowing = true;
-    addPoints(ev.viewer.name, 5);
+    addPoints(ev.viewer.name, D.mode === 'luces' ? 10 : 5); // depth: LUCES support
+    if (depthActive()) awardXP(ev.viewer, 5);
     feed.push({ viewer: ev.viewer, text: '➕ followed and joins in a glowing outfit! ✨' });
     TikLive.audio.pop();
     renderAll();
@@ -436,6 +687,19 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
     if (state.phase === 'song' && now >= state.songEndsAt) endSong();
     else if (state.phase === 'crowning' && now >= state.crowningEndsAt) nextSong();
+    // depth: periodic apagon, hazard expiry, vibe expiry, comeback watch
+    if (state.phase === 'song' && realDancers().length >= 2 && state.energy >= 55 &&
+        now >= D.nextApagonAt && now >= D.hazardUntil && now - D.lastApagonAt >= 20000) startApagon(null);
+    if (D.vela && now >= D.hazardUntil) {
+      D.vela = null; D.apagonWins++;
+      feed.push({ viewer: null, text: '🌑 The apagón swallows the song — energy -15%!' });
+      banner('🌑 APAGÓN! Energy -15%');
+      TikLive.audio.thud();
+      applyEnergyPenalty(15, 'apagón');
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
     renderHud();
   }, 250);
 
@@ -1037,11 +1301,33 @@ release:function(id){if(id&&api())api().release(id);}};})();
         momentsFired: { small: state.momentsFired.small, medium: state.momentsFired.medium, large: state.momentsFired.large },
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, doorJoins: state.doorJoins
+        totalFollows: state.totalFollows, doorJoins: state.doorJoins,
+        points: (function () { var o = {}; realDancers().forEach(function (n) {
+          o[n] = state.dancers[n].points; }); return o; })(),
+        ritmo: D.ritmo, dales: D.dales, blowouts: D.blowouts,
+        blowoutActive: Date.now() < D.blowoutUntil,
+        lucesVotes: D.lucesVotes, tamborVotes: D.tamborVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        apagons: D.apagons, apagonActive: Date.now() < D.hazardUntil,
+        vela: D.vela ? D.vela.count : null,
+        velaWins: D.velaWins, apagonWins: D.apagonWins,
+        apagonInMs: Math.max(0, D.nextApagonAt - Date.now()),
+        topApagonCaller: (function () { var t = topOf(D.apagonCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        fuego: D.fuego ? D.fuego.count : null,
+        fuegoWins: D.fuegoWins, fuegoUsed: D.fuegoUsed,
+        rosasPending: D.rosasPending, rosasClaimed: D.rosasClaimed, giftsSeen: D.giftsSeen,
+        shield: D.shield, shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank, rankName: RANK_NAMES[D.crew[n].rank] }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       cooldowns.reset();
       els.crowning.classList.add('hidden');
       els.banner.classList.add('hidden');

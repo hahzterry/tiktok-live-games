@@ -45,7 +45,18 @@ var SETTINGS = {
   autoRestartDelayMs: 10000,    // results screen length
   idleRestartMs: 30000,         // auto-restart after 30s with no fuel (stalled)
   bestScope: 'all-time',        // 'all-time' | 'stream' (stream = session only)
-  muted: false
+  muted: false,
+  // depth systems
+  pushFuelThreshold: 30,        // PUSH rescue unlocks at/below this fuel %
+  pushCooldownMs: 2500,         // per-viewer PUSH cooldown
+  pushMaxPerRun: 30,            // accepted pushes cap per run
+  flagAheadM: 80,               // comment plants checkpoint flag this far ahead
+  flagBonusFuel: 4,             // % fuel paid when car passes a viewer's flag
+  flagBonusMaxPerRun: 6,
+  voteWindowMs: 10000,          // BRAKE/SEND votes expire after this
+  brakeSpeedMult: 0.55, brakeDrainMult: 0.45,
+  sendSpeedMult: 1.45, sendDrainMult: 1.7,
+  betLockDistanceM: 150         // distance bets lock past this
 };
 
 var GAME_ID = '005-hill-rush';
@@ -74,7 +85,14 @@ var state = {
   donors: {},                   // name -> fuel donated
   flags: [],                    // {name, photoUrl, at} roadside flags this run
   flagViewers: {},
-  events: 0
+  events: 0,
+  // depth systems
+  pushes: 0, pushUntil: 0, pushers: {}, lastPusher: null,
+  flagBonuses: 0, flagBonusFuel: 0, lastFlagBonus: null,
+  votes: {}, driveMode: 'cruise', brakeVotes: 0, sendVotes: 0,
+  bets: {}, finalBracket: null, betWinners: [], betsResolved: 0,
+  crew: saved.crew || {}, rankUps: 0, lastRankUp: null,
+  commandsRejected: 0
 };
 
 var canvas = document.getElementById('scene');
@@ -110,7 +128,68 @@ function slopeAt(x) {
   return Math.atan(d / 14) * 180 / Math.PI; // degrees, + = uphill
 }
 
+// ---- depth systems helpers ----
+function crewTitle(pts) {
+  return pts >= 100 ? 'Crew Chief' : pts >= 50 ? 'Co-Driver' : pts >= 20 ? 'Pit Crew' : 'Rookie';
+}
+function crewTop() {
+  var names = Object.keys(state.crew);
+  if (!names.length) return null;
+  names.sort(function (a, b) { return state.crew[b] - state.crew[a]; });
+  return { name: names[0], points: Math.round(state.crew[names[0]]), title: crewTitle(state.crew[names[0]]) };
+}
+function saveStore() {
+  var crew = {}, names = Object.keys(state.crew)
+    .sort(function (a, b) { return state.crew[b] - state.crew[a]; }).slice(0, 24);
+  names.forEach(function (n) { crew[n] = Math.round(state.crew[n]); });
+  store.save({ best: state.best, runs: state.runs, crew: crew });
+}
+function creditCrew(viewer, pct) {
+  if (!viewer || pct <= 0) return;
+  var before = crewTitle(state.crew[viewer.name] || 0);
+  state.crew[viewer.name] = (state.crew[viewer.name] || 0) + pct;
+  var after = crewTitle(state.crew[viewer.name]);
+  if (after !== before && after !== 'Rookie') {
+    state.rankUps++;
+    state.lastRankUp = viewer.name + ' · ' + after;
+    feed.push({ viewer: viewer, text: '👑 ranked up: ' + after + '!' });
+    TikLive.audio.pop();
+    saveStore();
+  }
+}
+function bracketFor(dist) { return dist < 300 ? 'SHORT' : dist < 600 ? 'MID' : 'LONG'; }
+function betsByBracket() {
+  var out = { SHORT: 0, MID: 0, LONG: 0 };
+  Object.keys(state.bets).forEach(function (n) { out[state.bets[n]]++; });
+  return out;
+}
+function betLeader() {
+  var by = betsByBracket(), best = null;
+  ['SHORT', 'MID', 'LONG'].forEach(function (b) { if (by[b] > 0 && (!best || by[b] > by[best])) best = b; });
+  return best;
+}
+function recountVotes() {
+  var b = 0, s2 = 0;
+  Object.keys(state.votes).forEach(function (n) { if (state.votes[n].mode === 'brake') b++; else s2++; });
+  state.brakeVotes = b; state.sendVotes = s2;
+  if (b > s2) state.driveMode = 'brake';
+  else if (s2 > b) state.driveMode = 'send';
+  else if (!b && !s2) state.driveMode = 'cruise';
+  // tie with votes cast: keep current mode
+}
+function driveMults() {
+  if (state.driveMode === 'brake') return { speed: SETTINGS.brakeSpeedMult, drain: SETTINGS.brakeDrainMult };
+  if (state.driveMode === 'send') return { speed: SETTINGS.sendSpeedMult, drain: SETTINGS.sendDrainMult };
+  return { speed: 1, drain: 1 };
+}
+function nextFlag() {
+  var best = null;
+  state.flags.forEach(function (fl) { if (!fl.passed && (best === null || fl.at < best.at)) best = fl; });
+  return best;
+}
+
 function addFuel(pct, viewer) {
+  if (viewer && pct > 0) creditCrew(viewer, pct); // crew points persist, even for banked fuel
   if (state.phase !== 'driving') { state.pendingFuel += pct; return; }
   state.fuel = Math.max(0, Math.min(100, state.fuel + pct));
   if (viewer) {
@@ -146,7 +225,10 @@ function endRun() {
     TikLive.audio.sad();
   }
   state.runs++;
-  store.save({ best: state.best, runs: state.runs });
+  state.finalBracket = bracketFor(state.distance);
+  state.betWinners = Object.keys(state.bets).filter(function (n) { return state.bets[n] === state.finalBracket; });
+  state.betsResolved = Object.keys(state.bets).length;
+  saveStore();
   document.getElementById('results-title').textContent = state.newBest ? '🏆 NEW BEST DISTANCE!' : 'OUT OF FUEL!';
   document.getElementById('results-dist').textContent = Math.round(state.distance) + ' m';
   document.getElementById('results-best').textContent = 'Best: ' + TikLive.fmtNum(state.best) + ' m  •  Run #' + state.runs;
@@ -154,6 +236,11 @@ function endRun() {
   document.getElementById('results-donors').textContent = top.length
     ? 'Top fuel donors: ' + top.map(function (n) { return n + ' +' + Math.round(state.donors[n]) + '%'; }).join('  •  ')
     : 'No fuel donors this run — send a gift for gas!';
+  var betsEl = document.getElementById('results-bets');
+  if (betsEl) betsEl.textContent = state.betsResolved
+    ? '🎯 Distance bet: ' + state.finalBracket + ' (' + Math.round(state.distance) + 'm) — ' +
+      (state.betWinners.length ? 'winners: ' + state.betWinners.join(', ') : 'nobody called it!')
+    : '🎯 No distance bets — next run comment BET SHORT / MID / LONG early!';
   resultsEl.classList.remove('hidden');
 }
 function startRun() {
@@ -173,6 +260,10 @@ function startRun() {
   state.donors = {};
   state.flags = [];
   state.flagViewers = {};
+  state.pushes = 0; state.pushUntil = 0; state.pushers = {}; state.lastPusher = null;
+  state.flagBonuses = 0; state.flagBonusFuel = 0; state.lastFlagBonus = null;
+  state.votes = {}; state.driveMode = 'cruise'; state.brakeVotes = 0; state.sendVotes = 0;
+  state.bets = {}; state.finalBracket = null; state.betWinners = []; state.betsResolved = 0;
   resultsEl.classList.add('hidden');
   renderDonors();
 }
@@ -195,16 +286,22 @@ function tick() {
   if (!TikLive.isConnected()) { requestAnimationFrame(tick); return; } // freeze on disconnect
 
   if (state.phase === 'driving') {
+    var voteChanged = false;
+    Object.keys(state.votes).forEach(function (n) {
+      if (now - state.votes[n].at > SETTINGS.voteWindowMs) { delete state.votes[n]; voteChanged = true; }
+    });
+    if (voteChanged) recountVotes();
+    var mults = driveMults();
     var slope = slopeAt(state.distance);
     state.slopeDeg = slope;
     var uphill = Math.max(0, slope) / 30;
     var nitro = now < state.nitroUntil;
     if (!nitro) state.nitroCount = 0;
-    var target = state.fuel > 0 ? SETTINGS.baseSpeedMps * (1 - uphill * 0.45) * (nitro ? SETTINGS.nitroSpeedMult : 1) : 0;
+    var target = state.fuel > 0 ? SETTINGS.baseSpeedMps * (1 - uphill * 0.45) * (nitro ? SETTINGS.nitroSpeedMult : 1) * mults.speed : (now < state.pushUntil ? 6.5 : 0);
     state.speedMps += (target - state.speedMps) * Math.min(1, dt * 2);
     state.distance += state.speedMps * dt;
     if (state.fuel > 0) {
-      state.fuel -= (SETTINGS.fuelDrainPerSec + SETTINGS.fuelDrainUphillExtra * uphill) * dt;
+      state.fuel -= (SETTINGS.fuelDrainPerSec + SETTINGS.fuelDrainUphillExtra * uphill) * mults.drain * dt;
       if (state.fuel <= 0) { state.fuel = 0; state.speedMps = 0; }
     }
     if (state.fuel <= 15 && now - sputterAt > 1200) { sputterAt = now; TikLive.audio.beep(180, 90); }
@@ -214,19 +311,34 @@ function tick() {
       state.jumpReady = false;
       doJump();
     }
+    state.flags.forEach(function (fl) {
+      if (!fl.passed && state.distance >= fl.at && state.flagBonuses < SETTINGS.flagBonusMaxPerRun) {
+        fl.passed = true;
+        state.flagBonuses++;
+        state.flagBonusFuel += SETTINGS.flagBonusFuel;
+        state.lastFlagBonus = fl.name;
+        addFuel(SETTINGS.flagBonusFuel, { name: fl.name, photoUrl: fl.photoUrl });
+        feed.push({ viewer: { name: fl.name, photoUrl: fl.photoUrl }, text: '🚩 checkpoint! +' + SETTINGS.flagBonusFuel + '% fuel' });
+        TikLive.audio.pop();
+      }
+    });
     while (SETTINGS.obstacleEveryM > 0 && state.distance >= state.nextRock) {
       state.nextRock += SETTINGS.obstacleEveryM;
       if (now < state.jumpUntil) {
         feed.push({ text: 'Rock cleared!' });
+      } else if (state.driveMode === 'brake') {
+        state.speedMps *= .7;
+        feed.push({ text: '🛑 Braked around the rock — no damage!' });
       } else {
-        addFuel(-SETTINGS.obstacleFuelPenalty, null);
+        var penalty = SETTINGS.obstacleFuelPenalty * (state.driveMode === 'send' ? 2 : 1);
+        addFuel(-penalty, null);
         state.speedMps *= .4;
         state.impactAt = now;
         TikLive.audio.thud();
-        feed.push({ text: 'Hit a rock! −' + SETTINGS.obstacleFuelPenalty + '% fuel' });
+        feed.push({ text: 'Hit a rock! −' + penalty + '% fuel' + (state.driveMode === 'send' ? ' (SEND IT risk!)' : '') });
       }
     }
-    if (state.fuel <= 0) {
+    if (state.fuel <= 0 && now >= state.pushUntil) {
       state.stalledMs += dt * 1000;
       if (state.stalledMs > 1500) endRun();
     } else state.stalledMs = 0;
@@ -255,7 +367,32 @@ function updateHud() {
   if (state.jumpReady) rockLabel += ' · JUMP READY';
   if (hazard.textContent !== rockLabel) hazard.textContent = rockLabel;
   promptEl.classList.toggle('hidden', state.phase !== 'driving'); // pass7: persistent prompt
-  promptEl.textContent = state.fuel <= 0 ? '⛽ OUT OF GAS — send a gift for gas!' : state.fuel < 10 ? '⛽ LOW FUEL — gift gas to keep climbing!' : '🎁 Gift = gas • 💬 Comment = plant your flag';
+  promptEl.textContent = state.fuel <= 0 ? '🆘 OUT OF GAS — SPAM PUSH! 🎁 Gift = gas' : state.fuel <= SETTINGS.pushFuelThreshold ? '🆘 LOW FUEL — SPAM PUSH to shove! 🎁 Gift = gas' : '🎁 Gift = gas • 💬 Comment = flag ahead • BET MID = distance bet';
+  renderDepth();
+}
+
+var depthEls = {};
+['d-push', 'd-flag', 'd-mode', 'd-bet', 'd-crew'].forEach(function (id) { depthEls[id] = document.getElementById(id); });
+function setChip(id, text, ready) {
+  var el = depthEls[id];
+  if (!el) return;
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle('d-ready', !!ready);
+}
+function renderDepth() {
+  var driving = state.phase === 'driving';
+  var pushReady = driving && state.fuel <= SETTINGS.pushFuelThreshold;
+  setChip('d-push', pushReady ? '🆘 PUSH NOW! ×' + state.pushes : '🆘 PUSH at ≤' + SETTINGS.pushFuelThreshold + '%⛽', pushReady);
+  var nf = nextFlag();
+  setChip('d-flag', nf ? '🚩 +' + SETTINGS.flagBonusFuel + '%⛽ in ' + Math.max(0, Math.ceil(nf.at - state.distance)) + 'm (' + nf.name + ')'
+    : '🚩 comment = flag +' + SETTINGS.flagAheadM + 'm', !!nf);
+  setChip('d-mode', (state.driveMode === 'brake' ? '🛑 BRAKE ' : state.driveMode === 'send' ? '🚀 SEND IT ' : '🚗 CRUISE ') +
+    state.brakeVotes + '–' + state.sendVotes, state.driveMode !== 'cruise');
+  var leader = betLeader(), nb = Object.keys(state.bets).length;
+  var locked = !driving || state.distance >= SETTINGS.betLockDistanceM;
+  setChip('d-bet', nb ? '🎯 BET ' + leader + ' (' + nb + ')' + (locked ? ' 🔒' : '') : '🎯 BET SHORT/MID/LONG', nb > 0 && !locked);
+  var top = crewTop();
+  setChip('d-crew', top && top.title !== 'Rookie' ? '👑 ' + top.name + ' · ' + top.title : '👑 crew: gift gas!', !!top && top.title !== 'Rookie');
 }
 
 // ---------------------------------------------------------------- art
@@ -468,8 +605,19 @@ function draw() {
   }
   state.flags.forEach(function (fl, i) {
     var fx = carX + (fl.at - state.distance) * 6;
-    if (fx > -120 && fx < W + 120) drawFlag(fx, groundY(fx), fl.name, ['#ec4899', '#06b6d4', '#8b5cf6', '#f97316'][i % 4], false, t + i);
+    if (fx > -120 && fx < W + 120) drawFlag(fx, groundY(fx), fl.passed ? fl.name + ' ✓' : fl.name,
+      fl.passed ? '#22c55e' : ['#ec4899', '#06b6d4', '#8b5cf6', '#f97316'][i % 4], false, t + i);
   });
+  // PUSH chevrons shoving the car
+  if (now < state.pushUntil && state.phase === 'driving') {
+    ctx.fillStyle = 'rgba(250,204,21,.92)';
+    for (var pci = 0; pci < 3; pci++) {
+      var pcx = carX - 250 - pci * 54 + (reducedMotion.matches ? 0 : Math.sin(t * 10 - pci) * 10);
+      var pcy = groundY(carX) - 120;
+      ctx.beginPath(); ctx.moveTo(pcx, pcy - 44); ctx.lineTo(pcx + 40, pcy); ctx.lineTo(pcx, pcy + 44);
+      ctx.lineTo(pcx + 18, pcy); ctx.closePath(); ctx.fill();
+    }
+  }
 
   // ---- rocks with cracks, moss and a warning sign
   for (var o = state.nextRock - SETTINGS.obstacleEveryM; SETTINGS.obstacleEveryM > 0 && o <= state.distance + 200; o += SETTINGS.obstacleEveryM) {
@@ -850,11 +998,54 @@ TikLive.on('gift', function (ev) {
 TikLive.on('like', function (ev) { state.events++; likeMeter.add(ev.count || 1); });
 TikLive.on('comment', function (ev) {
   state.events++;
+  var cmd = String(ev.text || '').trim().toUpperCase().replace(/[!.,]+$/, '').replace(/\s+/g, ' ');
+  var now = Date.now();
+  // 1) PUSH rescue — collective shove when fuel is critical / stalled
+  if (cmd === 'PUSH') {
+    var last = state.pushers[ev.viewer.name] || 0;
+    if (state.phase !== 'driving' || state.fuel > SETTINGS.pushFuelThreshold ||
+        state.pushes >= SETTINGS.pushMaxPerRun || now - last < SETTINGS.pushCooldownMs) {
+      state.commandsRejected++;
+      return;
+    }
+    state.pushers[ev.viewer.name] = now;
+    state.pushes++;
+    state.lastPusher = ev.viewer.name;
+    state.pushUntil = Math.min(now + 3000, Math.max(state.pushUntil, now) + 1200);
+    state.speedMps = Math.min(24, state.speedMps + 2.2);
+    state.stalledMs = 0;
+    feed.push({ viewer: ev.viewer, text: '🆘 PUSH! ×' + state.pushes });
+    TikLive.audio.pop();
+    return;
+  }
+  // 2) BRAKE vs SEND IT vote — majority sets drive mode (votes expire)
+  if (cmd === 'BRAKE' || cmd === 'SEND' || cmd === 'SEND IT') {
+    if (state.phase !== 'driving') { state.commandsRejected++; return; }
+    state.votes[ev.viewer.name] = { mode: cmd === 'BRAKE' ? 'brake' : 'send', at: now };
+    recountVotes();
+    feed.push({ viewer: ev.viewer, text: (cmd === 'BRAKE' ? '🛑 BRAKE' : '🚀 SEND IT') +
+      ' vote ' + state.brakeVotes + '–' + state.sendVotes });
+    return;
+  }
+  // 3) Distance-bracket bet — locks early, resolves at run end
+  var betMatch = cmd.match(/^(?:BET )?(SHORT|MID|LONG)$/);
+  if (betMatch) {
+    if (state.phase !== 'driving' || state.distance >= SETTINGS.betLockDistanceM) {
+      state.commandsRejected++;
+      return;
+    }
+    state.bets[ev.viewer.name] = betMatch[1];
+    feed.push({ viewer: ev.viewer, text: '🎯 bet ' + betMatch[1] + ' (' +
+      (betMatch[1] === 'SHORT' ? '<300m' : betMatch[1] === 'MID' ? '300–599m' : '600m+') + ')' });
+    return;
+  }
+  // default: plant a checkpoint flag ahead of the car
+  if (state.phase !== 'driving') { state.commandsRejected++; return; }
   if (!state.flagViewers[ev.viewer.name]) {
     state.flagViewers[ev.viewer.name] = true;
-    state.flags.push({ name: ev.viewer.name, photoUrl: ev.viewer.photoUrl, at: state.distance });
+    state.flags.push({ name: ev.viewer.name, photoUrl: ev.viewer.photoUrl, at: state.distance + SETTINGS.flagAheadM, passed: false });
     if (state.flags.length > 12) state.flags.shift();
-    feed.push({ viewer: ev.viewer, text: '🚩 planted a flag!' });
+    feed.push({ viewer: ev.viewer, text: '🚩 flag planted +' + SETTINGS.flagAheadM + 'm — pass it for +' + SETTINGS.flagBonusFuel + '% fuel!' });
   }
 });
 TikLive.on('follow', function (ev) {
@@ -876,6 +1067,8 @@ TikLive.on('join', function (ev) {
 window.__tikliveDemoSequence = [
   { event: { type: 'join', viewer: { name: 'Ava', photoUrl: '' } }, delayMs: 200 },
   { event: { type: 'comment', viewer: { name: 'Ava', photoUrl: '' }, text: 'go go go!' }, delayMs: 200 },
+  { event: { type: 'comment', viewer: { name: 'Liam', photoUrl: '' }, text: 'BET MID' }, delayMs: 200 },
+  { event: { type: 'comment', viewer: { name: 'Maya', photoUrl: '' }, text: 'SEND IT' }, delayMs: 200 },
   { event: { type: 'like', viewer: { name: 'Liam', photoUrl: '' }, count: 200 }, delayMs: 300 },
   { event: { type: 'gift', viewer: { name: 'Noah', photoUrl: '' }, coins: 10 }, delayMs: 300 },
   { event: { type: 'gift', viewer: { name: 'Zoe', photoUrl: '' }, coins: 199 }, delayMs: 300 },
@@ -892,7 +1085,18 @@ TikLive.registerGame(GAME_ID, {
       fuel: Math.round(state.fuel), speedMps: Math.round(state.speedMps * 10) / 10,
       jumpReady: state.jumpReady, nextRock: state.nextRock,
       nitro: Date.now() < state.nitroUntil, runs: state.runs,
-      donors: Object.keys(state.donors).length, flags: state.flags.length, events: state.events
+      donors: Object.keys(state.donors).length, flags: state.flags.length, events: state.events,
+      pushes: state.pushes, pushActive: Date.now() < state.pushUntil, lastPusher: state.lastPusher,
+      flagBonuses: state.flagBonuses, flagBonusFuel: state.flagBonusFuel, lastFlagBonus: state.lastFlagBonus,
+      nextFlagAt: nextFlag() ? Math.round(nextFlag().at) : null,
+      driveMode: state.driveMode, brakeVotes: state.brakeVotes, sendVotes: state.sendVotes,
+      speedMult: driveMults().speed, drainMult: driveMults().drain,
+      bets: Object.keys(state.bets).length, betsByBracket: betsByBracket(), betLeader: betLeader(),
+      betLocked: state.phase !== 'driving' || state.distance >= SETTINGS.betLockDistanceM,
+      finalBracket: state.finalBracket, betWinners: state.betWinners.slice(), betsResolved: state.betsResolved,
+      crewTop: crewTop(), crewSize: Object.keys(state.crew).length,
+      rankUps: state.rankUps, lastRankUp: state.lastRankUp,
+      commandsRejected: state.commandsRejected
     };
   },
   reset: function () { state.pendingFuel = 0; startRun(); }
@@ -906,23 +1110,28 @@ requestAnimationFrame(tick);
 (function () {
   'use strict';
   var CFG = {
-  heroTop: 292, shape: 'streak', physics: 'gravity', likeY: 1400,
+  heroTop: 624, /* below HUD header + depth strip */ shape: 'streak', physics: 'gravity', likeY: 1400,
   colors: ['#fb923c','#fde047','#ffffff','#a7f3d0'],
   mascot: null /* pass6: 2D mascot removed, 3D mascot reacts */,
   reactSel: '#scene', muteBtn: true,
-  teach: ['Small gift = +20% fuel!','Medium gift = NITRO + JUMP!','Big gift = FULL TANK!','Comment = plant YOUR flag!'],
+  teach: ['Small gift = +20% fuel!','Medium gift = NITRO + JUMP!','Big gift = FULL TANK!','Comment = flag ahead, pass it +4%!','BET MID = call the distance!','BRAKE or SEND IT = vote the drive!','Fuel low? SPAM PUSH!'],
   target: function(){ return {x:420,y:980}; },
   label: function(ev){
     if (ev.type==='gift') return ev.tier==='large'?'⛽ FULL TANK!':ev.tier==='medium'?'🔥 NITRO + JUMP!':'⛽ +20% FUEL!';
     if (ev.type==='follow') return '⛽ +5% FUEL!';
     if (ev.type==='share') return '🔥 MINI NITRO!';
-    if (ev.type==='comment') return '🚩 '+ev.viewer.name;
+    if (ev.type==='comment'){ var c=String(ev.text||'').trim().toUpperCase();
+      if (c.indexOf('PUSH')===0) return '🆘 PUSH!';
+      if (c.indexOf('BRAKE')===0) return '🛑 BRAKE!';
+      if (c.indexOf('SEND')===0) return '🚀 SEND IT!';
+      if (/^(BET )?(SHORT|MID|LONG)/.test(c)) return '🎯 '+c;
+      return '🚩 '+ev.viewer.name; }
     if (ev.type==='like') return '⛽ TRICKLE…';
     return null; },
   hero: function(s){ return null; }, // pass6: distance+best are the DOM header
   tension: function(s){
     if (s.phase==='results') return null;
-    if ((s.fuel||100)<18) return '⛽ FUEL CRITICAL — '+s.fuel+'%! GIFT GAS!';
+    if ((s.fuel||100)<=30) return '🆘 FUEL '+s.fuel+'% — SPAM PUSH!';
     if (s.best>100&&s.distance<s.best&&s.best-s.distance<60)
       return '🏁 '+(s.best-s.distance)+'m FROM THE RECORD!';
     if (s.nitro) return '🔥 NITRO BURNING — '+Math.round(s.speedMps||0)+' m/s!';
@@ -932,7 +1141,7 @@ requestAnimationFrame(tick);
   watch: function(s,p){
     if (s.phase==='results'&&p.phase!=='results')
       return {celebrate:[(s.distance>=(s.best||0)&&s.distance>0?'🏆 NEW RECORD!':'🏁 RUN OVER'),
-        'Distance: '+(s.distance||0)+'m · Best: '+(s.best||0)+'m · Donors: '+(s.donors||0)+
+        'Distance: '+(s.distance||0)+'m · Best: '+(s.best||0)+'m · Donors: '+(s.donors||0)+((s.betWinners&&s.betWinners.length)?' · 🎯 Bet winners: '+s.betWinners.join(', '):'')+
         '. New run in 10s — gift gas to go further!']};
     if (Math.floor((s.distance||0)/500)>Math.floor((p.distance||0)/500)&&(s.distance||0)>=500)
       return {toast:'🏁 '+(Math.floor(s.distance/500)*500)+'m MARKER!', mood:'excited'};

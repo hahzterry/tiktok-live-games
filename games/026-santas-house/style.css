@@ -114,3 +114,32 @@
 /* PASS-14: footer/stat clearance */
 #sh-sleigh-scene{bottom:532px} /* PASS-14: sleigh card above chat zone */
 .p2-recap{transform:translateY(-362px);position:relative;z-index:6} /* PASS-14: recap above chat zone */
+
+/* DEPTH PASS: ONE compact strip (<=54px), single row, no header growth */
+#depth-strip{position:relative;z-index:5;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:7px 16px 0;padding:0 10px 0 266px; /* clear engine MOOD pill */overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,rgba(69,10,10,.94),rgba(20,60,35,.94));
+  border:3px solid rgba(251,191,36,.75);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,255,255,.3);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important} /* HUD strip never yields to card arbitration */
+.d-chip.d-ready{color:#451a03;background:#fbbf24;border-color:#fff;animation:sh-blink .6s steps(2) infinite}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca}
+
+/* depth compaction: reclaim the strip's height from header + hero */
+#sh-room{padding:5px 24px 0!important}
+#sh-title{font-size:42px!important}
+#sh-hud{margin-top:6px!important}
+#sh-hud span{font-size:21px!important;padding:3px 13px!important}
+.p2-hero{margin-top:7px!important;padding:4px 22px 6px!important}
+.p2-face{font-size:44px!important}
+.p2-hero-value{font-size:46px!important}
+.p2-hero-label{font-size:23px!important}
+.p2-hero-sub{font-size:21px!important}
+.p2-hero-track{height:9px!important;margin-top:4px!important}
+#sh-scene{margin-top:7px!important}
+#sh-cta{font-size:21px!important;padding:9px 12px!important;line-height:1.28!important}
+.p2-prompt{padding:8px 24px!important;font-size:26px!important;margin-top:7px!important}
+#sh-cta{font-size:20px!important}
+.d-chip{font-size:16px!important;padding:4px 7px!important}

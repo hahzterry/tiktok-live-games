@@ -213,6 +213,9 @@
     state.bands = [];
     state.banders = {};
     state.milestonesHit = {};
+    if (typeof D !== 'undefined' && D) { // depth: SLICE re-arms each melon
+      D.slice = null; D.sliceTarget = null; D.sliceUsed = false;
+    }
     state.spikeUntil = 0;
     state.phaseEndsAt = 0;
     state.lastBandAt = now();
@@ -325,27 +328,329 @@
     state.allTimeBanders = saved.allTimeBanders || {};
   }
 
+  /* ---- DEPTH PASS (bespoke melon-burst): JUICE PRESSURE charge —
+     SQUEEZE pumps the press (+6, 5s per-viewer) and plain chat,
+     likes, gifts, shares and follows also charge it; at 60-99
+     SQUEEZE claims a squeeze burst (+4 bands credited to the
+     claimer, first one GOLD, queued FIFO like any band — the claim
+     itself never pops the melon, a queued band crossing capacity
+     still crowns its real sender), at 100 unspent the BANDS SLIP
+     (up to 4 most recent applied bands slide off, floor 1 band
+     stays; queued bands untouched). TIGHT vs WIDE band-style vote,
+     first to 3, switchable, 45s (tight: every comment snaps +1
+     extra band; wide: like batches/share/follow each add +2 extra
+     bands). ANTS hazard: 3 distinct viewers chanting ANTS (or the
+     periodic armed swarm, crew 3+) sends ants at the melon vs
+     SHOO x3 distinct in 8s (+10 juice) or they nibble (juice -15
+     floor 0, up to 3 applied bands slip, floor 1). SLICE x3
+     comeback: once strain hits 50%+ and the top bander leads the
+     lowest bander by 5+ bands, chat slices the trailing bander
+     +4 queued bands (one GOLD), once per melon, re-armed when a
+     fresh melon rolls on. A GOLDEN SEED to claim (SEED: +3 bands,
+     one GOLD, + shield vs the next slip/nibble) every 5 gifts.
+     Melon Crew XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE the
+     any-comment band, so they never snap a band themselves;
+     inactive SHOO/SLICE/SEED are no-ops. Depth is live in every
+     phase; a new melon re-arms SLICE only, crew/juice persist. ---- */
+  var CREW_KEY = '085-melon-burst-crew';
+  var D = { charge: 0, squeezeClaims: 0, overflows: 0, overflowUntil: 0,
+    tightVotes: 0, wideVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null, shooWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, antsBy: {}, antsVotes: 0,
+    slice: null, sliceTarget: null, sliceWins: 0, sliceUsed: false,
+    goldenPending: 0, seedClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, squeezeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Seedling', 'Band Snapper', 'Melon Hand', 'Juice Baron', 'Grand Popper'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Melon Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🌱 The golden seed shields the melon from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Up to n most recent applied bands slide off; at least 1 band
+  // always stays on, queued bands are never touched, and strain
+  // milestones above the new strain can be hit again.
+  function slipBands(n) {
+    var remove = Math.min(n, Math.max(0, state.bands.length - 1));
+    for (var i = 0; i < remove; i++) {
+      var band = state.bands.pop();
+      var rec = state.banders[band.name];
+      if (rec) { rec.count--; if (rec.count <= 0) delete state.banders[band.name]; }
+    }
+    if (remove > 0) {
+      var pct = strainPct();
+      if (pct < SETTINGS.milestoneBulge) delete state.milestonesHit.bulge;
+      if (pct < SETTINGS.milestonePinch) delete state.milestonesHit.pinch;
+      if (pct < SETTINGS.milestoneCracks) delete state.milestonesHit.cracks;
+    }
+    return remove;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🍉 Juice pressure hit 100 unspent — the BANDS SLIP!' });
+      if (!consumeShield('band slip')) {
+        var slipped = slipBands(4);
+        setMoment('🎗️ BANDS SLIP! ' + slipped + ' bands slide off — claim SQUEEZE at 60-99!');
+        feed.push({ viewer: null, text: '🎗️ Slip! ' + slipped +
+          ' applied bands slide off the melon (queued bands safe).' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkSlice() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.slice || D.sliceUsed || state.phase !== 'banding') return;
+    if (strainPct() < SETTINGS.milestoneBulge) return;
+    var rows = Object.keys(state.banders)
+      .filter(function (n) { return n !== SETTINGS.helperName; })
+      .map(function (n) { return { name: n, count: state.banders[n].count }; })
+      .sort(function (a, b) { return b.count - a.count; });
+    if (rows.length < 2) return;
+    var top = rows[0], low = rows[rows.length - 1];
+    if (top.count - low.count < 5) return;
+    D.slice = { by: {}, count: 0 };
+    D.sliceTarget = low.name;
+    feed.push({ viewer: null, text: '🍰 ' + top.name + ' leads ' + low.name + ' ' +
+      top.count + '–' + low.count + ' bands — chat: SLICE x3 to slice ' +
+      low.name + ' +4 bands!' });
+    renderDepth();
+  }
+  function startAnts(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shoo = { by: {}, count: 0 };
+    D.antsBy = {}; D.antsVotes = 0;
+    setMoment('🐜 ANTS swarm the melon — chat SHOO x3 in 8s!');
+    feed.push({ viewer: null, text: '🐜 ANT SWARM' +
+      (caller ? ' (chanted in by ' + caller + ')' : '') +
+      ' — chat: SHOO x3 in 8s or they nibble bands off!' });
+    renderDepth();
+  }
+  function antsNibble() {
+    D.shoo = null; D.hazardWins++;
+    if (consumeShield('ant nibble')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var slipped = slipBands(3);
+    setMoment('🐜 The ants nibble! Juice -15, ' + slipped + ' bands slip off!');
+    feed.push({ viewer: null, text: '🐜 Ants nibble: juice -15, ' + slipped +
+      ' applied bands slip off (queued bands safe).' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.squeezeClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.tightVotes = 0; D.wideVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.antsBy = {}; D.antsVotes = 0;
+    D.slice = null; D.sliceTarget = null; D.sliceWins = 0; D.sliceUsed = false;
+    D.goldenPending = 0; D.seedClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.squeezeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { squeeze: document.getElementById('d-squeeze'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.squeeze, '🎗️ BANDS SLIPPED!', 'd-bad');
+    else set(dEls.squeeze, D.charge >= 60 ? '🍉 SQUEEZE ' + D.charge + '!' : '🍉 juice ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎗️TIGHT ' + D.tightVotes + '·🌐WIDE ' + D.wideVotes +
+      (D.mode === 'tight' ? ' 🎗️' : D.mode === 'wide' ? ' 🌐' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐜 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.slice) set(dEls.context,
+      '🍰 SLICE ' + D.slice.count + '/3 for ' + String(D.sliceTarget).slice(0, 8) + '!', 'd-ready');
+    else if (D.antsVotes > 0) set(dEls.context, '🐜 ANTS ' + D.antsVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🌱 SEED ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🌱 golden shield up', 'd-ready');
+    else set(dEls.context, '🌱 seed ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Melon Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SQUEEZE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.squeezeClaims++; awardXP(ev.viewer, 10);
+        burst('🍉');
+        enqueueBands(ev.viewer, 4, { gold: true, squeeze: true });
+        feed.push({ viewer: null, text: '🍉 SQUEEZE — ' + name +
+          ' claims the juice burst: +4 bands (one GOLD) queue up!' });
+        setMoment('🍉 SQUEEZE BURST! ' + name + ' queues +4 bands, one GOLD!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (Date.now() - (D.squeezeAt[name] || 0) >= 5000) {
+        D.squeezeAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🍉 pumps the juice press — pressure ' +
+          (D.charge + 6) + '/60 (SQUEEZE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'TIGHT' || word === 'WIDE') {
+      var vside = word === 'TIGHT' ? 'tight' : 'wide';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'tight') D.tightVotes--; else if (prev === 'wide') D.wideVotes--;
+        D.voters[name] = vside;
+        if (vside === 'tight') D.tightVotes++; else D.wideVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'tight' ? '🎗️ TIGHT' : '🌐 WIDE') +
+          ' — TIGHT ' + D.tightVotes + ' · WIDE ' + D.wideVotes +
+          ' (first to 3 sets the band style).' });
+        if (D.tightVotes >= 3 || D.wideVotes >= 3) {
+          D.mode = D.tightVotes >= 3 ? 'tight' : 'wide';
+          D.modeUntil = Date.now() + 45000;
+          D.tightVotes = 0; D.wideVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'tight'
+            ? '🎗️ TIGHT band style for 45s — every comment snaps +1 extra band!'
+            : '🌐 WIDE band style for 45s — likes/share/follow add +2 extra bands!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'ANTS') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐜 the counter is clear — no ants right now.' });
+      else if (!D.antsBy[name]) {
+        D.antsBy[name] = 1; D.antsVotes++;
+        if (D.antsVotes >= 3) startAnts(name);
+        else feed.push({ viewer: ev.viewer, text: '🐜 ANTS ' + D.antsVotes +
+          '/3 — the crowd is summoning the swarm!' });
+      }
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          setMoment('🐜 Shooed! The ants scatter off the counter!');
+          feed.push({ viewer: null, text: '🐜 SHOO — the crew shoos the ants away, +10 juice pressure.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🐜 SHOO ' + D.shoo.count + '/3 — shoo the ants!' });
+      }
+    } else if (word === 'SLICE') {
+      if (state.phase === 'banding' && D.slice && !D.slice.by[name]) {
+        D.slice.by[name] = 1; D.slice.count++;
+        awardXP(ev.viewer, 10);
+        if (D.slice.count >= 3) {
+          var target = D.sliceTarget;
+          D.slice = null; D.sliceTarget = null; D.sliceUsed = true; D.sliceWins++;
+          burst('🍰');
+          enqueueBands({ name: target,
+            photoUrl: state.banders[target] ? state.banders[target].photoUrl : '' },
+            4, { gold: true });
+          feed.push({ viewer: null, text: '🍰 SLICE — chat slices trailing ' +
+            target + ' +4 bands (one GOLD)!' });
+          setMoment('🍰 SLICE! ' + target + ' gets +4 comeback bands!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🍰 SLICE ' + D.slice.count +
+          '/3 — slice ' + D.sliceTarget + ' a comeback!' });
+      }
+    } else if (word === 'SEED') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.seedClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        enqueueBands(ev.viewer, 3, { gold: true });
+        burst('🌱');
+        feed.push({ viewer: null, text: '🌱 ' + name +
+          ' claims the GOLDEN SEED — +3 bands (one GOLD), and its shine shields the melon from the next slip or nibble.' });
+        setMoment('🌱 GOLDEN SEED! ' + name + ' takes the golden seed!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic ants, hazard expiry, style expiry, slice watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startAnts(null);
+    if (D.shoo && t >= D.hazardUntil) antsNibble();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkSlice();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    // depth words are intercepted BEFORE the any-comment band
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SQUEEZE', 'TIGHT', 'WIDE', 'ANTS', 'SHOO', 'SLICE', 'SEED'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     if (!state.cooldowns.check('band:' + ev.viewer.name, SETTINGS.commentCooldownMs)) return;
-    enqueueBands(ev.viewer, SETTINGS.bandsPerComment);
-    feed.push({ viewer: ev.viewer, text: '🎗️ +1 band snaps on!' });
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges juice
+    }
+    var commentBands = SETTINGS.bandsPerComment + (D.mode === 'tight' ? 1 : 0); // depth TIGHT vote
+    enqueueBands(ev.viewer, commentBands);
+    feed.push({ viewer: ev.viewer, text: '🎗️ +' + commentBands + ' band' +
+      (commentBands > 1 ? 's snap' : ' snaps') + ' on!' });
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(10, Math.floor(n / 20))); // depth: likes charge juice
     state.lastLiker = ev.viewer;
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerBand);
     if (batches <= 0) { renderHud(); return; }
     state.likeRemainder -= batches * SETTINGS.likesPerBand;
-    enqueueBands(state.lastLiker, batches);
+    var likeBands = batches * (D.mode === 'wide' ? 3 : 1); // depth WIDE vote: +2 per batch
+    enqueueBands(state.lastLiker, likeBands);
     feed.push({ viewer: ev.viewer, text: '❤️ ' + (batches * SETTINGS.likesPerBand) +
-      ' likes = +' + batches + ' band' + (batches > 1 ? 's' : '') + '!' });
+      ' likes = +' + likeBands + ' band' + (likeBands > 1 ? 's' : '') + '!' });
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    // depth: gifts charge juice, earn XP, drop golden seeds
+    var giftTier = TikLive.tier(ev.coins);
+    if (giftTier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (giftTier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🌱 Every 5th gift drops a GOLDEN SEED — first SEED takes it (+3 bands, gold, shield).' });
+    }
+    renderDepth();
     var tier = TikLive.tier(ev.coins);
     TikLive.audio.chaChing();
     if (tier === 'small') {
@@ -373,14 +678,18 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
-    enqueueBands(ev.viewer, SETTINGS.bandsShare);
-    feed.push({ viewer: ev.viewer, text: '🔁 shared — +' + SETTINGS.bandsShare + ' bands!' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge juice
+    var shareBands = SETTINGS.bandsShare + (D.mode === 'wide' ? 2 : 0); // depth WIDE vote
+    enqueueBands(ev.viewer, shareBands);
+    feed.push({ viewer: ev.viewer, text: '🔁 shared — +' + shareBands + ' bands!' });
     TikLive.audio.pop();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
-    enqueueBands(ev.viewer, SETTINGS.bandsFollow, { gold: true });
-    feed.push({ viewer: ev.viewer, text: '➕ followed — +' + SETTINGS.bandsFollow +
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge juice
+    var followBands = SETTINGS.bandsFollow + (D.mode === 'wide' ? 2 : 0); // depth WIDE vote
+    enqueueBands(ev.viewer, followBands, { gold: true });
+    feed.push({ viewer: ev.viewer, text: '➕ followed — +' + followBands +
       ' bands, one GOLD! ✨' });
     setMoment('✨ ' + ev.viewer.name + ' follows — gold band incoming!');
     TikLive.audio.chaChing();
@@ -462,7 +771,27 @@
         allTimeBanders: state.allTimeBanders,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        goldBands: state.bands.filter(function (b) { return b.gold; }).length,
+        goldQueued: state.queue.filter(function (b) { return b.gold; }).length,
+        charge: D.charge, squeezeClaims: D.squeezeClaims, overflows: D.overflows,
+        tightVotes: D.tightVotes, wideVotes: D.wideVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        antsVotes: D.antsVotes,
+        slice: D.slice ? D.slice.count : null, sliceTarget: D.sliceTarget,
+        sliceWins: D.sliceWins, sliceUsed: D.sliceUsed,
+        goldenPending: D.goldenPending, seedClaims: D.seedClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -473,6 +802,7 @@
       $('mb-ceremony').classList.add('hidden');
       $('mb-last').textContent = '🍉 Fresh melon on the counter — first band wins the glory race!';
       store.clear();
+      resetDepthAll();
       setMoment('🍉 Comment anything and your named rubber band snaps onto the melon!');
       renderAll();
     }
@@ -978,7 +1308,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "mb-scene", "cta": "mb-cta", "board": "mb-leaderboard", "colors": ["#ef4444", "#4ade80", "#f472b6", "#fde047", "#ffffff"], "shape": "seed", "scale": 523, "combo": "🎗️ BAND STREAK", "prompt": "💬 Every comment = <b>your named rubber band</b> on the melon!<small>🎁 small +3 · medium +10 squeeze · large +25 pressure spike · ➕ follow = GOLD band</small>", "teach": ["💬 Comment — your named band snaps onto the melon", "🎗️ Bands squeeze… bulge… pinch… CRACK…", "💥 Whose band POPS it? That could be yours!"], "giftText": {"small": "🎗️ {name}: +3 BANDS!", "medium": "😬 {name} SQUEEZES +10!", "large": "💥 {name}: PRESSURE SPIKE +25!!"}, "socialText": {"share": "🎗️ {name}: +2 bands!", "follow": "✨ {name} snaps a GOLD band!"},hero:function(s){return ['💥 BANDS TO POP',Math.max(0,s.capacity-s.bandsApplied),'','🍉 melon #'+s.melonNumber+' · strain '+s.strainPct+'%']},tension:function(s){var left=s.capacity-s.bandsApplied;if(s.phase!=='pop'&&left>0&&left<=3)return '💥 ONLY '+left+' BAND'+(left===1?'':'S')+' TO POP — NEXT COMMENT COULD DO IT!';if(s.phase!=='pop'&&s.strainPct>=80)return '⚡ CRACKING — ANY BAND COULD POP IT NOW!';return null},recap:function(p,s){if(p.phase!=='pop'&&s.phase==='pop'&&s.popper){var top=s.topBanders[0];return '💥 RECAP: '+s.popper.name+' popped melon #'+s.melonNumber+'! Top bander '+(top?top.name+' ('+top.bands+' bands)':'—')+' · '+s.bandsQueued+' bands roll to the next melon'}return null}};
+  var C = {"scene": "mb-scene", "cta": "mb-cta", "board": "mb-leaderboard", "colors": ["#ef4444", "#4ade80", "#f472b6", "#fde047", "#ffffff"], "shape": "seed", "scale": 523, "combo": "🎗️ BAND STREAK", "prompt": "💬 Every comment = <b>your named rubber band</b> on the melon!<small>🍉 SQUEEZE at juice 60-99 = +4 bands · 🐜 SHOO x3 vs ants · 🌱 SEED claims the golden seed!</small>", "teach": ["💬 Comment — your named band snaps onto the melon", "🍉 SQUEEZE at juice 60-99 — +4 bands, one GOLD!", "🐜 SHOO x3 when the ants swarm — save the bands!"], "giftText": {"small": "🎗️ {name}: +3 BANDS!", "medium": "😬 {name} SQUEEZES +10!", "large": "💥 {name}: PRESSURE SPIKE +25!!"}, "socialText": {"share": "🎗️ {name}: +2 bands!", "follow": "✨ {name} snaps a GOLD band!"},hero:function(s){return ['💥 BANDS TO POP',Math.max(0,s.capacity-s.bandsApplied),'','🍉 melon #'+s.melonNumber+' · strain '+s.strainPct+'%']},tension:function(s){var left=s.capacity-s.bandsApplied;if(s.phase!=='pop'&&left>0&&left<=3)return '💥 ONLY '+left+' BAND'+(left===1?'':'S')+' TO POP — NEXT COMMENT COULD DO IT!';if(s.phase!=='pop'&&s.strainPct>=80)return '⚡ CRACKING — ANY BAND COULD POP IT NOW!';return null},recap:function(p,s){if(p.phase!=='pop'&&s.phase==='pop'&&s.popper){var top=s.topBanders[0];return '💥 RECAP: '+s.popper.name+' popped melon #'+s.melonNumber+'! Top bander '+(top?top.name+' ('+top.bands+' bands)':'—')+' · '+s.bandsQueued+' bands roll to the next melon'}return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

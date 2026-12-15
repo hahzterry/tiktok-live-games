@@ -28,6 +28,21 @@ tally (Titans down / wipes) kept. Clearing the campaign level shows a
 - **➕ Follow** — your soldier spawns with a gold visor 👑 (or your
   existing helmet gets one).
 - **Join** — welcome flash + the enlistment prompt in comms.
+- **🔋 `IGNITE`** — stokes the ion core (+6); chat/likes/gifts/shares/
+  follows also charge it. At 60–99 `IGNITE` claims it (+3 soldiers);
+  at 100 unspent it melts down (−2 soldiers, never a wipe).
+- **💥 `BLAST` / 🥾 `MARCH`** — doctrine vote, first to 3, 45s. BLAST:
+  likes charge ion double and a claim scorches the Titan −10 HP.
+  MARCH: shares/follows charge double and a claim drops +5 soldiers.
+- **🌪️ `STORM` → `BRACE`** — 3 distinct spotters (or periodically)
+  bring a dust storm; `BRACE` x3 distinct in 8s (+10 ion) or
+  3 soldiers scatter.
+- **📣 `RALLY`** — when a reinforcer trails the level points leader
+  by 50+, `RALLY` x3 lifts them (gold visor, +20 pts, +2 soldiers),
+  once per level.
+- **✨ `AEGIS`** — every 5 gifts drops a golden aegis pod; first
+  `AEGIS` claims +2 soldiers, a gold visor and a shield vs the next
+  meltdown/storm. Legion XP ranks (Recruit→Commander) persist.
 
 ## Input → action table
 

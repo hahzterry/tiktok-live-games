@@ -28,6 +28,29 @@ First to 2 round wins (best-of-3) takes the match.
 - **Side switching** — allowed only between rounds, never mid-round
   (`sideSwitchMidRound: true` relaxes this); a blocked switch still
   punches for your current side.
+- **🥊 `HAYMAKER`** — pumps the crowd charge (+6); at 60–99 charge it
+  claims the haymaker for your fighter (+6 HP, cap 65, and 10 damage
+  mid-fight; unsided claimers auto-back the trailing side, like a
+  gift). Chat, likes, gifts, shares and follows also charge it; at
+  100 unspent it overcharges and both fighters are winded (−6 HP,
+  floor 1, never a K.O., mid-fight only).
+- **👊 `JAB` / 🪝 `HOOK`** — corner-style vote, first to 3, switchable,
+  45s. JAB: shares/follows charge double, HAYMAKER claims heal +12.
+  HOOK: likes charge double, HAYMAKER claims hit for 16.
+- **🍾 `BOTTLE` / 🦆 `DUCK`** — 3 distinct viewers chanting BOTTLE
+  (or a periodic throw) hurls a bottle into the ring; DUCK x3
+  distinct in 8s dodges it (+10 charge), else both fighters −8 HP
+  (floor 1, mid-fight only).
+- **📣 `CORNER`** — when a fighter trails by 20+ HP mid-fight, CORNER
+  x3 distinct works their corner (+18 HP, cap 65), once per round.
+- **🏆 `BELT`** — every 5 gifts a GOLDEN BELT drops; BELT claims it
+  for your fighter (+12 HP, cap 65, plus a shield against the next
+  overcharge/bottle).
+- **Corner Crew XP** — chat, votes, ducks, corner work, claims and
+  gifts earn XP toward Rookie → Cornerman → Cutman → Trainer → Ring
+  Legend, persisted in localStorage. Depth words are exact-match
+  commands, not punches, and never collide with `1`/`2`; unsided
+  voters/duckers/corner crew join in without being sided.
 
 ## Input → action table
 
@@ -43,6 +66,12 @@ First to 2 round wins (best-of-3) takes the match.
 | Share | Jab, 2 dmg | 10s per-viewer cooldown |
 | Follow | Heavy punch, 5 dmg | On next 1/2 pick if unsided |
 | Join (room entry) | — | "TYPE 1 OR 2" prompt |
+| Comment `HAYMAKER` | Pump charge +6 / claim at 60–99 (+6 HP, 10 dmg mid-fight) | 100 unspent = overcharge, both −6 HP floor 1 |
+| Comment `JAB` / `HOOK` | Corner-style vote, first to 3, 45s | JAB share/follow charge ×2, claim heal +12; HOOK like charge ×2, claim 16 dmg |
+| Comment `BOTTLE` x3 distinct | Bottle hurled into the ring | Periodic throw too; 20s cooldown |
+| Comment `DUCK` x3 distinct | Dodge the bottle, +10 charge | Expiry: both −8 HP floor 1 |
+| Comment `CORNER` x3 distinct | Trailing fighter (20+ HP behind) +18 HP | Once per round |
+| Comment `BELT` | Claim GOLDEN BELT: +12 HP + shield | Drops every 5 gifts |
 
 Damage magnitudes are suggested defaults (not stated on the source
 page) and editable in `SETTINGS` at the top of `game.js`.

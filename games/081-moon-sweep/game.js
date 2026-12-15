@@ -315,6 +315,7 @@
     state.cells = new Array(TOTAL).fill(false);
     state.robots = [];
     state.broomPowerUntil = 0;
+    if (typeof D !== 'undefined' && D) depthSectorReset(); // depth: LIFT re-arms each sector
     $('ms-ceremony').classList.add('hidden');
     $('ms-last').textContent = '🌕 Sector ' + state.sector +
       ' — fresh dust! Type MOON to land, comments sweep!';
@@ -485,9 +486,305 @@
     });
   }
 
+  /* ---- DEPTH PASS (bespoke moon-sweep): regolith CHARGE — POLISH
+     pumps it (+6, 5s per-viewer) and plain chat, likes, gifts, shares
+     and follows also charge it; at 60-99 POLISH claims the POLISH
+     BURST for the claimer (sweeps 6 patches credited to them + turbo
+     broom 15s), at 100 unspent the charge DUST-BURSTS (re-dirties 4
+     clean patches, floor: 1 clean patch always survives). WIDE vs
+     DEEP sweep-style vote, first to 3, switchable, 45s (wide:
+     shares/follows charge double and a POLISH burst sweeps 9; deep:
+     likes charge double and a POLISH claim's turbo lasts 30s). DUST
+     DEVIL hazard: 3 distinct viewers chanting QUAKE (or the periodic
+     armed devil, crew 3+) sends a dust devil at the sector vs
+     SHELTER x3 distinct in 8s (+10 charge) or it re-dirties 5 clean
+     patches (same floor). LIFT x3 comeback: once a human astronaut
+     trails the top sweeper by 10+ patches, chat lifts them (they
+     sweep 6 patches + turbo 15s), once per sector. A GOLDEN BROOM
+     to claim (BROOM: gold visor, turbo 20s, sweeps 4, shield vs the
+     next dust burst/devil) every 5 gifts. Lunar Crew XP ranks
+     persisted in localStorage. All depth words exact-match and none
+     collide with MOON/ME; a depth word from a new viewer still lands
+     them (any-comment-joins preserved) but does not also sweep.
+     Charge/crew/mode persist across sectors; LIFT re-arms and any
+     devil clears on the next sector. ---- */
+  var CREW_KEY = '081-moon-sweep-crew';
+  var D = { charge: 0, polishClaims: 0, overflows: 0, overflowUntil: 0,
+    wideVotes: 0, deepVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, quakeBy: {}, quakeVotes: 0,
+    lift: null, liftTarget: null, liftWins: 0, liftUsed: false,
+    goldenPending: 0, broomClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, polishAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Cadet', 'Sweeper', 'Moonwalker', 'Sector Chief', 'Lunar Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Lunar Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  // Depth sweep: exact cell count (no power/turbo multiplier), credited
+  // to the astronaut, can complete the sector like any other sweep.
+  function depthSweep(a, n, why) {
+    if (state.phase !== 'sweeping' || !a) return 0;
+    var flipped = flipCells(n, true, a.cell);
+    if (flipped.length) {
+      a.swept += flipped.length;
+      a.cell = flipped[flipped.length - 1];
+      state.lastSweeper = { name: a.name, cells: flipped.length };
+      $('ms-last').innerHTML = TikLive.avatarHTML(a.viewer, 52) +
+        '<span>✨ <b>' + TikLive.escapeHtml(a.name) + '</b> swept ' +
+        flipped.length + ' patch' + (flipped.length === 1 ? '' : 'es') +
+        ' (' + why + ') — sector ' + cleanPct() + '% clean!</span>';
+    }
+    renderAll();
+    checkSectorComplete(a);
+    return flipped.length;
+  }
+  // Depth penalty: re-dirty clean patches, but 1 clean patch always
+  // survives and a finished sector is never un-finished.
+  function depthDirty(n) {
+    if (state.phase !== 'sweeping') return 0;
+    var can = Math.max(0, cleanCount() - 1);
+    var dirtied = flipCells(Math.min(n, can), false, null);
+    renderAll();
+    return dirtied.length;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🏆 The golden broom shields the sector from the ' + reason + ' — no patch is re-dirtied.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '💨 The regolith charge hit 100 unspent — DUST BURST!' });
+      if (!consumeShield('dust burst')) {
+        var dirtied = depthDirty(4);
+        setMoment('💨 DUST BURST! ' + dirtied + ' patches re-dirtied — claim POLISH at 60-99!');
+        feed.push({ viewer: null, text: '💨 Dust burst! ' + dirtied + ' clean patches are dusty again.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkLift() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.lift || D.liftUsed || state.phase !== 'sweeping') return;
+    var humans = state.astroOrder.map(function (n) { return state.astronauts[n]; })
+      .filter(function (a) { return a && !a.bot; });
+    if (humans.length < 2) return;
+    var top = humans.slice().sort(function (a, b) { return b.swept - a.swept; })[0];
+    var low = humans.slice().sort(function (a, b) {
+      return a.swept - b.swept || a.joinedAt - b.joinedAt; })[0];
+    if (!top || !low || top === low || top.swept < 10 || top.swept - low.swept < 10) return;
+    D.lift = { by: {}, count: 0 };
+    D.liftTarget = low.name;
+    feed.push({ viewer: null, text: '🚀 ' + low.name + ' trails ' + top.name +
+      ' by ' + (top.swept - low.swept) + ' patches — chat: LIFT x3 to boost the trailing astronaut!' });
+    renderDepth();
+  }
+  function startDevil(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shelter = { by: {}, count: 0 };
+    D.quakeBy = {}; D.quakeVotes = 0;
+    setMoment('🌪️ A DUST DEVIL spins toward the sector — chat SHELTER x3 in 8s!');
+    feed.push({ viewer: null, text: '🌪️ A DUST DEVIL bears down on the sector' +
+      (caller ? ' (chanted in by ' + caller + ')' : '') + ' — chat: SHELTER x3 in 8s or it re-dirties swept ground!' });
+    renderDepth();
+  }
+  function depthSectorReset() {
+    if (typeof D === 'undefined' || !D) return;
+    D.lift = null; D.liftTarget = null; D.liftUsed = false;
+    D.shelter = null; D.hazardUntil = 0; D.quakeBy = {}; D.quakeVotes = 0;
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.polishClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.wideVotes = 0; D.deepVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shelter = null;
+    D.shelterWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.quakeBy = {}; D.quakeVotes = 0;
+    D.lift = null; D.liftTarget = null; D.liftWins = 0; D.liftUsed = false;
+    D.goldenPending = 0; D.broomClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.polishAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { charge: document.getElementById('d-charge'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.charge, '💨 DUST BURST!', 'd-bad');
+    else set(dEls.charge, D.charge >= 60 ? '✨ POLISH ' + D.charge + '!' : '✨ charge ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🧹WIDE ' + D.wideVotes + '·✨DEEP ' + D.deepVotes +
+      (D.mode === 'wide' ? ' 🧹' : D.mode === 'deep' ? ' ✨' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌪️ SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.lift) set(dEls.context, '🚀 LIFT ' + D.lift.count + '/3!', 'd-ready');
+    else if (D.quakeVotes > 0) set(dEls.context, '🌪️ QUAKE ' + D.quakeVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🏆 BROOM ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🏆 golden shield up', 'd-ready');
+    else set(dEls.context, '🏆 broom ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Lunar Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var a = state.astronauts[name] || land(ev); // any-comment-joins preserved
+    if (word === 'POLISH') {
+      if (D.charge >= 60 && state.phase === 'sweeping') {
+        D.charge = 0; D.polishClaims++; awardXP(ev.viewer, 10);
+        a.turboUntil = now() + (D.mode === 'deep' ? 30000 : 15000);
+        burst('✨');
+        setMoment('✨ POLISH BURST! ' + name + ' claims the charge and sweeps a shining strip!');
+        feed.push({ viewer: null, text: '✨ POLISH — ' + name +
+          ' claims the POLISH BURST: sweeps ' + (D.mode === 'wide' ? 9 : 6) +
+          ' patches and a turbo broom!' });
+        TikLive.audio.chaChing();
+        depthSweep(a, D.mode === 'wide' ? 9 : 6, 'polish burst');
+        renderAll();
+      } else if (D.charge >= 60) {
+        feed.push({ viewer: ev.viewer, text: '✨ charge is ready — POLISH claims it once the next sector loads!' });
+      } else if (Date.now() - (D.polishAt[name] || 0) >= 5000) {
+        D.polishAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '✨ pumps the regolith charge — ' + (D.charge + 6) + '/60 (POLISH claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'WIDE' || word === 'DEEP') {
+      var side = word === 'WIDE' ? 'wide' : 'deep';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'wide') D.wideVotes--; else if (prev === 'deep') D.deepVotes--;
+        D.voters[name] = side;
+        if (side === 'wide') D.wideVotes++; else D.deepVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'wide' ? '🧹 WIDE' : '✨ DEEP') +
+          ' — WIDE ' + D.wideVotes + ' · DEEP ' + D.deepVotes + ' (first to 3 sets the sweep style).' });
+        if (D.wideVotes >= 3 || D.deepVotes >= 3) {
+          D.mode = D.wideVotes >= 3 ? 'wide' : 'deep';
+          D.modeUntil = Date.now() + 45000;
+          D.wideVotes = 0; D.deepVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'wide'
+            ? '🧹 WIDE style for 45s — shares/follows charge double, POLISH bursts sweep 9 patches.'
+            : '✨ DEEP style for 45s — likes charge double, POLISH claim turbo lasts 30s.' });
+        }
+      }
+    } else if (word === 'QUAKE') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌪️ the ground is still settling — no dust devil right now.' });
+      else if (!D.quakeBy[name]) {
+        D.quakeBy[name] = 1; D.quakeVotes++;
+        if (D.quakeVotes >= 3) startDevil(name);
+        else feed.push({ viewer: ev.viewer, text: '🌪️ QUAKE ' + D.quakeVotes + '/3 — the regolith is rumbling!' });
+      }
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.hazardUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.hazardUntil = 0; D.shelter = null; D.shelterWins++;
+          setMoment('🌪️ Dust devil sheltered — the crew rides it out, keep sweeping!');
+          feed.push({ viewer: null, text: '🛡️ SHELTER — the crew shelters in the dome, the devil passes, +10 charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ SHELTER ' + D.shelter.count + '/3 — shelter from the dust devil!' });
+      }
+    } else if (word === 'LIFT') {
+      if (D.lift && !D.lift.by[name]) {
+        D.lift.by[name] = 1; D.lift.count++;
+        awardXP(ev.viewer, 10);
+        if (D.lift.count >= 3) {
+          var target = D.liftTarget;
+          D.lift = null; D.liftTarget = null; D.liftUsed = true; D.liftWins++;
+          var ta = state.astronauts[target];
+          if (ta) ta.turboUntil = now() + 15000;
+          burst('🚀');
+          setMoment('🚀 LIFT! ' + target + ' boosted by chat: sweeps 6 patches with a turbo broom!');
+          feed.push({ viewer: null, text: '🚀 LIFT — chat boosts trailing ' + target +
+            ': 6 patches swept and a turbo broom!' });
+          TikLive.audio.fanfare();
+          if (ta) depthSweep(ta, 6, 'lift comeback');
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🚀 LIFT ' + D.lift.count + '/3 — lift ' + D.liftTarget + '!' });
+      }
+    } else if (word === 'BROOM') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.broomClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        a.gold = true;
+        a.turboUntil = now() + 20000;
+        burst('🏆');
+        feed.push({ viewer: null, text: '🏆 ' + name + ' claims the GOLDEN BROOM — gold visor, turbo 20s, ' +
+          'sweeps 4 patches, and its shine shields the sector from the next dust burst or devil.' });
+        setMoment('🏆 GOLDEN BROOM! ' + name + ' takes the golden broom!');
+        TikLive.audio.fanfare();
+        depthSweep(a, 4, 'golden broom');
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic dust devil, hazard expiry, style expiry, lift watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 && state.phase === 'sweeping' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startDevil(null);
+    if (D.shelter && t >= D.hazardUntil) {
+      D.shelter = null;
+      if (state.phase === 'sweeping') {
+        D.hazardWins++;
+        if (!consumeShield('dust devil')) {
+          var dirtied = depthDirty(5);
+          setMoment('🌪️ The dust devil rakes the sector — ' + dirtied + ' patches re-dirtied!');
+          feed.push({ viewer: null, text: '🌪️ The dust devil rakes swept ground — ' + dirtied + ' patches are dusty again!' });
+          TikLive.audio.sad();
+          renderAll();
+        }
+      }
+    }
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkLift();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['POLISH', 'WIDE', 'DEEP', 'QUAKE', 'SHELTER', 'LIFT', 'BROOM'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges regolith
+    }
     var name = ev.viewer.name;
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     var isJoinWord = SETTINGS.joinKeywords.some(function (k) {
@@ -513,6 +810,7 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.floor(n / 20) * (D.mode === 'deep' ? 2 : 1)); // depth: likes charge regolith (DEEP doubles)
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerPowerBatch);
     if (batches <= 0) { renderHud(); return; }
@@ -528,6 +826,13 @@
     state.totalGifts++;
     var a = ensureAstronaut(ev); // a paid gift always does something
     var tier = TikLive.tier(ev.coins);
+    // depth: gifts charge regolith, earn XP, drop golden brooms
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) { D.goldenPending++;
+      feed.push({ viewer: null, text: '🏆 A GOLDEN BROOM drops on the sector — chat: BROOM to claim it!' }); }
+    awardXP(ev.viewer, 5);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+    renderDepth();
     if (state.phase === 'celebration') {
       feed.push({ viewer: ev.viewer, text: '🎁 gift rains on the flag crew! 🚩' });
       burst('🎁');
@@ -555,6 +860,7 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(D.mode === 'wide' ? 10 : 5); // depth: shares charge regolith (WIDE doubles)
     var a = ensureAstronaut(ev);
     state.cratesDropped++;
     state.lastEvent = { kind: 'crate', name: a.name };
@@ -568,6 +874,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(D.mode === 'wide' ? 10 : 5); // depth: follows charge regolith (WIDE doubles)
     var name = ev.viewer.name;
     if (state.astronauts[name]) {
       var a = state.astronauts[name];
@@ -1402,7 +1709,8 @@
         astronauts: state.astroOrder.map(function (n) {
           var a = state.astronauts[n];
           return { name: n, swept: a.swept, gold: a.gold, bot: a.bot,
-            turbo: now() < a.turboUntil };
+            turbo: now() < a.turboUntil,
+            turboMsLeft: Math.max(0, a.turboUntil - now()) };
         }),
         robots: state.robots.map(function (r) { return r.owner; }),
         robotCap: SETTINGS.robotCap,
@@ -1413,7 +1721,24 @@
         lastSweeper: state.lastSweeper, lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        // depth pass
+        charge: D.charge, polishClaims: D.polishClaims, overflows: D.overflows,
+        wideVotes: D.wideVotes, deepVotes: D.deepVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - now()) : 0,
+        hazards: D.hazards, hazardActive: now() < D.hazardUntil,
+        shelter: D.shelter ? D.shelter.count : null,
+        shelterWins: D.shelterWins, hazardWins: D.hazardWins,
+        quakeVotes: D.quakeVotes,
+        hazardInMs: Math.max(0, D.nextHazardAt - now()),
+        lift: D.lift ? D.lift.count : null, liftTarget: D.liftTarget,
+        liftWins: D.liftWins, liftUsed: D.liftUsed,
+        goldenPending: D.goldenPending, broomClaims: D.broomClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties, rankUps: D.rankUps,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
@@ -1423,6 +1748,7 @@
       $('ms-ceremony').classList.add('hidden');
       $('ms-last').textContent = '🧹 No patches swept yet — every comment sweeps dust!';
       store.clear();
+      resetDepthAll();
       setMoment('🌕 Type MOON and your astronaut lands with a broom!');
       renderAll();
     }
@@ -1435,7 +1761,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "ms-scene", "cta": "ms-cta", "board": "ms-leaderboard", "colors": ["#fde047", "#7dd3fc", "#a5f3fc", "#ffffff", "#4ade80"], "shape": "star", "scale": 587, "combo": "🧹 SWEEP STREAK", "prompt": "💬 Type <b>MOON</b> to land — every comment sweeps!<small>🎁 small = ⚡ turbo broom · medium = 🤖 robot · large = 🕳️ black hole · ❤️ 10 likes = powered brooms</small>", "teach": ["💬 Type <b>MOON</b> — your astronaut lands with a broom", "🧹 Every comment sweeps 2 dusty patches clean", "🎁 Gifts bring turbo brooms, a robot… even a black hole!"], "giftText": {"small": "⚡ {name}: TURBO BROOM!", "medium": "🤖 {name} DROPS A ROBOT!", "large": "🕳️ {name}: BLACK HOLE!"}, "socialText": {"share": "📦 {name} drops a supply crate!", "follow": "✨ {name} lands GOLD!"},hero:function(s){return ['✨ SECTOR '+s.sector+' CLEAN',s.cleanPct,'%',(s.totalCells-s.cleanCells)+' patches of dust left']},tension:function(s){var left=s.totalCells-s.cleanCells;if(s.phase==='sweeping'&&left>0&&left<=6)return '🔥 ONLY '+left+' PATCH'+(left===1?'':'ES')+' LEFT — FINISH IT!';var a=s.astronauts.slice().sort(function(x,y){return y.swept-x.swept});if(a.length>1&&a[0].swept>4&&a[0].swept===a[1].swept)return '⚔️ TIED AT THE TOP: '+a[0].name+' = '+a[1].name+'!';return null},recap:function(p,s){if(p.phase!=='celebration'&&s.phase==='celebration'){var a=s.astronauts.slice().sort(function(x,y){return y.swept-x.swept})[0];return '🚩 RECAP: Sector '+s.sector+' 100% clean! Top sweeper '+(a?a.name+' ('+a.swept+' patches)':'—')+' · crew of '+s.astronauts.length}return null}};
+  var C = {"scene": "ms-scene", "cta": "ms-cta", "board": "ms-leaderboard", "colors": ["#fde047", "#7dd3fc", "#a5f3fc", "#ffffff", "#4ade80"], "shape": "star", "scale": 587, "combo": "🧹 SWEEP STREAK", "prompt": "💬 Type <b>MOON</b> to land — every comment sweeps!<small>🎁 small = ⚡ turbo · med = 🤖 robot · large = 🕳️ black hole · ✨ POLISH 60-99 · WIDE/DEEP vote · SHELTER/LIFT/BROOM</small>", "teach": ["💬 Type <b>MOON</b> — your astronaut lands with a broom", "🧹 Every comment sweeps 2 dusty patches clean", "🎁 Gifts bring turbo brooms, a robot… even a black hole!"], "giftText": {"small": "⚡ {name}: TURBO BROOM!", "medium": "🤖 {name} DROPS A ROBOT!", "large": "🕳️ {name}: BLACK HOLE!"}, "socialText": {"share": "📦 {name} drops a supply crate!", "follow": "✨ {name} lands GOLD!"},hero:function(s){return ['✨ SECTOR '+s.sector+' CLEAN',s.cleanPct,'%',(s.totalCells-s.cleanCells)+' patches of dust left']},tension:function(s){var left=s.totalCells-s.cleanCells;if(s.phase==='sweeping'&&left>0&&left<=6)return '🔥 ONLY '+left+' PATCH'+(left===1?'':'ES')+' LEFT — FINISH IT!';var a=s.astronauts.slice().sort(function(x,y){return y.swept-x.swept});if(a.length>1&&a[0].swept>4&&a[0].swept===a[1].swept)return '⚔️ TIED AT THE TOP: '+a[0].name+' = '+a[1].name+'!';return null},recap:function(p,s){if(p.phase!=='celebration'&&s.phase==='celebration'){var a=s.astronauts.slice().sort(function(x,y){return y.swept-x.swept})[0];return '🚩 RECAP: Sector '+s.sector+' 100% clean! Top sweeper '+(a?a.name+' ('+a.swept+' patches)':'—')+' · crew of '+s.astronauts.length}return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

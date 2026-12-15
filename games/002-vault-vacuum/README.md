@@ -18,6 +18,20 @@ gifts. Commenting `ME` shows a welcome banner.
 | Follow | +$25 cash bonus + "thanks" banner. |
 | Share | Golden sparkle burst. |
 | Join | Welcome banner only. |
+| Comment `GOLD` / `BILLS` / `GEMS` | Nozzle-focus vote (1 per viewer, changeable; majority wins). BILLS: suction x1.25. GOLD: suction x0.85, cash x1.6. GEMS: suction x0.7, cash x1.15, buried gems pay double. No votes = x1/x1 defaults. |
+| Comment `TURBO` | Release the pressure gauge (builds from vacuuming, likes, gifts, bundles, shares). Needs 40+; overdrive suction x(1+pressure/100) for 4s + 60ms per pressure point. Below 40 it just reports the gauge. |
+
+Depth systems (bespoke to the tycoon loop):
+
+- **Vault Crew ranks** — contributions earn crew points (bundle 2, share 3,
+  small gift 3, follow 4, medium gift 6, large gift 10). Ranks: Intern →
+  Bundle Runner (3) → Vault Hand (8) → Safe Cracker (16) → Heist Captain
+  (30). Ranked crew drop fatter bundles: $10 + $5 per rank.
+- **Buried gems** — a gem pays +$75 cash (x2 in GEMS focus) when a pile
+  crosses 75%, 50% and 25% remaining, credited to the last contributor.
+- **Helper Swarm** — 3+ active helper bots gain +5 suction per extra bot.
+- Focus votes, crew, gems and last contributor persist with the run save;
+  pressure/overdrive are moment-to-moment and reset on reload.
 
 ## Loop
 

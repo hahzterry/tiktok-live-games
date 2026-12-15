@@ -99,8 +99,37 @@ with names orbiting the rider, particles for gifts/holy light/
 scares/confetti, heartbeat thuds as ghosts close in, engine synth
 audio only, fully offline.
 
+## Depth systems (chat words, exact-match)
+Depth words are exact-match (case-insensitive) and intercepted before
+HAUNT/PROTECT substring matching; none contains HAUNT/PROTECT, so they
+never join/switch a side, spawn a ghost or add speed by themselves.
+- **🏮 LANTERN** — moon-charge from LANTERN pumps (+6), plain chat
+  (+3), gifts (+6/+10/+14), likes (+1/10), shares/follows (+5). At
+  60–99 LANTERN claims it for the claimer's side (sideless claimer
+  auto-backs like a gifter): PROTECT repair 20 + barrier ×2 (banked
+  off-chase), HAUNT nerve drain 12 floored at 20 + strip 1 barrier
+  (banked off-chase). At 100 unspent a **MOONBURST** checks the
+  leading side (nerve floored, never a catch; queued paid gifts/
+  ghosts and banked effects are never touched).
+- **💨 DASH / 🌑 SNEAK** — tactic vote, first to 3 distinct,
+  switchable, 45 s: dash rider speed ×1.18 but ghosts track ×1.25;
+  sneak rider ×0.88 but ghosts track ×0.55.
+- **🌑 BLACKOUT vs 🔦 TORCH** — 3 distinct chanting BLACKOUT (or a
+  periodic blackout in the chase) vs TORCH ×3 in 8 s (+10 charge,
+  repair 6) or it bites (charge −15, nerve −8 floored at 20, strip
+  1 barrier).
+- **🌅 MOONRISE** — comeback ×3 for the trailing side (series down
+  2+, or nerve ≤45 / distance ≥260 m with nerve ≥60 in the chase),
+  once per round, re-armed each round.
+- **🗝️ MOONKEY** — golden claim every 5 gifts: moon shield vs the
+  next moonburst/blackout + claimer's side benefit (small).
+- **Night Crew XP** ranks (Night Owl → Midnight Legend) persist in
+  localStorage; Reset night clears depth + crew (fresh night).
+One 48 px depth strip sits between header and scene (scene height
+unchanged, 1303 px measured at 1080×1920).
+
 ## Test
-`bash tests/run-all.sh 112-midnight-delivery` — sequence picks both
+`node tests/depth-112.mjs` (depth proof) · `bash tests/run-all.sh 112-midnight-delivery` — sequence picks both
 sides by keyword, likes/follow/share, HAUNT small gift (big ghost),
 PROTECT medium gift (barrier), PROTECT large gift (holy blast), an
 unjoined gifter auto-backed to PROTECT, a side switch, and reaches

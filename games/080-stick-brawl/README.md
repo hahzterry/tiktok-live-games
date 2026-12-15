@@ -49,6 +49,32 @@ auto-move toward the nearest opponent and trade light auto-punches,
 so the arena never stands still between viewer inputs
 (`autoMove: false` makes them idle without input).
 
+## Depth systems (exact-word commands, shown on the strip under the HUD)
+
+- **⚡ `RUSH`** — arena rush charge: plain chat +3 (5s/viewer), likes
+  +1 per 20 (cap 10), gifts +6/+10/+14 by tier, share/follow +5, and
+  `RUSH` itself pumps the crowd +6 (5s/viewer) under 60. At 60–99
+  `RUSH` claims the **Adrenaline Surge** (+20 max HP, +25 HP, weapon
+  15s; revives a KO'd claimer at 50). At 100 unspent the arena
+  **overheats**: every alive fighter winded −8 HP (floor 1).
+- **💨 `SWIFT` vs 🏋️ `HEAVY`** — fighting-style vote, first to 3,
+  switchable, 45s. SWIFT: shares/follows charge rush double and a
+  RUSH claim grants 10s speed. HEAVY: likes charge rush double and a
+  RUSH claim's weapon lasts 30s.
+- **🪑 `CHAIR` → `DODGE`** — 3 distinct viewers chanting `CHAIR`
+  (or the periodic armed throw once 3+ crew exist) hurls a chair into
+  the ring; `DODGE` x3 distinct in 8s scatters the fighters (+10
+  rush), else it smashes down: every alive fighter −12 HP (floor 1).
+- **📣 `RALLY`** — once an alive fighter trails the healthiest by
+  40+ HP, `RALLY` x3 distinct lifts the underdog (+35 max/HP, 8s
+  shield; revives at 40 if KO'd meanwhile), once per round.
+- **🥊 `GLOVE`** — every 5th gift drops a **Golden Glove**; first
+  `GLOVE` takes gold outline, +20 HP, a 12s shield, and a ring
+  shield vs the next overheat/chair.
+- **🏆 Brawl Crew XP** — Rookie/Scrapper/Brawler/Contender/Arena
+  Legend (0/10/25/50/100 XP), persisted in localStorage
+  (`080-stick-brawl-crew`); a new round re-arms RALLY only.
+
 ## The round loop
 
 Lobby (suggested 30s) while fighters drop in — the round waits

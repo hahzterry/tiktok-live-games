@@ -169,7 +169,9 @@
     '🪪 Best confession gets APPROVED — worst gets BANNED!',
     '🔁 Share for a fast pass to the front!',
     '🌹 Send a Rose to jump the queue!',
-    '❤️ Tap to honk for your favourite driver!'
+    '❤️ Tap to honk for your favourite driver!',
+    '🖋️ Comment STAMP to pump the ink — claim at 60-99!',
+    '🗳️ Vote GENTLE or STRICT — first to 3 sets Mya’s mood!'
   ];
 
   // ------------------------------------------------------------ state
@@ -382,13 +384,16 @@
   }
   function buildVerdict(entry) {
     var scored = scoreComment(entry.text);
-    var tierKey = tierFor(scored.score, entry.viewer.name);
+    var bonus = (typeof depthDelta === 'function') ? depthDelta().scoreBonus : 0; // depth GENTLE/STRICT
+    var effScore = scored.score + bonus;
+    var tierKey = tierFor(effScore, entry.viewer.name);
     var tier = TIERS[tierKey];
     var reaction = pick(tier.reactions), joke = pick(tier.jokes);
     var cleanText = entry.text.length > 140 ? entry.text.slice(0, 137) + '…' : entry.text;
     var script = entry.viewer.name + ' says: “' + cleanText + '” ' + reaction + ' ' +
       tier.label + '! ' + joke;
-    return { tierKey: tierKey, tier: tier, score: scored.score, hits: scored.hits,
+    return { tierKey: tierKey, tier: tier, score: effScore, scoreRaw: scored.score,
+      scoreBonus: bonus, hits: scored.hits,
       reaction: reaction, joke: joke, script: script, cleanText: cleanText,
       fields: licenceFields(entry) };
   }
@@ -447,13 +452,307 @@
     return found;
   }
 
+  /* ---- DEPTH PASS (bespoke driving-school; confession/verdict core
+     unchanged): INK charge — STAMP pumps (+6, 5s per-viewer gate),
+     confessions (+3, 5s gate), gifts (+6/+10/+14 by tier), likes
+     (+1 per 10), follows/shares (+5) raise it; at 60-99 STAMP claims
+     the GOLDEN STAMP for the claimer: queue priority 80 + golden
+     licence card (banked via the existing boost flags if they have
+     not confessed yet). At 100 unspent the INK BURSTS: charge resets,
+     the next verdict is delayed and location progress is halved
+     (floored at 0) — verdict counts, queued confessions, paid boosts,
+     golden cards and donator totals are never touched. GENTLE vs
+     STRICT examiner-mood vote, first to 3 distinct, switchable, 45s
+     (gentle: verdict score +1 but judging x1.15 slower; strict:
+     score -1 but judging x0.7 faster). SKID hazard: 3 distinct
+     chanting SKID (or the periodic skid while drivers wait) vs
+     STEADY x3 distinct in 8s (+10 charge, front driver golden) or
+     it bites (charge -15 floored, next verdict delayed); judging
+     pauses while the track is slippery. RETEST x3 comeback: opens
+     when 4+ drivers wait, lifts the back-of-queue driver to priority
+     90 + golden, once per location, re-armed on location rotation.
+     A GOLDEN STEERING WHEEL to claim every 5 gifts (GOLDWHEEL:
+     priority 90 + golden + a shield vs the next ink burst/skid
+     bite). Driving Crew XP ranks persisted in localStorage. All
+     depth words exact-match (case-insensitive) and are intercepted
+     BEFORE confession enqueue — and none (STAMP/GENTLE/STRICT/SKID/
+     STEADY/RETEST/GOLDWHEEL) is a safe/chaos scoring keyword — so a
+     depth word never queues, is never read aloud and never gets a
+     verdict by itself. Inactive STEADY/RETEST/GOLDWHEEL are no-ops
+     with no XP. ---- */
+  var CREW_KEY = '120-myas-driving-school-crew';
+  var D = { charge: 0, stampClaims: 0, overflows: 0, overflowUntil: 0,
+    gentleVotes: 0, strictVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, steady: null,
+    steadyWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, goldwheelClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, stampAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Learner', 'Provisional', 'Road Regular', 'Examiner’s Pet', 'Head Instructor'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🎖️ ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the driving crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { scoreBonus: 0, intervalMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'gentle') { d.scoreBonus = 1; d.intervalMult = 1.15; }
+    else if (D.mode === 'strict') { d.scoreBonus = -1; d.intervalMult = 0.7; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🛞 The golden steering wheel absorbs the ' + reason + '.' });
+    toast('🛞 Golden wheel shield absorbs the ' + reason + '!');
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🖋️💨 Ink hit 100 unspent — INK BURST!' });
+      if (!consumeShield('ink burst')) {
+        // floored penalty: location progress halved (never below 0),
+        // next verdict delayed; counts/queue/paid boosts untouched
+        state.verdictsSinceTheme = Math.floor(state.verdictsSinceTheme / 2);
+        state.lastVerdictStartAt = now();
+        toast('💥 INK BURST! Claim STAMP at 60-99 — queue & verdicts safe, next verdict delayed!');
+        canvasFloat('💥 INK BURST!', 516, 240, '#fca5a5', 60);
+        sfx('honk2');
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed || state.queue.length < 4) return;
+    var target = state.queue[state.queue.length - 1].viewer.name;
+    D.comeback = { by: {}, count: 0, voters: [], target: target };
+    feed.push({ viewer: null, text: '🔁 @' + target + ' is stuck at the back of the queue — chat comeback: RETEST x3 to lift them!' });
+    toast('🔁 RETEST x3 to lift back-of-queue @' + target + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.steady = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    banner('🛞 SKID! Comment STEADY x3!', true);
+    toast('🛞 SKID on the test track — STEADY x3 in 8s, judging paused!');
+    feed.push({ viewer: null, text: '🛞 SKID' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: STEADY x3 in 8s or the skid bites!' });
+    canvasFloat('🛞 SKID!', 516, 240, '#fda4af', 64);
+    sfx('honk2');
+    renderDepth();
+  }
+  function hazardBite() {
+    D.steady = null; D.hazardWins++;
+    if (consumeShield('skid')) { renderDepth(); return; }
+    D.charge = Math.max(0, D.charge - 15); // floored at 0
+    state.lastVerdictStartAt = now();
+    toast('🛞 The skid bites — ink -15, next verdict delayed. Queue safe!');
+    feed.push({ viewer: null, text: '🛞 Skid bite: ink charge -15 (floored at 0), next verdict delayed. Queued confessions and paid boosts safe.' });
+    sfx('trombone');
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.stampClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.gentleVotes = 0; D.strictVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.steady = null;
+    D.steadyWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.goldwheelClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.stampAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { stamp: document.getElementById('d-stamp'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.stamp, '💥 INK BURST!', 'd-bad');
+    else set(dEls.stamp, D.charge >= 60 ? '🖋️ STAMP ' + D.charge + '!' : '🖋️ ink ' + D.charge + '/60 · STAMP',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '😺GENTLE ' + D.gentleVotes + '·😾STRICT ' + D.strictVotes +
+      (D.mode === 'gentle' ? ' 😺' : D.mode === 'strict' ? ' 😾' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🛞 STEADY ' + (D.steady ? D.steady.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🔁 RETEST ' + D.comeback.count + '/3 @' + D.comeback.target.slice(0, 8), 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🛞 SKID ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🛞 GOLDWHEEL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🛞 golden wheel shield up', 'd-ready');
+    else set(dEls.context, '🛞 wheel ' + (D.giftsSeen % 5) + '/5 gifts · SKID→STEADY', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Driving Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'STAMP') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.stampClaims++; awardXP(ev.viewer, 10);
+        var found = boostQueued(name, 80, true);
+        toast('🖋️✨ GOLDEN STAMP! @' + name + (found
+          ? ' jumps the queue with a golden card!'
+          : ' — priority + golden card banked for your confession!'));
+        feed.push({ viewer: null, text: '🖋️✨ @' + name + ' claims the GOLDEN STAMP — queue priority 80 + golden licence card' +
+          (found ? '.' : ' banked for their next confession.') });
+        fxBurst('✨', 14, true);
+        canvasFloat('🖋️ GOLDEN STAMP!', 516, 240, '#fde047', 56);
+        sfx('fanfare');
+        checkComeback();
+      } else if (Date.now() - (D.stampAt[name] || 0) >= 5000) {
+        D.stampAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🖋️ pumps the ink — ' +
+          (D.charge + 6) + '/60 (STAMP claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'GENTLE' || word === 'STRICT') {
+      var vside = word === 'GENTLE' ? 'gentle' : 'strict';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'gentle') D.gentleVotes--; else if (prev === 'strict') D.strictVotes--;
+        D.voters[name] = vside;
+        if (vside === 'gentle') D.gentleVotes++; else D.strictVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'gentle' ? '😺 GENTLE' : '😾 STRICT') +
+          ' — GENTLE ' + D.gentleVotes + ' · STRICT ' + D.strictVotes +
+          ' (first to 3 sets Mya’s mood).' });
+        if (D.gentleVotes >= 3 || D.strictVotes >= 3) {
+          D.mode = D.gentleVotes >= 3 ? 'gentle' : 'strict';
+          D.modeUntil = Date.now() + 45000;
+          D.gentleVotes = 0; D.strictVotes = 0; D.voters = {};
+          toast(D.mode === 'gentle'
+            ? '😺 GENTLE mood 45s — verdicts +1 kinder, judging a touch slower!'
+            : '😾 STRICT mood 45s — verdicts -1 harsher, judging faster!');
+          feed.push({ viewer: null, text: D.mode === 'gentle'
+            ? '😺 GENTLE mood for 45s — verdict score +1, judging interval x1.15.'
+            : '😾 STRICT mood for 45s — verdict score -1, judging interval x0.7.' });
+          sfx('ding');
+        }
+      }
+    } else if (word === 'SKID') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '🛞 the track holds — no skid right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🛞 SKID ' + D.chantVotes +
+          '/3 — the test track glistens…' });
+      }
+    } else if (word === 'STEADY') {
+      if (Date.now() < D.hazardUntil && D.steady && !D.steady.by[name]) {
+        D.steady.by[name] = 1; D.steady.count++;
+        awardXP(ev.viewer, 5);
+        if (D.steady.count >= 3) {
+          D.hazardUntil = 0; D.steady = null; D.steadyWins++;
+          var front = state.queue[0];
+          if (front) boostQueued(front.viewer.name, front.priority, true);
+          toast('🛞 STEADY — chat saves the skid! +10 ink' +
+            (front ? ', @' + front.viewer.name + ' gets a golden card!' : '!'));
+          feed.push({ viewer: null, text: '🛞 STEADY — chat saves the skid: +10 ink charge' +
+            (front ? ', front driver @' + front.viewer.name + ' gets a golden card.' : '.') });
+          if (state.phase === 'idle') banner(state.queue.length ? '🚗 NEXT DRIVER, PLEASE…' : theme().flavour, false);
+          sfx('fanfare');
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛞 STEADY ' + D.steady.count + '/3 — hold her steady!' });
+      }
+    } else if (word === 'RETEST') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          boostQueued(target, 90, true);
+          toast('🔁 RETEST! @' + target + ' lifted from the back — priority + golden card!');
+          feed.push({ viewer: null, text: '🔁 RETEST — chat comeback! ' +
+            voters.join(', ') + ' lift back-of-queue @' + target +
+            ' to priority 90 + golden licence card.' });
+          fxBurst('🎉', 12, false);
+          sfx('fanfare');
+        } else feed.push({ viewer: ev.viewer, text: '🔁 RETEST ' + D.comeback.count + '/3 — lift @' + D.comeback.target + '…' });
+      }
+    } else if (word === 'GOLDWHEEL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.goldwheelClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var gfound = boostQueued(name, 90, true);
+        toast('🛞✨ GOLDEN STEERING WHEEL! @' + name + (gfound
+          ? ' jumps the queue, golden card + shield up!'
+          : ' — priority + golden card banked, shield up!'));
+        feed.push({ viewer: null, text: '🛞✨ @' + name + ' claims the GOLDEN STEERING WHEEL — queue priority 90 + golden licence card' +
+          (gfound ? '' : ' banked') + ', and its shine shields the school from the next ink burst or skid.' });
+        fxBurst('✨', 16, true);
+        canvasFloat('🛞 GOLDEN WHEEL!', 516, 240, '#fde047', 56);
+        sfx('fanfare');
+        checkComeback();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🛞 A GOLDEN STEERING WHEEL gleams on the desk — chat: GOLDWHEEL to claim it!' });
+      toast('🛞 GOLDEN STEERING WHEEL up for grabs — comment GOLDWHEEL!');
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic skid, hazard expiry, mood expiry, comeback watch
+  setInterval(function () {
+    var t = Date.now();
+    if (t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 15000) {
+      if (state.queue.length || state.phase !== 'idle') startHazard(null);
+      else D.nextHazardAt = t + 10000; // empty school: skid waits for drivers
+    }
+    if (D.steady && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ verdict flow
   var phaseTimer = null;
   function effectiveInterval() {
     var backlog = Math.max(0, state.queue.length - 1);
-    return Math.max(SETTINGS.verdictMinMs, SETTINGS.verdictEveryMs - backlog * SETTINGS.backlogSpeedupMs);
+    var base = Math.max(SETTINGS.verdictMinMs, SETTINGS.verdictEveryMs - backlog * SETTINGS.backlogSpeedupMs);
+    return base * depthDelta().intervalMult; // depth GENTLE/STRICT
   }
   function maybeStartVerdict(force) {
+    if (typeof D !== 'undefined' && D && Date.now() < D.hazardUntil) return false; // depth SKID pauses judging
     if (state.phase !== 'idle' || !state.queue.length) return false;
     if (!force && now() - state.lastVerdictStartAt < effectiveInterval()) return false;
     startVerdict();
@@ -551,6 +850,7 @@
     renderQueue(); renderSession();
   }
   function rotateTheme(reason) {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth RETEST re-arms per location
     state.themeIndex = (state.themeIndex + 1) % SETTINGS.themes.length;
     state.verdictsSinceTheme = 0;
     state.themeChangedAt = now();
@@ -573,7 +873,24 @@
   }
   TikLive.on('comment', function (ev) {
     touch();
-    enqueue(ev.viewer, ev.text);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE confession enqueue
+    // (none is a safe/chaos scoring keyword), so a depth word never
+    // queues, is never read aloud and never gets a verdict by itself
+    if (['STAMP', 'GENTLE', 'STRICT', 'SKID', 'STEADY', 'RETEST', 'GOLDWHEEL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    var beforeQ = state.queue.length;
+    var entry = enqueue(ev.viewer, ev.text);
+    if (entry && state.queue.length > beforeQ) { // genuinely new confession
+      awardXP(ev.viewer, 2); // depth driving-crew XP
+      if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) {
+        D.chatAt[ev.viewer.name] = Date.now();
+        addCharge(3); // depth: confessions raise ink charge
+      }
+      checkComeback();
+    }
     maybeStartVerdict(false);
   });
   TikLive.on('join', function () { touch(); });
@@ -584,6 +901,7 @@
     toast('💗 Welcome to the Scoop— er, Driving Family, @' + ev.viewer.name + '! Queue priority boosted ⏩');
     fxBurst('💗', 8, true);
     sfx('pop');
+    awardXP(ev.viewer, 5); addCharge(5); // depth
     maybeStartVerdict(false);
   });
   TikLive.on('share', function (ev) {
@@ -595,6 +913,7 @@
       : '⚡ @' + ev.viewer.name + ' shared — fast pass saved for their confession!');
     fxBurst('⚡', 6, true);
     sfx('ding');
+    awardXP(ev.viewer, 3); addCharge(5); // depth
     maybeStartVerdict(false);
   });
   var likeMeter = TikLive.createLikeMeter(800, function (batch) {
@@ -607,6 +926,7 @@
       fxBurst('❤️', 10, true);
       sfx('honk2');
     }
+    addCharge(Math.floor(batch / 10)); // depth: likes raise ink charge
     renderSession();
   });
   TikLive.on('like', function (ev) { touch(); likeMeter.add(ev.count || 1); });
@@ -644,6 +964,7 @@
       sfx('fanfare');
       if (state.phase === 'idle') maybeStartVerdict(true);
     }
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop golden wheels
     persist();
     maybeStartVerdict(false);
   });
@@ -1160,7 +1481,8 @@
       ghost.chars = 0; ghost.holdUntil = 0;
     }
     attractTick();
-    if (state.phase === 'idle' && !state.queue.length) {
+    if (state.phase === 'idle' && !state.queue.length &&
+        !(typeof D !== 'undefined' && D && Date.now() < D.hazardUntil)) {
       bannerFlip = !bannerFlip;
       banner(bannerFlip ? '🚗 NEXT DRIVER, PLEASE…' : theme().flavour, false);
     }
@@ -1192,6 +1514,7 @@
     state = freshState();
     state.voiceOn = voiceOn;
     store.clear();
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh licence book)
     clearTimeout(phaseTimer);
     $('ds-card-wrap').classList.add('hidden');
     $('ds-bubble').classList.add('hidden');
@@ -1216,7 +1539,29 @@
         likes: state.likes, likeMilestones: state.likeMilestones,
         shares: state.shares, follows: state.follows,
         theme: theme().name, themeIndex: state.themeIndex,
-        topDonator: state.topDonator, attract: state.attract
+        topDonator: state.topDonator, attract: state.attract,
+        verdictsSinceTheme: state.verdictsSinceTheme,
+        charge: D.charge, stampClaims: D.stampClaims, overflows: D.overflows,
+        gentleVotes: D.gentleVotes, strictVotes: D.strictVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, steady: D.steady ? D.steady.count : null,
+        steadyWins: D.steadyWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackUsed: D.comebackUsed, comebackWins: D.comebackWins,
+        goldenPending: D.goldenPending, goldwheelClaims: D.goldwheelClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        queueDetail: state.queue.map(function (e) {
+          return { name: e.viewer.name, priority: e.priority, golden: e.golden };
+        }),
+        flags: JSON.parse(JSON.stringify(state.flags)),
+        fanXP: JSON.parse(JSON.stringify(D.fans)),
+        topFan: (function () { var t = topFan();
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     }
   });

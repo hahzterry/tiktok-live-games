@@ -285,6 +285,7 @@
   function winRound(side, bySummit) {
     if (state.phase === 'roundend') return;
     state.phase = 'roundend';
+    if (typeof D !== 'undefined' && D) { D.rally = null; D.anchor = null; D.hazardUntil = 0; } // depth: no bite during ceremony
     state.phaseEndsAt = now() + SETTINGS.roundEndMs;
     state.scores[side]++;
     state.roundWinner = { side: side, round: state.round, bySummit: !!bySummit };
@@ -358,6 +359,7 @@
     state.roundWinner = keep.roundWinner;
     Object.keys(keep.totals).forEach(function (k) { state[k] = keep.totals[k]; });
     $('st-ceremony').classList.add('hidden');
+    if (typeof D !== 'undefined' && D) { D.rally = null; D.rallyUsed = false; } // depth: RALLY re-arms per round
     $('st-last').textContent = '🧗 Round ' + state.round +
       ' — climber back at step ' + state.step + '. Type UP or DOWN!';
     setMoment('🗼 Round ' + state.round + ' — UP ' + state.scores.up +
@@ -455,9 +457,304 @@
     state.roundWinner = saved.roundWinner || null;
   }
 
+
+  /* ---- DEPTH PASS (bespoke sky-tower; UP/DOWN climb, hold-the-summit
+     and best-of-3 loop unchanged): WIND charge — likes (+1 per 10,
+     capped +10 per event), plain chat (+3, 5s per-viewer gate) and
+     SOAR pumps (+6, 5s) charge it, gifts (+6/+10/+14 by tier),
+     shares and follows (+5) too; at 60-99 SOAR claims a tailwind
+     surge (+40 steps toward the claimer's side through moveSteps,
+     so milestones/summit/ground resolve as usual), at 100 unspent
+     a WIND SHEAR slips the climber 30 steps toward the ground,
+     floored at the highest milestone already earned (milestone
+     progress is never destroyed and the shear alone can never
+     ground the climber or cancel a summit hold). WINGS vs GALE
+     sky vote, first to 3 distinct, switchable, 45s (wings: UP/DOWN
+     comment steps double; gale: each 20-like batch moves 3 steps
+     for the majority side instead of 1). CROSSWIND hazard: 3
+     distinct viewers chanting GUST (or the periodic armed crosswind,
+     crew 3+) vs ANCHOR x3 distinct in 8s (+10 charge) or it bites
+     (slip 25, same milestone floor, charge -15). RALLY x3 comeback:
+     with both sides declared and one side 150+ power behind, RALLY
+     x3 distinct pushes the locked trailing side +60 steps — once
+     per round, re-armed when the next round starts. A GOLDEN
+     FEATHER to claim (FEATHER: +25 steps for your side and a shield
+     vs the next shear or crosswind bite) every 5 gifts. Climber XP
+     ranks persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE the UP/DOWN
+     comment path, so a depth word never picks a side or steps the
+     climber itself (only a successful SOAR/FEATHER benefit joins
+     the claimer, default UP like gifts); inactive ANCHOR/RALLY/
+     FEATHER are no-ops. The AI breeze never charges the wind. ---- */
+  var CREW_KEY = '090-sky-tower-crew';
+  var D = { charge: 0, soarClaims: 0, overflows: 0, overflowUntil: 0,
+    wingsVotes: 0, galeVotes: 0, skyMode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, anchor: null,
+    anchorWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, gustBy: {}, gustVotes: 0,
+    rally: null, rallyWins: 0, rallyUsed: false,
+    goldenPending: 0, featherClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, soarAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Hiker', 'Climber', 'Sherpa', 'Mountaineer', 'Summit Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' on Sky Tower.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🪶 The golden feather shields the climber from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Slip toward the ground, floored at the highest milestone earned:
+  // milestone progress survives, step 0 / summit-hold are unreachable.
+  function slipSteps(n) {
+    if (state.phase !== 'climb') return 0;
+    var floor = Math.min(state.step,
+      state.highestMilestone * SETTINGS.milestoneEvery);
+    var cut = Math.min(n, Math.max(0, state.step - floor));
+    state.step -= cut;
+    return cut;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (state.phase === 'roundend') { // ceremony: bank, never overflow
+      D.charge = Math.min(99, D.charge + n); renderDepth(); return;
+    }
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌬️ Wind charge hit 100 unspent — WIND SHEAR!' });
+      if (!consumeShield('wind shear')) {
+        var slipped = slipSteps(30);
+        setMoment('🌬️ WIND SHEAR! Climber slips ' + slipped +
+          ' steps (milestone safe) — claim SOAR at 60-99!');
+        feed.push({ viewer: null, text: '🌬️ Shear: climber slips ' + slipped +
+          ' steps, floored at milestone ' +
+          (state.highestMilestone * SETTINGS.milestoneEvery) + '.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.rally || D.rallyUsed || state.phase !== 'climb') return;
+    if (sideCount('up') < 1 || sideCount('down') < 1) return;
+    var gap = state.power.up - state.power.down;
+    if (Math.abs(gap) < 150) return;
+    var target = gap > 0 ? 'down' : 'up'; // locked until spent/round end
+    D.rally = { target: target, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '📣 ' + target.toUpperCase() + ' is ' +
+      Math.abs(gap) + ' power behind — chat comeback: RALLY x3 to push ' +
+      target.toUpperCase() + ' +60 steps!' });
+    renderDepth();
+  }
+  function startCrosswind(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.anchor = { by: {}, count: 0 };
+    D.gustBy = {}; D.gustVotes = 0;
+    setMoment('🌪️ CROSSWIND! Gusts tear at the climber — chat ANCHOR x3 in 8s!');
+    feed.push({ viewer: null, text: '🌪️ CROSSWIND' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: ANCHOR x3 in 8s or the climber slips!' });
+    renderDepth();
+  }
+  function crosswindBite() {
+    D.anchor = null; D.hazardWins++;
+    if (consumeShield('crosswind')) return;
+    var slipped = slipSteps(25);
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('🌪️ The crosswind shoves the climber down ' + slipped +
+      ' steps! Wind charge -15!');
+    feed.push({ viewer: null, text: '🌪️ Crosswind bite: climber slips ' +
+      slipped + ' steps (milestone safe), wind charge -15.' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.soarClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.wingsVotes = 0; D.galeVotes = 0; D.skyMode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.anchor = null;
+    D.anchorWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.gustBy = {}; D.gustVotes = 0;
+    D.rally = null; D.rallyWins = 0; D.rallyUsed = false;
+    D.goldenPending = 0; D.featherClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.soarAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { soar: document.getElementById('d-soar'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.soar, '🌬️ SHEAR!', 'd-bad');
+    else set(dEls.soar, D.charge >= 60 ? '🪁 SOAR ' + D.charge + '!' : '🌬️ wind ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🪽WINGS ' + D.wingsVotes + '·🌬️GALE ' + D.galeVotes +
+      (D.skyMode === 'wings' ? ' 🪽' : D.skyMode === 'gale' ? ' 🌬️' : ''), D.skyMode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌪️ ANCHOR ' + (D.anchor ? D.anchor.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + D.rally.count + '/3 →' +
+      D.rally.target.toUpperCase(), 'd-ready');
+    else if (D.gustVotes > 0) set(dEls.context, '🌪️ GUST ' + D.gustVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🪶 FEATHER ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪶 golden shield up', 'd-ready');
+    else set(dEls.context, '🪶 feather ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Climber XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SOAR') {
+      if (D.charge >= 60 && state.phase !== 'roundend') {
+        D.charge = 0; D.soarClaims++; awardXP(ev.viewer, 10);
+        var side = ensureSide(ev);
+        var applied = moveSteps(side === 'up' ? 40 : -40, ev.viewer, 'soar');
+        burst('🪁');
+        feed.push({ viewer: null, text: '🪁 SOAR SURGE — ' + name +
+          ' rides the tailwind ' + (applied >= 0 ? '+' : '') + applied +
+          ' steps for ' + side.toUpperCase() + ' (step ' + state.step + ')!' });
+        setMoment('🪁 SOAR SURGE! ' + name + ' surges ' +
+          (applied >= 0 ? '+' : '') + applied + ' steps!');
+        TikLive.audio.fanfare();
+        renderAll();
+      } else if (state.phase !== 'roundend' &&
+          Date.now() - (D.soarAt[name] || 0) >= 5000) {
+        D.soarAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🌬️ pumps the wind — ' +
+          (D.charge + 6) + '/60 (SOAR surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'WINGS' || word === 'GALE') {
+      var vside = word === 'WINGS' ? 'wings' : 'gale';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'wings') D.wingsVotes--; else if (prev === 'gale') D.galeVotes--;
+        D.voters[name] = vside;
+        if (vside === 'wings') D.wingsVotes++; else D.galeVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'wings' ? '🪽 WINGS' : '🌬️ GALE') +
+          ' — WINGS ' + D.wingsVotes + ' · GALE ' + D.galeVotes +
+          ' (first to 3 sets the sky).' });
+        if (D.wingsVotes >= 3 || D.galeVotes >= 3) {
+          D.skyMode = D.wingsVotes >= 3 ? 'wings' : 'gale';
+          D.modeUntil = Date.now() + 45000;
+          D.wingsVotes = 0; D.galeVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.skyMode === 'wings'
+            ? '🪽 WINGS sky for 45s — UP/DOWN comments step double!'
+            : '🌬️ GALE sky for 45s — every 20-like batch moves 3 steps!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'GUST') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000 ||
+          state.phase === 'roundend')
+        feed.push({ viewer: ev.viewer, text: '🌪️ the sky is calm — no crosswind right now.' });
+      else if (!D.gustBy[name]) {
+        D.gustBy[name] = 1; D.gustVotes++;
+        if (D.gustVotes >= 3) startCrosswind(name);
+        else feed.push({ viewer: ev.viewer, text: '🌪️ GUST ' + D.gustVotes +
+          '/3 — the crowd is calling the crosswind in!' });
+      }
+    } else if (word === 'ANCHOR') {
+      if (Date.now() < D.hazardUntil && D.anchor && !D.anchor.by[name]) {
+        D.anchor.by[name] = 1; D.anchor.count++;
+        awardXP(ev.viewer, 5);
+        if (D.anchor.count >= 3) {
+          D.hazardUntil = 0; D.anchor = null; D.anchorWins++;
+          setMoment('⚓ Anchored! The crosswind passes over the tower!');
+          feed.push({ viewer: null, text: '⚓ ANCHOR — chat anchors the climber, +10 wind charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '⚓ ANCHOR ' + D.anchor.count + '/3 — anchor the climber!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        D.rally.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.rally.count >= 3) {
+          var target = D.rally.target, voters = D.rally.voters;
+          D.rally = null; D.rallyUsed = true; D.rallyWins++;
+          var rApplied = moveSteps(target === 'up' ? 60 : -60, null, 'rally');
+          burst('📣');
+          feed.push({ viewer: null, text: '📣 RALLY — chat comeback! ' +
+            voters.join(', ') + ' push ' + target.toUpperCase() + ' ' +
+            (rApplied >= 0 ? '+' : '') + rApplied + ' steps (step ' +
+            state.step + ')!' });
+          setMoment('📣 RALLY! ' + target.toUpperCase() + ' surges ' +
+            (rApplied >= 0 ? '+' : '') + rApplied + ' steps!');
+          TikLive.audio.fanfare();
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count +
+          '/3 — rally ' + D.rally.target.toUpperCase() + '!' });
+      }
+    } else if (word === 'FEATHER') {
+      if (D.goldenPending > 0 && state.phase !== 'roundend') {
+        D.goldenPending--; D.featherClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var fSide = ensureSide(ev);
+        var fApplied = moveSteps(fSide === 'up' ? 25 : -25, ev.viewer, 'feather');
+        burst('🪶');
+        feed.push({ viewer: null, text: '🪶 ' + name +
+          ' claims the GOLDEN FEATHER — ' + (fApplied >= 0 ? '+' : '') +
+          fApplied + ' steps for ' + fSide.toUpperCase() +
+          ', and its shine shields the climber from the next shear or crosswind.' });
+        setMoment('🪶 GOLDEN FEATHER! ' + name + ' takes the golden feather!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic crosswind, hazard expiry, sky-mode expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase !== 'roundend' && Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startCrosswind(null);
+    if (D.anchor && t >= D.hazardUntil) crosswindBite();
+    if (D.skyMode && t >= D.modeUntil) { D.skyMode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    // depth words are intercepted BEFORE the UP/DOWN path (no side/step)
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SOAR', 'WINGS', 'GALE', 'GUST', 'ANCHOR', 'RALLY', 'FEATHER'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges wind
+    }
     var name = ev.viewer.name;
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     var upAt = words.indexOf(SETTINGS.upKeyword);
@@ -487,7 +784,8 @@
       renderAll();
       return;
     }
-    var delta = side === 'up' ? SETTINGS.commentSteps : -SETTINGS.commentSteps;
+    var delta = (side === 'up' ? SETTINGS.commentSteps : -SETTINGS.commentSteps) *
+      (D.skyMode === 'wings' ? 2 : 1); // depth WINGS vote
     moveSteps(delta, ev.viewer, 'comment');
     setMoment((side === 'up' ? '⬆️ ' : '⬇️ ') + name + ' pushes the climber ' +
       (side === 'up' ? 'up' : 'down') + ' — step ' + state.step + '!');
@@ -504,19 +802,30 @@
       var majority = state.likeVotes.down > state.likeVotes.up ? 'down' : 'up';
       state.likeVotes = { up: 0, down: 0 };
       if (state.phase !== 'roundend') {
-        moveSteps(majority === 'up' ? 1 : -1, null, 'likes');
+        var likeSteps = D.skyMode === 'gale' ? 3 : 1; // depth GALE vote
+        moveSteps(majority === 'up' ? likeSteps : -likeSteps, null, 'likes');
         feed.push({ viewer: ev.viewer, text: '❤️ ' + SETTINGS.likesPerStep +
           ' likes — +1 step for ' + majority.toUpperCase() + ' (majority)!' });
         setMoment('❤️ Likes push the climber ' +
           (majority === 'up' ? '⬆️ up' : '⬇️ down') + ' — step ' + state.step + '!');
       }
     }
+    addCharge(Math.min(10, Math.floor(n / 10))); // depth: likes charge wind
     renderAll();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var side = ensureSide(ev);
     var tier = TikLive.tier(ev.coins);
+    // depth: gifts charge wind, earn XP, drop golden feathers
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🪶 Every 5th gift drops a GOLDEN FEATHER — first FEATHER takes it (+25 steps, shield).' });
+    }
     if (state.phase === 'roundend') {
       feed.push({ viewer: ev.viewer, text: '🎁 gift rains on the winners! 🏆' });
       burst('🎁');
@@ -560,6 +869,7 @@
       setMoment('🔁 ' + ev.viewer.name + ' shares — step ' + state.step + '!');
     }
     TikLive.audio.pop();
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge wind
     renderAll();
   });
   TikLive.on('follow', function (ev) {
@@ -575,6 +885,7 @@
         ' boost, step ' + state.step + '!');
     }
     TikLive.audio.chaChing();
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge wind
     renderAll();
   });
   TikLive.on('join', function (ev) {
@@ -1458,7 +1769,26 @@
         roundWinner: state.roundWinner, lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, soarClaims: D.soarClaims, overflows: D.overflows,
+        wingsVotes: D.wingsVotes, galeVotes: D.galeVotes, skyMode: D.skyMode,
+        modeRemainingMs: D.skyMode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        anchor: D.anchor ? D.anchor.count : null,
+        anchorWins: D.anchorWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        gustVotes: D.gustVotes,
+        rally: D.rally ? D.rally.count : null,
+        rallyTarget: D.rally ? D.rally.target : null,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, featherClaims: D.featherClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1467,6 +1797,7 @@
       $('st-flight').className = 'hidden';
       $('st-last').textContent = '🧗 The climber waits — type UP or DOWN, gifts fly it hundreds of steps!';
       store.clear();
+      resetDepthAll();
       renderTicks();
       setMoment('🧗 Type UP to lift the climber, DOWN to drag it back to earth!');
       renderAll();
@@ -1480,7 +1811,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "st-scene", "cta": "st-cta", "board": "st-lifters", "colors": ["#7dd3fc", "#fde047", "#f472b6", "#ffffff", "#4ade80"], "shape": "feather", "scale": 622, "combo": "🧗 PUSH STREAK", "prompt": "💬 Type <b>UP</b> ⬆️ or <b>DOWN</b> ⬇️ — gifts fly or drag the climber!<small>🎁 UP: 🦅+50 🚀+200 🔥+500 · DOWN: ☄️-50 🌠-200 🕳️-500 · summit = hold it!</small>", "teach": ["💬 Type <b>UP</b> or <b>DOWN</b> to pick a side", "🧗 Comments push the climber one step your way", "🎁 Gifts FLY it hundreds of steps — or drag it to earth!"], "giftText": {"small": "🦅 {name} sends it FLYING!", "medium": "🚀 {name}: ROCKET RIDE!", "large": "🔥 {name}: PHOENIX FLIGHT!!"}, "socialText": {"share": "🧗 {name} pushes +10 for their side!", "follow": "⬆️ {name}: +25 boost!"},hero:function(s){return ['🧗 STEP — SUMMIT AT '+s.stepTarget,s.step,'','⬆️ '+(s.stepTarget-s.step)+' to summit · round '+s.round+' ('+s.scores.up+'–'+s.scores.down+')']},tension:function(s){if(s.phase==='hold')return '🚩 HOLD THE SUMMIT — DOWN, DRAG IT OFF NOW!';if(s.phase!=='climb')return null;if(s.stepTarget-s.step<=60&&s.step>0)return '🏁 ONLY '+(s.stepTarget-s.step)+' STEPS TO THE SUMMIT!!';if(s.step<=60)return '💀 ONLY '+s.step+' STEPS ABOVE THE GROUND!!';if(Math.abs(s.upSupporters-s.downSupporters)<=1&&s.upSupporters+s.downSupporters>=4)return '⚔️ SIDES DEAD EVEN — YOUR COMMENT TIPS IT!';return null},recap:function(p,s){if(p.phase!=='roundend'&&s.phase==='roundend')return '🏆 RECAP: Round '+s.round+' over at step '+s.step+'! Score UP '+s.scores.up+' – DOWN '+s.scores.down+' · top lifter '+(s.lifters[0]?s.lifters[0].name:'—');return null}};
+  var C = {"scene": "st-scene", "cta": "st-cta", "board": "st-lifters", "colors": ["#7dd3fc", "#fde047", "#f472b6", "#ffffff", "#4ade80"], "shape": "feather", "scale": 622, "combo": "🧗 PUSH STREAK", "prompt": "💬 Type <b>UP</b> ⬆️ or <b>DOWN</b> ⬇️ — gifts fly or drag the climber!<small>🎁 UP: 🦅+50 🚀+200 🔥+500 · DOWN: ☄️-50 🌠-200 🕳️-500 · summit = hold it!<br>🪁 SOAR at 60-99 wind · 🪽WINGS/🌬️GALE vote · 🌪️ANCHOR x3 · 🪶FEATHER every 5 gifts</small>", "teach": ["💬 Type <b>UP</b> or <b>DOWN</b> to pick a side", "🧗 Comments push the climber one step your way", "🎁 Gifts FLY it hundreds of steps — or drag it to earth!"], "giftText": {"small": "🦅 {name} sends it FLYING!", "medium": "🚀 {name}: ROCKET RIDE!", "large": "🔥 {name}: PHOENIX FLIGHT!!"}, "socialText": {"share": "🧗 {name} pushes +10 for their side!", "follow": "⬆️ {name}: +25 boost!"},hero:function(s){return ['🧗 STEP — SUMMIT AT '+s.stepTarget,s.step,'','⬆️ '+(s.stepTarget-s.step)+' to summit · round '+s.round+' ('+s.scores.up+'–'+s.scores.down+')']},tension:function(s){if(s.phase==='hold')return '🚩 HOLD THE SUMMIT — DOWN, DRAG IT OFF NOW!';if(s.phase!=='climb')return null;if(s.stepTarget-s.step<=60&&s.step>0)return '🏁 ONLY '+(s.stepTarget-s.step)+' STEPS TO THE SUMMIT!!';if(s.step<=60)return '💀 ONLY '+s.step+' STEPS ABOVE THE GROUND!!';if(Math.abs(s.upSupporters-s.downSupporters)<=1&&s.upSupporters+s.downSupporters>=4)return '⚔️ SIDES DEAD EVEN — YOUR COMMENT TIPS IT!';return null},recap:function(p,s){if(p.phase!=='roundend'&&s.phase==='roundend')return '🏆 RECAP: Round '+s.round+' over at step '+s.step+'! Score UP '+s.scores.up+' – DOWN '+s.scores.down+' · top lifter '+(s.lifters[0]?s.lifters[0].name:'—');return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

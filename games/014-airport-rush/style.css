@@ -78,3 +78,15 @@
 /* PASS-5: status duplicates CTA, feed strip out; prompt clear of bottom UI */
 #ap-status,#ap-feed{display:none!important}
 #ap-bottom{padding-bottom:120px}
+
+/* ==== DEPTH PASS: miles / security / turbulence / bumped / stamps strip ==== */
+#depth-strip{margin:96px 4px 0; /* clears engine legend+MVP+MOOD overlay stack */background:linear-gradient(170deg,rgba(8,47,73,.94),rgba(12,74,110,.94));
+  border:2.5px solid rgba(125,211,252,.6);border-radius:18px;padding:9px 12px 8px;
+  box-shadow:0 8px 22px rgba(8,47,73,.45)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.d-chip{font-size:21px;font-weight:900;color:#e0f2fe;background:rgba(255,255,255,.13);
+  border:2px solid rgba(125,211,252,.45);border-radius:999px;padding:2px 12px;white-space:nowrap}
+.d-chip.d-ready{color:#451a03;background:#facc15;border-color:#fff;animation:ap-cta-pulse 1s ease-in-out infinite alternate}
+.d-chip.d-bad{color:#fff;background:#dc2626;border-color:#fecaca}
+.d-cmds{text-align:center;font-size:20px;font-weight:700;color:#bae6fd;margin-top:7px}
+.d-cmds b{color:#fde047}

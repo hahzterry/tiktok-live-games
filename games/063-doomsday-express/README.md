@@ -26,6 +26,39 @@ caps the run. After the results screen, the next run boards.
 - **➕ Follow / 🔁 Share** — small side-appropriate help (below).
 - **Join** — a join flash at the station; no other effect.
 
+
+## Depth pass (bespoke express systems)
+
+- **🔥 Boiler steam / `STOKE`** — chat, likes, gifts, shares and follows
+  charge the boiler steam; `STOKE` under 60 stokes the boiler (+6 steam,
+  5s per-viewer, joins the smaller side if new). At **60-99** `STOKE`
+  spends the pressure for your side: protector **+6 condition, +2 heat**,
+  saboteur vents her **-6 condition, -2 heat** — either way **+15 pts**.
+  At **100 unspent** the boiler bursts: **-8 condition**, heat dumped.
+- **🗳️ `EXPRESS` vs `ARMORED` vote** — first to 3 distinct voters
+  (switchable) sets the run for 45s: EXPRESS = **+20% speed**; ARMORED =
+  **sabotage damage halved** (rounded up).
+- **🌨️ Blizzard vs `LANTERN` x3** — a blizzard whites out the line
+  periodically (or chat-spotted with `BLIZZARD` once 3+ real crew stand);
+  3 distinct `LANTERN` in 8s guides her through (**+10 steam**),
+  otherwise the whiteout costs **-6 condition** and freezes the train 3s.
+- **💪 `HEAVE` x3 comeback** — once a side trails by 30+ total points,
+  `HEAVE` x3 lifts its top member **+25 pts** and swings condition 5
+  toward the trailing side, once per run.
+- **✨ Golden spike / `SPIKE`** — every 5th gift raises a golden spike;
+  first `SPIKE` claims it: **+20 pts**, joins the smaller side if new,
+  and a shield against the next boiler-burst or blizzard penalty.
+- **🏆 Rail Crew ranks** — XP for charging, voting, stoking, lanterning,
+  heaving, claiming and gifting (Porter → Brakeman → Fireman → Engineer →
+  Master Engineer), persisted in localStorage across runs and reloads.
+
+All depth words are exact-match only (they never collide with
+`PROTECT`/`SABOTAGE`/`1`/`2`) and are no-ops during results. One compact
+48px strip under the header shows steam, vote, hazard/heave/spike context
+and the top crew member; the scene height is unchanged (886px).
+Proof: `node tests/depth-063.mjs`, screenshots
+`tests/screenshots/depth/063-*.png`.
+
 ## Input → action table
 
 The source page publishes no gift→action mapping; these are the

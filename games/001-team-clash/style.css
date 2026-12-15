@@ -195,3 +195,10 @@
 
 /* PASS-14: footer/stat clearance */
 .tc-momentum{bottom:392px} /* PASS-14: momentum stat above TikTok chat zone (was arena bottom ~1660) */
+
+/* DEPTH PASS: surge glow + final-30 timer (state-tied, no layout shift) */
+.tc-team.tc-surging{border-color:#ffd32a;box-shadow:0 8px 22px rgba(0,0,0,.45),0 0 34px rgba(255,211,42,.75);animation:tc-surge-pulse .8s ease-in-out infinite alternate}
+@keyframes tc-surge-pulse{from{filter:brightness(1)}to{filter:brightness(1.18)}}
+.tc-timer.tc-final30{color:#fff;background:linear-gradient(180deg,#8f1d2c,#4a0d16);border-color:#ff5964;animation:tc-final-pulse .5s ease-in-out infinite alternate}
+@keyframes tc-final-pulse{from{transform:scale(1)}to{transform:scale(1.05)}}
+@media (prefers-reduced-motion: reduce){.tc-team.tc-surging,.tc-timer.tc-final30{animation:none}}

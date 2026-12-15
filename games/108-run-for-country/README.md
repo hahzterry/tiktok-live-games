@@ -45,6 +45,25 @@ offline, engine synth audio only.
 - **➕ Follow** — roster welcome with a flag wave (or a "type your
   country" prompt if you haven't joined).
 - **Join (room entry)** — welcome line prompting your country.
+- **🎵 ANTHEM** — crowd charge rises from chat/likes/gifts/shares/follows;
+  at 60–99 ANTHEM claims it: your country gets +1 runner and +15% speed
+  (unjoined claimers auto-back the weakest country, like gifters). At 100
+  unspent a **false start** costs the leader 2 arrived runners (floored
+  at 1); queued paid runners are never taken.
+- **💨 SPRINT / 🐢 ENDURANCE** — tactic vote, first to 3 distinct, 45 s:
+  sprint = runners ×1.25 speed; endurance = runners ×0.85 but every gift
+  queues +1 bonus runner.
+- **🌧️ RAIN vs ☂️ UMBRELLA** — 3 viewers chanting RAIN (or a periodic
+  downpour) vs UMBRELLA ×3 in 8 s (+10 charge), else charge −15 and the
+  leader slips −1 arrived (floored at 1).
+- **📣 RALLY** — when the weakest country trails by 3+ arrived, RALLY ×3
+  sends it +2 runners and +10% speed, once per race.
+- **🏅 BATON** — every 5 gifts a golden baton appears; BATON claims it:
+  shield vs the next false start/rain bite, +1 runner, +15% speed.
+- **🏆 Track Crew XP** — Fan → Supporter → Ultra → Captain → Stadium
+  Legend, persisted across reloads. Depth words exact-match and are
+  checked before country matching; none is a country name/alias/code, so
+  they never parse as a country join.
 
 ## Input → action table
 

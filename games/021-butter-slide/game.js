@@ -148,6 +148,166 @@
   }
   function markEvent() { state.lastEventAt = Date.now(); }
 
+  // ------------------------------------------------------------ DEPTH PASS
+  // HOT/COOL burner vote (fast coat vs slow melt), sizzle charge -> FLIP
+  // gamble (sweet spot 70-89, splatter 90+, scorch at 100), SAVE x3 comeback
+  // in danger (once per pan), NW/NE/SW/SE corner-call prediction, chef XP.
+  var D = { hotVotes: 0, coolVotes: 0, charge: 0, flips: 0, splatters: 0,
+    scorches: 0, savers: {}, rescueUsed: false, rescues: 0,
+    calls: {}, callsWon: 0, lastCallWin: null, chefs: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Dishwasher', 'Line Cook', 'Sous Chef', 'Head Chef', 'Butter Baron'];
+  var CORNER_NAMES = ['NW', 'NE', 'SW', 'SE'];
+  function burnerMode() { return D.hotVotes > D.coolVotes ? 'hot' : D.coolVotes > D.hotVotes ? 'cool' : null; }
+  function meltMult() { var m = burnerMode(); return m === 'hot' ? 1.4 : m === 'cool' ? 0.6 : 1; }
+  function coatMult() { var m = burnerMode(); return m === 'hot' ? 1.6 : m === 'cool' ? 0.75 : 1; }
+  function tempMult() { var m = burnerMode(); return m === 'hot' ? 1.5 : m === 'cool' ? 0.5 : 1; }
+  function inDanger() {
+    return state.status === 'playing' &&
+      (state.butter <= 25 || state.temp >= 85 || state.timeLeft <= 15);
+  }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name || !amt) return;
+    var c = D.chefs[viewer.name] || (D.chefs[viewer.name] = { xp: 0, rank: 0 });
+    var before = c.rank; c.xp += amt;
+    while (c.rank < RANK_XP.length - 1 && c.xp >= RANK_XP[c.rank + 1]) c.rank++;
+    if (c.rank > before) {
+      D.rankUps += c.rank - before;
+      feed.push({ viewer: viewer, text: '👨‍🍳 promoted to ' + RANK_NAMES[c.rank] + '!' });
+      showTag('👨‍🍳', viewer.name, RANK_NAMES[c.rank]);
+    }
+  }
+  function topChef() {
+    var best = null;
+    for (var n in D.chefs) {
+      var c = D.chefs[n];
+      if (!best || c.xp > best.xp) best = { name: n, xp: c.xp, rank: RANK_NAMES[c.rank] };
+    }
+    return best;
+  }
+  function addCharge(amt) {
+    if (state.status !== 'playing' || !amt) return;
+    D.charge += amt;
+    if (D.charge >= 100) {
+      D.charge = 0; D.scorches++;
+      state.temp = Math.min(99, state.temp + 18);
+      state.butter = Math.max(5, state.butter - 10);
+      feed.push({ viewer: null, text: '🔥 SCORCHED! Sizzle hit 100 unspent — pan +18°, butter −10. FLIP at 70–89 next time!' });
+      TikLive.audio.beep(160, 260);
+    }
+  }
+  function callCounts() {
+    var counts = { NW: 0, NE: 0, SW: 0, SE: 0 };
+    for (var n in D.calls) counts[D.calls[n]]++;
+    return counts;
+  }
+  function renderDepth() {
+    var set = function (id, txt, cls) {
+      var e = document.getElementById(id); if (!e) return;
+      if (e.textContent !== txt) e.textContent = txt;
+      var cn = 'd-chip' + (cls ? ' ' + cls : '');
+      if (e.className !== cn) e.className = cn;
+    };
+    var m = burnerMode();
+    set('d-burner', (D.hotVotes + D.coolVotes) > 0
+      ? '🔥' + D.hotVotes + '·❄️' + D.coolVotes + ' ' + (m ? m.toUpperCase() : 'tie')
+      : '🔥HOT·❄️COOL vote', m ? 'd-ready' : '');
+    set('d-sizzle', D.charge >= 90 ? '🍳' + D.charge + ' splatter!'
+      : D.charge >= 70 ? '🍳' + D.charge + ' FLIP!'
+      : '🍳 sizzle ' + D.charge + '/70', D.charge >= 90 ? 'd-bad' : D.charge >= 70 ? 'd-ready' : '');
+    var saveN = Object.keys(D.savers).length;
+    set('d-save', D.rescueUsed ? '🆘 rescued ✓'
+      : inDanger() ? '🆘 SAVE ' + saveN + '/3!'
+      : '🆘 SAVE×3 danger', !D.rescueUsed && inDanger() ? 'd-bad' : '');
+    var counts = callCounts(), lead = null, leadN = 0;
+    CORNER_NAMES.forEach(function (cn) { if (counts[cn] > leadN) { leadN = counts[cn]; lead = cn; } });
+    set('d-call', lead ? '🎯 ' + lead + ' ×' + leadN + ' pays' : '🎯 call a corner', lead ? 'd-ready' : '');
+    var top = topChef();
+    var shortRank = { 'Dishwasher': 'Dish', 'Line Cook': 'Line', 'Sous Chef': 'Sous', 'Head Chef': 'Head', 'Butter Baron': 'Baron' };
+    set('d-chef', top ? '👨‍🍳 ' + top.name + '·' + shortRank[top.rank] + '·' + top.xp + 'XP'
+      : '👨‍🍳 chef XP', '');
+  }
+  // Exact-word depth commands. Returns true when the comment was a command
+  // (handled or a deliberate no-op), false for a normal comment.
+  function depthComment(ev) {
+    var cmd = (ev.text || '').trim().toUpperCase();
+    var name = ev.viewer && ev.viewer.name;
+    if (cmd === 'HOT' || cmd === 'COOL') {
+      if (cmd === 'HOT') D.hotVotes++; else D.coolVotes++;
+      awardXP(ev.viewer, 2); addCharge(2);
+      feed.push({ viewer: ev.viewer, text: (cmd === 'HOT' ? '🔥 voted HOT burner — coats fast, melts faster!' : '❄️ voted COOL burner — slow melt, slow coat.') +
+        ' (HOT ' + D.hotVotes + ' · COOL ' + D.coolVotes + ')' });
+      render(); return true;
+    }
+    if (CORNER_NAMES.indexOf(cmd) !== -1) {
+      if (state.status === 'playing') {
+        D.calls[name] = cmd;
+        awardXP(ev.viewer, 2); addCharge(2);
+        feed.push({ viewer: ev.viewer, text: '🎯 called ' + cmd + ' as the next corner coated!' });
+      }
+      render(); return true;
+    }
+    if (cmd === 'FLIP') {
+      if (state.status !== 'playing' || D.charge < 70) return true; // no-op
+      if (D.charge >= 90) {
+        D.charge = 0; D.splatters++;
+        state.butter = Math.max(5, state.butter - 12);
+        state.butterVel = { x: -state.butterPos.x * 2.2, y: -state.butterPos.y * 2.2 };
+        awardXP(ev.viewer, 3);
+        feed.push({ viewer: ev.viewer, text: '💦 FLIP splattered — sizzle was too hot (90+)! Butter −12.' });
+        showTag('💦', name, 'flip splatter');
+        TikLive.audio.beep(200, 220);
+      } else {
+        var idx = nearestUncoatedCorner();
+        if (idx === -1) return true;
+        D.charge = 0; D.flips++;
+        var p = cornerPos(idx);
+        state.butterPos = { x: p.x, y: p.y };
+        state.butterVel = { x: 0, y: 0 };
+        state.corners[idx].progress = Math.min(1.2, state.corners[idx].progress + 0.6);
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: ev.viewer, text: '🍳 GOLDEN FLIP! The butter lands in corner ' + CORNER_NAMES[idx] + '!' });
+        showTag('🍳', name, 'golden flip → ' + CORNER_NAMES[idx]);
+        TikLive.audio.beep(660, 140); TikLive.audio.beep(990, 180);
+      }
+      render(); return true;
+    }
+    if (cmd === 'SAVE') {
+      if (!inDanger() || D.rescueUsed || D.savers[name]) return true; // no-op
+      D.savers[name] = true;
+      awardXP(ev.viewer, 6); addCharge(3);
+      var n = Object.keys(D.savers).length;
+      if (n >= 3) {
+        D.rescueUsed = true; D.rescues++; D.savers = {};
+        state.butter = Math.min(100, state.butter + 20);
+        state.temp = Math.max(15, state.temp - 20);
+        state.timeLeft += 10;
+        feed.push({ viewer: null, text: '🆘 RESCUED! Three saves — butter +20, pan −20°, +10s on the clock!' });
+        TikLive.audio.fanfare();
+      } else {
+        feed.push({ viewer: ev.viewer, text: '🆘 SAVE ' + n + '/3 — two more saves rescue the pan!' });
+      }
+      render(); return true;
+    }
+    return false;
+  }
+  function depthCornerCoated(idx) {
+    var winners = [];
+    for (var n in D.calls) if (D.calls[n] === CORNER_NAMES[idx]) winners.push(n);
+    D.calls = {};
+    if (!winners.length) return;
+    D.callsWon += winners.length;
+    D.lastCallWin = { corner: CORNER_NAMES[idx], winners: winners.slice() };
+    state.butter = Math.min(100, state.butter + Math.min(16, winners.length * 4));
+    winners.forEach(function (n) { awardXP({ name: n }, 12); });
+    feed.push({ viewer: null, text: '🎯 ' + winners.join(', ') + ' called ' + CORNER_NAMES[idx] +
+      ' — +12 XP each, butter +' + Math.min(16, winners.length * 4) + '!' });
+  }
+  function depthResetPan() {
+    D.hotVotes = 0; D.coolVotes = 0; D.savers = {};
+    D.rescueUsed = false; D.calls = {};
+  }
+
   // ------------------------------------------------------------ rendering
   function render() {
     // Butter position + size (shrinks as it melts) + freeze state.
@@ -191,6 +351,7 @@
     tempBar.set(state.temp, 100);
     tempBar.setLabel('🌡️ PAN TEMPERATURE' + (state.temp >= 80 ? ' — TOO HOT!' : ''));
     tempBar.setValueText(Math.round(state.temp) + '° / 100°');
+    renderDepth();
   }
 
   // ------------------------------------------------------------ round flow
@@ -210,6 +371,7 @@
     state.status = 'playing';
     state.statusReason = '';
     overlayEl.classList.add('hidden');
+    depthResetPan();
     statusEl.textContent = 'Fresh pan! Tilt it and coat all ' + SETTINGS.cornerCount + ' corners.';
     render();
   }
@@ -324,6 +486,8 @@
   function handleGift(ev) {
     state.totalGifts++;
     markEvent();
+    addCharge(ev.tier === 'large' ? 18 : ev.tier === 'medium' ? 12 : 8);
+    awardXP(ev.viewer, ev.tier === 'large' ? 20 : ev.tier === 'medium' ? 10 : 5);
     if (ev.tier === 'small') {
       if (SETTINGS.smallTierIsHelp) giftButterPat(ev, SETTINGS.butterPatAmount);
       else giftWater(ev);
@@ -353,6 +517,7 @@
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     markEvent();
+    if (depthComment(ev)) return;
     var text = (ev.text || '').toLowerCase();
     var dir = null;
     if (/\b(left|west)\b/.test(text)) dir = 'left';
@@ -370,12 +535,16 @@
         left: { x: -1, y: 0 }, right: { x: 1, y: 0 }
       }[best];
       feed.push({ viewer: ev.viewer, text: '💬 voted tilt ' + dir.toUpperCase() + ' — crowd favourite is now ' + best.toUpperCase() + '!' });
+      awardXP(ev.viewer, 1); addCharge(4);
     } else {
       feed.push({ viewer: ev.viewer, text: '💬 ' + ev.text });
+      awardXP(ev.viewer, 1); addCharge(2);
     }
+    render();
   });
   TikLive.on('like', function (ev) {
     state.totalLikes += ev.count || 1;
+    addCharge(Math.min(20, Math.floor((ev.count || 1) / 10)));
     likeMeter.add(ev.count || 1);
   });
   TikLive.on('gift', function (ev) {
@@ -384,6 +553,7 @@
   TikLive.on('follow', function (ev) {
     markEvent();
     state.butter = Math.min(100, state.butter + SETTINGS.followTopUp);
+    awardXP(ev.viewer, 3); addCharge(5);
     feed.push({ viewer: ev.viewer, text: '➕ followed — a small butter top-up (+' + SETTINGS.followTopUp + ')!' });
     showTag('➕', ev.viewer.name, 'follow top-up');
     TikLive.audio.pop();
@@ -397,6 +567,7 @@
       state.butterVel.x += d.x * 260;
       state.butterVel.y += d.y * 260;
     }
+    awardXP(ev.viewer, 3); addCharge(5);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — a little nudge toward an uncoated corner!' });
     render();
   });
@@ -461,6 +632,7 @@
     if (!frozen) {
       var melt = SETTINGS.meltRatePerSec + SETTINGS.meltRatePerRound * (state.round - 1);
       if (state.temp > 70) melt *= SETTINGS.hotMeltMultiplier;
+      melt *= meltMult(); // depth: HOT/COOL burner vote
       state.butter -= melt * dt;
       if (state.butter <= 0) {
         state.butter = 0;
@@ -471,7 +643,7 @@
     }
     // Temperature.
     var tiltMag = vecLen(state.tilt) + vecLen(state.likeTilt);
-    state.temp += (SETTINGS.tempRiseBase + Math.min(1, tiltMag) * SETTINGS.tempRiseTilt) * dt;
+    state.temp += (SETTINGS.tempRiseBase + Math.min(1, tiltMag) * SETTINGS.tempRiseTilt) * tempMult() * dt; // depth burner
     if (state.temp >= SETTINGS.burnTemp) {
       state.temp = SETTINGS.burnTemp;
       render();
@@ -530,12 +702,13 @@
       if (state.corners[i].coated) continue;
       var p = cornerPos(i);
       if (Math.hypot(state.butterPos.x - p.x, state.butterPos.y - p.y) < 120) {
-        state.corners[i].progress += SETTINGS.coatRatePerSec * dt * (0.5 + 0.5 * (state.butter / 100));
+        state.corners[i].progress += SETTINGS.coatRatePerSec * coatMult() * dt * (0.5 + 0.5 * (state.butter / 100)); // depth burner
         if (state.corners[i].progress >= 1) {
           state.corners[i].progress = 1;
           state.corners[i].coated = true;
           var names = ['NW', 'NE', 'SW', 'SE'];
           feed.push({ viewer: null, text: '✨ Corner ' + names[i] + ' coated in gold!' });
+          depthCornerCoated(i);
           TikLive.audio.beep(880, 150);
           var coated = state.corners.filter(function (k) { return k.coated; }).length;
           if (coated >= SETTINGS.cornerCount) {
@@ -586,7 +759,16 @@
         totalLikes: state.totalLikes,
         totalGifts: state.totalGifts,
         totalComments: state.totalComments,
-        lastGifter: state.lastGifter
+        lastGifter: state.lastGifter,
+        dirVotes: { up: state.dirVotes.up, down: state.dirVotes.down, left: state.dirVotes.left, right: state.dirVotes.right },
+        burnerMode: burnerMode(), hotVotes: D.hotVotes, coolVotes: D.coolVotes,
+        meltMultiplier: meltMult(), coatMultiplier: coatMult(), tempMultiplier: tempMult(),
+        sizzleCharge: D.charge, flips: D.flips, splatters: D.splatters, scorches: D.scorches,
+        danger: inDanger(), saveCount: Object.keys(D.savers).length,
+        rescueUsed: D.rescueUsed, rescues: D.rescues,
+        calls: Object.assign({}, D.calls), callCounts: callCounts(),
+        callsWon: D.callsWon, lastCallWin: D.lastCallWin,
+        chefs: JSON.parse(JSON.stringify(D.chefs)), topChef: topChef(), rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -604,6 +786,9 @@
       state.lastTowelAt = 0;
       state.lastWaterAt = 0;
       state.lastEventAt = Date.now();
+      D = { hotVotes: 0, coolVotes: 0, charge: 0, flips: 0, splatters: 0,
+        scorches: 0, savers: {}, rescueUsed: false, rescues: 0,
+        calls: {}, callsWon: 0, lastCallWin: null, chefs: {}, rankUps: 0 };
       tickerEl.textContent = '🎁 Last gift: —';
       resetPan();
     }
@@ -619,7 +804,7 @@
     var ctx = canvas.getContext('2d');
     var W = 1080, H = 1920;
     var parts = [], floats = [], trail = [];
-    var prev = { coated: 0, gifts: 0, likes: 0, status: 'playing', frozen: false };
+    var prev = { coated: 0, gifts: 0, likes: 0, status: 'playing', frozen: false, flips: 0, scorches: 0 };
     var cheerUntil = 0, start = performance.now();
 
     function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
@@ -1106,7 +1291,9 @@
       if (state.totalLikes > prev.likes) { for (var i = 0; i < 5; i++) parts.push({ x: 140 + Math.random() * 800, y: 1130, vx: (Math.random() - 0.5) * 1.6, vy: -3.4 - Math.random() * 2, life: 1, decay: 0.008, r: 13 + Math.random() * 9, col: '#ff5d8f', grav: -0.012, shape: 'h', rot: 0, vr: 0 }); }
       if (state.status === 'won' && prev.status !== 'won') { cheerUntil = Date.now() + 3200; burst(540, 620, 110, ['#ffd60a', '#e4572e', '#2a9d8f', '#e88bb0', '#4361ee'], 10, 0.17, 'r'); }
       if (frozen && !prev.frozen) burst(pan.cx + state.butterPos.x * k, pan.cy + state.butterPos.y * k, 26, ['#bae6fd', '#e0f2fe', '#7dd3fc'], 5, 0.08, 's');
-      prev = { coated: coated, gifts: state.totalGifts, likes: state.totalLikes, status: state.status, frozen: frozen };
+      if (D.flips > prev.flips) { cheerUntil = Date.now() + 1600; burst(pan.cx + state.butterPos.x * k, pan.cy + state.butterPos.y * k - 60, 46, ['#ffd60a', '#fff3b0', '#ff8fab'], 8, 0.14, 's'); }
+      if (D.scorches > prev.scorches) burst(pan.cx, pan.cy - 80, 40, ['#e4572e', '#ffb703', '#7c2d12'], 7, 0.1, 'c');
+      prev = { coated: coated, gifts: state.totalGifts, likes: state.totalLikes, status: state.status, frozen: frozen, flips: D.flips, scorches: D.scorches };
       // trail
       var bx = pan.cx + state.butterPos.x * k, by = pan.cy + state.butterPos.y * k;
       if (Math.hypot(state.butterVel.x, state.butterVel.y) > 60 && !frozen) {
@@ -1130,7 +1317,7 @@
         if (p.shape === 'h') heart(p.x, p.y, p.r / 16, p.col, Math.min(1, p.life));
         else if (p.shape === 's') star(p.x, p.y, p.r, p.col, Math.min(1, p.life), p.rot);
         else if (p.shape === 'r') { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.min(1, p.life); ctx.fillStyle = p.col; ctx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); ctx.restore(); ctx.globalAlpha = 1; }
-        else circ(p.x, p.y, p.r * p.life, p.col);
+        else circ(p.x, p.y, Math.max(0.1, p.r * p.life), p.col);
       });
       requestAnimationFrame(frame);
     }

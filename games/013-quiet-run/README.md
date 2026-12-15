@@ -22,7 +22,28 @@ slide under the shutters, and survive 100 levels.
   sound gifts.
 - **❤️ Like** — 100 likes = +1 meter step for 2s, so the room can help
   or hurt gently.
-- **Comment** — cosmetic noise-maker tag only, no meter effect.
+- **Comment** — cosmetic noise-maker tag only, no meter effect (except
+  the two commands below).
+- **🤫 `HUSH` / `SHH` (comment command)** — chat rescue: 5 unique
+  viewers hushing within 20s = the room holds its breath: meter −3
+  steps for 6s, and it **breaks an active MEGALOUD lock early**. One
+  counted HUSH per viewer per 8s. Hushers earn Guardian titles
+  (Guardian → Breath-Holder → Silence Saint).
+- **🎭 `DECOY` (comment command)** — comeback gamble, only while SHE is
+  closer than 45m: she chases a thrown decoy phone and loses 25m, but
+  1.5s later it rings (+4 meter steps for 4s). 45s cooldown; typing it
+  while she is far does nothing.
+- **👂 SHE LISTENS** — every ~20s (first at 12s) she stops for 6s and
+  cocks her head. Keep the meter under step 7 for the whole window and
+  she loses your trail (+15m); hit step 7+ (a gift will do it) and she
+  pinpoints you and lunges 12m closer.
+- **🪡 Thread the needle** — dodging an obstacle while the meter is at
+  step 6+ makes SHE overshoot (+6m). 3 in a row = ⚡ ADRENALINE: levels
+  advance twice as fast for 10s. A collision resets the streak.
+- **🔊 Loud titles** — noise-maker points earn titles shown in the
+  loudest-viewers strip: Peep → Squeaker (5) → Floorboard Creak (15) →
+  Bang Merchant (30) → Siren (60) → Her Voice (100), with a callout on
+  every promotion.
 - **Follow** — a creepy whisper sound. **Share** — the corridor lights
   flicker. **Join** — welcome only.
 
@@ -57,7 +78,10 @@ Edit the `SETTINGS` object at the top of `game.js`: total levels,
 levels lost on being caught, level pace, meter size, mic mode / noise
 floor / sensitivity, sound-gift and MEGALOUD magnitudes and cooldown,
 like → meter mapping, obstacle danger step and lunge, SHE approach
-rates, jumpscare length and volume cap, endless mode.
+rates, jumpscare length and volume cap, endless mode, plus the depth
+systems: HUSH votes/suppression, DECOY range/gain/ring/cooldown,
+LISTENS timing/fail step/lunge/reward, needle-dodge gain and
+ADRENALINE streak.
 
 ## How to test
 

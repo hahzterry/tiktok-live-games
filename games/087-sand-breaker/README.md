@@ -66,6 +66,44 @@ length, top-5 buriers leaderboard and the sand feed. Each block
 shows the sender's circular photo (initial fallback) and name;
 follow blocks are gold-trimmed.
 
+
+## Depth pass (chat systems; streamer dig unchanged)
+
+One 48px strip under the header (scene unchanged at 1006px);
+viewers drive depth, click/SPACE/charged dig and the auto-dig
+fallback are untouched. Depth words are exact-match and
+intercepted before the any-comment block, so a depth word drops
+no block itself (only a successful DUNE/SHELL/DUMP effect queues
+blocks, always through the never-drop queue). Depth charge/XP/
+vote/shield persist across rounds; queued blocks still carry
+over, and DUMP re-arms each round.
+
+- **🏜️ Dune charge / DUNE surge** — DUNE pumps +6 (5s per
+  viewer); plain chat +3 (5s gate), likes +1 per 10, gifts
+  +6/+10/+14 by tier, share/follow +5. At 60–99 DUNE claims a
+  surge: the claimer queues +8 gold-trimmed blocks. At 100
+  unspent the tide washes in: up to 8 landed blocks washed away
+  (floor 1), combo reset, queued blocks untouched.
+- **💧 WET vs ☀️ DRY sand vote** — first to 3 distinct voters,
+  switchable, 45s. Wet: blocks queued while WET land wet — the
+  first dig only cracks them dry (no combo credit), the second
+  removes them. Dry: every comment queues +2 blocks.
+- **🐦 Seagull raid vs SCARE x3** — 3 distinct GULL chants (or
+  periodic, crew 3+) vs SCARE x3 distinct in 8s (+10 dune);
+  expiry bites: gulls scatter up to 6 landed blocks (floor 1),
+  dune −15, combo reset.
+- **🏖️ DUMP x3 comeback** — when the streamer has nearly
+  cleared the field (≤4 landed, ≤2 queued, 8+ dug), DUMP x3
+  distinct dumps 12 blocks back (each voter queues +4); once
+  per round, re-armed by the next round.
+- **🐚 Golden shell** — every 5 gifts; SHELL claims +5 gold
+  blocks queued and a shield vs the next tide wash/gull bite.
+- **🏆 Beach Crew XP** — ranks Sand Sprat → Sand Legend,
+  persisted in localStorage.
+
+Proof: `node tests/depth-087.mjs` (52 checks), screenshots
+`tests/screenshots/depth/087-*.png`.
+
 ## Edge cases
 
 - **Empty room** — an AI "🌊 Tide" trickles +1 block every 4s after

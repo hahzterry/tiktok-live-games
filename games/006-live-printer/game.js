@@ -36,7 +36,19 @@ var SETTINGS = {
   maxQueue: 20,                 // print queue cap (disconnect backlog capped at latest 20)
   queueGapMs: 40,               // ms between prints so floods stay readable
   minTextSizePx: 34,            // minimum readable text size
-  muted: false
+  muted: false,
+  // ---- DEPTH 006 ----
+  jamFirstAt: 18,               // session print that first jams a printer
+  jamEveryPrints: 24,           // prints between jams (poster can jam sooner, see below)
+  jamPosterAfter: 12,           // a large poster jams if this many prints since last jam
+  jamTapsNeeded: 8,             // TAP/FIX/UNJAM comments to unjam
+  jamAutoFixMs: 40000,          // technician auto-unjams so an idle chat never sticks
+  tapCooldownMs: 700,           // per-viewer TAP cooldown during a jam
+  themeVotesToWin: 5,           // first paper theme to this many votes wins
+  themeDurationMs: 60000,       // winning paper tint lasts this long
+  loyaltyEvery: 5,              // every Nth comment slip from a viewer = gold foil + title
+  wordCooldownMs: 3000,         // global gap between word-of-the-moment hits
+  rushCooldownMs: 15000         // per-viewer RUSH cooldown (successful rushes only)
 };
 if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.milestoneInterval = TikLive.goalTarget(100); // pass14: host goal target (config 0 = default milestoneInterval)
 
@@ -55,8 +67,21 @@ var state = {
   likeBatchCount: 0,
   events: 0,
   lastPrintAt: 0,
-  lastMinutePrints: []
+  lastMinutePrints: [],
+  // ---- DEPTH 006 ----
+  jammed: false, jamPrinter: 0, jamProgress: 0, jams: 0, jamFixes: 0,
+  lastFixer: '', nextJamAt: SETTINGS.jamFirstAt, lastJamAtPrint: 0, tapAt: {},
+  theme: '', themeUntil: 0, themeVotes: { PINK: 0, MINT: 0, SKY: 0, LEMON: 0 },
+  themeVoters: {}, themesWon: 0, themeVotesRejected: 0,
+  wordIdx: 0, wordHits: 0, lastWordFinder: '', wordReadyAt: 0,
+  loyalty: {}, loyaltyGold: 0, topLoyalName: '', topLoyalStamps: 0, lastLoyaltyTitle: '',
+  rushes: 0, lastRusher: '', rushRejected: 0, rushAt: {}, giftJumps: 0,
+  lastPrintedName: '', lastPrintedKind: '', lastPrintedCls: '', lastPrintedStamp: '',
+  recentPrintNames: []
 };
+var DEPTH_WORDS = ['INK', 'PAPER', 'POPPY', 'RIBBON', 'POSTER', 'STAMP', 'GOLD', 'MINTY'];
+var DEPTH_THEMES = ['PINK', 'MINT', 'SKY', 'LEMON'];
+var PRINTER_NAMES = ['POPPY', 'INKY', 'MINTY'];
 
 var printsEl = document.getElementById('prints');
 var sessionEl = document.getElementById('session');
@@ -115,13 +140,20 @@ function enqueue(job) {
     if (dropIdx >= 0) state.queue.splice(dropIdx, 1);
     else state.queue.shift();
   }
-  state.queue.push(job);
+  if (job.priority) {
+    // DEPTH: gifts jump ahead of ordinary queued slips (behind earlier gifts)
+    var ins = 0;
+    while (ins < state.queue.length && state.queue[ins].priority) ins++;
+    if (ins < state.queue.length) state.giftJumps++;
+    state.queue.splice(ins, 0, job);
+  } else state.queue.push(job);
   pump();
 }
 function pump() {
   if (pumpTimer) return;
   pumpTimer = setTimeout(function () {
     pumpTimer = null;
+    if (state.jammed) { updateHud(); return; } // DEPTH: jam holds the queue; fixJam() re-pumps
     var job = state.queue.shift();
     if (job) { doPrint(job); pump(); }
     updateHud();
@@ -172,7 +204,9 @@ function feedPaper(job) {
     printerAnimations.delete(printer);
     printer.classList.remove('busy');
     var disp = printer.querySelector('.p-display');
-    if (disp && disp.dataset.ready) disp.textContent = disp.dataset.ready;
+    if (disp && state.jammed && printerEls[state.jamPrinter - 1] === printer)
+      disp.textContent = state.jamProgress ? 'FIX ' + state.jamProgress + '/' + SETTINGS.jamTapsNeeded : 'JAMMED!!';
+    else if (disp && disp.dataset.ready) disp.textContent = disp.dataset.ready;
   });
 }
 
@@ -204,6 +238,118 @@ function spawnConfetti() {
   setTimeout(function () { box.innerHTML = ''; }, 4600);
 }
 
+// ---------------------------------------------------------------- DEPTH 006
+var jamTimer = null, themeTimer = null;
+function depthWord() { return DEPTH_WORDS[state.wordIdx % DEPTH_WORDS.length]; }
+function themeLeader() {
+  var best = '', n = 0;
+  DEPTH_THEMES.forEach(function (t) { if (state.themeVotes[t] > n) { n = state.themeVotes[t]; best = t; } });
+  return best;
+}
+function updateDepthStrip() {
+  var strip = document.getElementById('depth-strip');
+  if (!strip) return;
+  var jam = document.getElementById('d-jam'), th = document.getElementById('d-theme'),
+      wd = document.getElementById('d-word'), lo = document.getElementById('d-loyal');
+  strip.classList.toggle('jam-alert', state.jammed);
+  if (state.jammed) {
+    jam.textContent = '⚠️ ' + PRINTER_NAMES[state.jamPrinter - 1] + ' JAMMED! TAP/FIX ' +
+      state.jamProgress + '/' + SETTINGS.jamTapsNeeded + ' · queue ' + state.queue.length;
+    jam.classList.add('d-ready');
+  } else {
+    jam.textContent = '🖨️ next jam ~' + Math.max(0, state.nextJamAt - state.sessionTotal) + ' prints';
+    jam.classList.remove('d-ready');
+  }
+  if (state.theme) th.textContent = '🎨 ' + state.theme + ' paper ' +
+    Math.max(0, Math.ceil((state.themeUntil - Date.now()) / 1000)) + 's';
+  else if (themeLeader()) th.textContent = '🎨 ' + themeLeader() + ' ' +
+    state.themeVotes[themeLeader()] + '/' + SETTINGS.themeVotesToWin + ' votes';
+  else th.textContent = '🎨 vote PINK/MINT/SKY/LEMON';
+  wd.textContent = '⭐ WORD: ' + depthWord() + (state.wordHits ? ' · hits ' + state.wordHits : '');
+  lo.textContent = state.topLoyalName
+    ? '🎟️ ' + state.topLoyalName + ' ×' + state.topLoyalStamps + ' stamps'
+    : '🎟️ ' + SETTINGS.loyaltyEvery + ' slips = gold foil';
+}
+function startJam(printerNumber) {
+  state.jammed = true;
+  state.jamPrinter = printerNumber;
+  state.jamProgress = 0;
+  state.jams++;
+  state.lastJamAtPrint = state.sessionTotal;
+  state.nextJamAt = state.sessionTotal + SETTINGS.jamEveryPrints;
+  state.tapAt = {};
+  var pr = printerEls[printerNumber - 1];
+  if (pr) {
+    pr.classList.add('jammed');
+    var disp = pr.querySelector('.p-display');
+    if (disp) disp.textContent = 'JAMMED!!';
+  }
+  activeLabel.textContent = '⚠️ PAPER JAM on ' + PRINTER_NAMES[printerNumber - 1] +
+    '! Spam TAP / FIX (' + SETTINGS.jamTapsNeeded + ' taps)!';
+  TikLive.audio.beep(140, 320);
+  clearTimeout(jamTimer);
+  jamTimer = setTimeout(function () { fixJam('the technician', true); }, SETTINGS.jamAutoFixMs);
+  updateDepthStrip();
+}
+function fixJam(name, auto) {
+  if (!state.jammed) return;
+  state.jammed = false;
+  state.jamFixes++;
+  state.lastFixer = name;
+  state.jamProgress = 0;
+  clearTimeout(jamTimer); jamTimer = null;
+  var pr = printerEls[state.jamPrinter - 1];
+  if (pr) {
+    pr.classList.remove('jammed');
+    var disp = pr.querySelector('.p-display');
+    if (disp && disp.dataset.ready) disp.textContent = disp.dataset.ready;
+  }
+  activeLabel.textContent = auto
+    ? '🔧 Technician unjammed the printer — printing resumes!'
+    : '✅ ' + name + ' unjammed ' + PRINTER_NAMES[state.jamPrinter - 1] + '! Printing resumes!';
+  TikLive.audio.fanfare();
+  updateDepthStrip();
+  pump();
+}
+function loyaltyTitle(stamps) {
+  if (stamps >= 20) return 'SHOP LEGEND';
+  if (stamps >= 15) return 'PAPER PRO';
+  if (stamps >= 10) return 'INK REGULAR';
+  return 'PRINT PAL';
+}
+// Runs inside doPrint before the slip is shown: loyalty stamps + paper tint.
+function depthOnPrint(job) {
+  if (job.kind === 'comment') {
+    var name = job.viewer.name;
+    if (!(name in state.loyalty) && Object.keys(state.loyalty).length >= 250) {
+      Object.keys(state.loyalty).forEach(function (k) {
+        if (state.loyalty[k] < SETTINGS.loyaltyEvery) delete state.loyalty[k];
+      });
+    }
+    state.loyalty[name] = (state.loyalty[name] || 0) + 1;
+    if (state.loyalty[name] > state.topLoyalStamps) {
+      state.topLoyalStamps = state.loyalty[name]; state.topLoyalName = name;
+    }
+    if (state.loyalty[name] % SETTINGS.loyaltyEvery === 0) {
+      var title = loyaltyTitle(state.loyalty[name]);
+      state.loyaltyGold++;
+      state.lastLoyaltyTitle = title;
+      job.cls = ((job.cls || '') + ' loyalty-foil').trim();
+      job.kindLabel = (job.kindLabel || '💬 Comment') + ' · ' + title;
+      job.stamp = (job.stamp ? job.stamp + ' · ' : '') + '★ ' + title + ' GOLD ★';
+    }
+  }
+  if (state.theme && job.tier !== 'large' && !(job.cls || '').match(/gold|loyalty-foil/)) {
+    job.cls = ((job.cls || '') + ' theme-' + state.theme.toLowerCase()).trim();
+  }
+  state.lastPrintedName = job.viewer.name;
+  state.lastPrintedKind = job.kind;
+  state.lastPrintedCls = job.cls || '';
+  state.lastPrintedStamp = job.stamp || '';
+  state.recentPrintNames.push(job.viewer.name);
+  if (state.recentPrintNames.length > 10) state.recentPrintNames.shift();
+}
+
 function doPrint(job) {
   state.prints++;
   state.sessionTotal++;
@@ -212,6 +358,7 @@ function doPrint(job) {
   state.lastMinutePrints.push(Date.now());
   job.printerNumber = printerIdx++ % printerEls.length + 1;
   job.printNumber = state.sessionTotal;
+  depthOnPrint(job);
   if (job.tier === 'large') {
     clearTimeout(posterTimer);
     showSlip(job);
@@ -246,6 +393,11 @@ function doPrint(job) {
     clearTimeout(celebrationTimer);
     celebrationTimer = setTimeout(function () { celebrationEl.classList.add('hidden'); }, 3500);
   }
+  // DEPTH: paper jam — on schedule, or a big poster strains a well-used printer
+  if (!state.jammed && (state.sessionTotal >= state.nextJamAt ||
+      (job.tier === 'large' && state.sessionTotal - state.lastJamAtPrint >= SETTINGS.jamPosterAfter))) {
+    startJam(job.printerNumber);
+  }
   updateHud();
 }
 
@@ -263,6 +415,7 @@ function updateHud() {
   state.lastMinutePrints = state.lastMinutePrints.filter(function (t) { return now - t < 60000; });
   ppmEl.textContent = state.lastMinutePrints.length;
   document.getElementById('idle-note').style.display = (now - state.lastPrintAt > 20000 && state.sessionTotal === 0) ? 'block' : 'none';
+  updateDepthStrip();
 }
 
 function spamOk(viewer, text) {
@@ -276,13 +429,85 @@ function spamOk(viewer, text) {
 // ---------------------------------------------------------------- events
 TikLive.on('comment', function (ev) {
   state.events++;
+  var raw = (ev.text || '').trim();
+  var cmd = raw.toUpperCase().replace(/[!.\s]+$/, '');
+  var now = Date.now();
+  // DEPTH: TAP/FIX/UNJAM unjams (only intercepted while jammed; otherwise it prints)
+  if (state.jammed && (cmd === 'TAP' || cmd === 'FIX' || cmd === 'UNJAM')) {
+    if (state.tapAt[ev.viewer.name] && now - state.tapAt[ev.viewer.name] < SETTINGS.tapCooldownMs) return;
+    state.tapAt[ev.viewer.name] = now;
+    state.jamProgress++;
+    TikLive.audio.beep(520 + state.jamProgress * 60, 80);
+    var pr = printerEls[state.jamPrinter - 1];
+    if (pr) { var disp = pr.querySelector('.p-display');
+      if (disp) disp.textContent = 'FIX ' + state.jamProgress + '/' + SETTINGS.jamTapsNeeded; }
+    if (state.jamProgress >= SETTINGS.jamTapsNeeded) fixJam(ev.viewer.name, false);
+    else updateDepthStrip();
+    return;
+  }
+  // DEPTH: paper-theme vote (exact theme word, optionally "VOTE PINK")
+  var vote = cmd.replace(/^VOTE\s+/, '');
+  if (DEPTH_THEMES.indexOf(vote) >= 0) {
+    if (state.theme) { state.themeVotesRejected++; return; } // tint running: votes closed
+    var prev = state.themeVoters[ev.viewer.name];
+    if (prev === vote) return;
+    if (prev) state.themeVotes[prev]--;
+    state.themeVoters[ev.viewer.name] = vote;
+    state.themeVotes[vote]++;
+    TikLive.audio.pop();
+    if (state.themeVotes[vote] >= SETTINGS.themeVotesToWin) {
+      state.theme = vote;
+      state.themesWon++;
+      state.themeUntil = now + SETTINGS.themeDurationMs;
+      state.themeVotes = { PINK: 0, MINT: 0, SKY: 0, LEMON: 0 };
+      state.themeVoters = {};
+      activeLabel.textContent = '🎨 ' + vote + ' paper wins! Slips print ' + vote.toLowerCase() +
+        ' for ' + Math.round(SETTINGS.themeDurationMs / 1000) + 's!';
+      TikLive.audio.fanfare();
+      clearTimeout(themeTimer);
+      themeTimer = setTimeout(function () { state.theme = ''; state.themeUntil = 0; updateDepthStrip(); },
+        SETTINGS.themeDurationMs);
+    }
+    updateDepthStrip();
+    return;
+  }
+  // DEPTH: RUSH bumps your own queued slip to the front
+  if (cmd === 'RUSH') {
+    var idx = -1;
+    for (var i = state.queue.length - 1; i >= 0; i--) {
+      if (state.queue[i].viewer.name === ev.viewer.name) { idx = i; break; }
+    }
+    var cooling = state.rushAt[ev.viewer.name] && now - state.rushAt[ev.viewer.name] < SETTINGS.rushCooldownMs;
+    if (idx > 0 && !cooling) {
+      state.queue.unshift(state.queue.splice(idx, 1)[0]);
+      state.rushes++;
+      state.lastRusher = ev.viewer.name;
+      state.rushAt[ev.viewer.name] = now;
+      TikLive.audio.pop();
+      updateDepthStrip();
+    } else state.rushRejected++;
+    return;
+  }
   if (!spamOk(ev.viewer, ev.text)) return; // duplicate spam collapses to one print
-  enqueue({ kind: 'comment', kindLabel: '💬 Comment', viewer: ev.viewer, text: ev.text || '(no text)' });
+  var job = { kind: 'comment', kindLabel: '💬 Comment', viewer: ev.viewer, text: ev.text || '(no text)' };
+  // DEPTH: word of the moment — slip containing it earns the bonus stamp, word rotates
+  var word = depthWord();
+  if (now >= state.wordReadyAt && new RegExp('\\b' + word + '\\b', 'i').test(raw)) {
+    job.stamp = '⭐ WORD BONUS: ' + word;
+    state.wordHits++;
+    state.lastWordFinder = ev.viewer.name;
+    state.wordIdx++;
+    state.wordReadyAt = now + SETTINGS.wordCooldownMs;
+    TikLive.audio.chaChing();
+  }
+  enqueue(job);
+  updateDepthStrip();
 });
 TikLive.on('gift', function (ev) {
   state.events++;
   var tier = ev.tier || TikLive.tier(ev.coins);
-  var job = { kind: 'gift', viewer: ev.viewer, text: 'sent a gift (' + TikLive.fmtNum(ev.coins) + ' coins)' };
+  var job = { kind: 'gift', viewer: ev.viewer, priority: true, // DEPTH: gifts jump the queue
+    text: 'sent a gift (' + TikLive.fmtNum(ev.coins) + ' coins)' };
   if (tier === 'small') { job.kindLabel = '🎁 Gift'; }
   else if (tier === 'medium') { job.kindLabel = '🎁✨ Gift — gold'; job.cls = 'gold'; }
   else { job.kindLabel = '🎁🌟 BIG GIFT — POSTER'; job.cls = 'poster'; job.tier = 'large'; }
@@ -327,7 +552,24 @@ TikLive.registerGame(GAME_ID, {
     return {
       prints: state.prints, sessionTotal: state.sessionTotal, pile: state.pile,
       milestones: state.milestones, queued: state.queue.length,
-      pinboard: state.recent.length, events: state.events
+      pinboard: state.recent.length, events: state.events,
+      // DEPTH 006
+      jammed: state.jammed, jamPrinter: state.jamPrinter, jamProgress: state.jamProgress,
+      jamNeeded: SETTINGS.jamTapsNeeded, jams: state.jams, jamFixes: state.jamFixes,
+      lastFixer: state.lastFixer, nextJamAt: state.nextJamAt,
+      theme: state.theme, themeInSec: state.theme ? Math.max(0, Math.ceil((state.themeUntil - Date.now()) / 1000)) : 0,
+      themeVotes: Object.assign({}, state.themeVotes), themeLeader: themeLeader(),
+      themesWon: state.themesWon, themeVotesRejected: state.themeVotesRejected,
+      word: depthWord(), wordHits: state.wordHits, lastWordFinder: state.lastWordFinder,
+      loyaltyGold: state.loyaltyGold, loyaltyStamps: Object.assign({}, state.loyalty),
+      topLoyal: state.topLoyalName ? { name: state.topLoyalName, stamps: state.topLoyalStamps } : null,
+      lastLoyaltyTitle: state.lastLoyaltyTitle,
+      rushes: state.rushes, lastRusher: state.lastRusher, rushRejected: state.rushRejected,
+      giftJumps: state.giftJumps,
+      queueNames: state.queue.map(function (j) { return j.viewer.name; }),
+      lastPrintedName: state.lastPrintedName, lastPrintedKind: state.lastPrintedKind,
+      lastPrintedCls: state.lastPrintedCls, lastPrintedStamp: state.lastPrintedStamp,
+      recentPrintNames: state.recentPrintNames.slice()
     };
   },
   reset: function () {
@@ -336,6 +578,23 @@ TikLive.registerGame(GAME_ID, {
     state.queue = []; state.recent = []; state.events = 0;
     state.likeTop.clear(); state.likeBatchCount = 0;
     state.spamSeen = {}; state.lastMinutePrints = [];
+    // DEPTH 006 reset
+    state.jammed = false; state.jamPrinter = 0; state.jamProgress = 0; state.jams = 0;
+    state.jamFixes = 0; state.lastFixer = ''; state.nextJamAt = SETTINGS.jamFirstAt;
+    state.lastJamAtPrint = 0; state.tapAt = {};
+    state.theme = ''; state.themeUntil = 0;
+    state.themeVotes = { PINK: 0, MINT: 0, SKY: 0, LEMON: 0 }; state.themeVoters = {};
+    state.themesWon = 0; state.themeVotesRejected = 0;
+    state.wordIdx = 0; state.wordHits = 0; state.lastWordFinder = ''; state.wordReadyAt = 0;
+    state.loyalty = {}; state.loyaltyGold = 0; state.topLoyalName = '';
+    state.topLoyalStamps = 0; state.lastLoyaltyTitle = '';
+    state.rushes = 0; state.lastRusher = ''; state.rushRejected = 0; state.rushAt = {};
+    state.giftJumps = 0;
+    state.lastPrintedName = ''; state.lastPrintedKind = ''; state.lastPrintedCls = '';
+    state.lastPrintedStamp = ''; state.recentPrintNames = [];
+    clearTimeout(jamTimer); jamTimer = null;
+    clearTimeout(themeTimer); themeTimer = null;
+    printerEls.forEach(function (pr) { pr.classList.remove('jammed'); });
     clearTimeout(pumpTimer); pumpTimer = null;
     clearTimeout(posterTimer); posterTimer = null;
     clearTimeout(celebrationTimer);
@@ -373,7 +632,10 @@ updateHud();
     if (ev.type==='gift') return ev.tier==='large'?'🖨️ POSTER PRINT!':ev.tier==='medium'?'✨ GOLD SLIP!':'🖨️ PRINTING…';
     if (ev.type==='follow') return '💚 NEW FOLLOWER SLIP!';
     if (ev.type==='share') return '📣 SHARED! STAMPED!';
-    if (ev.type==='comment') return '💬 '+ev.viewer.name+' printed!';
+    if (ev.type==='comment'){ var c=(ev.text||'').trim().toUpperCase().replace(/[!./\s]+$/,'').replace(/^VOTE\s+/,'');
+      if (['PINK','MINT','SKY','LEMON','RUSH'].indexOf(c)>=0) return null;
+      try{ if (window.__tiklive.state().jammed) return null; }catch(e){}
+      return '💬 '+ev.viewer.name+' printed!'; }
     if (ev.type==='join') return '👋 WELCOME SLIP!';
     return null; },
   hero: function(s){ return null; }, // pass6: prints+milestone are the DOM header

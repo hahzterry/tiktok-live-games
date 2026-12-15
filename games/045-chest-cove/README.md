@@ -23,6 +23,29 @@ the round ends.
   one vote per viewer per round.
 - **🔁 Share** — +1 chest. **➕ Follow** — +1 chest with your name
   on it. **Join** — no effect on chests.
+- **🌊 `DIG`** — comments/likes/gifts raise the TIDE meter. At
+  60–99, `DIG` pays +40 coins, the hero opens the next chest
+  immediately, and a hint names whose chest glitters. At 100
+  unspent, **FLOOD TIDE** sweeps the oldest non-token chest and
+  wipes all `OPEN` votes.
+- **🔍 `HUNT` / 💰 `LOOT`** — mode vote, first to 3, lasts 45 s.
+  HUNT: `OPEN` votes count double and the hero opens twice as
+  fast. LOOT: golden chests pay 100, empty chests pay 10, and a
+  like-chest costs 15 likes instead of 25.
+- **🦀 `CRABS` / `SHOO`** — a crab raid hits periodically (and
+  `CRABS` summons one, 20 s cooldown, needs 4+ chests). `SHOO`
+  from 3 distinct viewers waves them off (+25 coins); otherwise
+  they steal a non-token chest.
+- **🗺️ `MAP`** — after a flood/crab loss or 4 empty chests in a
+  row, `MAP` from 3 distinct viewers pays +30 coins, reveals the
+  glitter hint and fast-opens the next chest (once per round).
+- **🦪 `PEARL`** — every 5th gift washes up a pearl; first `PEARL`
+  claims +60 coins and a golden chest (banked to the next round
+  if claimed during the celebration).
+- **🏆 Cove Crew** — XP for comments, gifts and depth actions,
+  5 ranks (Beachcomber → Token Legend), persisted in localStorage.
+  Depth words are exact-match only (`dig please` is a normal
+  comment), and no depth system can ever remove the token chest.
 
 ## The loop
 

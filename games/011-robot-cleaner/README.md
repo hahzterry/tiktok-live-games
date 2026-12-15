@@ -77,3 +77,43 @@ two small gifts (mini robot, then mud — the alternation), three medium
 gifts (mop crew, trash rain, sock jam — the full cycle), a large gift
 (floor scrubber), share, follow (sparkle burst), and a second viewer's
 comment. The harness asserts game state changes after the sequence.
+
+## Depth pass (chat commands + systems)
+
+Discoverable in the brown depth strip under the dirt bar (chips + command
+line). Normal comments still drop crumbs; the two commands below are
+intercepted and drop none.
+
+- **⚡ Battery + DOCK vote** — Robo drains battery while cleaning
+  (5.5%/s on dirt, 2.5%/s travelling; likes trickle-charge +0.02 each).
+  At ≤35% the low-battery callout opens **DOCK** votes: 3 distinct
+  viewers typing `DOCK` send Robo to the ⚡ dock pad (bottom-right),
+  3.5 s charge, then **TURBO x1.6 cleaning for 12 s**. Ignore it and
+  battery hits 0: forced dock, 7 s charge, no turbo — an empty room
+  still finishes the floor. Early DOCK votes (battery >35%) are refused
+  with the current %.
+- **🎯 AIM zones** — `AIM LEFT` / `AIM CENTER` / `AIM RIGHT` steers
+  Robo to dirt in that third of the floor for 15 s (dashed zone band +
+  named pill on the canvas; 8 s per-viewer cooldown). Bare `AIM`
+  explains itself in the feed.
+- **🌟 Golden dirt / 🍇 stain tool-match** — one golden spot (30 dirt)
+  is carved into every floor ≥200 dirt and respawns ~45 s after being
+  cleaned (not under 15% dirt left). Vacuums/minis clean it at x2.5;
+  finishing it pays **+25 battery** and helper credit. Mud gifts are
+  now grape-jam **stains**: vacuum/mini only x0.25 on them, mop crew
+  x3, scrubber x2 — call the mop, don't let Robo grind.
+- **⚔️ Tug-of-war** — helper credit (mini/mop/scrubber/follow cleaning,
+  mop+scrubber now credit their gifter) vs saboteur credit (stains)
+  as a live % chip; top helper is **Clean Captain**, top saboteur
+  **Dirt Baron** (both named on the win screen with the final tug %).
+  At ≥65% share (60+ total credit) momentum kicks in: clean side
+  +20% Robo rate, dirt side +25% stain/trash dirt.
+- **🔥 Chain → SHINE RUSH** — finishing spots within 6 s of each other
+  chains (chip shows `chain n/5`); x5 triggers **SHINE RUSH**: all
+  cleaning x2 for 10 s. Mud/trash/sock sabotage breaks the chain.
+
+Proof: `node tests/depth-011.mjs` (20 checks: idle/strip placement,
+AIM + cooldown + crumbs intact, stain/tug/multipliers, battery drain →
+DOCK x3 → charge → turbo, chain x5 → rush on a `?dirt=140` floor,
+flood, 0 pageerrors; screenshots `tests/screenshots/depth/011-*.png`
+incl. phone 390x844).

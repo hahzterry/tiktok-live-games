@@ -195,6 +195,7 @@
     feed.push({ viewer: viewer, text: '🧾 ' + viewer.name + ' ordered ' +
       spec.emoji + ' ' + spec.dish + '.' });
     maybeStartCooking();
+    if (typeof checkComeback === 'function') checkComeback(); // depth RUSH watch
     render();
     return order;
   }
@@ -202,7 +203,8 @@
     if (state.cooking || !state.orders.length) return;
     if (state.phase !== 'service' && state.phase !== 'intro') return;
     var order = state.orders.shift();
-    var speed = state.happy >= 60 ? 1 + SETTINGS.happyBoostPct : 1;
+    var speed = (state.happy >= 60 ? 1 + SETTINGS.happyBoostPct : 1) *
+      depthDelta().cookMult; // depth SPICY/SWEET
     state.cooking = {
       order: order, startedAt: now(),
       doneAt: now() + order.cookMs / speed
@@ -215,8 +217,8 @@
     var order = state.cooking.order;
     state.cooking = null;
     var waited = now() - order.at;
-    var stars = waited <= SETTINGS.starWindowMs
-      ? SETTINGS.fastStars : SETTINGS.lateStars;
+    var stars = (waited <= SETTINGS.starWindowMs
+      ? SETTINGS.fastStars : SETTINGS.lateStars) + depthDelta().starBonus; // depth SWEET +1
     state.stars += stars;
     state.served++;
     state.starCustomers[order.viewer.name] =
@@ -246,6 +248,7 @@
 
   // ------------------------------------------------------------ service flow
   function startService() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth RUSH re-arms per service
     state.phase = 'service';
     state.serviceEndsAt = now() + TikLive.roundSeconds(SETTINGS.serviceMs / 1000) * 1000 /*pass13 host round*/;
     state.stars = 0; state.served = 0; state.cancelled = 0;
@@ -358,6 +361,297 @@
     render();
   }
 
+  /* ---- DEPTH PASS (bespoke dog-chef; service loop unchanged):
+     Sizzle charge — likes (+1 per 10), plain chat (+3, 5s per-viewer
+     gate) and SIZZLE pumps (+6, 5s) raise it, gifts (+6/+10/+14 by
+     tier), shares and follows (+5) too; at 60-99 SIZZLE claims it:
+     the dish on the stove serves instantly, +2 bonus stars for the
+     claimer, happy meter full, and the claimer gets a treat order.
+     At 100 unspent the pan BURNT: stars halved (floored), happy
+     meter emptied, cooking delayed 1.5s re-grill — but no order is
+     ever lost, paid or otherwise. SPICY vs SWEET menu vote, first
+     to 3 distinct, switchable, 45s (spicy: cook x1.3, no bonus;
+     sweet: cook x0.85 but +1 star per serve). CAT BURGLAR hazard:
+     3 distinct viewers chanting CAT (or the periodic armed cat,
+     3+ orders in the kitchen) vs SHOO x3 distinct in 8s (+10
+     charge) or it bites (charge -15, stars -2 floored at 0, happy
+     emptied, cooking delayed 1s — orders never stolen). RUSH x3
+     comeback: opens with 5+ orders in the kitchen or an unpaid
+     order near its walkout timeout — RUSH x3 distinct instant-
+     serves the stove, refreshes every queued ticket's clock (no
+     walkouts, full stars back on), happy full, once per service,
+     re-armed at each service start. A GOLDEN BONE to claim (BONE:
+     shield vs the next burnt pan / cat bite, happy +34, treat
+     order for the claimer) every 5 gifts. Kitchen Crew XP ranks
+     persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE the base comment
+     handler, so a depth word never places a free ORDER and ORDER
+     itself is untouched; inactive SHOO/RUSH/BONE are no-ops with
+     no XP. ---- */
+  var CREW_KEY = '105-dog-chef-crew';
+  var D = { charge: 0, sizzleClaims: 0, overflows: 0, overflowUntil: 0,
+    spicyVotes: 0, sweetVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shoo: null,
+    shooWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, boneClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, sizzleAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Pup', 'Sous-Pup', 'Line Cook', 'Grill Master', 'Top Dog'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the kitchen crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { cookMult: 1, starBonus: 0 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'spicy') { d.cookMult = 1.3; }
+    else if (D.mode === 'sweet') { d.cookMult = 0.85; d.starBonus = 1; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🦴 The golden bone shields the kitchen from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔥💨 Sizzle hit 100 unspent — the pan BURNT!' });
+      if (!consumeShield('burnt pan')) {
+        state.stars = Math.floor(state.stars / 2);
+        state.happy = 0;
+        if (state.cooking) state.cooking.doneAt += 1500; // re-grill, never lost
+        setMoment('💨 BURNT PAN! Stars halved, happy meter emptied — claim SIZZLE at 60-99! (No order lost.)');
+        feed.push({ viewer: null, text: '💨 Burnt pan: stars halved, happy emptied, dish re-grilling (every order safe).' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function kitchenCount() {
+    return state.orders.length + (state.cooking ? 1 : 0);
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'service') return;
+    var t = Date.now();
+    var nearWalkout = state.orders.some(function (o) {
+      return o.kind !== 'gift' && o.kind !== 'large' &&
+        t - o.at > SETTINGS.cancelMs - 2000;
+    });
+    if (kitchenCount() < 5 && !nearWalkout) return;
+    D.comeback = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '📣 ' + (nearWalkout && kitchenCount() < 5
+      ? 'An unpaid order is about to walk out' : 'Ticket rail buried — 5+ orders') +
+      ' — chat comeback: RUSH x3 to instant-serve and refresh every ticket!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.shoo = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🐱 CAT BURGLAR on the counter! Chat SHOO x3 in 8s!');
+    feed.push({ viewer: null, text: '🐱 CAT BURGLAR' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: SHOO x3 in 8s or it raids the kitchen!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.shoo = null; D.hazardWins++;
+    if (consumeShield('cat burglar')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.stars = Math.max(0, state.stars - 2);
+    state.happy = 0;
+    if (state.cooking) state.cooking.doneAt += 1000;
+    setMoment('🐱 The cat burglar raids — sizzle -15, stars -2, happy emptied! (No order stolen.)');
+    feed.push({ viewer: null, text: '🐱 Cat raid: sizzle -15, stars -2 (floored at 0), happy emptied, dish delayed (orders safe).' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.sizzleClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.spicyVotes = 0; D.sweetVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shoo = null;
+    D.shooWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.boneClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.sizzleAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { sizzle: document.getElementById('d-sizzle'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.sizzle, '💨 BURNT!', 'd-bad');
+    else set(dEls.sizzle, D.charge >= 60 ? '🔥 SIZZLE ' + D.charge + '!' : '🔥 sizzle ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌶️SPICY ' + D.spicyVotes + '·🍬SWEET ' + D.sweetVotes +
+      (D.mode === 'spicy' ? ' 🌶️' : D.mode === 'sweet' ? ' 🍬' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🐱 SHOO ' + (D.shoo ? D.shoo.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '📣 RUSH ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🐱 CAT ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🦴 BONE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🦴 golden shield up', 'd-ready');
+    else set(dEls.context, '🦴 bone ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Kitchen Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = rememberViewer(ev.viewer);
+    if (word === 'SIZZLE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.sizzleClaims++; awardXP(ev.viewer, 10);
+        if (state.phase === 'intro') startService();
+        state.happy = SETTINGS.happyMax;
+        if (state.cooking) serveCurrent(); // instant serve off the stove
+        state.stars += 2;
+        state.starCustomers[name] = (state.starCustomers[name] || 0) + 2;
+        burst('🔥');
+        feed.push({ viewer: null, text: '🔥 SIZZLE! ' + name +
+          ' claims the sizzle — instant serve, +2 bonus stars, happy meter full, treat on the house!' });
+        setMoment('🔥 SIZZLE! ' + name + ' fires the kitchen — dish served instantly!');
+        TikLive.audio.fanfare();
+        placeOrder(viewer, SETTINGS.treatDish, 'treat', 0);
+        render();
+      } else if (Date.now() - (D.sizzleAt[name] || 0) >= 5000) {
+        D.sizzleAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🔥 stokes the stove — ' +
+          (D.charge + 6) + '/60 (SIZZLE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'SPICY' || word === 'SWEET') {
+      var vside = word === 'SPICY' ? 'spicy' : 'sweet';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'spicy') D.spicyVotes--; else if (prev === 'sweet') D.sweetVotes--;
+        D.voters[name] = vside;
+        if (vside === 'spicy') D.spicyVotes++; else D.sweetVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'spicy' ? '🌶️ SPICY' : '🍬 SWEET') +
+          ' — SPICY ' + D.spicyVotes + ' · SWEET ' + D.sweetVotes +
+          ' (first to 3 sets the menu).' });
+        if (D.spicyVotes >= 3 || D.sweetVotes >= 3) {
+          D.mode = D.spicyVotes >= 3 ? 'spicy' : 'sweet';
+          D.modeUntil = Date.now() + 45000;
+          D.spicyVotes = 0; D.sweetVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'spicy'
+            ? '🌶️ SPICY menu for 45s — cooking x1.3, no star bonus!'
+            : '🍬 SWEET menu for 45s — cooking x0.85, but +1 star per serve!' });
+          render();
+        }
+      }
+    } else if (word === 'CAT') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐱 no cat burglar right now — the counter is clear.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🐱 CAT ' + D.chantVotes +
+          '/3 — paw prints on the counter…' });
+      }
+    } else if (word === 'SHOO') {
+      if (Date.now() < D.hazardUntil && D.shoo && !D.shoo.by[name]) {
+        D.shoo.by[name] = 1; D.shoo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shoo.count >= 3) {
+          D.hazardUntil = 0; D.shoo = null; D.shooWins++;
+          setMoment('🐾 SHOO! The cat burglar flees the kitchen!');
+          feed.push({ viewer: null, text: '🐾 SHOO — chat chases the cat burglar off, +10 sizzle.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🐾 SHOO ' + D.shoo.count + '/3 — chase it off!' });
+      }
+    } else if (word === 'RUSH') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          state.happy = SETTINGS.happyMax;
+          if (state.cooking) { state.cooking.order.at = Date.now(); serveCurrent(); }
+          state.orders.forEach(function (o) { o.at = Date.now(); }); // tickets refreshed
+          burst('📣');
+          feed.push({ viewer: null, text: '📣 RUSH — chat comeback! ' +
+            voters.join(', ') + ' rush the kitchen: stove served instantly, every ticket refreshed, happy full!' });
+          setMoment('📣 RUSH! The dog chef finds a second wind!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RUSH ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'BONE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.boneClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        if (state.phase === 'intro') startService();
+        state.happy = Math.min(SETTINGS.happyMax, state.happy + 34);
+        burst('🦴');
+        feed.push({ viewer: null, text: '🦴 ' + name +
+          ' claims the GOLDEN BONE — happy +34, a treat order, and its shine shields the kitchen from the next burnt pan or cat raid.' });
+        setMoment('🦴 GOLDEN BONE! ' + name + ' takes the golden bone!');
+        TikLive.audio.fanfare();
+        placeOrder(viewer, SETTINGS.treatDish, 'treat', 0);
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🦴 A GOLDEN BONE glints by the stove — chat: BONE to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic cat, hazard expiry, menu expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (kitchenCount() >= 3 && state.phase === 'service' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.shoo && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   var likeMeter = TikLive.createLikeMeter(700, function (batch) {
     state.likeBank += batch;
@@ -371,6 +665,7 @@
         ' likes — happy meter ' + Math.round(state.happy) + '%' +
         (state.happy >= 60 ? ', cooking faster!' : ''));
     }
+    addCharge(Math.floor(batch / 10)); // depth: likes raise sizzle
     render();
   });
 
@@ -384,11 +679,17 @@
     // results the ticket queues and carries into the next service.
     placeOrder(viewer, SETTINGS.menu[ev.tier],
       ev.tier === 'large' ? 'large' : 'gift', ev.coins);
+    depthGift(ev); // depth: gifts raise sizzle, earn XP, drop golden bones
   });
 
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var viewer = rememberViewer(ev.viewer);
+    // depth words exact-match, intercepted BEFORE the ORDER free dish
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SIZZLE', 'SPICY', 'SWEET', 'CAT', 'SHOO', 'RUSH', 'BONE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim().toLowerCase();
     if (SETTINGS.freeOrderEnabled && text === SETTINGS.freeOrderKeyword) {
       if (state.phase === 'intro') startService();
@@ -399,8 +700,13 @@
         return;
       }
       state.freeUsed[viewer.name] = true;
+      awardXP(viewer, 2); // depth: free ORDER earns crew XP
       placeOrder(viewer, SETTINGS.freeDish, 'free', 0);
     } else {
+      awardXP(viewer, 1); // depth: plain chat raises sizzle (5s gate)
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) {
+        D.chatAt[viewer.name] = Date.now(); addCharge(3);
+      }
       burst('❤️');
       setLast('💬 ' + viewer.name + ': "' + ev.text +
         '" — type ORDER for a free dish!');
@@ -417,6 +723,7 @@
   TikLive.on('share', function (ev) {
     state.totalShares++;
     var viewer = rememberViewer(ev.viewer);
+    awardXP(viewer, 3); addCharge(5); // depth: shares raise sizzle
     if (!SETTINGS.shareTreatEnabled || state.shareUsed[viewer.name]) {
       setLast('🔁 ' + viewer.name + ' shared the kitchen — thank you!');
       render();
@@ -430,6 +737,7 @@
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     var viewer = rememberViewer(ev.viewer);
+    awardXP(viewer, 5); addCharge(5); // depth: follows raise sizzle
     if (!SETTINGS.followTreatEnabled || state.followUsed[viewer.name]) {
       setLast('➕ ' + viewer.name + ' followed the dog chef!');
       render();
@@ -919,7 +1227,28 @@
         bestStars: state.bestStars, servicesDone: state.servicesDone,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, sizzleClaims: D.sizzleClaims, overflows: D.overflows,
+        spicyVotes: D.spicyVotes, sweetVotes: D.sweetVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, shoo: D.shoo ? D.shoo.count : null,
+        shooWins: D.shooWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, boneClaims: D.boneClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        kitchen: kitchenCount(),
+        cookingTotalMs: state.cooking
+          ? Math.round(state.cooking.doneAt - state.cooking.startedAt) : null,
+        oldestOrderAgeMs: state.orders.length
+          ? Date.now() - Math.min.apply(null, state.orders.map(function (o) { return o.at; })) : 0,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     },
     reset: function () {
@@ -931,6 +1260,7 @@
       state.servicesDone = keep.servicesDone;
       state.totalServedAllTime = keep.totalServedAllTime;
       $('dc-ceremony').classList.add('hidden');
+      resetDepthAll();
       render();
     }
   });

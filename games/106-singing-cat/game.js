@@ -246,7 +246,7 @@
   }
 
   // ------------------------------------------------------------ performance
-  function queuePerformance(viewer, tier, coins) {
+  function queuePerformance(viewer, tier, coins, opts) {
     // Coalesce rapid same-viewer gifts into one longer performance.
     var t = now();
     var tail = state.queue[state.queue.length - 1];
@@ -254,6 +254,7 @@
         t - tail.at < SETTINGS.coalesceMs) {
       tail.extraMs += SETTINGS.coalesceExtraMs;
       tail.coins += coins;
+      if (opts && opts.spotlight) tail.spotlight = true; // depth encore
       if (coins >= SETTINGS.showstopperCoins) tail.tier = 'large';
       setMoment('🎁 ' + viewer.name +
         "'s gifts merged into one longer performance!");
@@ -261,7 +262,7 @@
       return;
     }
     state.queue.push({ viewer: viewer, tier: tier, coins: coins,
-      at: t, extraMs: 0 });
+      at: t, extraMs: 0, spotlight: !!(opts && opts.spotlight) });
     if (state.queue.length > SETTINGS.queueMax) {
       setMoment('🧾 ' + viewer.name + ' is queued (#' +
         (state.queue.length) + ') — every gift gets its song.');
@@ -277,14 +278,16 @@
   function startPerformance(perf) {
     var song = pickSong();
     var showstopper = perf.coins >= SETTINGS.showstopperCoins ||
-      perf.tier === 'large';
-    var duration = SETTINGS.performanceMs[perf.tier] + perf.extraMs;
+      perf.tier === 'large' || perf.spotlight; // depth encore spotlight
+    var duration = Math.round((SETTINGS.performanceMs[perf.tier] +
+      perf.extraMs) * depthDelta().tempoMult); // depth JAZZ/POP tempo
     if (perf.tier !== 'small' || showstopper) {
       state.costumeIdx = (state.costumeIdx + 1) % COSTUMES.length;
       state.costume = COSTUMES[state.costumeIdx];
     }
     state.current = { viewer: perf.viewer, song: song, tier: perf.tier,
-      showstopper: showstopper, endsAt: now() + duration };
+      showstopper: showstopper, endsAt: now() + duration,
+      durationMs: duration };
     state.phase = 'singing';
     $('sc-scene').className = showstopper ? 'showstopper' : 'singing';
     $('sc-banner').textContent = showstopper
@@ -327,6 +330,7 @@
     $('sc-gifter').innerHTML = '';
     setStatus('🐾 Song done! She bows and watches the chat…');
     maybeStart();
+    if (typeof checkComeback === 'function') checkComeback(); // depth
     render();
   }
   function finale(lastPerf) {
@@ -381,6 +385,7 @@
   }
   function startEncore() {
     refreshGoal14(); /*pass14 goal*/
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; } // depth ENCORE re-arms per set
     state.setNumber++;
     state.songsThisSet = 0;
     state.gifters = {};
@@ -422,6 +427,295 @@
     render();
   }
 
+  /* ---- DEPTH PASS (bespoke singing-cat; stage loop unchanged):
+     Harmony charge — likes (+1 per 10), chat/requests (+3, 5s
+     per-viewer gate) and PURR pumps (+6, 5s) raise it, gifts
+     (+6/+10/+14 by tier), shares and follows (+5) too; at 60-99
+     PURR claims it: a free encore verse — a costume song with
+     showstopper spotlight queued FIFO for the claimer (counts
+     toward the set like any song, coalesces like any performance).
+     At 100 unspent a HAIRBALL: set progress -1 song floored at 0
+     and the costume comes off — queued songs are never dropped
+     and songsTotal is never taken. JAZZ vs POP tempo vote, first
+     to 3 distinct, switchable, 45s (jazz: performances x1.3
+     longer and each song request counts double; pop: performances
+     x0.7 and likes raise harmony double). DOG BARK hazard: 3
+     distinct viewers chanting BARK (or the periodic armed bark,
+     3+ viewers seen) vs HUSH x3 distinct in 8s (+10 harmony) or
+     it bites (harmony -15, all pending requests scattered).
+     ENCORE x3 comeback: opens once per set when the stage is
+     quiet one song from the finale, or after 40s with no gift —
+     ENCORE x3 distinct queues a free spotlight costume song for
+     the first shouter, re-armed each encore set. A GOLDEN BELL
+     to claim (BELL: shield vs the next hairball/bark bite, golden
+     crown costume, heart-eyes) every 5 gifts. Fan XP ranks
+     persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE the base comment
+     handler — and none of them contains "sing", so a depth word
+     can never trigger a song request; inactive HUSH/ENCORE/BELL
+     are no-ops with no XP. ---- */
+  var FAN_KEY = '106-singing-cat-fans';
+  var D = { charge: 0, purrClaims: 0, overflows: 0, overflowUntil: 0,
+    jazzVotes: 0, popVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, hush: null,
+    hushWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, bellClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, purrAt: {} };
+  try { var savedFans = JSON.parse(localStorage.getItem(FAN_KEY) || '{}');
+    if (savedFans && typeof savedFans === 'object') D.fans = savedFans; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Kitten', 'Purr Pal', 'Meow Regular', 'Harmony Star', 'Cat Diva Legend'];
+  function saveFans() { try { localStorage.setItem(FAN_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the fan club.' }); }
+    saveFans();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { tempoMult: 1, requestWeight: 1, likeMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'jazz') { d.tempoMult = 1.3; d.requestWeight = 2; }
+    else if (D.mode === 'pop') { d.tempoMult = 0.7; d.likeMult = 2; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🔔 The golden bell shields her from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '😻💨 Harmony hit 100 unspent — HAIRBALL!' });
+      if (!consumeShield('hairball')) {
+        if (state.phase !== 'finale') {
+          state.songsThisSet = Math.max(0, state.songsThisSet - 1);
+          state.costume = '';
+        }
+        setMoment('💨 HAIRBALL! Set progress -1 song (floored at 0), costume off — claim PURR at 60-99!');
+        feed.push({ viewer: null, text: '💨 Hairball: set progress -1 song (floored at 0), costume off (queued songs and all-time total safe).' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'idle' || state.current || state.queue.length) return;
+    var nearGoal = state.songsThisSet > 0 &&
+      state.songsThisSet >= SETTINGS.goalSongsPerSet - 1;
+    var longIdle = Date.now() - state.lastGiftAt >= 40000;
+    if (!nearGoal && !longIdle) return;
+    D.comeback = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🌟 ' + (nearGoal
+      ? 'One song from the finale and the stage is quiet'
+      : 'The stage has been quiet a while') +
+      ' — chat comeback: ENCORE x3 for a free spotlight song!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.hush = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🐶 A DOG BARKS offstage! Chat HUSH x3 in 8s!');
+    feed.push({ viewer: null, text: '🐶 DOG BARK' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: HUSH x3 in 8s or the bark scatters the requests!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.hush = null; D.hazardWins++;
+    if (consumeShield('bark')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.requests = {}; state.requesters = {};
+    setMoment('🐶 The bark bites — harmony -15, pending requests scattered!');
+    feed.push({ viewer: null, text: '🐶 Bark bite: harmony -15, all pending song requests scattered (queued songs safe).' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.purrClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.jazzVotes = 0; D.popVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.hush = null;
+    D.hushWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.bellClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.purrAt = {};
+    try { localStorage.removeItem(FAN_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { purr: document.getElementById('d-purr'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.purr, '💨 HAIRBALL!', 'd-bad');
+    else set(dEls.purr, D.charge >= 60 ? '😻 PURR ' + D.charge + '!' : '😻 purr ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎷JAZZ ' + D.jazzVotes + '·🎤POP ' + D.popVotes +
+      (D.mode === 'jazz' ? ' 🎷' : D.mode === 'pop' ? ' 🎤' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🤫 HUSH ' + (D.hush ? D.hush.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🌟 ENCORE ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🐶 BARK ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🔔 BELL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🔔 golden shield up', 'd-ready');
+    else set(dEls.context, '🔔 bell ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Fan Club XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    if (word === 'PURR') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.purrClaims++; awardXP(ev.viewer, 10);
+        burst('😻');
+        feed.push({ viewer: null, text: '😻 PURR! ' + name +
+          ' claims the harmony — a free encore verse in the spotlight!' });
+        setMoment('😻 PURR! ' + name + ' wins an encore verse!');
+        TikLive.audio.fanfare();
+        queuePerformance(rememberViewer(ev.viewer), 'medium', 0, { spotlight: true });
+        render();
+      } else if (Date.now() - (D.purrAt[name] || 0) >= 5000) {
+        D.purrAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '😻 purrs along — harmony ' +
+          (D.charge + 6) + '/60 (PURR claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'JAZZ' || word === 'POP') {
+      var vside = word === 'JAZZ' ? 'jazz' : 'pop';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'jazz') D.jazzVotes--; else if (prev === 'pop') D.popVotes--;
+        D.voters[name] = vside;
+        if (vside === 'jazz') D.jazzVotes++; else D.popVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'jazz' ? '🎷 JAZZ' : '🎤 POP') +
+          ' — JAZZ ' + D.jazzVotes + ' · POP ' + D.popVotes +
+          ' (first to 3 sets the tempo).' });
+        if (D.jazzVotes >= 3 || D.popVotes >= 3) {
+          D.mode = D.jazzVotes >= 3 ? 'jazz' : 'pop';
+          D.modeUntil = Date.now() + 45000;
+          D.jazzVotes = 0; D.popVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'jazz'
+            ? '🎷 JAZZ tempo for 45s — songs run longer and each request counts double!'
+            : '🎤 POP tempo for 45s — snappy songs and likes raise harmony double!' });
+          render();
+        }
+      }
+    } else if (word === 'BARK') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🐶 the dog stays quiet — no bark right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🐶 BARK ' + D.chantVotes +
+          '/3 — a dog stirs offstage…' });
+      }
+    } else if (word === 'HUSH') {
+      if (Date.now() < D.hazardUntil && D.hush && !D.hush.by[name]) {
+        D.hush.by[name] = 1; D.hush.count++;
+        awardXP(ev.viewer, 5);
+        if (D.hush.count >= 3) {
+          D.hazardUntil = 0; D.hush = null; D.hushWins++;
+          setMoment('🤫 HUSH — the dog settles, she sings on!');
+          feed.push({ viewer: null, text: '🤫 HUSH — chat settles the dog, +10 harmony.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🤫 HUSH ' + D.hush.count + '/3 — settle the dog!' });
+      }
+    } else if (word === 'ENCORE') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          burst('🌟');
+          feed.push({ viewer: null, text: '🌟 ENCORE — chat comeback! ' +
+            voters.join(', ') + ' shout her back: a free spotlight song for ' + voters[0] + '!' });
+          setMoment('🌟 ENCORE! Chat shouts her back on stage!');
+          TikLive.audio.fanfare();
+          queuePerformance(rememberViewer({ name: voters[0], photoUrl: '' }),
+            'medium', 0, { spotlight: true });
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🌟 ENCORE ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'BELL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.bellClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        state.costumeIdx = COSTUMES.indexOf('👑');
+        state.costume = '👑';
+        state.reactions++;
+        $('sc-eyes').textContent = '😻';
+        setTimeout(function () { $('sc-eyes').textContent = ''; }, 1400);
+        burst('🔔');
+        feed.push({ viewer: null, text: '🔔 ' + name +
+          ' claims the GOLDEN BELL — golden crown, heart-eyes, and its shine shields her from the next hairball or bark.' });
+        setMoment('🔔 GOLDEN BELL! ' + name + ' rings the golden bell!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🔔 A GOLDEN BELL glints on stage — chat: BELL to claim it!' });
+    }
+    var tier = ev.tier || TikLive.tier(ev.coins);
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+  }
+  function depthChat(viewer, isRequest) {
+    if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) {
+      D.chatAt[viewer.name] = Date.now();
+      awardXP(viewer, isRequest ? 2 : 1);
+      addCharge(3); // depth: chat/requests raise harmony
+    }
+  }
+  renderDepth();
+  // depth: periodic bark, hazard expiry, tempo expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(state.viewers).length >= 3 && state.phase !== 'finale' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.hush && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   var likeMeter = TikLive.createLikeMeter(700, function (batch) {
     state.likeBank += batch;
@@ -438,6 +732,7 @@
       setMoment('😻 Heart-eyes! ' + SETTINGS.likesPerReaction +
         ' likes — happy bounce + purr (reaction #' + state.reactions + ').');
     }
+    addCharge(Math.floor(batch / 10) * depthDelta().likeMult); // depth: likes raise harmony (POP double)
     render();
   });
 
@@ -448,11 +743,18 @@
     state.gifters[viewer.name] =
       (state.gifters[viewer.name] || 0) + ev.coins;
     queuePerformance(viewer, ev.tier, ev.coins);
+    depthGift(ev); // depth: gifts raise harmony, earn XP, drop golden bells
   });
 
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     var viewer = rememberViewer(ev.viewer);
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE the sing-request handler
+    // (none contains "sing", so they can never trigger a request)
+    if (['PURR', 'JAZZ', 'POP', 'BARK', 'HUSH', 'ENCORE', 'BELL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var text = (ev.text || '').trim();
     var lower = text.toLowerCase();
     if (lower.indexOf(SETTINGS.requestKeyword) !== -1) {
@@ -472,7 +774,7 @@
       }
       if (!state.requests[lang].viewers[viewer.name]) {
         state.requests[lang].viewers[viewer.name] = true;
-        state.requests[lang].count++;
+        state.requests[lang].count += depthDelta().requestWeight; // depth JAZZ double
       }
       state.requesters[viewer.name] = lang;
       setLast('🎵 ' + viewer.name + ' requested a ' + lang +
@@ -480,9 +782,11 @@
         ' requests) — most-requested plays next!');
       feed.push({ viewer: viewer, text: '🎵 ' + viewer.name +
         ' requested ' + lang + '.' });
+      depthChat(viewer, true); // depth: requests raise harmony, earn XP
       TikLive.audio.pop();
     } else {
       burst('❤️');
+      depthChat(viewer, false); // depth: plain chat raises harmony, earns XP
       setLast('💬 ' + viewer.name + ': "' + text +
         '" — comment "sing" + a language to request!');
     }
@@ -509,6 +813,7 @@
       ' — new friend on the strip!');
     feed.push({ viewer: viewer, text: '💖 ' + viewer.name +
       ' followed — welcome meow!' });
+    awardXP(viewer, 5); addCharge(5); // depth: follows raise harmony
     render();
   });
 
@@ -519,6 +824,7 @@
     setMoment('🎉 Confetti! ' + viewer.name + ' shared the stage!');
     feed.push({ viewer: viewer, text: '🔁 ' + viewer.name +
       ' shared — confetti burst.' });
+    awardXP(viewer, 3); addCharge(5); // depth: shares raise harmony
     TikLive.audio.chaChing();
     render();
   });
@@ -1060,7 +1366,31 @@
         setsDone: state.setsDone,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        currentViewer: state.current ? state.current.viewer.name : null,
+        currentTier: state.current ? state.current.tier : null,
+        currentDurationMs: state.current ? state.current.durationMs : null,
+        currentShowstopper: state.current ? !!state.current.showstopper : false,
+        queueNames: state.queue.map(function (q) { return q.viewer.name; }),
+        requestCounts: (function () { var o = {}; for (var l in state.requests)
+          o[l] = state.requests[l].count; return o; })(),
+        likeBank: state.likeBank, friendNames: state.friends.slice(),
+        charge: D.charge, purrClaims: D.purrClaims, overflows: D.overflows,
+        jazzVotes: D.jazzVotes, popVotes: D.popVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, hush: D.hush ? D.hush.count : null,
+        hushWins: D.hushWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, bellClaims: D.bellClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     },
     reset: function () {
@@ -1072,6 +1402,13 @@
       state.bestSetCoins = keep.bestSetCoins;
       $('sc-ceremony').classList.add('hidden');
       $('sc-scene').className = '';
+      $('sc-banner').textContent = '🎁 GIFT = A SONG WITH YOUR NAME ON IT!';
+      $('sc-banner').className = '';
+      $('sc-song-title').textContent = '🎵 Send a gift to make me sing!';
+      $('sc-lyrics').textContent = '♪ mrrp… ♪';
+      $('sc-gifter').innerHTML = '';
+      $('sc-eyes').textContent = '';
+      resetDepthAll();
       render();
     }
   });

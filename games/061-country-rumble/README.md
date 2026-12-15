@@ -80,6 +80,49 @@ combat tick and damage, likes-per-attack, hype milestone, the full
 gift→action table (heal / shield / rocket magnitudes, rocket cap),
 follow heal, share buff, bot demo on/off, instruction text.
 
+## Depth pass (2026-12-15)
+
+Bespoke systems on top of the arena loop, all exact-word commands
+(checked against the 30-country roster — no name/ISO/alias collision),
+no-op during ceremony, reset each round (XP persists). One 48px strip
+between header and scene (scene 906px before and after); CTA teaches
+the words; canvas shows quake cracks/banner, golden flags, golden
+shield arc and the rally spotlight beam.
+
+- **🎵 ANTHEM charge** — chat taps `ANTHEM` (+6, 5s per viewer, joins
+  the smallest alive country if teamless) and normal comments (+3),
+  likes, gifts, shares and follows also charge it. At **60–99**,
+  `ANTHEM` sings the claimer's nation to +2 attack, +10 shield and
+  +15 contributor points. At **100 unspent** the OFF-KEY ANTHEM boos
+  the leader for −8 HP (floor 1, never an elimination).
+- **⚡ BLITZ / 🛡️ BUNKER war-plan vote** — first to 3, switchable, 45s.
+  BLITZ: like-morale buckets grant +2 attack. BUNKER: gift shields
+  doubled (small +5 shield, medium +15 extra shield).
+- **🌍 Arena QUAKE vs BRACE x3** — periodic (50s, armed) or
+  chat-spotted `QUAKE` once 3+ real viewers stand; 3 distinct `BRACE`
+  in 8s steadies the arena (+10 charge), expiry cracks the leader
+  for −12 HP.
+- **📣 RALLY x3 comeback** — once the weakest living nation with a
+  real fan trails the leader by 25+ HP, chat rallies it +25 HP and
+  +1 attack, once per round.
+- **✨ GOLDEN FLAG every 5 gifts** — first `FLAG` claims it: join the
+  smallest alive country if teamless, +15 shield, +20 points, and a
+  golden shield that absorbs the next off-key/quake penalty.
+- **🏆 Rumble Ranks XP** — Recruit → Flagbearer → Captain → Champion
+  → Legend (0/10/25/50/100 XP), persisted in localStorage
+  (`061-country-rumble-crew`); depth fields exposed in
+  `window.__tiklive.state()`.
+
+Proof: `node tests/depth-061.mjs` — 37/37 (idle/strip geometry,
+normal flow, inactive + exact-word no-ops, anthem claim + overflow,
+both vote effects, quake defense + expiry, rally comeback, golden
+flag + shield absorb, XP persist/reload, ceremony guard, next-round
+reset, flood, 0 pageerrors); screenshots
+`tests/screenshots/depth/061-*.png` vision-read. Weak spots: engine
+legend pill covers strip centre in busy floods (pre-existing),
+periodic quake armed but not waited out, charge has no decay, quake
+expiry HP asserted as a bound (combat damage interleaves).
+
 ## How to test
 
 ```bash

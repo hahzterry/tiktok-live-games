@@ -34,6 +34,29 @@ auto-starts.
   the fallback. Below 2 blades the pit shows a waiting state with an
   ambient demo blade.
 
+## Depth pass (chat systems, one 48px strip)
+- **⚡ SPARK pit-charge:** pumps (+6, 5s gate), plain chat (+3), gifts
+  (+6/+10/+14), likes (+1/10), follow/share (+5). Claim at 60–99:
+  claimer's blade sharp edge + spin + repair 8, rivals chipped 6
+  floored at 12 (never a KO); sideless claimer auto-spawns like a
+  gifter, eliminated/queued benefit banks to next spawn. At 100
+  OVERHEAT checks the leader (−12 floored at 15, shield −1, spin
+  killed); wins/KOs/queued gift powers safe.
+- **🏃 RUSH / 🛡️ GUARD vote:** first to 3 distinct, switchable, 45s.
+  Rush steer ×1.5/speed ×1.2/clash dealt+taken ×1.15; guard steer
+  ×0.7/speed ×0.85/dealt ×0.85/taken ×0.7.
+- **🧲 MAGNET surge:** chant MAGNET ×3 or periodic in battle; counter
+  ANCHOR ×3 distinct in 8s (+10 charge, all spin +2) or bite
+  (charge −15, every blade −6 floored at 10, dragged to centre).
+- **🔨 REFORGE ×3 comeback:** opens for the weakest blade at ≤75%
+  trailing the leader by 18+ (checked at battle start + interval);
+  repair 22 + shield ring + spin, once per round, re-arms.
+- **⚙️ Golden COG** every 5 gifts: claim COG for repair 12 + shield
+  ring + pit shield vs next overheat/magnet bite.
+- **Blade Crew XP ranks** (Pit Rookie → Blade Legend) in
+  localStorage, top fan in the strip. Depth words exact-match,
+  intercepted before join/blade; none contains JOIN/BLADE.
+
 ## Input → action (as implemented)
 | Input | Effect |
 |---|---|
@@ -86,7 +109,7 @@ synth audio only (clangs, power-up stings, shatter thud, fanfare),
 fully offline.
 
 ## Test
-`bash tests/run-all.sh 114-blade-arena` — sequence spawns blades by
+`node tests/depth-114.mjs` (45 checks) · `bash tests/run-all.sh 114-blade-arena` — sequence spawns blades by
 comment, tap, follow and share, fires spin/sharp/shield/golden gifts
 (including 2500 coins), bursts likes, cheers, and reaches a crowned
 champion ceremony.

@@ -116,6 +116,34 @@ audio + optional browser TTS, fully offline. Real TikTok events plug
 in via `docs/CONNECTOR.md` — the game only talks to the engine event
 bus.
 
+## Depth pass (chat systems)
+- **🍦 CHURN soft-serve charge:** CHURN pumps (+6), plain chat/flavour
+  sales (+3), gifts (+6/+10/+14), likes (+1 per 10), shares/follows (+5)
+  raise it. At 60–99 CHURN claims it: +8 scoops for the claimer, freeze
+  meter refilled full, prominent queue spot. At 100 unspent a BRAIN
+  FREEZE drains the freeze meter toward its floor of 20 (scoops, board,
+  queue, combo and Golden Scoop never touched).
+- **☀️ SUNNY vs 🌳 SHADE pitch vote**, first to 3 distinct, switchable,
+  45 s: SUNNY share sales +1 scoop; SHADE flavour sales +1 scoop and
+  likes refill freeze ×2.
+- **🐦 SEAGULL raid:** 3 distinct chanting SEAGULL (or the periodic raid
+  once the live is active) vs SHOO ×3 distinct in 8 s (+10 charge,
+  freeze +50), or it bites (charge −15, freeze −60 floored at 20).
+- **🥄 REFILL comeback:** opens when the weakest scooper trails the
+  leader by 20+; REFILL ×3 distinct pays them +6 scoops and a prominent
+  queue spot, once per stage, re-armed on level-up.
+- **🍨 Golden SUNDAE** every 5 gifts: comment SUNDAE to claim +6 scoops,
+  a prominent queue spot and a shield vs the next brain freeze or gull
+  raid (distinct from the every-100-scoops Golden Scoop).
+- **🏆 Scoop Crew XP ranks** (Taster → Gelato Legend) in the one 48px
+  depth strip under the header; XP persists in localStorage
+  (`119-myas-ice-cream-cart-crew`), reset clears it. Depth words
+  exact-match before !commands and flavour substring matching and none
+  contains a flavour name, so a depth word never sells a scoop, fires a
+  command or joins the queue by itself.
+- Proof: `node tests/depth-119.mjs` (47 checks), screenshots
+  `tests/screenshots/depth/119-*.png`. Scene height unchanged 1168px.
+
 ## Test
 `bash tests/run-all.sh 119-myas-ice-cream-cart` — 30-event sequence
 exercises join, a 5-share Share Train (x5 bonus), follow, `!menu` /

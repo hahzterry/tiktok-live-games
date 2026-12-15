@@ -88,6 +88,180 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var cooldowns = TikLive.createCooldowns();
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
+  /* ---- DEPTH PASS: WAVE charge (60+ Mexican wave for your stand,
+     100 = crowd sits, both stands -5), DRUMS/SWAY tempo vote (drums:
+     like cap 20->30/s; sway: gift/share/follow energy +50%), BOO
+     chaos draining the leading stand vs SING x3, STAND UP x3 comeback
+     when trailing by 30+, Golden SCARF every 5 gifts, Terrace XP ---- */
+  var D = { charge: 0, waves: 0, bursts: 0,
+    drumsVotes: 0, swayVotes: 0, mode: null, voters: {},
+    boo: null, singWins: 0, boos: 0, lastBooAt: 0,
+    standUp: null, standUpSaves: 0, standUpUsedRound: 0,
+    scarfPending: 0, scarfClaimed: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Row Z', 'Season Ticket', "Capo's Mate", 'Ultra', 'Terrace Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addCharge(n) {
+    if (D.charge + n >= 100) { // gamble: WAVE at 60-99 or the crowd sits
+      D.charge = 0; D.bursts++;
+      if (state.phase === 'duel' || state.phase === 'overtime') {
+        state.energy.A = Math.max(0, state.energy.A - 5);
+        state.energy.B = Math.max(0, state.energy.B - 5);
+      }
+      feed.push({ viewer: null, text: '🪑 WAVE FIZZLES! Charge hit 100 unspent — the crowd sits down (-5 both stands)!' });
+      TikLive.audio.thud();
+    } else D.charge += n;
+  }
+  function resetVotes() { D.drumsVotes = 0; D.swayVotes = 0; D.mode = null; D.voters = {}; }
+  var dEls = { wave: document.getElementById('d-wave'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.wave, D.charge >= 60 ? '🌊 WAVE ' + D.charge + '!' : '🌊 wave ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🥁DRUMS ' + D.drumsVotes + '·SWAY ' + D.swayVotes +
+      (D.mode === 'drums' ? ' 🥁' : D.mode === 'sway' ? ' 🧣' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.standUp) set(dEls.context, '🆘 STAND UP ' + D.standUp.count + '/3 ' + teamDef(D.standUp.side).name + '!', 'd-bad');
+    else if (D.boo) set(dEls.context, '👎 SING ' + D.boo.count + '/3 vs BOO!', 'd-bad');
+    else if (D.scarfPending > 0) set(dEls.context, '🧣 SCARF ×' + D.scarfPending + '!', 'd-ready');
+    else set(dEls.context, '🧣 scarf ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Season Ticket', 'Season').replace("Capo's Mate", 'Capo').replace('Terrace Legend', 'Legend') + '·' + top.v + 'XP'
+      : '🏆 Terrace XP', '');
+  }
+  // Exact-word depth commands. Returns true when the comment was a command
+  // (handled or a no-op); normal comments fall through to the chant flow.
+  function depthComment(ev) {
+    var cmd = String(ev.text || '').trim().toUpperCase().replace(/[!.\s]+$/, '');
+    var name = ev.viewer.name;
+    var live = state.phase === 'duel' || state.phase === 'overtime';
+    if (cmd === 'WAVE') {
+      if (D.charge < 60) feed.push({ viewer: ev.viewer, text: '🌊 wave charge at ' + D.charge + '/60 — comments, likes and gifts build it!' });
+      else if (!live) feed.push({ viewer: ev.viewer, text: '🌊 wave is charged — save it for the duel!' });
+      else {
+        D.charge = 0; D.waves++;
+        var wside = teamOf(name) || seat(ev.viewer, null);
+        var wgave = addEnergy(wside, 12, name);
+        spawnFlags(wside, 'flag', 8);
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: null, text: '🌊 ' + name + ' starts the MEXICAN WAVE — +' + Math.round(wgave) + ' energy for ' + teamDef(wside).name + '!' });
+        TikLive.audio.fanfare();
+      }
+      return true;
+    }
+    if (cmd === 'DRUMS' || cmd === 'SWAY') {
+      var vside = cmd === 'DRUMS' ? 'drums' : 'sway';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'drums') D.drumsVotes--; else if (prev === 'sway') D.swayVotes--;
+        D.voters[name] = vside;
+        if (vside === 'drums') D.drumsVotes++; else D.swayVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.drumsVotes > D.swayVotes ? 'drums' : D.swayVotes > D.drumsVotes ? 'sway' : null;
+        feed.push({ viewer: ev.viewer, text: (vside === 'drums' ? '🥁 DRUMS' : '🧣 SWAY') +
+          ' vote — DRUMS ' + D.drumsVotes + ' · SWAY ' + D.swayVotes +
+          (D.mode === 'drums' ? ' (like cap up to 30/s!)' : D.mode === 'sway' ? ' (gifts/shares/follows +50%!)' : ' (tied — neutral tempo)') });
+      }
+      return true;
+    }
+    if (cmd === 'BOO') {
+      if (!live || D.boo || Date.now() - D.lastBooAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '👎 the away end is catching its breath…' });
+      } else {
+        var target;
+        if (state.energy.A !== state.energy.B) target = state.energy.A > state.energy.B ? 'A' : 'B';
+        else { var mine = teamOf(name) || seat(ev.viewer, null); target = mine === 'A' ? 'B' : 'A'; }
+        D.lastBooAt = Date.now(); D.boos++;
+        D.chaos[name] = (D.chaos[name] || 0) + 1;
+        D.boo = { target: target, by: {}, count: 0, until: Date.now() + 12000, acc: 0 };
+        state.energy[target] = Math.max(0, state.energy[target] - 4);
+        feed.push({ viewer: null, text: '👎 ' + name + ' starts the BOOING at the ' + teamDef(target).name + ' stand (-4, draining!) — chat: SING ×3 to drown it out!' });
+        TikLive.audio.thud();
+      }
+      return true;
+    }
+    if (cmd === 'SING') {
+      if (D.boo && !D.boo.by[name]) {
+        D.boo.by[name] = 1; D.boo.count++;
+        awardXP(ev.viewer, 5);
+        if (D.boo.count >= 3) {
+          var btarget = D.boo.target;
+          D.boo = null; D.singWins++;
+          var sgave = addEnergy(btarget, 4, null);
+          feed.push({ viewer: null, text: '🎶 SING CREW drowns out the boos — +' + Math.round(sgave) + ' energy back to ' + teamDef(btarget).name + '!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🎶 SING ' + D.boo.count + '/3 — louder!' });
+      }
+      return true;
+    }
+    if (cmd === 'STAND UP') {
+      if (D.standUp && teamOf(name) === D.standUp.side && !D.standUp.by[name]) {
+        D.standUp.by[name] = 1; D.standUp.count++;
+        awardXP(ev.viewer, 10);
+        if (D.standUp.count >= 3) {
+          var uside = D.standUp.side;
+          D.standUp = null; D.standUpSaves++;
+          var ugave = addEnergy(uside, 15, null);
+          spawnFlags(uside, 'flag', 8);
+          feed.push({ viewer: null, text: '🙌 THE ' + teamDef(uside).name + ' STAND RISES AS ONE — +' + Math.round(ugave) + ' comeback energy!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🙌 STAND UP ' + D.standUp.count + '/3 — on your feet, ' + teamDef(D.standUp.side).name + '!' });
+      }
+      return true;
+    }
+    if (cmd === 'SCARF') {
+      if (D.scarfPending > 0 && live) {
+        D.scarfPending--; D.scarfClaimed++;
+        var sside = teamOf(name) || seat(ev.viewer, null);
+        var cgave = addEnergy(sside, 10, name);
+        awardXP(ev.viewer, 15);
+        feed.push({ viewer: null, text: '🧣 ' + name + ' claims the GOLDEN SCARF — +' + Math.round(cgave) + ' energy for ' + teamDef(sside).name + ', wave charge pumped!' });
+        TikLive.audio.chaChing();
+        addCharge(15);
+      }
+      return true;
+    }
+    return false;
+  }
+  var lastDepthTick = Date.now();
+  function depthTick(now) {
+    var dt = Math.min(1000, now - lastDepthTick); lastDepthTick = now;
+    if (D.boo) {
+      if (now >= D.boo.until || (state.phase !== 'duel' && state.phase !== 'overtime')) {
+        if (now >= D.boo.until) feed.push({ viewer: null, text: '👎 the booing fades on its own…' });
+        D.boo = null;
+      } else {
+        D.boo.acc += dt;
+        while (D.boo.acc >= 1000) { D.boo.acc -= 1000;
+          state.energy[D.boo.target] = Math.max(0, state.energy[D.boo.target] - 1); }
+      }
+    }
+    if (!D.standUp && state.phase === 'duel' && D.standUpUsedRound !== state.round) {
+      var diff = state.energy.A - state.energy.B;
+      if (Math.abs(diff) >= 30) {
+        D.standUp = { side: diff > 0 ? 'B' : 'A', by: {}, count: 0 };
+        D.standUpUsedRound = state.round;
+        feed.push({ viewer: null, text: '🆘 ' + teamDef(D.standUp.side).name + ' trail by ' + Math.round(Math.abs(diff)) + ' — ' + teamDef(D.standUp.side).name + ' fans: STAND UP ×3 for +15!' });
+        TikLive.audio.beep(660, 220);
+      }
+    }
+  }
 
   var canvas = document.getElementById('sc-canvas');
   var ctx = canvas.getContext('2d');
@@ -128,8 +302,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.contributions[viewer.name].side = side;
     return side;
   }
-  function addEnergy(side, amount, viewerName, isLike) {
+  function addEnergy(side, amount, viewerName, isLike, boostable) {
     if (state.phase !== 'duel' && state.phase !== 'overtime') return 0;
+    if (boostable && D.mode === 'sway') amount = Math.ceil(amount * 1.5); // depth: SWAY tempo boosts gift/share/follow energy
     var mult = (state.phase === 'overtime' && isLike) ? 2 : 1; // overtime: every LIKE counts double (gifts/shares/follows do not)
     var give = Math.min(100 - state.energy[side], amount * mult);
     if (give <= 0) return 0;
@@ -150,7 +325,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.likeAddedWindowAt = now;
       state.likeAddedThisSecond = { A: 0, B: 0 };
     }
-    var allowed = Math.max(0, SETTINGS.likeCapPerSecondPerSide - state.likeAddedThisSecond[side]);
+    var cap = D.mode === 'drums' ? 30 : SETTINGS.likeCapPerSecondPerSide; // depth: DRUMS tempo raises the like cap
+    var allowed = Math.max(0, cap - state.likeAddedThisSecond[side]);
     var give = Math.min(amount, allowed);
     if (give <= 0) return 0;
     state.likeAddedThisSecond[side] += give;
@@ -191,6 +367,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.energy = { A: 0, B: 0 };
     state.sharedThisRound = {};
     state.likeAddedThisSecond = { A: 0, B: 0 };
+    resetVotes(); D.boo = null; D.standUp = null; // depth: tempo/boo/comeback reset per round (charge + scarf persist)
     feed.push({ viewer: null, text: '📣 ROUND ' + state.round + ' — chant duel begins! ' + SETTINGS.teamA.name + ' vs ' + SETTINGS.teamB.name + '!' });
     TikLive.audio.beep(880, 200);
     statusEl.textContent = '📣 ROUND ' + state.round + ' LIVE — likes make your stand louder!';
@@ -345,6 +522,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         loudEl.appendChild(row);
       });
     }
+    renderDepth();
   }
   // ---- presentation helpers (art only) ----
   var SKINS = ['#ffd9b3', '#f2b98a', '#c68642', '#8d5524', '#ffcf9f', '#a0663a'];
@@ -786,15 +964,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       var gave = 0;
       // Attribute the bucket to the side; unique likers are tracked per event below.
       gave = addLikeEnergy('A', batch * SETTINGS.likeEnergyPerLike, null);
-      if (gave > 0) { renderHud(); save(); }
+      addCharge(Math.min(20, Math.floor(batch / 10))); // depth: likes build the wave
+      renderHud();
+      if (gave > 0) { save(); }
     }),
     B: TikLive.createLikeMeter(SETTINGS.likeBatchWindowMs, function (batch) {
       var gave = addLikeEnergy('B', batch * SETTINGS.likeEnergyPerLike, null);
-      if (gave > 0) { renderHud(); save(); }
+      addCharge(Math.min(20, Math.floor(batch / 10))); // depth: likes build the wave
+      renderHud();
+      if (gave > 0) { save(); }
     })
   };
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    if (depthComment(ev)) { renderHud(); save(); return; }
+    awardXP(ev.viewer, 1); addCharge(3); // depth: any normal comment builds the wave
     var wordSide = matchTeamWord(ev.text);
     var side = teamOf(ev.viewer.name);
     if (wordSide) {
@@ -845,11 +1029,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.totalGifts++;
     var side = teamOf(ev.viewer.name);
     if (!side) side = seat(ev.viewer, null);
+    if (ev.tier === 'small') { awardXP(ev.viewer, 5); addCharge(8); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 3); addCharge(12); }
+    else { awardXP(ev.viewer, 20); addCharge(18); }
+    if (state.totalGifts % 5 === 0 && D.scarfPending < 3) {
+      D.scarfPending++;
+      feed.push({ viewer: null, text: '🧣 Every 5th gift drops a GOLDEN SCARF — first SCARF claims it!' });
+    }
+    renderHud();
     queueFx.push({
       run: function () {
         var energy = ev.tier === 'large' ? SETTINGS.giftLargeEnergy
           : ev.tier === 'medium' ? SETTINGS.giftMediumEnergy : SETTINGS.giftSmallEnergy;
-        var gave = addEnergy(side, energy, ev.viewer.name);
+        var gave = addEnergy(side, energy, ev.viewer.name, false, true);
         if (ev.tier === 'large') { spawnFlags(side, 'flare', 10); showTifo(ev.viewer.name, side); TikLive.audio.fanfare(); }
         else if (ev.tier === 'medium') { spawnFlags(side, 'flare', 5); TikLive.audio.chaChing(); }
         else { spawnFlags(side, 'flag', 4); TikLive.audio.pop(); }
@@ -867,9 +1059,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       return;
     }
     state.sharedThisRound[ev.viewer.name] = true;
+    awardXP(ev.viewer, 3); addCharge(5); renderHud();
     queueFx.push({
       run: function () {
-        var gave = addEnergy(side, SETTINGS.shareEnergy, ev.viewer.name);
+        var gave = addEnergy(side, SETTINGS.shareEnergy, ev.viewer.name, false, true);
         feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! +' + Math.round(gave) + ' energy for ' + teamDef(side).name + '!' });
         renderHud(); save();
       }
@@ -880,9 +1073,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var side = teamOf(ev.viewer.name);
     if (!side) side = seat(ev.viewer, null);
     state.flashes = 1;
+    awardXP(ev.viewer, 5); addCharge(8); renderHud();
     queueFx.push({
       run: function () {
-        var gave = addEnergy(side, SETTINGS.followEnergy, ev.viewer.name);
+        var gave = addEnergy(side, SETTINGS.followEnergy, ev.viewer.name, false, true);
         feed.push({ viewer: ev.viewer, text: '➕ NEW FAN! +' + Math.round(gave) + ' energy for ' + teamDef(side).name + ' 📸' });
         TikLive.audio.pop();
         renderHud(); save();
@@ -890,6 +1084,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     });
   });
   TikLive.on('join', function (ev) {
+    awardXP(ev.viewer, 1);
     var side = teamOf(ev.viewer.name);
     if (!side) side = seat(ev.viewer, null); // seat silently, no energy
     feed.push({ viewer: ev.viewer, text: '👋 took a seat in the ' + teamDef(side).name + ' stand' });
@@ -910,6 +1105,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     } else if (state.phase === 'celebration' && now >= state.celebrateUntil) {
       nextAfterCelebration();
     }
+    depthTick(now);
     renderHud();
   }, 250);
 
@@ -950,7 +1146,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
           : state.phase === 'overtime' ? Math.max(0, state.overtimeEndsAt - Date.now()) : 0,
         totalComments: state.totalComments, totalLikes: state.totalLikes,
         totalGifts: state.totalGifts, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        charge: D.charge, waves: D.waves, bursts: D.bursts,
+        drumsVotes: D.drumsVotes, swayVotes: D.swayVotes, mode: D.mode,
+        boo: D.boo ? D.boo.count : 0, booActive: !!D.boo,
+        booTarget: D.boo ? D.boo.target : null, singWins: D.singWins, boos: D.boos,
+        standUp: D.standUp ? D.standUp.count : null,
+        standUpSide: D.standUp ? D.standUp.side : null, standUpSaves: D.standUpSaves,
+        scarfPending: D.scarfPending, scarfClaimed: D.scarfClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, boos: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -974,6 +1183,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalFollows = 0;
       state.flags = [];
       state.flashes = 0;
+      D.charge = 0; D.waves = 0; D.bursts = 0;
+      resetVotes();
+      D.boo = null; D.singWins = 0; D.boos = 0; D.lastBooAt = 0;
+      D.standUp = null; D.standUpSaves = 0; D.standUpUsedRound = 0;
+      D.scarfPending = 0; D.scarfClaimed = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
       tifoEl.classList.add('hidden');
       resultOverlayEl.classList.add('hidden');
       statusEl.textContent = '💬 Comment ' + SETTINGS.teamA.code + ' or ' + SETTINGS.teamB.code + ' to pick your stand — no word? You get seated on the smaller side!';
@@ -997,8 +1211,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '📣 CHANT WAVE', scale: [523,587,659,784,880,1047,1175,1319], leaderVerb: 'takes the loudness lead',
   labels: { like: 'CHANT', share: '🔁 +3 CHANT', follow: '➕ +5 CHANT',
     giftSmall: '🚩 +5 FLAG WAVE', giftMedium: '🔥 +15 FLARE', giftLarge: '🚩 +30 TIFO' },
-  prompts: ['💬 Comment RED or BLUE — pick your stand!', '❤️ Tap likes — make YOUR stand louder!',
-    '🎁 Gift = flag wave · flare · giant TIFO!', '🔁 Share +3 · ➕ Follow +5 chant energy'],
+  prompts: ['💬 RED/BLUE stand · 🌊 WAVE at 60+!', '❤️ Likes = louder · 🌊 WAVE at 60+!',
+    '🥁DRUMS/🧣SWAY tempo · 👎BOO vs SING×3!', '🙌STAND UP comeback · 🧣SCARF/5 gifts!'],
   attract: ['💬 Comment RED or BLUE to join a stand', '❤️ Likes make your stand chant louder',
     '🎁 A big gift unfurls a TIFO with your name', '🏆 Loudest stand wins the round — first to 2 takes the match'],
   focal: function (ev) { var t = (ev.text || '').toUpperCase();

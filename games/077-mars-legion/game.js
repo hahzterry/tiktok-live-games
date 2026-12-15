@@ -196,6 +196,11 @@ release:function(id){if(id&&api())api().release(id);}};})();
   }
   function setupLevel(level, keepSoldiers) {
     refreshGoal14(); /*pass14 goal*/
+    if (typeof D !== 'undefined' && D) { // depth: RALLY re-arms each level
+      D.rally = null; D.rallyTarget = null; D.rallyUsed = false;
+      D.levelBase = {}; // rally race counts points earned this level
+      for (var bn in state.contributions) D.levelBase[bn] = state.contributions[bn].points;
+    }
     state.level = level;
     state.gateIndex = 1;
     state.gatesTotal = gatesForLevel(level);
@@ -520,9 +525,297 @@ release:function(id){if(id&&api())api().release(id);}};})();
     }
   }
 
+
+  /* ---- DEPTH PASS (bespoke mars-legion): ION CORE charge — IGNITE
+     stokes the reactor (+6 ion, 5s per-viewer) and chat, likes,
+     gifts, shares and follows also charge it; at 60-99 IGNITE claims
+     the core for the claimer (+3 soldiers, +5 under MARCH, and -10
+     Titan HP under BLAST), at 100 unspent it MELTS DOWN (-2 soldiers,
+     never a wipe). BLAST vs MARCH doctrine vote, first to 3,
+     switchable, 45s (blast: likes charge ion double + claim strikes
+     the Titan; march: shares/follows charge ion double + claim drops
+     5 soldiers). STORM hazard (3 distinct chat spotters, or periodic
+     once 3+ legion crew stand) vs BRACE x3 distinct in 8s (+10 ion)
+     or the dust storm scatters 3 soldiers (never a wipe). RALLY x3
+     comeback: once a reinforcer trails the points leader by 50+,
+     chat rallies for them (gold visor, +20 pts, +2 soldiers), once
+     per level. A GOLDEN AEGIS POD to claim (AEGIS: +2 soldiers, gold
+     visor + shield vs the next meltdown/storm) every 5 gifts. Legion
+     XP ranks persisted in localStorage. All depth words exact-match
+     (none collide with 1/2/JOIN/ME); depth is always live across
+     run/vote/boss/ceremony; a new level re-arms RALLY only, crew and
+     ion persist. ---- */
+  var CREW_KEY = '077-mars-legion-crew';
+  var D = { ion: 0, ionClaims: 0, overflows: 0, overflowUntil: 0, meltdownLosses: 0,
+    blastVotes: 0, marchVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null, braceWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, stormBy: {}, stormCalls: 0, stormSpotters: {}, stormLosses: 0,
+    rally: null, rallyTarget: null, rallyWins: 0, rallyUsed: false, levelBase: {},
+    goldenPending: 0, aegisClaims: 0, giftsSeen: 0, lastIgnite: null,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, igniteAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Trooper', 'Corporal', 'Sergeant', 'Commander'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🎖️ ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Mars Legion.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function scatterSoldiers(n) { // depth penalties never wipe the legion
+    var take = Math.min(n, Math.max(0, state.soldiers.length - 1));
+    return take > 0 ? loseSoldiers(take).lost : 0;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden aegis shields the legion from the ' + reason + ' — the ranks hold.' });
+    renderDepth();
+    return true;
+  }
+  function addIon(n) {
+    if (n <= 0) return;
+    if (D.ion + n >= 100) {
+      D.ion = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔋 The ion core hit 100 unspent — MELTDOWN in the reactor bay!' });
+      if (!consumeShield('core meltdown')) {
+        var lost = scatterSoldiers(2); D.meltdownLosses += lost;
+        setMoment('💥 Core meltdown! -' + lost + ' soldiers scattered — claim IGNITE at 60-99!');
+        feed.push({ viewer: null, text: '💥 Meltdown! -' + lost + ' soldiers scattered by the blast.' });
+        TikLive.audio.sad(); burst('💥');
+        renderAll(); save();
+      }
+    } else D.ion += n;
+    renderDepth();
+  }
+  function checkRally() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.rally || D.rallyUsed) return;
+    var earned = {};
+    Object.keys(state.contributions).forEach(function (n) {
+      var e = state.contributions[n].points - (D.levelBase[n] || 0);
+      if (e > 0) earned[n] = e;
+    });
+    var names = Object.keys(earned);
+    if (names.length < 2) return;
+    var leader = null, trailer = null;
+    names.forEach(function (n) {
+      if (!leader || earned[n] > earned[leader]) leader = n;
+      if (!trailer || earned[n] < earned[trailer]) trailer = n;
+    });
+    if (earned[leader] - earned[trailer] < 50) return;
+    D.rally = { by: {}, count: 0 };
+    D.rallyTarget = trailer;
+    feed.push({ viewer: null, text: '📣 ' + trailer + ' trails ' + leader +
+      ' in reinforcer points — chat: RALLY x3 to lift them up!' });
+    renderDepth();
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.brace = { by: {}, count: 0 };
+    D.stormBy = {}; D.stormCalls = 0;
+    if (caller) D.stormSpotters[caller] = (D.stormSpotters[caller] || 0) + 1;
+    setMoment('🌪️ DUST STORM rolling in — chat BRACE x3 in 8s!');
+    feed.push({ viewer: null, text: '🌪️ A DUST STORM swallows the track' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: BRACE x3 in 8s or 3 soldiers scatter!' });
+    TikLive.audio.thud(); burst('🌪️');
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.ion = 0; D.ionClaims = 0; D.overflows = 0; D.overflowUntil = 0; D.meltdownLosses = 0;
+    D.blastVotes = 0; D.marchVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.brace = null;
+    D.braceWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.stormBy = {}; D.stormCalls = 0; D.stormSpotters = {}; D.stormLosses = 0;
+    D.rally = null; D.rallyTarget = null; D.rallyWins = 0; D.rallyUsed = false; D.levelBase = {};
+    D.goldenPending = 0; D.aegisClaims = 0; D.giftsSeen = 0; D.lastIgnite = null;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.igniteAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { ion: document.getElementById('d-ion'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.ion, '💥 CORE MELTDOWN!', 'd-bad');
+    else set(dEls.ion, D.ion >= 60 ? '🔋 IGNITE ' + D.ion + '!' : '🔋 ion ' + D.ion + '/60',
+      D.ion >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '💥BLAST ' + D.blastVotes + '·🥾MARCH ' + D.marchVotes +
+      (D.mode === 'blast' ? ' 💥' : D.mode === 'march' ? ' 🥾' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌪️ BRACE ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.rally) set(dEls.context, '📣 RALLY ' + D.rally.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ AEGIS ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.stormCalls > 0) set(dEls.context, '🌪️ STORM ' + D.stormCalls + '/3', '');
+    else if (D.shield) set(dEls.context, '✨ aegis shield up', 'd-ready');
+    else set(dEls.context, '✨ aegis ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🎖️' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🎖️ Legion XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'IGNITE') {
+      if (D.ion >= 60) {
+        D.ion = 0; D.ionClaims++; awardXP(ev.viewer, 10);
+        enlist(ev.viewer, 0, false);
+        var drop = D.mode === 'march' ? 5 : 3;
+        addSoldiers(drop, 0, false);
+        credit(ev.viewer, 15);
+        var dmg = 0;
+        if (D.mode === 'blast') {
+          var floor = state.phase === 'boss' ? 0 : 1;
+          var before = state.bossHp;
+          state.bossHp = Math.max(floor, state.bossHp - 10);
+          dmg = Math.round(before - state.bossHp);
+        }
+        D.lastIgnite = { name: name, soldiers: drop, bossDamage: dmg, mode: D.mode };
+        setMoment('🔋 IGNITE! ' + name + ' fires the ion core: +' + drop + ' soldiers' +
+          (dmg ? ', -' + dmg + ' Titan HP!' : '!'));
+        feed.push({ viewer: null, text: '🔋 IGNITE — ' + name +
+          ' claims the ion core: +' + drop + ' soldiers' +
+          (dmg ? ' and the blast scorches the Titan for ' + dmg + ' HP!' : '!') });
+        TikLive.audio.chaChing(); burst('🔋');
+        renderAll(); save();
+        if (state.phase === 'boss' && state.bossHp <= 0 && state.soldiers.length) endLevel(true, 'boss');
+      } else if (Date.now() - (D.igniteAt[name] || 0) >= 5000) {
+        D.igniteAt[name] = Date.now();
+        enlist(ev.viewer, 0, false);
+        feed.push({ viewer: ev.viewer, text: '🔋 stokes the ion core — ion ' + (D.ion + 6) + '/60 (IGNITE claims at 60-99).' });
+        addIon(6);
+      }
+    } else if (word === 'BLAST' || word === 'MARCH') {
+      var side = word === 'BLAST' ? 'blast' : 'march';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'blast') D.blastVotes--; else if (prev === 'march') D.marchVotes--;
+        D.voters[name] = side;
+        if (side === 'blast') D.blastVotes++; else D.marchVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        enlist(ev.viewer, 0, false);
+        feed.push({ viewer: ev.viewer, text: (side === 'blast' ? '💥 BLAST' : '🥾 MARCH') +
+          ' doctrine — BLAST ' + D.blastVotes + ' · MARCH ' + D.marchVotes + ' (first to 3 sets doctrine).' });
+        if (D.blastVotes >= 3 || D.marchVotes >= 3) {
+          D.mode = D.blastVotes >= 3 ? 'blast' : 'march';
+          D.modeUntil = Date.now() + 45000;
+          D.blastVotes = 0; D.marchVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'blast'
+            ? '💥 BLAST doctrine for 45s — likes charge ion double, IGNITE scorches the Titan!'
+            : '🥾 MARCH doctrine for 45s — shares/follows charge ion double, IGNITE drops 5 soldiers!' });
+          setMoment(D.mode === 'blast' ? '💥 BLAST doctrine — likes charge the core double!'
+                                       : '🥾 MARCH doctrine — shares/follows charge double!');
+        }
+      }
+    } else if (word === 'STORM') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌪️ the horizon is clear — gather 3 legion crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌪️ dust settles — no storm right now.' });
+      else if (!D.stormBy[name]) {
+        D.stormBy[name] = 1; D.stormCalls++;
+        enlist(ev.viewer, 0, false);
+        if (D.stormCalls >= 3) startStorm(name);
+        else feed.push({ viewer: ev.viewer, text: '🌪️ storm spotted ' + D.stormCalls + '/3 — two more spotters bring it in!' });
+      }
+    } else if (word === 'BRACE') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        enlist(ev.viewer, 0, false);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++;
+          setMoment('🪖 Legion braced — the storm breaks on the shield line!');
+          feed.push({ viewer: null, text: '🪖 BRACE — the legion locks shields, the storm passes, +10 ion.' });
+          TikLive.audio.fanfare();
+          addIon(10);
+        } else feed.push({ viewer: ev.viewer, text: '🪖 BRACE ' + D.brace.count + '/3 — brace against the storm!' });
+      }
+    } else if (word === 'RALLY') {
+      if (D.rally && !D.rally.by[name]) {
+        D.rally.by[name] = 1; D.rally.count++;
+        awardXP(ev.viewer, 10);
+        enlist(ev.viewer, 0, false);
+        if (D.rally.count >= 3) {
+          var target = D.rallyTarget;
+          D.rally = null; D.rallyTarget = null; D.rallyUsed = true; D.rallyWins++;
+          var tc = state.contributions[target];
+          enlist(tc ? tc.viewer : { name: target, photoUrl: '' }, 0, true);
+          credit(tc ? tc.viewer : { name: target, photoUrl: '' }, 20);
+          addSoldiers(2, 0, false);
+          setMoment('📣 RALLY! ' + target + ' lifted up: gold visor, +20 pts, +2 soldiers!');
+          feed.push({ viewer: null, text: '📣 RALLY — chat lifts trailing ' + target +
+            ' with a gold visor, +20 pts and +2 soldiers!' });
+          TikLive.audio.fanfare(); burst('📣');
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '📣 RALLY ' + D.rally.count + '/3 — rally for ' + D.rallyTarget + '!' });
+      }
+    } else if (word === 'AEGIS') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.aegisClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        enlist(ev.viewer, 0, true);
+        addSoldiers(2, 0, false);
+        credit(ev.viewer, 10);
+        feed.push({ viewer: null, text: '✨ ' + name + ' claims the GOLDEN AEGIS POD — gold visor, +2 soldiers, ' +
+          'and its shield guards the legion from the next meltdown or storm.' });
+        setMoment('✨ GOLDEN AEGIS! ' + name + ' takes the pod — shield up!');
+        TikLive.audio.fanfare(); burst('✨');
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic storm, hazard expiry, doctrine expiry, rally watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startStorm(null);
+    if (D.brace && now >= D.hazardUntil) {
+      D.brace = null; D.hazardWins++;
+      if (!consumeShield('dust storm')) {
+        var lost = scatterSoldiers(3); D.stormLosses += lost;
+        setMoment('🌪️ The storm scatters ' + lost + ' soldiers — BRACE x3 next time!');
+        feed.push({ viewer: null, text: '🌪️ The dust storm tears through — ' + lost + ' soldiers scattered!' });
+        TikLive.audio.sad(); burst('🌪️');
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkRally();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['IGNITE', 'BLAST', 'MARCH', 'STORM', 'BRACE', 'RALLY', 'AEGIS'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addIon(3); // depth: chat charges ion
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     var vote = words.indexOf('1') !== -1 ? '1' : words.indexOf('2') !== -1 ? '2' : null;
     var isJoin = SETTINGS.joinKeywords.some(function (k) { return words.indexOf(k) !== -1; });
@@ -568,6 +861,8 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
+    addIon(Math.min(D.mode === 'blast' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'blast' ? 2 : 1))); // depth: likes charge ion (BLAST doubles)
     state.totalLikes += n;
     state.morale += n;
     state.likeRemainder += n;
@@ -586,6 +881,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    // depth: gifts charge ion, earn XP, drop golden aegis pods
+    var dTier = TikLive.tier(ev.coins);
+    if (dTier === 'large') { awardXP(ev.viewer, 20); addIon(14); }
+    else if (dTier === 'medium') { awardXP(ev.viewer, 8); addIon(10); }
+    else { awardXP(ev.viewer, 5); addIon(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '✨ Every 5th gift drops a GOLDEN AEGIS POD — first AEGIS takes it (+2 soldiers + shield).' });
+    }
+    renderDepth();
     setMoment('🎁 ' + ev.viewer.name + ' sends a ' + TikLive.tier(ev.coins) +
       ' gift to the legion!');
     giftQueue.push({ run: function () { applyGift(ev); } });
@@ -594,6 +900,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addIon(D.mode === 'march' ? 10 : 5); // depth: shares charge ion (MARCH doubles)
     enlist(ev.viewer, 0, false);
     addSoldiers(SETTINGS.shareSoldiers, 0, false);
     credit(ev.viewer, 10);
@@ -606,6 +913,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addIon(D.mode === 'march' ? 10 : 5); // depth: follows charge ion (MARCH doubles)
     var wasIn = !!state.enlisted[ev.viewer.name];
     enlist(ev.viewer, 0, SETTINGS.followGoldVisor);
     credit(ev.viewer, 10);
@@ -1313,7 +1621,28 @@ release:function(id){if(id&&api())api().release(id);}};})();
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
         totalFollows: state.totalFollows, totalJoins: state.totalJoins,
-        totalVotes: state.totalVotes
+        totalVotes: state.totalVotes,
+        ion: D.ion, ionClaims: D.ionClaims, overflows: D.overflows,
+        meltdownLosses: D.meltdownLosses, lastIgnite: D.lastIgnite,
+        blastVotes: D.blastVotes, marchVotes: D.marchVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        brace: D.brace ? D.brace.count : null,
+        braceWins: D.braceWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        stormCalls: D.stormCalls,
+        topStormSpotter: (function () { var t = topOf(D.stormSpotters, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        stormLosses: D.stormLosses,
+        rally: D.rally ? D.rally.count : null, rallyTarget: D.rallyTarget,
+        rallyWins: D.rallyWins, rallyUsed: D.rallyUsed,
+        goldenPending: D.goldenPending, aegisClaims: D.aegisClaims,
+        giftsSeen: D.giftsSeen, aegisShield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
@@ -1322,6 +1651,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
       Object.keys(keepScore).forEach(function (k) { state[k] = keepScore[k]; });
       store.clear();
       setupLevel(1, false);
+      resetDepthAll();
     }
   });
 })();

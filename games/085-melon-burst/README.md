@@ -54,6 +54,37 @@ HUD: phase/strain-stage banner, bands vs capacity, strain %,
 melon number, last popper, strain progress bar, queue count,
 top-5 banders leaderboard and the band feed.
 
+## Depth systems (depth pass)
+
+Depth words are exact-match (case-insensitive) and are intercepted
+before the any-comment band, so they never snap a band themselves;
+every other comment still bands as usual. One 48px strip under the
+header shows juice, vote, hazard/comeback/golden state and the top
+Melon Crew rank (scene height unchanged).
+
+- **Juice pressure / SQUEEZE** — chat (+3, 5s per-viewer), likes
+  (+1 per 20, cap +10), gifts (+6/+10/+14), share/follow (+5) and
+  SQUEEZE pumps (+6, 5s per-viewer) charge the press. At 60–99
+  **SQUEEZE** claims +4 bands credited to the claimer (first GOLD),
+  queued FIFO — the claim never pops the melon by itself. At 100
+  unspent the **bands slip**: up to 4 most recent applied bands
+  slide off (at least 1 stays; queued bands safe).
+- **TIGHT vs WIDE vote** — first to 3 distinct viewers, switchable,
+  45s. TIGHT: every comment snaps +1 extra band. WIDE: like
+  batches, share and follow each add +2 extra bands.
+- **Ant swarm** — 3 distinct **ANTS** chants (or the periodic
+  armed swarm) send ants at the melon; **SHOO** x3 distinct in 8s
+  scatters them (+10 juice), otherwise they nibble: juice −15 and
+  up to 3 applied bands slip (floor 1).
+- **SLICE comeback** — at 50%+ strain with the top bander leading
+  the lowest by 5+ bands, **SLICE** x3 distinct queues the trailing
+  bander +4 bands (one GOLD), once per melon, re-armed on rollover.
+- **Golden seed** — every 5 gifts drops one; first **SEED** claims
+  +3 bands (one GOLD) plus a shield vs the next slip/nibble.
+- **Melon Crew XP** — Seedling → Band Snapper → Melon Hand →
+  Juice Baron → Grand Popper (0/10/25/50/100 XP), persisted in
+  localStorage; reset clears it.
+
 ## Edge cases
 
 - **Empty room** — an AI "kitchen helper" (🤖) trickles bands in
@@ -79,6 +110,7 @@ text, kitchen-helper trickle.
 
 ```bash
 bash tests/run-all.sh 085-melon-burst
+node tests/depth-085.mjs   # depth systems proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/085-melon-burst/?sim=1` and

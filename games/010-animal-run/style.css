@@ -140,3 +140,10 @@
 #stage::after{content:"🏁 🌼 🌿 🏆 🌿 🌼 🏁";position:absolute;left:0;right:0;bottom:170px;
   text-align:center;font-size:76px;letter-spacing:20px;opacity:.95;pointer-events:none;
   filter:drop-shadow(0 8px 10px rgba(8,47,73,.35))}
+
+/* depth pass 010: weather / picks / jockey strip */
+#ar-depth{margin-top:10px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.ar-d-chip{background:rgba(8,47,73,.85);color:#e0f2fe;border:2px solid rgba(125,211,252,.65);
+  border-radius:999px;padding:3px 14px;font-size:23px;font-weight:900}
+.ar-d-cmds{flex-basis:100%;text-align:center;font-size:22px;white-space:nowrap;overflow:hidden;font-weight:800;color:#713f12;
+  background:rgba(254,243,199,.92);border:2px solid #f59e0b;border-radius:999px;padding:3px 16px}

@@ -90,6 +90,122 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     addGas(batch * SETTINGS.likeGas, null);
   });
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
+  /* ---- DEPTH PASS (bespoke to the tram): BELL meter charged by chat —
+     DING at 60-99 rings the bell (+30 gas, express pass, every rider +1
+     stamp), 100 unspent blows a POWER SURGE (-20 gas, tram crawls 12s);
+     SCENIC vs RAPID route vote (3 votes to set the mode: SCENIC = double
+     stamps at each station, RAPID = legs 25% faster); periodic TRAFFIC
+     JAM (also chat-summoned with JAM) vs CLEAR x3 in the window, expiry
+     costs 15 gas; PUSH x3 comeback boards every left-behind waiting
+     rider (+20 gas) once per route; a GOLDEN TICKET to claim (TICKET:
+     boards you, +50 gas, +2 stamps) every 5 gifts; Tram Crew XP ranks
+     persisted in localStorage. Depth words are exact-match only and
+     never collide with RIDE. ---- */
+  var CREW_KEY = '039-city-tram-crew';
+  var depthCooldowns = TikLive.createCooldowns();
+  var D = { bell: 0, dings: 0, surges: 0, surgeUntil: 0,
+    scenicVotes: 0, rapidVotes: 0, mode: null, voters: {},
+    jams: 0, lastJamAt: 0, jamUntil: 0, clear: null, clearWins: 0, jamsExpired: 0,
+    nextJamAt: Date.now() + 50000,
+    push: null, pushSaves: 0, pushUsed: false,
+    ticketsPending: 0, ticketsClaimed: 0, crew: {}, jamCallers: {}, rankUps: 0 };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Passenger', 'Regular', 'Conductor', 'Stationmaster', 'Tram Legend'];
+  var RANK_SHORT = ['Pass', 'Regular', 'Conductor', 'Master', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Tram Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function addBell(n) {
+    if (D.bell + n >= 100) { // gamble: DING at 60-99 or the wires blow
+      D.bell = 0; D.surges++; D.surgeUntil = Date.now() + 12000;
+      state.gas = Math.max(0, state.gas - 20);
+      feed.push({ viewer: null, text: '⚡ POWER SURGE! The bell hit 100 unspent — sparks fly, -20 gas and the tram crawls for 12s!' });
+      TikLive.audio.thud();
+    } else D.bell += n;
+  }
+  function updateMode() { // 3 votes to set the mode; tie or under 3 = plain route
+    D.mode = (D.scenicVotes >= 3 && D.scenicVotes > D.rapidVotes) ? 'scenic'
+      : (D.rapidVotes >= 3 && D.rapidVotes > D.scenicVotes) ? 'rapid' : null;
+  }
+  function checkComeback() {
+    if (D.push || D.pushUsed) return;
+    var names = Object.keys(state.waiting);
+    if (names.length < 2) return;
+    D.push = { by: {}, count: 0, names: names };
+    feed.push({ viewer: null, text: '🚏 ' + names.join(', ') + ' got left behind on the platform — chat: PUSH x3 to heave the tram and board them all (+20 gas)!' });
+  }
+  function startJam(caller) {
+    var now = Date.now();
+    D.lastJamAt = now; D.jamUntil = now + 15000; D.jams++;
+    D.nextJamAt = now + 60000;
+    D.clear = { by: {}, count: 0 };
+    if (caller) D.jamCallers[caller] = (D.jamCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🚧 TRAFFIC JAM ahead' + (caller ? ' (called by ' + caller + ')' : '') +
+      ' — the tram crawls! Chat: CLEAR x3 to wave it through before it costs 15 gas!' });
+    TikLive.audio.thud();
+  }
+  function depthTick(now) {
+    if (state.phase !== 'celebrating' && now >= D.nextJamAt && now >= D.jamUntil &&
+        now - D.lastJamAt >= 20000) startJam(null);
+    if (D.clear && now >= D.jamUntil) {
+      D.clear = null; D.jamsExpired++;
+      state.gas = Math.max(0, state.gas - 15);
+      feed.push({ viewer: null, text: '🚧 The jam wins — the tram idles away 15 gas before the road clears.' });
+      checkComeback();
+    }
+    renderDepth();
+  }
+  function resetDepthRound() {
+    D.bell = 0; D.surgeUntil = 0;
+    D.scenicVotes = 0; D.rapidVotes = 0; D.mode = null; D.voters = {};
+    D.jamUntil = 0; D.clear = null;
+    D.push = null; D.pushUsed = false;
+  }
+  function resetDepthAll() {
+    resetDepthRound();
+    D.dings = 0; D.surges = 0; D.jams = 0; D.lastJamAt = 0;
+    D.clearWins = 0; D.jamsExpired = 0; D.nextJamAt = Date.now() + 50000;
+    D.pushSaves = 0; D.ticketsPending = 0; D.ticketsClaimed = 0;
+    D.crew = {}; D.jamCallers = {}; D.rankUps = 0;
+    depthCooldowns.reset();
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { bell: document.getElementById('d-bell'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.surgeUntil) set(dEls.bell, '⚡ SURGE!', 'd-bad');
+    else set(dEls.bell, D.bell >= 60 ? '🔔 DING ' + D.bell + '!' : '🔔 bell ' + D.bell + '/60',
+      D.bell >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌳SCENIC ' + D.scenicVotes + '·⚡RAPID ' + D.rapidVotes +
+      (D.mode === 'scenic' ? ' 🌳' : D.mode === 'rapid' ? ' ⚡' : ''), D.mode ? 'd-ready' : '');
+    if (D.push) set(dEls.context, '🙌 PUSH ' + D.push.count + '/3!', 'd-ready');
+    else if (Date.now() < D.jamUntil) set(dEls.context,
+      '🚧 CLEAR ' + (D.clear ? D.clear.count : 0) + '/3', 'd-bad');
+    else if (D.ticketsPending > 0) set(dEls.context, '🎟️ TICKET ×' + D.ticketsPending + '!', 'd-ready');
+    else set(dEls.context, '🎟️ ticket ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Tram Crew XP', '');
+  }
 
   var canvas = document.getElementById('ct-canvas');
   var ctx = canvas.getContext('2d');
@@ -167,9 +283,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.legProgress = 1;
     var name = currentStationName();
     // Every passenger earns a stamp at each station reached.
+    var stampGain = D.mode === 'scenic' ? 2 : 1; // depth: SCENIC vote = double stamps
     Object.keys(state.passengers).forEach(function (n) {
-      state.passengers[n].stamps++;
-      state.totalStamps++;
+      state.passengers[n].stamps += stampGain;
+      state.totalStamps += stampGain;
     });
     var isFinal = state.stationIdx >= stations().length - 1;
     document.getElementById('ct-station-name').textContent = name;
@@ -214,6 +331,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         state.themeKey = SETTINGS.theme;
       }
       state.routeNumber++;
+      resetDepthRound(); // depth: bell/vote/jam/push reset; crew XP + tickets persist
       state.stationIdx = 0;
       state.legProgress = 0;
       state.phase = 'atStation';
@@ -253,6 +371,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (state.phase === 'stalled') {
       statusEl.textContent = '⛽ OUT OF GAS — tram coasting to ' + nextStationName() + '. Likes refill the tank!';
     }
+    renderDepth();
   }
   function renderPassengers() {
     var names = state.boardOrder.filter(function (n) { return state.passengers[n]; });
@@ -759,19 +878,104 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   }
 
   // ------------------------------------------------------------ events
+  // Depth words are exact-match only ("ding please" stays a normal comment)
+  // and never board/wait the speaker (except a claimed TICKET, which boards).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'DING') {
+      if (D.bell < 60) feed.push({ viewer: ev.viewer, text: '🔔 bell at ' + D.bell + '/60 — comments, likes and gifts charge it!' });
+      else {
+        D.bell = 0; D.dings++; awardXP(ev.viewer, 10);
+        addGas(30, name); state.expressPass = true;
+        Object.keys(state.passengers).forEach(function (n) {
+          state.passengers[n].stamps++; state.totalStamps++;
+        });
+        burst(880, 300, 26, 'star'); excite(); floater('🔔 DING-DING!', 700, 260, '#fde68a');
+        feed.push({ viewer: null, text: '🔔 DING-DING! ' + name + ' rang the bell — +30 gas, express pass, every rider +1 stamp!' });
+        TikLive.audio.fanfare();
+      }
+    } else if (word === 'SCENIC' || word === 'RAPID') {
+      var side = word === 'SCENIC' ? 'scenic' : 'rapid';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'scenic') D.scenicVotes--; else if (prev === 'rapid') D.rapidVotes--;
+        D.voters[name] = side;
+        if (side === 'scenic') D.scenicVotes++; else D.rapidVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        updateMode();
+        feed.push({ viewer: ev.viewer, text: (side === 'scenic' ? '🌳 SCENIC' : '⚡ RAPID') +
+          ' route — SCENIC ' + D.scenicVotes + ' · RAPID ' + D.rapidVotes +
+          (D.mode === 'scenic' ? ' (double stamps!)' : D.mode === 'rapid' ? ' (legs 25% faster!)' : ' (3 votes sets the route)') });
+      }
+    } else if (word === 'JAM') {
+      if (Date.now() < D.jamUntil || Date.now() - D.lastJamAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🚧 the road needs a breather — jams recharging!' });
+      } else startJam(name);
+    } else if (word === 'CLEAR') {
+      if (Date.now() < D.jamUntil && D.clear && !D.clear.by[name]) {
+        D.clear.by[name] = 1; D.clear.count++;
+        awardXP(ev.viewer, 5);
+        if (D.clear.count >= 3) {
+          D.jamUntil = 0; D.clear = null; D.clearWins++;
+          burst(540, 330, 24, 'confetti');
+          feed.push({ viewer: null, text: '✅ CLEARED! Three marshals wave the tram through — road open, no gas lost!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '🚧 CLEAR ' + D.clear.count + '/3 — wave the tram through!' });
+      }
+    } else if (word === 'PUSH') {
+      if (D.push && !D.push.by[name]) {
+        D.push.by[name] = 1; D.push.count++;
+        awardXP(ev.viewer, 10);
+        if (D.push.count >= 3) {
+          var names = D.push.names;
+          D.push = null; D.pushSaves++; D.pushUsed = true;
+          names.forEach(function (n) {
+            if (state.waiting[n]) board(state.waiting[n], 'PUSH comeback');
+          });
+          addGas(20, name);
+          burst(300, 430, 30, 'heart'); excite();
+          feed.push({ viewer: null, text: '🙌 PUSHED! The left-behind riders are aboard and the tram rolls on +20 gas!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🙌 PUSH ' + D.push.count + '/3 — heave!' });
+      }
+    } else if (word === 'TICKET') {
+      if (D.ticketsPending > 0) {
+        D.ticketsPending--; D.ticketsClaimed++;
+        board(ev.viewer, 'golden ticket');
+        if (state.passengers[name]) { state.passengers[name].stamps += 2; state.totalStamps += 2; }
+        addGas(50, name);
+        awardXP(ev.viewer, 15);
+        burst(700, 300, 30, 'star'); excite(); floater('🎟️ GOLDEN TICKET!', 620, 250, '#fde68a');
+        feed.push({ viewer: null, text: '🎟️ ' + name + ' claimed the GOLDEN TICKET — aboard with +50 gas and +2 stamps!' });
+        TikLive.audio.chaChing();
+      }
+    }
+    checkComeback();
+    renderHud(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
-    var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-    if (words.indexOf(SETTINGS.boardingWord.toUpperCase()) !== -1) {
-      queueFx.push({ run: function () { board(ev.viewer, 'comment'); } });
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'DING' || depthWord === 'SCENIC' || depthWord === 'RAPID' ||
+        depthWord === 'JAM' || depthWord === 'CLEAR' || depthWord === 'PUSH' || depthWord === 'TICKET') {
+      handleDepthWord(ev, depthWord);
       return;
     }
+    var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    if (words.indexOf(SETTINGS.boardingWord.toUpperCase()) !== -1) {
+      if (depthCooldowns.check('bell:' + ev.viewer.name, 5000)) { awardXP(ev.viewer, 3); addBell(3); }
+      queueFx.push({ run: function () { board(ev.viewer, 'comment'); } });
+      renderDepth();
+      return;
+    }
+    if (depthCooldowns.check('bell:' + ev.viewer.name, 5000)) { awardXP(ev.viewer, 1); addBell(3); }
     // Anyone else is shown waiting at the next station.
     if (!state.passengers[ev.viewer.name] && !state.waiting[ev.viewer.name]) {
       state.waiting[ev.viewer.name] = ev.viewer;
       feed.push({ viewer: ev.viewer, text: '💬 is waiting at ' + nextStationName() + ' — type ' + SETTINGS.boardingWord + ' to board!' });
-      renderHud();
     }
+    checkComeback();
+    renderHud();
     save();
   });
   TikLive.on('like', function (ev) {
@@ -780,10 +984,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var p = state.passengers[ev.viewer.name];
     if (p) p.likes += n;
     likeMeter.add(n); burst(300+Math.random()*480, 330, Math.min(7, 1+Math.ceil(n/6)), 'heart');
+    addBell(Math.min(25, Math.floor(n / 10))); // depth: likes charge the bell
+    renderDepth();
     save();
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addBell(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addBell(12); }
+    else { awardXP(ev.viewer, 5); addBell(8); }
+    if (state.totalGifts % 5 === 0 && D.ticketsPending < 3) {
+      D.ticketsPending++;
+      feed.push({ viewer: null, text: '🎟️ Every 5th gift drops a GOLDEN TICKET on the platform — first TICKET claims it (+50 gas, +2 stamps, boards you)!' });
+    }
+    renderDepth();
     var p = state.passengers[ev.viewer.name];
     if (p) p.gifts += (ev.coins || 0);
     queueFx.push({
@@ -806,12 +1020,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addBell(5); renderDepth();
     addGas(SETTINGS.shareGas, ev.viewer.name);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE! +' + SETTINGS.shareGas + ' gas ⛽' });
     save();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addBell(8); renderDepth();
     addGas(SETTINGS.followGas, ev.viewer.name);
     queueFx.push({ run: function () { board(ev.viewer, 'follow'); } });
     save();
@@ -820,6 +1036,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!state.passengers[ev.viewer.name] && !state.waiting[ev.viewer.name]) {
       state.waiting[ev.viewer.name] = ev.viewer;
       feed.push({ viewer: ev.viewer, text: 'joined — waiting at ' + nextStationName() + '. Type ' + SETTINGS.boardingWord + ' to board!' });
+      checkComeback();
       renderHud();
     }
   });
@@ -831,6 +1048,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var dt = Math.min(1, (now - lastTick) / 1000);
     lastTick = now;
     if (!TikLive.isConnected()) return; // disconnect: tram freezes, gas + passengers preserved
+    depthTick(now); // depth: periodic traffic jam + jam expiry
     if (state.phase === 'celebrating') return;
     // Empty room: autopilot gas trickle so the tram still tours.
     if (passengerCount() === 0) addGas(SETTINGS.autopilotTricklePerSec * dt, null);
@@ -846,8 +1064,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       var moving = state.phase === 'travelling';
       if (moving) {
         state.gas = Math.max(0, state.gas - SETTINGS.gasConsumptionPerSec * dt);
-        state.legProgress = Math.min(1, state.legProgress + dt / (SETTINGS.legDurationMs / 1000));
-        state.distance += dt * 120;
+        var speedMul = (D.mode === 'rapid' ? 1.25 : 1) *
+          (now < D.jamUntil ? 0.45 : 1) * (now < D.surgeUntil ? 0.6 : 1); // depth: RAPID / jam / surge
+        state.legProgress = Math.min(1, state.legProgress + dt * speedMul / (SETTINGS.legDurationMs / 1000));
+        state.distance += dt * 120 * speedMul;
         if (state.gas <= 0) {
           state.phase = 'stalled';
           state.stalls++;
@@ -907,7 +1127,24 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         stalls: state.stalls,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        bell: D.bell, dings: D.dings, surges: D.surges, surgeActive: Date.now() < D.surgeUntil,
+        scenicVotes: D.scenicVotes, rapidVotes: D.rapidVotes, mode: D.mode,
+        jams: D.jams, jamActive: Date.now() < D.jamUntil,
+        jamInMs: Math.max(0, D.nextJamAt - Date.now()),
+        clear: D.clear ? D.clear.count : 0, clearWins: D.clearWins, jamsExpired: D.jamsExpired,
+        push: D.push ? D.push.count : null,
+        pushNames: D.push ? D.push.names.slice() : null, pushSaves: D.pushSaves,
+        ticketsPending: D.ticketsPending, ticketsClaimed: D.ticketsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topJamCaller: (function () { var t = topOf(D.jamCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps,
+        stampsByName: (function () { var m = {};
+          Object.keys(state.passengers).forEach(function (n) { m[n] = state.passengers[n].stamps; });
+          return m; })()
       };
     },
     reset: function () {
@@ -933,6 +1170,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.stalls = 0;
       state.distance = 0;
       fx.parts = []; fx.floats = []; fx.door = 1;
+      resetDepthAll();
       stationCardEl.classList.add('hidden');
       celebrationEl.classList.add('hidden');
       document.getElementById('ct-station-name').textContent = currentStationName();
@@ -956,12 +1194,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🚋 LIKE ENGINE', scale: [523,587,659,698,784,880,1047,1175], leaderVerb: 'is driving the tram',
   labels: { like: 'GAS', share: '🔁 +10 GAS', follow: '➕ BOARDED +10 GAS',
     giftSmall: '⛽ +25 GAS', giftMedium: '🎫 EXPRESS PASS!', giftLarge: '✨ GOLDEN TRAM +100 GAS' },
-  prompts: ['💬 Comment RIDE to board the tram!', '❤️ Likes are the gas — keep tapping!',
-    '🎁 Gift = fuel · express pass · GOLDEN tram', '🔁 Share +10 gas · ➕ Follow boards you'],
+  prompts: ['🔔 DING at bell 60+ · 🚧 CLEAR ×3 vs the jam',
+    '💬 Comment RIDE to board · 🌳SCENIC / ⚡RAPID vote',
+    '🙌 PUSH ×3 boards left-behind riders · 🎟️ TICKET claims gold',
+    '❤️ Likes are the gas — keep tapping!'], 
   attract: ['💬 Comment RIDE to board with your photo', '❤️ Likes are gas — the tank burns as we roll',
-    '🎁 A big gift turns the tram GOLDEN', '🏁 Top liker each leg gets to drive'],
+    '🎁 A big gift turns the tram GOLDEN', '🏁 Top liker each leg gets to drive',
+    '🔔 Charge the bell, then DING at 60+ — 100 blows a surge!'],
   focal: function (ev) { return ev.type === 'gift' ? [0.5, 0.5] : [0.5, 0.62]; },
-  commentLabel: function (ev) { return (ev.text || '').toUpperCase().indexOf('RIDE') !== -1 ? '🚋 BOARDED!' : null; },
+  commentLabel: function (ev) { var t = (ev.text || '').trim().toUpperCase();
+    if (t === 'DING') return '🔔 DING!'; if (t === 'TICKET') return '🎟️ TICKET!';
+    if (t === 'PUSH') return '🙌 PUSH!'; if (t === 'CLEAR') return '✅ CLEAR!';
+    return (ev.text || '').toUpperCase().indexOf('RIDE') !== -1 ? '🚋 BOARDED!' : null; },
   hero: function (s) { return { v: s.gas, danger: s.gas <= 18 && s.phase === 'travelling',
     sub: s.phase === 'stalled' ? '🛑 STALLED — tap likes for gas!' :
       s.legProgress + '% to the next stop' }; }, // pass7

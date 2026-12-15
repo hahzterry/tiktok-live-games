@@ -66,11 +66,65 @@
   var feed = TikLive.feed(5);
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
+    addHorn(Math.min(25, Math.floor(batch / 10))); // likes pump the air horn
     state.boostUntil = Date.now() + SETTINGS.likeBoostMs;
     feed.push({ viewer: null, text: '❤️ +' + batch + ' likes — tiny speed boost!' });
     renderHud();
   });
   var progress = TikLive.progressBar('Distance to delivery');
+
+  /* ---- DEPTH PASS: HONK horn vs goats, SEND/SAFE pace vote, FOG chaos vs
+     LIGHTS x3, WINCH x3 fall rescue, supply crate per 5 rails, crew XP ---- */
+  var D = { horn: 0, honks: 0, goatsScared: 0, backfires: 0,
+    sendVotes: 0, safeVotes: 0, mode: null, voters: {},
+    lights: null, lightsWins: 0, fogCommands: 0, lastFogAt: 0,
+    winch: null, winchSaves: 0, cratePending: 0, cratesClaimed: 0,
+    cargo: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Spotter', 'Railhand', 'Goat Whisperer', 'Convoy Captain', 'Cliff Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addHorn(n) {
+    if (D.horn + n >= 100) { // gamble: spend the horn at 60-99 or it backfires
+      D.horn = 0; D.backfires++;
+      state.swing += (state.swing !== 0 ? Math.sign(state.swing) : (state.offset >= 0 ? 1 : -1)) * 0.7;
+      feed.push({ viewer: null, text: '📯💥 AIR-HORN BACKFIRE! Charge hit 100 unspent — the trailer lurches!' });
+      TikLive.audio.beep(140, 350);
+    } else D.horn += n;
+  }
+  function resetVotes() { D.sendVotes = 0; D.safeVotes = 0; D.mode = null; D.voters = {}; }
+  var dEls = { horn: document.getElementById('d-horn'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.horn, D.horn >= 60 ? '📯 HONK ' + D.horn + '!' : '📯 horn ' + D.horn + '/60',
+      D.horn >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️SEND ' + D.sendVotes + '·SAFE ' + D.safeVotes +
+      (D.mode === 'send' ? ' 🔥' : D.mode === 'safe' ? ' 🐢' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.winch) set(dEls.context, '🪝 WINCH ' + D.winch.count + '/3!', 'd-bad');
+    else if (state.fogLevel > 0.5) set(dEls.context,
+      '🌫️ LIGHTS ' + (D.lights ? D.lights.count : 0) + '/3', 'd-bad');
+    else if (D.cratePending > 0) set(dEls.context, '📦 CRATE ×' + D.cratePending + '!', 'd-ready');
+    else set(dEls.context, '📦 crate ' + (state.totalRails % 5) + '/5·cargo ' + Math.round(D.cargo), '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Goat ','').replace('Convoy ','').replace('Cliff ','') + '·' + top.v + 'XP'
+      : '🏆 Crew XP', '');
+  }
 
   var canvas = document.getElementById('ch-canvas');
   var ctx = canvas.getContext('2d');
@@ -831,6 +885,7 @@
     if (state.fogLevel > 0.5) icons.push('🌫️ thick fog');
     hazardsEl.textContent = icons.join('   ');
     hazardsEl.style.display = icons.length ? 'block' : 'none';
+    renderDepth();
   }
 
   // ------------------------------------------------------------ actions
@@ -842,6 +897,8 @@
     var start = state.distance + 40;
     state.rails.push({ start: start, end: start + SETTINGS.railLengthM, side: 'left', gifter: gifter || '' });
     state.totalRails++;
+    if (state.totalRails % 5 === 0) { D.cratePending++;
+      feed.push({ viewer: null, text: '📦 Every 5th rail drops a SUPPLY CRATE — first CRATE claims it!' }); }
     burst(roadCentreX() - roadHalfAt(yForAhead(90)) - 14, yForAhead(90) - 40,
           ['#fbbf24', '#fde68a', '#fff'], 16, 3.2);
     return true;
@@ -879,10 +936,12 @@
     state.statusAt = Date.now();
     state.falls++;
     state.fallReason = reason;
+    D.winch = { by: {}, count: 0, at: Math.round(state.distance) }; // WINCH x3 = comeback
+    resetVotes();
     var at = Math.round(state.distance);
     document.getElementById('ch-fall-sub').textContent =
       (reason === 'trailer' ? 'The trailer swung too far and dragged the truck off!' : 'The truck went over the cliff edge!') +
-      ' Distance reached: ' + TikLive.fmtNum(at) + ' m. Restarting from the last checkpoint…';
+      ' Distance reached: ' + TikLive.fmtNum(at) + ' m. Chat: WINCH ×3 to haul it back, or restart at the checkpoint…';
     fallOverlayEl.classList.remove('hidden');
     statusEl.textContent = '💥 OFF THE CLIFF at ' + TikLive.fmtNum(at) + ' m — restarting from checkpoint…';
     TikLive.audio.sad();
@@ -891,11 +950,13 @@
     burst(540, 820, ['#fde047', '#f59e0b', '#fff'], 30, 4.4);
     save();
   }
-  function restartFromCheckpoint() {
+  function restartFromCheckpoint(atOverride) {
     fallOverlayEl.classList.add('hidden');
     var cps = checkpointDistances();
     var restartAt = 0;
     if (SETTINGS.checkpointRestart && state.checkpointIdx > 0) restartAt = cps[state.checkpointIdx - 1];
+    if (typeof atOverride === 'number') restartAt = Math.max(restartAt, atOverride);
+    D.winch = null;
     state.distance = restartAt;
     state.offset = 0;
     state.swing = 0;
@@ -914,6 +975,7 @@
     state.status = 'delivered';
     state.statusAt = Date.now();
     state.deliveries++;
+    D.cargo += 50; resetVotes();
     document.getElementById('ch-delivery-sub').textContent =
       'Run #' + state.deliveries + ' delivered! ' + TikLive.fmtNum(SETTINGS.roadLengthM) +
       ' m hauled with ' + state.falls + ' fall' + (state.falls === 1 ? '' : 's') + ' tonight. Next run: narrower road, thicker fog.';
@@ -955,16 +1017,21 @@
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect pauses the truck; resume on reconnect
     var now = Date.now();
-    if (state.status === 'fallen' && now - state.statusAt >= SETTINGS.fallPenaltyMs) { restartFromCheckpoint(); return; }
+    // a started WINCH rally extends the rescue window to 8s; silence = 3s restart
+    var fallWait = (D.winch && D.winch.count > 0) ? 8000 : SETTINGS.fallPenaltyMs;
+    if (state.status === 'fallen' && now - state.statusAt >= fallWait) { restartFromCheckpoint(); return; }
     if (state.status === 'delivered' && now - state.statusAt >= SETTINGS.deliveryPauseMs) { nextRun(); return; }
     if (state.status !== 'driving') { draw(); return; }
     var dt = 0.1;
     // speed: base + like boost, eased up from a stop
-    var target = SETTINGS.baseSpeedMps + (now < state.boostUntil ? SETTINGS.likeBoostMps : 0);
+    var target = SETTINGS.baseSpeedMps + (now < state.boostUntil ? SETTINGS.likeBoostMps : 0)
+      + (D.mode === 'send' ? 4 : D.mode === 'safe' ? -3 : 0); // SEND/SAFE vote pace
     state.speed += (target - state.speed) * 0.08;
     state.distance += state.speed * dt;
+    if (D.mode === 'send') D.cargo += state.speed * dt / 5; // gamble pays cargo per metre
     // steering: auto-drive pulls toward centre, manual input nudges, drift pushes out
-    var drift = (Math.random() - 0.5) * 2 * SETTINGS.driftPerSec * state.difficulty * dt;
+    var drift = (Math.random() - 0.5) * 2 * SETTINGS.driftPerSec * state.difficulty * dt
+      * (D.mode === 'send' ? 1.6 : D.mode === 'safe' ? 0.5 : 1);
     var steer = 0;
     if (SETTINGS.autoDrive) steer = -state.offset * SETTINGS.steeringSensitivity * dt * 2;
     steer += state.steerInput * SETTINGS.steeringSensitivity * dt * 2.4;
@@ -972,7 +1039,7 @@
     state.steerInput *= 0.9;
     // trailer swing follows lateral movement, then settles
     state.swing += (state.offset - state.swing) * 0.12;
-    state.swing *= 0.985;
+    state.swing *= (D.mode === 'safe' ? 0.96 : 0.985); // SAFE steadies the trailer
     // mountain wall (right): bounce back with a speed penalty
     if (state.offset > EDGE_LIMIT) {
       state.offset = EDGE_LIMIT;
@@ -1025,6 +1092,7 @@
     if (state.fogLevel > SETTINGS.fogBaseline) {
       state.fogLevel = Math.max(SETTINGS.fogBaseline, state.fogLevel - SETTINGS.fogDecayPerSec * dt);
     }
+    if (state.fogLevel <= 0.5) D.lights = null; // stale LIGHTS tally expires with the fog
     // empty room: a slow baseline of rails keeps the run winnable
     if (railsAhead() < 2 && now - state.lastBaselineRailAt >= SETTINGS.emptyRoomRailIntervalMs) {
       state.lastBaselineRailAt = now;
@@ -1034,8 +1102,10 @@
     var cps = checkpointDistances();
     if (state.checkpointIdx < cps.length && state.distance >= cps[state.checkpointIdx]) {
       state.checkpointIdx++;
-      statusEl.textContent = '🚩 Checkpoint ' + state.checkpointIdx + '/' + SETTINGS.checkpointCount + ' reached — nice driving!';
-      feed.push({ viewer: null, text: '🚩 Checkpoint ' + state.checkpointIdx + ' reached!' });
+      resetVotes(); // new leg, new pace vote
+      state.fogLevel = Math.min(SETTINGS.fogMax, state.fogLevel + 0.4); // higher = fog bank
+      statusEl.textContent = '🚩 Checkpoint ' + state.checkpointIdx + '/' + SETTINGS.checkpointCount + ' reached — fog bank ahead, LIGHTS ×3!';
+      feed.push({ viewer: null, text: '🚩 Checkpoint ' + state.checkpointIdx + ' reached — fog bank rolls in! LIGHTS ×3 clears it, vote SEND/SAFE for the next leg.' });
       burst(540, 560, ['#22c55e', '#fde68a', '#fff'], 34, 4.6);
       TikLive.audio.chaChing();
       save();
@@ -1054,6 +1124,10 @@
     state.totalGifts++;
     state.lastGifter = ev.viewer.name;
     var tier = ev.tier || TikLive.tier(ev.coins || 0);
+    if (tier === 'small') { awardXP(ev.viewer, 5); addHorn(8); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 3); addHorn(4);
+      D.chaos[ev.viewer.name] = (D.chaos[ev.viewer.name] || 0) + 1; }
+    else { awardXP(ev.viewer, 20); addHorn(18); }
     if (tier === 'small') {
       if (SETTINGS.smallTierIsHelp) {
         if (addRail(ev.viewer.name)) {
@@ -1086,8 +1160,9 @@
       var added = 0;
       for (var i = 0; i < SETTINGS.largeGiftRails; i++) { if (addRail(ev.viewer.name)) added++; }
       state.rocks = [];
-      state.fogLevel = SETTINGS.fogBaseline;
-      feed.push({ viewer: ev.viewer, text: '🚚💨 ' + ev.viewer.name + ' sent the ROAD-CREW CONVOY: ' + added + ' rails, fog cleared, rocks cleared!' });
+      D.goatsScared += state.goats.length; state.goats = []; // convoy horns scatter the goats
+      state.fogLevel = SETTINGS.fogBaseline; D.lights = null;
+      feed.push({ viewer: ev.viewer, text: '🚚💨 ' + ev.viewer.name + ' sent the ROAD-CREW CONVOY: ' + added + ' rails, fog cleared, rocks cleared, goats scattered!' });
       burst(540, 700, ['#fbbf24', '#22c55e', '#3b82f6', '#fff'], 44, 5);
       TikLive.audio.fanfare();
     }
@@ -1096,9 +1171,85 @@
   });
   TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
   TikLive.on('comment', function (ev) {
-    feed.push({ viewer: ev.viewer, text: '💬 "' + (ev.text.length > 60 ? ev.text.slice(0, 60) + '…' : ev.text) + '" — roadside ticker' });
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    if (cmd === 'HONK') {
+      if (D.horn < 60) { feed.push({ viewer: ev.viewer, text: '📯 horn at ' + D.horn + '/60 — likes, comments and gifts pump it up!' }); }
+      else {
+        var scared = state.goats.length;
+        D.goatsScared += scared; state.goats = [];
+        state.swing *= 0.4; D.horn = 0; D.honks++; D.cargo += scared * 5;
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: ev.viewer, text: '📯 ' + name + ' HONKED! ' + (scared ? scared + ' goat(s) scattered off the road!' : 'The trailer steadies.') });
+        burst(540, 620, ['#fbbf24', '#fff', '#38bdf8'], 30, 4.6);
+        TikLive.audio.beep(220, 300);
+      }
+    } else if (cmd === 'SEND' || cmd === 'SEND IT' || cmd === 'SAFE') {
+      var side = cmd === 'SAFE' ? 'safe' : 'send';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'send') D.sendVotes--; else if (prev === 'safe') D.safeVotes--;
+        D.voters[name] = side;
+        if (side === 'send') D.sendVotes++; else D.safeVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.sendVotes > D.safeVotes ? 'send' : D.safeVotes > D.sendVotes ? 'safe' : null;
+        feed.push({ viewer: ev.viewer, text: (side === 'send' ? '🔥 SEND IT' : '🐢 SAFE') +
+          ' vote — SEND ' + D.sendVotes + ' · SAFE ' + D.safeVotes +
+          (D.mode === 'send' ? ' (faster, wilder, cargo per metre!)' : D.mode === 'safe' ? ' (slower, steadier)' : ' (tied — normal pace)') });
+      }
+    } else if (cmd === 'FOG') {
+      if (Date.now() - D.lastFogAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🌫️ fog machine recharging — chaos needs a breather!' });
+      } else {
+        D.lastFogAt = Date.now(); D.fogCommands++;
+        D.chaos[name] = (D.chaos[name] || 0) + 1;
+        sendFog(name);
+        feed.push({ viewer: null, text: '🔦 Chat: LIGHTS ×3 burns the fog off!' });
+      }
+    } else if (cmd === 'LIGHTS') {
+      if (state.fogLevel <= 0.5) { /* clear enough already: no-op */ }
+      else {
+        if (!D.lights) D.lights = { by: {}, count: 0 };
+        if (!D.lights.by[name]) {
+          D.lights.by[name] = 1; D.lights.count++;
+          awardXP(ev.viewer, 5);
+          if (D.lights.count >= 3) {
+            state.fogLevel = SETTINGS.fogBaseline; D.lights = null; D.lightsWins++;
+            feed.push({ viewer: null, text: '🔦 HIGH BEAMS! Fog burned off — road clear!' });
+            burst(540, 520, ['#fef08a', '#fff'], 26, 4);
+          } else feed.push({ viewer: ev.viewer, text: '🔦 LIGHTS ' + D.lights.count + '/3 — keep them coming!' });
+        }
+      }
+    } else if (cmd === 'WINCH') {
+      if (state.status === 'fallen' && D.winch && !D.winch.by[name]) {
+        D.winch.by[name] = 1; D.winch.count++;
+        awardXP(ev.viewer, 10);
+        if (D.winch.count >= 3) {
+          var at = D.winch.at; D.winchSaves++; D.cargo += 20;
+          feed.push({ viewer: null, text: '🪝 WINCH CREW HAULS IT BACK! Restarting near ' + TikLive.fmtNum(Math.max(0, at - 60)) + ' m, not the checkpoint!' });
+          restartFromCheckpoint(at - 60);
+          state.graceUntil = Date.now() + 3000;
+          addRail('Winch Crew');
+          burst(540, 700, ['#22c55e', '#fde68a', '#fff'], 40, 5);
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🪝 WINCH ' + D.winch.count + '/3 — two more hands on the cable!' });
+      }
+    } else if (cmd === 'CRATE') {
+      if (D.cratePending > 0) {
+        D.cratePending--; D.cratesClaimed++; D.cargo += 25;
+        awardXP(ev.viewer, 15); addHorn(30);
+        feed.push({ viewer: ev.viewer, text: '📦 ' + name + ' claimed the SUPPLY CRATE: +25 cargo, horn pumped!' });
+        burst(540, 640, ['#f59e0b', '#22c55e', '#fff'], 34, 4.8);
+        TikLive.audio.chaChing();
+      }
+    } else {
+      awardXP(ev.viewer, 1); addHorn(3);
+      feed.push({ viewer: ev.viewer, text: '💬 "' + (ev.text.length > 60 ? ev.text.slice(0, 60) + '…' : ev.text) + '" — roadside ticker' });
+    }
+    renderHud();
   });
   TikLive.on('follow', function (ev) {
+    awardXP(ev.viewer, 5); addHorn(8);
     if (addRail(ev.viewer.name)) {
       feed.push({ viewer: ev.viewer, text: '🎀 new follower — one FREE rail segment, on the house!' });
       TikLive.audio.pop();
@@ -1107,7 +1258,9 @@
     save();
   });
   TikLive.on('share', function (ev) {
-    feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — the valley echoes! (ticker only)' });
+    awardXP(ev.viewer, 3); addHorn(5);
+    feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — the valley echoes! Horn pumped.' });
+    renderHud();
   });
   TikLive.on('join', function (ev) {
     feed.push({ viewer: ev.viewer, text: 'joined the cliffside — hold on tight! 🚚' });
@@ -1144,7 +1297,10 @@
     { event: { type: 'gift', viewer: { name: 'Ethan', photoUrl: '' }, coins: 999 }, delayMs: 400 },
     { event: { type: 'follow', viewer: { name: 'Omar', photoUrl: '' } }, delayMs: 300 },
     { event: { type: 'share', viewer: { name: 'Luna', photoUrl: '' } }, delayMs: 300 },
-    { event: { type: 'comment', viewer: { name: 'Ivy', photoUrl: '' }, text: 'goat!! 🐐' }, delayMs: 300 }
+    { event: { type: 'comment', viewer: { name: 'Ivy', photoUrl: '' }, text: 'goat!! 🐐' }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Maya', photoUrl: '' }, text: 'SEND' }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Noah', photoUrl: '' }, text: 'SAFE' }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Zoe', photoUrl: '' }, text: 'SEND' }, delayMs: 300 }
   ];
 
   TikLive.registerGame(SETTINGS.gameId, {
@@ -1170,7 +1326,19 @@
         totalGifts: state.totalGifts,
         status: state.status,
         difficulty: state.difficulty,
-        lastGifter: state.lastGifter
+        lastGifter: state.lastGifter,
+        horn: D.horn, honks: D.honks, goatsScared: D.goatsScared, backfires: D.backfires,
+        sendVotes: D.sendVotes, safeVotes: D.safeVotes, mode: D.mode,
+        lights: D.lights ? D.lights.count : 0, lightsWins: D.lightsWins, fogCommands: D.fogCommands,
+        winch: D.winch ? D.winch.count : null, winchSaves: D.winchSaves,
+        cratePending: D.cratePending, cratesClaimed: D.cratesClaimed,
+        cargo: Math.round(D.cargo),
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1200,6 +1368,12 @@
       state.lastGifter = '';
       state.lastBaselineRailAt = Date.now();
       state.mediumFlip = false;
+      D.horn = 0; D.honks = 0; D.goatsScared = 0; D.backfires = 0;
+      resetVotes();
+      D.lights = null; D.lightsWins = 0; D.fogCommands = 0; D.lastFogAt = 0;
+      D.winch = null; D.winchSaves = 0; D.cratePending = 0; D.cratesClaimed = 0;
+      D.cargo = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
+      cooldowns.reset();
       fallOverlayEl.classList.add('hidden');
       deliveryOverlayEl.classList.add('hidden');
       statusEl.textContent = 'Engine warming up…';

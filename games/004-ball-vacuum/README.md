@@ -28,6 +28,32 @@ is the win, and the next round brings even more balls.
 - **Disconnect**: ball count, round and totals persist for 5 minutes and are
   restored on reload.
 
+## Depth systems (chat commands)
+
+- **Hose aim** — comment `LEFT` / `MID` / `RIGHT` (or `AIM LEFT`…) and the
+  main hose mouth slides to that lane (2 s cooldown). Aim at the thickest
+  cluster; aiming away slows the clear.
+- **SHAKE** — comment `SHAKE` to rattle the whole pit: every ball pops and
+  scatters (named/golden/prize balls fly furthest). 15 s cooldown. It frees
+  stuck balls — and throws balls away from the mouth.
+- **Survivor + SAVE** — your named ball earns you +5 helper points for every
+  10 s it survives in the pit (gold stars mark its tiers). Comment `SAVE`
+  once per ball to bubble it for 8 s: buoyant, immune to suction, intake and
+  gift bursts.
+- **Last-ball bet** — comment a colour (`RED`, `BLUE`, `GOLD`, … or
+  `BET BLUE`) to bet on the colour of the final ball vacuumed this round.
+  One bet per viewer, changeable until the final 10 balls lock it. Winners
+  get +50 helper points on the win screen.
+- **Prize ball** — every 25 balls vacuumed in a round drops a white PRIZE
+  ball for 12 s. Grab it with a gift/share burst for +5 extra balls
+  vacuumed; ignore it and it pops into +3 balls.
+
+Commands never drop a named ball and never eat the comment cooldown. The
+depth strip under the HUD shows hose lane, top survivor, bet leader, prize
+progress/countdown and shake cooldown. All values tunable in `SETTINGS`
+(`aimCooldownMs`, `shakeCooldownMs`, `saveShieldSec`, `survivorEverySec`,
+`betWinPoints`, `prizeEvery`, …). Proof: `node tests/depth-004.mjs`.
+
 ## Note on the gift mapping
 
 The source prompt maps the same gift tiers to both help and sabotage (small

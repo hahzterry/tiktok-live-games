@@ -169,6 +169,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.topGifter = ranked.length
       ? { name: ranked[0], coins: state.gifters[ranked[0]].coins } : null;
     state.wallsCompleted++;
+    D.hazardUntil = 0; D.tarp = null; D.boost = null; // depth: no hazard/comeback into showcase
     state.showcasing = true;
     state.showcaseEndsAt = Date.now() + SETTINGS.showcaseMs;
     document.getElementById('pw-show-sub').textContent = state.topGifter
@@ -185,6 +186,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   function freshWall() {
     if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.wallCapacity = TikLive.goalTarget(10); // pass14: re-read at round start
     state.wallNumber++;
+    resetWallDepth(); // depth: fresh pressure/vote/hazard/boost/golden/shield each wall (crew persists)
     state.pieces = [];
     state.gifters = {};
     state.splatters = 0;
@@ -301,21 +303,269 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (state.pieces.length) feed.push({ viewer: null, text: '🧱 Wall restored — ' + state.pieces.length + ' names already up!' });
   }
 
+
+  /* ---- DEPTH PASS (bespoke paint wall): can PRESSURE — SHAKE calls the
+     can (+6, 5s per-viewer, joins queue) and normal comments/likes/gifts/
+     shares/follows also charge it; at 60-99 SHAKE bursts the front queued
+     name up in BUBBLE letters (+2 splatters, or the shaker's own bubble
+     piece if the queue is empty), at 100 unspent the can BURSTS and the
+     latest piece drips down a style tier. GLOW vs CREW vote, first to 3,
+     switchable, 45s (glow: gift styles upgrade one tier; crew: share/
+     follow also paints the front queued viewer in bubble). Periodic RAIN
+     shower (also chat-summoned RAIN once 3+ pieces are up) vs TARP x3
+     distinct in 8s (+10 pressure) or the rain washes the latest piece
+     off the wall and clears splatters. BOOST x3 comeback paints the
+     front 3 queued names in bubble when the queue backs up to 4+, once
+     per wall. A GOLDEN CAN to claim (CROWN, gold piece + shield vs the
+     next burst/wash penalty) every 5 gifts. Street Crew XP ranks
+     persisted in localStorage. All depth words exact-match, no-op while
+     showcasing. ---- */
+  var CREW_KEY = '054-paint-wall-crew';
+  var D = { pressure: 0, shakes: 0, bursts: 0, burstUntil: 0,
+    glowVotes: 0, crewVotes: 0, mode: null, modeUntil: 0, voters: {},
+    rains: 0, lastRainAt: 0, hazardUntil: 0, tarp: null, tarpWins: 0, rainWins: 0,
+    nextRainAt: Date.now() + 50000, rainCallers: {},
+    boost: null, boostWins: 0, boostUsed: false,
+    goldenPending: 0, crownsClaimed: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, shakeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Tagger', 'Writer', 'Piece Master', 'Wall King'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' of the Street Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return !state.showcasing; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '👑 The golden-can shield absorbs the ' + reason + ' — the wall holds!' });
+    renderDepth();
+    return true;
+  }
+  function downgradeLatest() {
+    var ladder = ['queue', 'tag', 'bubble', 'gold', 'neon'];
+    var last = state.pieces[state.pieces.length - 1];
+    if (last) {
+      var idx = ladder.indexOf(last.style);
+      if (idx < 0) idx = 2; // highlight/star drip to tag
+      last.style = ladder[Math.max(0, idx - 1)];
+      renderPieces();
+      return last.name;
+    }
+    if (state.queue.length > 1) state.queue.push(state.queue.shift()); // front bumped to back
+    renderQueue(); renderHud();
+    return null;
+  }
+  function addPressure(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.pressure + n >= 100) {
+      D.pressure = 0; D.bursts++; D.burstUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🧴💥 CAN BURST! Pressure hit 100 unspent — paint everywhere!' });
+      currentEl.textContent = '🧴💥 CAN BURST! The latest piece drips a style tier!';
+      burst('💦', 8); TikLive.audio.thud();
+      if (!consumeShield('can burst')) {
+        var dripped = downgradeLatest();
+        if (dripped) feed.push({ viewer: null, text: '💧 ' + dripped + "'s piece drips down a style tier!" });
+      }
+    } else D.pressure += n;
+    renderDepth();
+  }
+  function checkBoost() {
+    if (!depthActive() || D.boost || D.boostUsed || state.queue.length < 4) return;
+    D.boost = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '⏳ Queue backed up to ' + state.queue.length +
+      ' — chat: BOOST x3 to paint the front 3 queued names in bubble NOW!' });
+    renderDepth();
+  }
+  function paintFrontQueued(style) {
+    if (!state.queue.length) return null;
+    var next = state.queue.shift();
+    if (next.piece) paint(next.piece);
+    else paint({ name: next.name, style: style, coins: 0, star: false,
+                 highlight: false, photoUrl: next.photoUrl });
+    renderQueue(); renderHud();
+    return next.name;
+  }
+  function startRain(caller) {
+    var now = Date.now();
+    D.lastRainAt = now; D.hazardUntil = now + 8000; D.rains++;
+    D.nextRainAt = now + 60000;
+    D.tarp = { by: {}, count: 0 };
+    if (caller) D.rainCallers[caller] = (D.rainCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌧️ RAIN SHOWER' + (caller ? ' (called by ' + caller + ')' : '') +
+      ' — chat: TARP x3 in 8s or the rain washes the latest piece off the wall!' });
+    currentEl.textContent = '🌧️ RAIN! TARP x3 to cover the wall!';
+    burst('🌧️', 6); TikLive.audio.thud();
+    renderDepth();
+  }
+  function resetWallDepth() {
+    D.pressure = 0; D.burstUntil = 0;
+    D.glowVotes = 0; D.crewVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.tarp = null; D.nextRainAt = Date.now() + 50000;
+    D.boost = null; D.boostUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.shakeAt = {};
+  }
+  function resetDepthAll() {
+    resetWallDepth();
+    D.shakes = 0; D.bursts = 0;
+    D.rains = 0; D.lastRainAt = 0; D.tarpWins = 0; D.rainWins = 0; D.rainCallers = {};
+    D.boostWins = 0; D.crownsClaimed = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { pressure: document.getElementById('d-pressure'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.burstUntil) set(dEls.pressure, '🧴💥 BURST!', 'd-bad');
+    else set(dEls.pressure, D.pressure >= 60 ? '🫨 SHAKE ' + D.pressure + '!' : '🧴 pressure ' + D.pressure + '/60',
+      D.pressure >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '✨GLOW ' + D.glowVotes + '·👥CREW ' + D.crewVotes +
+      (D.mode === 'glow' ? ' ✨' : D.mode === 'crew' ? ' 👥' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌧️ TARP ' + (D.tarp ? D.tarp.count : 0) + '/3', 'd-bad');
+    else if (D.boost) set(dEls.context, '🚀 BOOST ' + D.boost.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '👑 CROWN ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '👑 golden shield up', 'd-ready');
+    else set(dEls.context, '👑 golden ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Street Crew XP', '');
+  }
+  // Depth words are exact-match only ("shake it" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '💬 showcase in progress — hold that shout for the fresh wall!' }); return; }
+    if (word === 'SHAKE') {
+      if (D.pressure >= 60) {
+        D.pressure = 0; D.shakes++; awardXP(ev.viewer, 10);
+        addSplatter(); addSplatter();
+        var up = paintFrontQueued('bubble');
+        if (!up) {
+          state.queue = state.queue.filter(function (q) { return q.name !== name; });
+          paint({ name: name, style: 'bubble', coins: 0, star: false,
+                  highlight: false, photoUrl: ev.viewer.photoUrl || '' });
+          up = name;
+        }
+        feed.push({ viewer: null, text: '🫨 SHAKE BURST! ' + name + ' shakes the can — ' + up +
+          ' sprays up in BUBBLE letters + 2 splatters!' });
+        burst('🎨', 6); TikLive.audio.fanfare();
+      } else if (Date.now() - (D.shakeAt[name] || 0) >= 5000) {
+        D.shakeAt[name] = Date.now();
+        enqueueCommenter(ev, 'comment');
+        feed.push({ viewer: ev.viewer, text: '🫨 shakes the can — pressure ' + (D.pressure + 6) + '/60 (SHAKE bursts at 60-99!)' });
+        addPressure(6);
+        checkBoost();
+      }
+    } else if (word === 'GLOW' || word === 'CREW') {
+      var side = word === 'GLOW' ? 'glow' : 'crew';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'glow') D.glowVotes--; else if (prev === 'crew') D.crewVotes--;
+        D.voters[name] = side;
+        if (side === 'glow') D.glowVotes++; else D.crewVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'glow' ? '✨ GLOW' : '👥 CREW') +
+          ' — GLOW ' + D.glowVotes + ' · CREW ' + D.crewVotes + ' (first to 3 sets the vibe!)' });
+        if (D.glowVotes >= 3 || D.crewVotes >= 3) {
+          D.mode = D.glowVotes >= 3 ? 'glow' : 'crew';
+          D.modeUntil = Date.now() + 45000;
+          D.glowVotes = 0; D.crewVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'glow'
+            ? '✨ GLOW for 45s — every gift style upgrades one tier!'
+            : '👥 CREW for 45s — share/follow also paints the front queued viewer in bubble!' });
+          burst(D.mode === 'glow' ? '✨' : '👥', 5); TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'RAIN') {
+      if (state.pieces.length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌧️ not enough paint up to wash — get 3 pieces on the wall first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastRainAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌧️ the clouds need a breather — recharging!' });
+      else startRain(name);
+    } else if (word === 'TARP') {
+      if (Date.now() < D.hazardUntil && D.tarp && !D.tarp.by[name]) {
+        D.tarp.by[name] = 1; D.tarp.count++;
+        awardXP(ev.viewer, 5);
+        if (D.tarp.count >= 3) {
+          D.hazardUntil = 0; D.tarp = null; D.tarpWins++;
+          feed.push({ viewer: null, text: '🛡️ TARPED! The crew covers the wall — rain rolls off, +10 pressure!' });
+          currentEl.textContent = '🛡️ TARPED! Wall saved from the rain!';
+          burst('🛡️', 5); TikLive.audio.pop();
+          addPressure(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛡️ TARP ' + D.tarp.count + '/3 — throw another tarp!' });
+      }
+    } else if (word === 'BOOST') {
+      if (D.boost && !D.boost.by[name]) {
+        D.boost.by[name] = 1; D.boost.count++;
+        awardXP(ev.viewer, 10);
+        if (D.boost.count >= 3) {
+          D.boost = null; D.boostUsed = true; D.boostWins++;
+          var boosted = [];
+          for (var bi = 0; bi < 3; bi++) { var bn = paintFrontQueued('bubble'); if (bn) boosted.push(bn); }
+          feed.push({ viewer: null, text: '🚀 BOOST! The queue surges — ' +
+            (boosted.join(', ') || 'nobody') + ' paint in bubble NOW!' });
+          burst('🚀', 6); TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🚀 BOOST ' + D.boost.count + '/3 — boost the queue!' });
+      }
+    } else if (word === 'CROWN') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.crownsClaimed++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        state.queue = state.queue.filter(function (q) { return q.name !== name; });
+        paint({ name: name, style: 'gold', coins: SETTINGS.photoStickerMinCoins, star: false,
+                highlight: false, photoUrl: ev.viewer.photoUrl || '' });
+        feed.push({ viewer: null, text: '👑 ' + name + ' claimed the GOLDEN CAN — gold piece + shield vs the next burst/wash!' });
+        burst('👑', 6); TikLive.audio.chaChing();
+        renderQueue(); renderHud();
+      }
+    }
+    renderDepth(); renderHud();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
-    if (!SETTINGS.commentQueueEnabled) return;
-    if (!cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs)) return;
-    if (enqueueCommenter(ev, 'comment')) {
+    var word = String(ev.text || '').trim().toUpperCase();
+    if (['SHAKE', 'GLOW', 'CREW', 'RAIN', 'TARP', 'BOOST', 'CROWN'].indexOf(word) >= 0) {
+      handleDepthWord(ev, word); save(); return;
+    }
+    if (SETTINGS.commentQueueEnabled &&
+        cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs) &&
+        enqueueCommenter(ev, 'comment')) {
       feed.push({ viewer: ev.viewer, text: '⏳ joined the paint queue at #' + state.queue.length + '!' });
       TikLive.audio.beep(660, 90);
     }
+    if (depthActive() && Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addPressure(3); // depth: comments charge pressure
+    }
+    checkBoost();
+    renderDepth();
     save();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
     likeMeter.add(n);
+    if (depthActive()) addPressure(Math.min(25, Math.floor(n / 10))); // depth: likes charge pressure
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
@@ -323,12 +573,26 @@ release:function(id){if(id&&api())api().release(id);}};})();
     giftQueue.push({
       run: function () {
         var name = ev.viewer.name;
+        if (depthActive()) { // depth: gifts charge pressure, earn XP, drop golden cans
+          var tier = TikLive.tier(ev.coins);
+          if (tier === 'large') { awardXP(ev.viewer, 20); addPressure(18); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addPressure(12); }
+          else { awardXP(ev.viewer, 5); addPressure(8); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '👑 Every 5th gift drops a GOLDEN CAN — first CROWN claims a gold piece + shield!' });
+          }
+          renderDepth();
+        }
         if (!state.gifters[name]) state.gifters[name] = { viewer: viewerObj(ev), coins: 0 };
         state.gifters[name].coins += ev.coins;
         state.gifters[name].viewer = viewerObj(ev);
         // A gifter waiting in the comment queue leaves it — they paint now.
         state.queue = state.queue.filter(function (q) { return q.name !== name; });
         var style = styleForCoins(ev.coins);
+        if (D.mode === 'glow' && depthActive()) // depth: GLOW upgrades gift style one tier
+          style = { tag: 'bubble', bubble: 'gold', gold: 'neon', neon: 'neon' }[style];
         paint({ name: name, style: style, coins: ev.coins, star: false,
                 highlight: false, photoUrl: ev.viewer.photoUrl || '' });
         feed.push({ viewer: ev.viewer, text: '🎁 ' + TikLive.fmtNum(ev.coins) +
@@ -342,11 +606,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalShares++;
     giftQueue.push({
       run: function () {
+        var crewMode = D.mode === 'crew' && depthActive();
+        if (depthActive()) { awardXP(ev.viewer, 3); addPressure(6); } // depth: shares charge pressure
         state.queue = state.queue.filter(function (q) { return q.name !== ev.viewer.name; });
         paint({ name: ev.viewer.name, style: 'highlight', coins: 0, star: false,
                 highlight: true, photoUrl: ev.viewer.photoUrl || '' });
         feed.push({ viewer: ev.viewer, text: '🔁 shared — name painted next in a HIGHLIGHT colour! ✨' });
-        renderQueue(); renderHud(); save();
+        if (crewMode && depthActive()) { var cn = paintFrontQueued('bubble'); // depth: CREW brings front queued up
+          if (cn) feed.push({ viewer: null, text: '👥 CREW! ' + cn + ' rides the share up in bubble letters!' }); }
+        renderQueue(); renderHud(); renderDepth(); save();
       }
     });
   });
@@ -354,11 +622,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.totalFollows++;
     giftQueue.push({
       run: function () {
+        var crewMode = D.mode === 'crew' && depthActive();
+        if (depthActive()) { awardXP(ev.viewer, 5); addPressure(6); } // depth: follows charge pressure
         state.queue = state.queue.filter(function (q) { return q.name !== ev.viewer.name; });
         paint({ name: ev.viewer.name, style: 'star', coins: 0, star: true,
                 highlight: false, photoUrl: ev.viewer.photoUrl || '' });
         feed.push({ viewer: ev.viewer, text: '➕ followed — name painted with a ⭐ star badge!' });
-        renderQueue(); renderHud(); save();
+        if (crewMode && depthActive()) { var cn = paintFrontQueued('bubble'); // depth: CREW brings front queued up
+          if (cn) feed.push({ viewer: null, text: '👥 CREW! ' + cn + ' rides the follow up in bubble letters!' }); }
+        renderQueue(); renderHud(); renderDepth(); save();
       }
     });
   });
@@ -373,6 +645,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze painting + showcase
     if (state.showcasing && Date.now() >= state.showcaseEndsAt) freshWall();
+    // depth: periodic rain, hazard expiry, vibe expiry, boost watch
+    var now = Date.now();
+    if (depthActive() && state.pieces.length >= 3 &&
+        now >= D.nextRainAt && now >= D.hazardUntil && now - D.lastRainAt >= 20000) startRain(null);
+    if (D.tarp && now >= D.hazardUntil) {
+      D.tarp = null; D.rainWins++;
+      feed.push({ viewer: null, text: '🌧️ The rain hits the wall — latest piece washed off, splatters gone!' });
+      currentEl.textContent = '🌧️ RAIN! Latest piece washed off the wall!';
+      TikLive.audio.thud();
+      if (!consumeShield('rain wash')) {
+        state.pieces.pop();
+        state.splatters = 0; splattersEl.innerHTML = '';
+        renderPieces(); renderHud(); save();
+      }
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkBoost();
+    renderDepth();
   }, 250);
   setInterval(function () {
     if (!TikLive.isConnected()) return;
@@ -1020,6 +1310,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
       pctx.fillStyle = lastPiece ? 'hsl(' + hueFor(lastPiece.name) + ',95%,72%)' : '#f472b6'; pctx.fill(); pctx.restore();
     }
     p19Front(t); // PASS-19
+    if (Date.now() < D.hazardUntil) { // depth: rain shower wash + streaks
+      pctx.fillStyle = 'rgba(30,58,138,.28)'; pctx.fillRect(0, 0, PWW, PWH);
+      pctx.strokeStyle = 'rgba(147,197,253,.75)'; pctx.lineWidth = 4; pctx.lineCap = 'round';
+      for (var rd = 0; rd < 70; rd++) {
+        var rx = (rd * 149 + nowMs * 0.55) % (PWW + 120) - 60;
+        var ry = (rd * 211 + nowMs * 0.9) % PWH;
+        pctx.beginPath(); pctx.moveTo(rx, ry); pctx.lineTo(rx - 16, ry + 52); pctx.stroke();
+      }
+    }
     // ---- particles
     var dt = 1 / 60;
     pwParts = pwParts.filter(function (p) { return p.t < p.life; });
@@ -1049,7 +1348,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
 
   // ------------------------------------------------------------ boot
   restore();
-  renderPieces(); renderQueue(); renderLeaderboard(); renderHud(); renderCurrent(null);
+  renderPieces(); renderQueue(); renderLeaderboard(); renderHud(); renderCurrent(null); renderDepth();
   feed.push({ viewer: null, text: '🎨 Welcome to the Paint Wall! Gift to get your name sprayed — bigger gift, bolder style!' });
 
   window.__tikliveDemoSequence = [
@@ -1090,7 +1389,26 @@ release:function(id){if(id&&api())api().release(id);}};})();
         totalPainted: state.totalPainted,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        pressure: D.pressure, shakes: D.shakes, bursts: D.bursts,
+        burstActive: Date.now() < D.burstUntil,
+        glowVotes: D.glowVotes, crewVotes: D.crewVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        rains: D.rains, rainActive: Date.now() < D.hazardUntil,
+        tarp: D.tarp ? D.tarp.count : null,
+        tarpWins: D.tarpWins, rainWins: D.rainWins,
+        rainInMs: Math.max(0, D.nextRainAt - Date.now()),
+        topRainCaller: (function () { var t = topOf(D.rainCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        boost: D.boost ? D.boost.count : null,
+        boostWins: D.boostWins, boostUsed: D.boostUsed,
+        goldenPending: D.goldenPending, crownsClaimed: D.crownsClaimed, giftsSeen: D.giftsSeen,
+        shield: D.shield, shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank, rankName: RANK_NAMES[D.crew[n].rank] }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1104,9 +1422,10 @@ release:function(id){if(id&&api())api().release(id);}};})();
       state.totalJoins = 0;
       splattersEl.innerHTML = '';
       showcaseEl.classList.add('hidden');
+      resetDepthAll();
       cooldowns.reset();
       store.clear();
-      renderPieces(); renderQueue(); renderLeaderboard(); renderHud(); renderCurrent(null);
+      renderPieces(); renderQueue(); renderLeaderboard(); renderHud(); renderCurrent(null); renderDepth();
     }
   });
 })();

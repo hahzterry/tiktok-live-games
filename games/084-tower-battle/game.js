@@ -196,7 +196,8 @@
     var top = t.blocks[t.blocks.length - 1];
     var width = top ? top.width : SETTINGS.baseBlockWidth;
     if (width < SETTINGS.minBlockWidth) width = SETTINGS.baseBlockWidth;
-    width = Math.min(400, width + t.nextWidePx);
+    width = Math.min(400, width + t.nextWidePx +
+      ((typeof D !== 'undefined' && D && D.mode === 'wide') ? 40 : 0)); // depth WIDE vote
     t.nextWidePx = 0;
     t.slider = {
       x: -SETTINGS.slideAmplitudePx, dir: 1, width: width,
@@ -204,8 +205,10 @@
     };
   }
   function autoDropInterval(side) {
-    return Math.max(SETTINGS.minAutoDropMs,
-      SETTINGS.autoDropMs - supporterCount(side) * SETTINGS.supporterSpeedupMs);
+    var fast = (typeof D !== 'undefined' && D && D.mode === 'fast'); // depth FAST vote
+    return Math.max(fast ? 260 : SETTINGS.minAutoDropMs,
+      SETTINGS.autoDropMs - supporterCount(side) * SETTINGS.supporterSpeedupMs -
+      (fast ? 120 : 0));
   }
   // Drop the sliding block. manual=true is a streamer key/button press
   // (full landing offset — real skill); the auto-drop fallback aims,
@@ -371,6 +374,9 @@
     }
     state.phase = 'lobby';
     state.towers = { red: freshTower(), blue: freshTower() };
+    if (typeof D !== 'undefined' && D) { // depth: SCAFFOLD re-arms each round
+      D.scaffold = null; D.scaffoldTarget = null; D.scaffoldUsed = false; renderDepth();
+    }
     state.phaseEndsAt = now() + SETTINGS.lobbyMs;
     $('tb-ceremony').classList.add('hidden');
     $('tb-last').textContent = '🧱 Match ' + state.match + ', round ' + state.round +
@@ -1134,9 +1140,321 @@
     if (state.supporterOrder.length) state.phaseEndsAt = now() + SETTINGS.lobbyMs;
   }
 
+  /* ---- DEPTH PASS (bespoke tower-battle): CRANE POWER charge — HOIST
+     pumps the crane crew (+6, 5s per-viewer) and plain chat, likes,
+     gifts, shares and follows also charge it; at 60-99 HOIST claims
+     the CRANE HOIST for the claimer's tower (battle: the sliding
+     block is perfect-placed dead centre; lobby: +1 refund token,
+     +70px queued width, top block locked), at 100 unspent the cable
+     SNAPS (each tower loses a refund token and its queued width,
+     sliders wobble — floors at zero, towers never lose stacked
+     blocks to the snap). WIDE vs FAST build-style vote, first to 3,
+     switchable, 45s (wide: every spawned block +40px and current
+     sliders widen at once; fast: auto-drop 120ms sooner, floor
+     260ms). WIND hazard: 3 distinct viewers chanting WIND (or the
+     periodic armed gust, crew 3+) sends a gust at both towers vs
+     BRACE x3 distinct in 8s (+10 crane power) or it hits (crane
+     power -15 floor 0, sliders wobble, the taller tower's top block
+     topples unless locked or it is the last block standing).
+     SCAFFOLD x3 comeback: once a tower trails by 2+ blocks in
+     battle, chat scaffolds it a free locked block, once per round
+     (the +1 can never reach the goal while trailing by 2). A
+     GOLDEN BRICK to claim (BRICK: refund token, lock, wider/steadier
+     block + shield vs the next snap/gust) every 5 gifts. Site Crew
+     XP ranks persisted in localStorage. All depth words exact-match
+     and none collide with 1/2/RED/BLUE; effective depth words from
+     a new viewer join them to the trailing tower (like a gift),
+     inactive BRACE/SCAFFOLD/BRICK are no-ops that join nobody.
+     Depth is live in every phase; a new round re-arms SCAFFOLD
+     only, crew/crane power persist. ---- */
+  var CREW_KEY = '084-tower-battle-crew';
+  var D = { charge: 0, hoistClaims: 0, overflows: 0, overflowUntil: 0,
+    wideVotes: 0, fastVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, brace: null, braceWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, windBy: {}, windVotes: 0,
+    scaffold: null, scaffoldTarget: null, scaffoldWins: 0, scaffoldUsed: false,
+    goldenPending: 0, brickClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, hoistAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Hod Carrier', 'Bricklayer', 'Foreman', 'Master Builder'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Site Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthSide(ev) { // claimer's tower; new viewers join the trailing one
+    var sup = state.supporters[ev.viewer.name];
+    return sup ? sup.side : joinSide(ev, trailingSide()).side;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🧱 The golden brick shields both towers from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🪝 Crane power hit 100 unspent — the cable SNAPS!' });
+      if (!consumeShield('cable snap')) {
+        ['red', 'blue'].forEach(function (side) {
+          var t = state.towers[side];
+          t.refundTokens = Math.max(0, t.refundTokens - 1);
+          t.nextWidePx = 0;
+          if (t.slider) t.slider.wobble = true;
+        });
+        setMoment('🪝 CABLE SNAP! Queued crates drop — claim HOIST at 60-99!');
+        feed.push({ viewer: null, text: '🪝 Snap! Each tower loses a refund token and its queued width; sliders wobble.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkScaffold() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.scaffold || D.scaffoldUsed || state.phase !== 'battle') return;
+    var r = state.towers.red.blocks.length, b = state.towers.blue.blocks.length;
+    if (Math.abs(r - b) < 2) return;
+    D.scaffold = { by: {}, count: 0 };
+    D.scaffoldTarget = r < b ? 'red' : 'blue';
+    feed.push({ viewer: null, text: '🪜 ' + sideLabel(D.scaffoldTarget) + ' trails ' +
+      Math.max(r, b) + '–' + Math.min(r, b) + ' — chat: SCAFFOLD x3 to stack them a free block!' });
+    renderDepth();
+  }
+  function startWind(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.brace = { by: {}, count: 0 };
+    D.windBy = {}; D.windVotes = 0;
+    setMoment('🌬️ A GUST rolls over the site — chat BRACE x3 in 8s!');
+    feed.push({ viewer: null, text: '🌬️ WIND GUST' +
+      (caller ? ' (chanted in by ' + caller + ')' : '') + ' — chat: BRACE x3 in 8s or the taller tower sheds its top block!' });
+    renderDepth();
+  }
+  function gustHits() {
+    D.brace = null; D.hazardWins++;
+    if (consumeShield('gust')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var r = state.towers.red.blocks.length, b = state.towers.blue.blocks.length;
+    var targets = r === b ? ['red', 'blue'] : [r > b ? 'red' : 'blue'];
+    var notes = [];
+    ['red', 'blue'].forEach(function (side) {
+      var t = state.towers[side];
+      if (t.slider) t.slider.wobble = true;
+      if (targets.indexOf(side) < 0) return;
+      var top = t.blocks[t.blocks.length - 1];
+      if (!top || t.blocks.length <= 1) return; // floor: last block stands
+      if (top.locked) { top.locked = false; notes.push(sideLabel(side) + ' lock spent'); }
+      else {
+        t.blocks.pop(); t.reachedGoalAt = 0;
+        fallingBlock(side, top.centre);
+        notes.push(sideLabel(side) + ' top block topples');
+      }
+    });
+    setMoment('🌬️ The gust hits! Crane power -15' + (notes.length ? ' — ' + notes.join(', ') + '!' : '!'));
+    feed.push({ viewer: null, text: '🌬️ Gust hits: crane power -15, sliders wobble' +
+      (notes.length ? ', ' + notes.join(', ') : '') + '.' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.hoistClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.wideVotes = 0; D.fastVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.brace = null;
+    D.braceWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.windBy = {}; D.windVotes = 0;
+    D.scaffold = null; D.scaffoldTarget = null; D.scaffoldWins = 0; D.scaffoldUsed = false;
+    D.goldenPending = 0; D.brickClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.hoistAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { hoist: document.getElementById('d-hoist'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.hoist, '🪝 CABLE SNAPPED!', 'd-bad');
+    else set(dEls.hoist, D.charge >= 60 ? '🪝 HOIST ' + D.charge + '!' : '🪝 crane ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🧱WIDE ' + D.wideVotes + '·⏩FAST ' + D.fastVotes +
+      (D.mode === 'wide' ? ' 🧱' : D.mode === 'fast' ? ' ⏩' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌬️ BRACE ' + (D.brace ? D.brace.count : 0) + '/3', 'd-bad');
+    else if (D.scaffold) set(dEls.context, '🪜 SCAFFOLD ' + D.scaffold.count + '/3!', 'd-ready');
+    else if (D.windVotes > 0) set(dEls.context, '🌬️ WIND ' + D.windVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🧱 BRICK ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🧱 golden shield up', 'd-ready');
+    else set(dEls.context, '🧱 brick ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Site Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'HOIST') {
+      var side = depthSide(ev), t = state.towers[side];
+      if (D.charge >= 60) {
+        D.charge = 0; D.hoistClaims++; awardXP(ev.viewer, 10);
+        burst('🪝');
+        if (state.phase === 'battle' && t.slider) {
+          var width = t.slider.width;
+          t.slider = null; t.dropped++;
+          var top = t.blocks[t.blocks.length - 1];
+          feed.push({ viewer: null, text: '🪝 HOIST — ' + name + ' claims the crane: ' +
+            sideLabel(side) + ' block perfect-placed dead centre!' });
+          setMoment('🪝 CRANE HOIST! ' + sideLabel(side) + ' block placed dead centre!');
+          TikLive.audio.fanfare();
+          landBlock(side, top ? top.centre : 0, width, name);
+        } else {
+          t.refundTokens++; t.nextWidePx += SETTINGS.wideBonusPx;
+          var top2 = t.blocks[t.blocks.length - 1];
+          if (top2) top2.locked = true;
+          feed.push({ viewer: null, text: '🪝 HOIST — ' + name + ' claims the crane for ' +
+            sideLabel(side) + ': refund token, wider next block, top locked!' });
+          setMoment('🪝 CRANE HOIST! ' + sideLabel(side) + ' banks a refund + wide block!');
+          TikLive.audio.fanfare();
+          renderAll();
+        }
+      } else if (Date.now() - (D.hoistAt[name] || 0) >= 5000) {
+        D.hoistAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🪝 pumps the crane crew — power ' + (D.charge + 6) + '/60 (HOIST claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'WIDE' || word === 'FAST') {
+      depthSide(ev);
+      var vside = word === 'WIDE' ? 'wide' : 'fast';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'wide') D.wideVotes--; else if (prev === 'fast') D.fastVotes--;
+        D.voters[name] = vside;
+        if (vside === 'wide') D.wideVotes++; else D.fastVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'wide' ? '🧱 WIDE' : '⏩ FAST') +
+          ' — WIDE ' + D.wideVotes + ' · FAST ' + D.fastVotes + ' (first to 3 sets the build style).' });
+        if (D.wideVotes >= 3 || D.fastVotes >= 3) {
+          D.mode = D.wideVotes >= 3 ? 'wide' : 'fast';
+          D.modeUntil = Date.now() + 45000;
+          D.wideVotes = 0; D.fastVotes = 0; D.voters = {};
+          if (D.mode === 'wide') ['red', 'blue'].forEach(function (sd) {
+            var sl = state.towers[sd].slider;
+            if (sl) sl.width = Math.min(400, sl.width + 40);
+          });
+          feed.push({ viewer: null, text: D.mode === 'wide'
+            ? '🧱 WIDE build style for 45s — every block spawns +40px wider!'
+            : '⏩ FAST build style for 45s — both cranes auto-drop 120ms sooner!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'WIND') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌬️ the site is calm — no gust right now.' });
+      else if (!D.windBy[name]) {
+        depthSide(ev);
+        D.windBy[name] = 1; D.windVotes++;
+        if (D.windVotes >= 3) startWind(name);
+        else feed.push({ viewer: ev.viewer, text: '🌬️ WIND ' + D.windVotes + '/3 — the crowd is summoning a gust!' });
+      }
+    } else if (word === 'BRACE') {
+      if (Date.now() < D.hazardUntil && D.brace && !D.brace.by[name]) {
+        depthSide(ev);
+        D.brace.by[name] = 1; D.brace.count++;
+        awardXP(ev.viewer, 5);
+        if (D.brace.count >= 3) {
+          D.hazardUntil = 0; D.brace = null; D.braceWins++;
+          setMoment('🌬️ Braced! The gust rolls past both towers!');
+          feed.push({ viewer: null, text: '🦺 BRACE — both crews hold the towers steady, +10 crane power.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🦺 BRACE ' + D.brace.count + '/3 — brace the towers!' });
+      }
+    } else if (word === 'SCAFFOLD') {
+      if (state.phase === 'battle' && D.scaffold && !D.scaffold.by[name]) {
+        depthSide(ev);
+        D.scaffold.by[name] = 1; D.scaffold.count++;
+        awardXP(ev.viewer, 10);
+        if (D.scaffold.count >= 3) {
+          var target = D.scaffoldTarget;
+          D.scaffold = null; D.scaffoldTarget = null; D.scaffoldUsed = true; D.scaffoldWins++;
+          var tt = state.towers[target];
+          var ttop = tt.blocks[tt.blocks.length - 1];
+          burst('🪜');
+          feed.push({ viewer: null, text: '🪜 SCAFFOLD — chat stacks a free locked block on trailing ' +
+            sideLabel(target) + '!' });
+          setMoment('🪜 SCAFFOLD! ' + sideLabel(target) + ' gets a free block!');
+          TikLive.audio.fanfare();
+          if (state.phase === 'battle') {
+            landBlock(target, ttop ? ttop.centre : 0,
+              ttop ? ttop.width : SETTINGS.baseBlockWidth, 'scaffold crew');
+            var placed = tt.blocks[tt.blocks.length - 1];
+            if (placed) placed.locked = true;
+            renderAll();
+          }
+        } else feed.push({ viewer: ev.viewer, text: '🪜 SCAFFOLD ' + D.scaffold.count + '/3 — scaffold ' + sideLabel(D.scaffoldTarget) + '!' });
+      }
+    } else if (word === 'BRICK') {
+      if (D.goldenPending > 0) {
+        var bside = depthSide(ev), bt = state.towers[bside];
+        D.goldenPending--; D.brickClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        bt.refundTokens++;
+        var btop = bt.blocks[bt.blocks.length - 1];
+        if (btop) btop.locked = true;
+        if (bt.slider) { bt.slider.width = Math.min(400, bt.slider.width + SETTINGS.wideBonusPx); bt.slider.steady = true; }
+        else bt.nextWidePx += SETTINGS.wideBonusPx;
+        burst('🧱');
+        feed.push({ viewer: null, text: '🧱 ' + name + ' claims the GOLDEN BRICK for ' + sideLabel(bside) +
+          ' — refund token, lock, wider steadier block, and its shine shields both towers from the next snap or gust.' });
+        setMoment('🧱 GOLDEN BRICK! ' + sideLabel(bside) + ' takes the golden brick!');
+        TikLive.audio.fanfare();
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic gust, hazard expiry, style expiry, scaffold watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startWind(null);
+    if (D.brace && t >= D.hazardUntil) gustHits();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkScaffold();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['HOIST', 'WIDE', 'FAST', 'WIND', 'BRACE', 'SCAFFOLD', 'BRICK'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges crane
+    }
     var name = ev.viewer.name;
     var words = String(ev.text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     var side = null;
@@ -1172,6 +1490,7 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(10, Math.floor(n / 20))); // depth: likes charge crane
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerSteady);
@@ -1187,6 +1506,17 @@
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    // depth: gifts charge crane, earn XP, drop golden bricks
+    var giftTier = TikLive.tier(ev.coins);
+    if (giftTier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (giftTier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🧱 Every 5th gift drops a GOLDEN BRICK — first BRICK takes it (refund + lock + shield).' });
+    }
+    renderDepth();
     var sup = ensureSupporter(ev);
     if (!sup) { renderAll(); return; }
     var side = sup.side;
@@ -1230,6 +1560,7 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge crane
     var sup = ensureSupporter(ev);
     var side = sup ? sup.side : trailingSide();
     addPoints(ev.viewer.name, 3);
@@ -1240,6 +1571,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge crane
     var sup = state.supporters[ev.viewer.name] || joinSide(ev, trailingSide());
     addPoints(ev.viewer.name, 5);
     wideSide(sup.side, ev, '➕ follow');
@@ -1350,7 +1682,12 @@
           widths: t.blocks.map(function (b) { return Math.round(b.width); }),
           lockedTop: !!(t.blocks.length && t.blocks[t.blocks.length - 1].locked),
           refundTokens: t.refundTokens, perfects: t.perfects,
-          misses: t.misses, dropped: t.dropped };
+          misses: t.misses, dropped: t.dropped,
+          nextWidePx: t.nextWidePx,
+          sliderWidth: t.slider ? Math.round(t.slider.width) : null,
+          sliderSteady: !!(t.slider && t.slider.steady),
+          sliderWobble: !!(t.slider && t.slider.wobble),
+          autoDropMs: autoDropInterval(side) };
       }
       return {
         game: SETTINGS.gameId, phase: state.phase,
@@ -1367,7 +1704,25 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, hoistClaims: D.hoistClaims, overflows: D.overflows,
+        wideVotes: D.wideVotes, fastVotes: D.fastVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        brace: D.brace ? D.brace.count : null,
+        braceWins: D.braceWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        windVotes: D.windVotes,
+        scaffold: D.scaffold ? D.scaffold.count : null, scaffoldTarget: D.scaffoldTarget,
+        scaffoldWins: D.scaffoldWins, scaffoldUsed: D.scaffoldUsed,
+        goldenPending: D.goldenPending, brickClaims: D.brickClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1376,6 +1731,7 @@
       $('tb-ceremony').classList.add('hidden');
       $('tb-last').textContent = '🧱 No blocks dropped yet — gifts widen, lock and quake!';
       store.clear();
+      resetDepthAll();
       setMoment('🧱 Type 1 or 2 to pick your tower — comments nudge the block to centre!');
       renderAll();
     }
@@ -1388,7 +1744,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "tb-scene", "cta": "tb-cta", "board": "tb-leaderboard", "colors": ["#ef4444", "#3b82f6", "#facc15", "#ffffff", "#fb923c"], "shape": "tile", "scale": 440, "combo": "🧱 BUILD STREAK", "prompt": "💬 Type <b>1</b> RED 🔴 or <b>2</b> BLUE 🔵 — comments nudge your block to centre!<small>🎁 small = wider block · medium = 🔒 lock + refund · large = 🌋 QUAKE the rival tower!</small>", "teach": ["💬 Type <b>1</b> or <b>2</b> to join a tower crew", "🧱 Comments nudge the sliding block to centre", "🎁 Large gift = 🌋 QUAKE — topples the rival top block!"], "giftText": {"small": "🧱 {name}: WIDER BLOCK!", "medium": "🔒 {name} LOCKS THE TOP BLOCK!", "large": "🌋 {name}: QUAKE!!"}, "socialText": {"share": "⚖️ {name} steadies the block!", "follow": "🧱 {name} joins with a WIDE block!"},hero:function(s){var r=s.towers.red.height,b=s.towers.blue.height;return ['🏗️ TOWER RACE — FIRST TO '+s.goalBlocks,Math.max(r,b),' blocks','🔴 RED '+r+' vs 🔵 BLUE '+b+(r===b?' · TIED!':' · '+(r>b?'RED':'BLUE')+' leads by '+Math.abs(r-b))]},tension:function(s){if(s.phase!=='battle')return null;var r=s.towers.red.height,b=s.towers.blue.height;if(Math.max(r,b)>=s.goalBlocks-1)return '🏁 ONE BLOCK FROM THE GOAL!!';if(r===b&&r>2)return '⚔️ TOWERS DEAD LEVEL AT '+r+' — NEXT DROP BREAKS IT!';if(Math.abs(r-b)===1&&Math.max(r,b)>4)return '🔥 ONE BLOCK IN IT — COMEBACK IS ON!';return null},recap:function(p,s){if(p.phase==='battle'&&s.phase!=='battle'&&s.roundWinner){var w=s.roundWinner.side;return '🏆 RECAP: '+(w==='red'?'🔴 RED':'🔵 BLUE')+' wins the round! Perfects 🔴'+s.towers.red.perfects+' 🔵'+s.towers.blue.perfects+' · match '+s.matchScore.red+'–'+s.matchScore.blue}return null}};
+  var C = {"scene": "tb-scene", "cta": "tb-cta", "board": "tb-leaderboard", "colors": ["#ef4444", "#3b82f6", "#facc15", "#ffffff", "#fb923c"], "shape": "tile", "scale": 440, "combo": "🧱 BUILD STREAK", "prompt": "💬 Type <b>1</b> RED 🔴 or <b>2</b> BLUE 🔵 — comments nudge your block to centre!<small>🪝 HOIST at 60-99 = crane perfect-place · 🌬️ BRACE x3 vs the gust · 🧱 BRICK claims the golden brick!</small>", "teach": ["💬 Type <b>1</b> or <b>2</b> to join a tower crew", "🪝 HOIST at crane 60-99 — perfect-place your block!", "🌬️ BRACE x3 when the gust rolls in — save the top block!"], "giftText": {"small": "🧱 {name}: WIDER BLOCK!", "medium": "🔒 {name} LOCKS THE TOP BLOCK!", "large": "🌋 {name}: QUAKE!!"}, "socialText": {"share": "⚖️ {name} steadies the block!", "follow": "🧱 {name} joins with a WIDE block!"},hero:function(s){var r=s.towers.red.height,b=s.towers.blue.height;return ['🏗️ TOWER RACE — FIRST TO '+s.goalBlocks,Math.max(r,b),' blocks','🔴 RED '+r+' vs 🔵 BLUE '+b+(r===b?' · TIED!':' · '+(r>b?'RED':'BLUE')+' leads by '+Math.abs(r-b))]},tension:function(s){if(s.phase!=='battle')return null;var r=s.towers.red.height,b=s.towers.blue.height;if(Math.max(r,b)>=s.goalBlocks-1)return '🏁 ONE BLOCK FROM THE GOAL!!';if(r===b&&r>2)return '⚔️ TOWERS DEAD LEVEL AT '+r+' — NEXT DROP BREAKS IT!';if(Math.abs(r-b)===1&&Math.max(r,b)>4)return '🔥 ONE BLOCK IN IT — COMEBACK IS ON!';return null},recap:function(p,s){if(p.phase==='battle'&&s.phase!=='battle'&&s.roundWinner){var w=s.roundWinner.side;return '🏆 RECAP: '+(w==='red'?'🔴 RED':'🔵 BLUE')+' wins the round! Perfects 🔴'+s.towers.red.perfects+' 🔵'+s.towers.blue.perfects+' · match '+s.matchScore.red+'–'+s.matchScore.blue}return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

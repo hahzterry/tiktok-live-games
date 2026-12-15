@@ -53,7 +53,24 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       { name: 'Turbo Vacuum 3000', cost: 8000, rate: 16 },
       { name: 'Mega Sleigh Scoop', cost: 25000, rate: 32 },
       { name: 'North Pole Hurricane', cost: 60000, rate: 64 }
-    ]
+    ],
+    // ---- depth pass systems ----
+    goldenEveryAdded: 1000,      // a Golden Present is buried per this many presents added
+    goldenSeconds: 45,           // UNWRAP window before it sinks back into the pile
+    goldenCollect: 500,          // UNWRAP instantly collects this many from the pile
+    jingleAt: 70,                // JINGLE sweet spot starts here (100 = tangled ribbons)
+    jingleSeconds: 20,           // JINGLE: collect rate x2 this long
+    tangleSeconds: 8,            // charge hitting 100 unspent: collect rate halved this long
+    grinchPileAt: 3000,          // pile this big attracts the Grinch
+    grinchSeconds: 35,           // BOO him off before this or he steals
+    grinchBoosNeeded: 3,         // BOO comments needed to drive him off
+    grinchStealFrac: 0.15,       // steal = this fraction of the pile (capped below)
+    grinchStealCap: 1000,
+    grinchBonusCollect: 300,     // driving him off instantly collects this many
+    grinchCooldownSeconds: 90,
+    voteSeconds: 60,             // NICE/NAUGHTY votes live this long (one per viewer)
+    niceCollectMult: 1.3,        // NICE winning: collect rate multiplier
+    naughtyGiftMult: 1.3         // NAUGHTY winning: gift presents multiplier
   };
   if (typeof TikLive !== 'undefined' && typeof TikLive.goalTarget === 'function') SETTINGS.presentTarget = TikLive.goalTarget(100000); // pass14: host goal target (config 0 = default presentTarget)
 
@@ -80,7 +97,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     craneGrabs: 0,
     fireworks: 0,
     pendingPresents: 0,  // presents added but not yet rendered (numerical queue)
-    collectFrac: 0
+    collectFrac: 0,
+    // ---- depth pass ----
+    golden: null, goldenPending: 0, nextGoldenAt: SETTINGS.goldenEveryAdded, // {until} buried Golden Present
+    goldensClaimed: 0, goldensMissed: 0, goldenCollected: 0,
+    jingleCharge: 0, jingleUntil: 0, tangleUntil: 0, jingles: 0, tangles: 0,
+    grinch: null, grinchCooldownUntil: 0, grinchWins: 0, grinchSteals: 0, stolen: 0, // {until, boos}
+    votes: {},           // name -> {side:'nice'|'naughty', until}
+    elves: {}, rankUps: 0 // name -> {xp, rank}; persists across piles
   };
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
@@ -207,6 +231,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.pile += n;
     state.pendingPresents += n;
     if (who) feed.push({ viewer: who, text: '🎁 added ' + TikLive.fmtNum(n) + ' presents to the pile!' });
+    checkGolden(); maybeGrinch();
   }
   function collectNow(n) {
     n = Math.min(n, state.pile);
@@ -223,7 +248,159 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function collectRate() {
     var now = Date.now();
     var penguins = state.helpers.filter(function (h) { return h.until > now; }).length;
-    return SETTINGS.baseCollectRate + state.blasterRate + penguins * SETTINGS.penguinCollectRate;
+    return (SETTINGS.baseCollectRate + state.blasterRate + penguins * SETTINGS.penguinCollectRate) * collectMult();
+  }
+  // ---- depth: NICE/NAUGHTY vote buff, JINGLE x2, tangled ribbons x0.5 ----
+  function voteCounts() {
+    var now = Date.now(), nice = 0, naughty = 0;
+    Object.keys(state.votes).forEach(function (n) {
+      var v = state.votes[n];
+      if (v.until <= now) { delete state.votes[n]; return; }
+      if (v.side === 'nice') nice++; else naughty++;
+    });
+    return { nice: nice, naughty: naughty };
+  }
+  function voteBuff() {
+    var c = voteCounts();
+    return c.nice > c.naughty ? 'nice' : c.naughty > c.nice ? 'naughty' : null;
+  }
+  function isJingling() { return Date.now() < state.jingleUntil; }
+  function isTangled() { return Date.now() < state.tangleUntil; }
+  function collectMult() {
+    return (voteBuff() === 'nice' ? SETTINGS.niceCollectMult : 1) *
+      (isJingling() ? 2 : 1) * (isTangled() ? 0.5 : 1);
+  }
+  // ---- depth: Elf ranks (XP from every kind of help, persists across piles) ----
+  var ELF_RANKS = [
+    { xp: 0, name: 'Toy Tester', icon: '🧸' }, { xp: 10, name: 'Ribbon Tier', icon: '🎀' },
+    { xp: 30, name: 'Penguin Wrangler', icon: '🐧' }, { xp: 70, name: 'Sleigh Loader', icon: '🛷' },
+    { xp: 150, name: 'Head Elf', icon: '⭐' }
+  ];
+  function elfXP(viewer, n) {
+    if (!viewer || !viewer.name || n <= 0) return;
+    var e = state.elves[viewer.name] || (state.elves[viewer.name] = { xp: 0, rank: 0 });
+    e.xp += n;
+    var r = 0;
+    ELF_RANKS.forEach(function (rk, i) { if (e.xp >= rk.xp) r = i; });
+    if (r > e.rank) {
+      e.rank = r; state.rankUps++;
+      feed.push({ viewer: viewer, text: ELF_RANKS[r].icon + ' promoted to ' + ELF_RANKS[r].name + '! (' + e.xp + ' Elf XP)' });
+      ppFloater(430, 380, ELF_RANKS[r].icon + ' ' + viewer.name + ' — ' + ELF_RANKS[r].name + '!', '#bbf7d0', 44);
+      TikLive.audio.chaChing();
+    }
+  }
+  function topElf() {
+    var best = null;
+    Object.keys(state.elves).forEach(function (n) {
+      if (!best || state.elves[n].xp > state.elves[best].xp) best = n;
+    });
+    return best ? { name: best, xp: state.elves[best].xp, rank: ELF_RANKS[state.elves[best].rank].name,
+      icon: ELF_RANKS[state.elves[best].rank].icon } : null;
+  }
+  // ---- depth: Jingle Charge (help builds it; JINGLE at 70+ = x2, 100 = tangled) ----
+  function addJingle(n) {
+    if (isJingling() || isTangled()) return; // no building mid-effect
+    state.jingleCharge = Math.min(100, state.jingleCharge + n);
+    if (state.jingleCharge >= 100) {
+      state.jingleCharge = 0; state.tangles++;
+      state.tangleUntil = Date.now() + SETTINGS.tangleSeconds * 1000;
+      feed.push({ viewer: null, text: '🎀 TANGLED RIBBONS! Charge hit 100 unspent — collecting halved for ' + SETTINGS.tangleSeconds + 's. JINGLE at ' + SETTINGS.jingleAt + '+ next time!' });
+      ppCallout('🎀 TANGLED RIBBONS — COLLECT HALVED!', 3200);
+      ppFloater(516, 430, '🎀 tangled!', '#f9a8d4', 52);
+      ppShake(6, 420); TikLive.audio.thud();
+    }
+  }
+  function tryJingle(viewer) {
+    if (isJingling()) { feed.push({ viewer: viewer, text: '🔔 already jingling — x2 collecting!' }); return; }
+    if (state.jingleCharge < SETTINGS.jingleAt) {
+      var wasted = Math.min(15, Math.round(state.jingleCharge));
+      state.jingleCharge = Math.max(0, state.jingleCharge - 15);
+      feed.push({ viewer: viewer, text: '🔔 jingled too early at ' + Math.round(state.jingleCharge + wasted) + ' charge — wasted ' + wasted + '! Wait for ' + SETTINGS.jingleAt + '+' });
+      return;
+    }
+    var p = Math.round(state.jingleCharge);
+    state.jingleCharge = 0; state.jingles++;
+    state.jingleUntil = Date.now() + SETTINGS.jingleSeconds * 1000;
+    elfXP(viewer, 10);
+    feed.push({ viewer: viewer, text: '🔔 PERFECT JINGLE at ' + p + ' charge! Collecting x2 for ' + SETTINGS.jingleSeconds + 's!' });
+    ppCallout('🔔 JINGLE! COLLECTING x2!', 3200);
+    ppFloater(516, 430, '🔔 x2 collect!', '#fde047', 56);
+    ppBurst(430, 560, 44, ['#fde047', '#86efac', '#ffffff'], 1.4);
+    ppComboBump(); TikLive.audio.fanfare();
+  }
+  // ---- depth: Golden Present buried per 1,000 added, claimed by UNWRAP ----
+  function revealGolden() {
+    state.golden = { until: Date.now() + SETTINGS.goldenSeconds * 1000 };
+    feed.push({ viewer: null, text: '✨ A GOLDEN PRESENT is buried in the pile! First to comment UNWRAP collects ' + TikLive.fmtNum(SETTINGS.goldenCollect) + ' instantly (' + SETTINGS.goldenSeconds + 's before it sinks)!' });
+    ppCallout('✨ GOLDEN PRESENT — COMMENT UNWRAP!', 3400);
+    ppBurst(548, 560, 40, ['#fde047', '#ffffff', '#f59e0b'], 1.4);
+    TikLive.audio.chaChing();
+  }
+  function checkGolden() {
+    while (state.added >= state.nextGoldenAt) {
+      state.nextGoldenAt += SETTINGS.goldenEveryAdded;
+      if (state.golden) state.goldenPending++; else revealGolden();
+    }
+  }
+  function tryUnwrap(viewer) {
+    if (!state.golden) {
+      feed.push({ viewer: viewer, text: '✨ no Golden Present buried right now — one appears every ' + TikLive.fmtNum(SETTINGS.goldenEveryAdded) + ' presents added!' });
+      return;
+    }
+    state.golden = null; state.goldensClaimed++;
+    var before = state.collected;
+    collectNow(SETTINGS.goldenCollect);
+    var got = state.collected - before;
+    state.goldenCollected += got;
+    elfXP(viewer, 15);
+    feed.push({ viewer: viewer, text: '✨ UNWRAPPED the Golden Present — +' + TikLive.fmtNum(got) + ' collected instantly!' });
+    ppCallout('✨ GOLDEN UNWRAPPED — +' + TikLive.fmtNum(got) + '!', 3200);
+    ppFloater(548, 430, '✨ +' + TikLive.fmtNum(got) + ' golden!', '#fde047', 56);
+    ppBurst(548, 560, 56, ['#fde047', '#ffffff', '#f59e0b'], 1.7);
+    ppShake(6, 420); ppComboBump(); TikLive.audio.fanfare();
+    if (state.goldenPending > 0) { state.goldenPending--; revealGolden(); }
+  }
+  // ---- depth: the Grinch raids a big pile; BOO x3 drives him off ----
+  function maybeGrinch() {
+    if (state.grinch || state.finaleShown || state.pile < SETTINGS.grinchPileAt ||
+        Date.now() < state.grinchCooldownUntil) return;
+    state.grinch = { until: Date.now() + SETTINGS.grinchSeconds * 1000, boos: 0 };
+    feed.push({ viewer: null, text: '💚 THE GRINCH is on the workshop roof eyeing the pile! Comment BOO x' + SETTINGS.grinchBoosNeeded + ' in ' + SETTINGS.grinchSeconds + 's or he steals presents!' });
+    ppCallout('💚 GRINCH! COMMENT BOO x' + SETTINGS.grinchBoosNeeded + '!', 3400);
+    ppMoodOverride = 'worried'; ppMoodUntil = Date.now() + 2600;
+    TikLive.audio.thud();
+  }
+  function tryBoo(viewer) {
+    if (!state.grinch) {
+      feed.push({ viewer: viewer, text: '💚 no Grinch about — he shows up when the pile tops ' + TikLive.fmtNum(SETTINGS.grinchPileAt) + '!' });
+      return;
+    }
+    state.grinch.boos++;
+    elfXP(viewer, 5);
+    ppFloater(300, 330, '💚 BOO! ' + state.grinch.boos + '/' + SETTINGS.grinchBoosNeeded, '#86efac', 48);
+    if (state.grinch.boos < SETTINGS.grinchBoosNeeded) {
+      feed.push({ viewer: viewer, text: '💚 BOO! The Grinch flinches (' + state.grinch.boos + '/' + SETTINGS.grinchBoosNeeded + ')' });
+      TikLive.audio.pop();
+      return;
+    }
+    state.grinch = null; state.grinchWins++;
+    state.grinchCooldownUntil = Date.now() + SETTINGS.grinchCooldownSeconds * 1000;
+    var before = state.collected;
+    collectNow(SETTINGS.grinchBonusCollect);
+    feed.push({ viewer: viewer, text: '💚 BOO x' + SETTINGS.grinchBoosNeeded + ' — the Grinch fled and dropped +' + TikLive.fmtNum(state.collected - before) + ' presents!' });
+    ppCallout('💚 GRINCH BOOED OFF THE ROOF!', 3200);
+    ppBurst(300, 360, 44, ['#86efac', '#fde047', '#ffffff'], 1.4);
+    ppComboBump(); TikLive.audio.fanfare();
+  }
+  function castVote(viewer, side) {
+    state.votes[viewer.name] = { side: side, until: Date.now() + SETTINGS.voteSeconds * 1000 };
+    elfXP(viewer, 2);
+    var c = voteCounts(), buff = voteBuff();
+    feed.push({ viewer: viewer, text: (side === 'nice' ? '😇 voted NICE' : '😈 voted NAUGHTY') +
+      ' — 😇' + c.nice + ' vs 😈' + c.naughty + (buff === 'nice' ? ' (collect x' + SETTINGS.niceCollectMult + ')' :
+      buff === 'naughty' ? ' (gifts +' + Math.round((SETTINGS.naughtyGiftMult - 1) * 100) + '% presents)' : ' (tied — no buff)') });
+    ppFloater(548, 470, side === 'nice' ? '😇 NICE ' + c.nice + '–' + c.naughty : '😈 NAUGHTY ' + c.naughty + '–' + c.nice,
+      side === 'nice' ? '#bae6fd' : '#f9a8d4', 44);
   }
   function maybeBuyUpgrade() {
     var up = SETTINGS.blasterUpgrades[state.nextUpgradeIdx];
@@ -265,7 +442,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.finaleCount++;
     document.getElementById('pp-overlay-emoji').textContent = '🎄';
     document.getElementById('pp-overlay-title').textContent = 'SLEIGH FULL — 100,000 PRESENTS!';
-    document.getElementById('pp-overlay-sub').textContent = 'Santa collected every present. The sleigh is loaded and ready to fly! Best present rush x' + ppBestCombo + ' • ' + TikLive.fmtNum(state.totalGifts) + ' gifts helped.';
+    document.getElementById('pp-overlay-sub').textContent = 'Santa collected every present. The sleigh is loaded and ready to fly! Best present rush x' + ppBestCombo + ' • ' + TikLive.fmtNum(state.totalGifts) + ' gifts helped.' +
+      (topElf() ? ' Top elf: ' + topElf().icon + ' ' + topElf().rank + ' ' + topElf().name + ' (' + topElf().xp + ' XP) • ✨ ' + state.goldensClaimed + ' golden unwrapped • 💚 ' + state.grinchWins + ' Grinch booed off.' : '');
     document.getElementById('pp-overlay-note').textContent = 'A fresh pile starts in ' + SETTINGS.finaleSeconds + 's…';
     overlayEl.classList.remove('hidden');
     santaEl.textContent = 'Ho ho ho — 100,000! Merry Christmas, chat!';
@@ -285,6 +463,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.milestonesHit = [];
     state.finaleShown = false;
     state.collectFrac = 0;
+    // depth per-pile reset (Elf ranks + votes persist across piles)
+    state.golden = null; state.goldenPending = 0; state.nextGoldenAt = SETTINGS.goldenEveryAdded;
+    state.jingleCharge = 0; state.jingleUntil = 0; state.tangleUntil = 0;
+    state.grinch = null; state.grinchCooldownUntil = 0;
     pool.length = 0;
     overlayEl.classList.add('hidden');
     santaEl.textContent = 'Ho ho ho — a fresh pile! Keep the gifts coming!';
@@ -355,6 +537,11 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var ppToUp = ppUp ? Math.max(0, ppUp.cost - state.sleighBanked) : 0;
     workshopEl.classList.toggle('pp-near', !!ppUp && state.sleighBanked >= ppUp.cost * 0.8);
     var ppNextCta = state.finaleShown ? '🎄 Sleigh full! Fresh pile incoming…'
+      : state.grinch ? '💚 GRINCH ON THE ROOF — comment BOO x' + SETTINGS.grinchBoosNeeded + ' (' + state.grinch.boos + '/' + SETTINGS.grinchBoosNeeded + ') before he steals!'
+      : state.golden ? '✨ GOLDEN PRESENT BURIED — first to comment UNWRAP collects +' + TikLive.fmtNum(SETTINGS.goldenCollect) + '!'
+      : isJingling() ? '🔔 JINGLING — collecting x2! Keep the gifts coming!'
+      : state.jingleCharge >= SETTINGS.jingleAt ? '🔔 Jingle Charge ' + Math.round(state.jingleCharge) + ' — comment JINGLE for x2 collecting (100 = tangled!)'
+      : isTangled() ? '🎀 Tangled ribbons — collecting halved! JINGLE at ' + SETTINGS.jingleAt + '+ next time'
       : ppToMile <= 1000 ? '🔥 ' + TikLive.fmtNum(ppToMile) + ' to the ' + TikLive.fmtNum(ppNextMile) + ' milestone! ❤️ 10 likes = suction pulse'
       : ppUp && ppToUp <= ppUp.cost * 0.2 ? '🔧 ' + TikLive.fmtNum(ppToUp) + ' banked to ' + ppUp.name + '! 🎁 gifts = presents'
       : '🎁 Gift = presents (1 coin = 1) • 🐧 Small = penguin • 🪝 Medium = crane −200 • 🎆 Large = fireworks • ❤️ 10 likes = pulse';
@@ -372,6 +559,44 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       else ppCallout('🎁 PILE IS HUGE — SEND PENGUINS + CRANES!');
     }
     ppTensionKey = ppKey;
+    renderDepth();
+  }
+  var dGolden = document.getElementById('d-golden'), dJingle = document.getElementById('d-jingle'),
+      dGrinch = document.getElementById('d-grinch'), dVote = document.getElementById('d-vote'),
+      dElf = document.getElementById('d-elf');
+  function renderDepth() {
+    if (state.golden) {
+      dGolden.textContent = '✨ UNWRAP! ' + Math.max(0, Math.ceil((state.golden.until - Date.now()) / 1000)) + 's';
+      dGolden.className = 'd-chip d-ready';
+    } else {
+      dGolden.textContent = '✨ golden at ' + TikLive.fmtNum(state.nextGoldenAt) + ' added · ' + state.goldensClaimed + ' unwrapped';
+      dGolden.className = 'd-chip';
+    }
+    if (isJingling()) {
+      dJingle.textContent = '🔔 JINGLING x2 ' + Math.max(0, Math.ceil((state.jingleUntil - Date.now()) / 1000)) + 's';
+      dJingle.className = 'd-chip d-ready';
+    } else if (isTangled()) {
+      dJingle.textContent = '🎀 TANGLED ' + Math.max(0, Math.ceil((state.tangleUntil - Date.now()) / 1000)) + 's';
+      dJingle.className = 'd-chip d-bad';
+    } else {
+      dJingle.textContent = '🔔 charge ' + Math.round(state.jingleCharge) + (state.jingleCharge >= SETTINGS.jingleAt ? ' — JINGLE!' : '/' + SETTINGS.jingleAt);
+      dJingle.className = 'd-chip' + (state.jingleCharge >= SETTINGS.jingleAt ? ' d-ready' : '');
+    }
+    if (state.grinch) {
+      dGrinch.textContent = '💚 BOO ' + state.grinch.boos + '/' + SETTINGS.grinchBoosNeeded + ' · ' +
+        Math.max(0, Math.ceil((state.grinch.until - Date.now()) / 1000)) + 's';
+      dGrinch.className = 'd-chip d-bad';
+    } else {
+      dGrinch.textContent = '💚 grinch at pile ' + TikLive.fmtNum(SETTINGS.grinchPileAt) + ' · ' + state.grinchWins + ' booed off';
+      dGrinch.className = 'd-chip';
+    }
+    var vc = voteCounts(), vb = voteBuff();
+    dVote.textContent = '😇' + vc.nice + ' vs 😈' + vc.naughty +
+      (vb === 'nice' ? ' · collect x' + SETTINGS.niceCollectMult : vb === 'naughty' ? ' · gifts +' + Math.round((SETTINGS.naughtyGiftMult - 1) * 100) + '%' : ' · vote!');
+    dVote.className = 'd-chip' + (vb ? ' d-ready' : '');
+    var te = topElf();
+    dElf.textContent = te ? te.icon + ' ' + te.rank + ' ' + te.name + ' ' + te.xp + 'XP' : '🧸 elf: help Santa!';
+    dElf.className = 'd-chip';
   }
   // ------------------------------------------------------------ drawing (presentation)
   function rnd(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
@@ -1164,6 +1389,68 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       ctx.fillText('🎁 ' + badge, W / 2, 528);
       ctx.textAlign = 'left';
     }
+    // depth: Golden Present glowing in the pile + UNWRAP pill
+    if (state.golden) {
+      var gpulse = 1 + Math.sin(t * 6) * 0.07;
+      var gglow = ctx.createRadialGradient(548, 612, 8, 548, 612, 150);
+      gglow.addColorStop(0, 'rgba(253,224,71,.65)'); gglow.addColorStop(1, 'rgba(253,224,71,0)');
+      ctx.fillStyle = gglow; ctx.fillRect(398, 462, 300, 300);
+      drawParcel({ x: 7, y: 3, w: 96, h: 76, color: '#f59e0b', ribbon: '#fff7ed' }, 548, 612 + Math.sin(t * 3) * 6, Math.sin(t * 2.4) * 0.06, gpulse);
+      for (var gsp = 0; gsp < 6; gsp++) {
+        sparkle(548 + Math.cos(t * 2 + gsp * 1.05) * 92, 612 + Math.sin(t * 2 + gsp * 1.05) * 62, 13, 0.9, '#fde047');
+      }
+      ctx.font = '900 30px system-ui, sans-serif';
+      var gtxt = '✨ GOLDEN — comment UNWRAP!';
+      var gw = ctx.measureText(gtxt).width + 48;
+      ctx.fillStyle = 'rgba(69,26,3,.92)'; rr(W / 2 - gw / 2, 428, gw, 52, 26); ctx.fill();
+      ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3; rr(W / 2 - gw / 2, 428, gw, 52, 26); ctx.stroke();
+      ctx.fillStyle = '#fef9c3'; ctx.textAlign = 'center';
+      ctx.fillText(gtxt, W / 2, 464);
+      ctx.textAlign = 'left';
+    }
+    // depth: the Grinch sneaking on the workshop roof with an empty sack
+    if (state.grinch) {
+      var gx = 318, gy = 292 + Math.sin(t * 5) * 4;
+      ctx.save(); ctx.translate(gx, gy); ctx.rotate(Math.sin(t * 5) * 0.05);
+      ellipse(6, 66, 52, 10, 'rgba(70,90,140,.35)');
+      // sack over shoulder
+      ellipse(38, 6, 34, 42, '#78716c');
+      ellipse(28, -26, 15, 13, '#a8a29e');
+      ctx.strokeStyle = '#57534e'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(16, -14); ctx.quadraticCurveTo(38, -4, 58, -16); ctx.stroke();
+      // hunched green body + long arms reaching for the pile
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath(); ctx.ellipse(0, 18, 38, 48, 0.25, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#15803d'; ctx.lineWidth = 15; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(18, 30); ctx.quadraticCurveTo(58, 52, 76, 34 + Math.sin(t * 7) * 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-24, 34); ctx.quadraticCurveTo(-52, 58, -44, 66); ctx.stroke();
+      // head, grin, stolen Santa hat
+      ellipse(-6, -42, 34, 32, '#22c55e');
+      ellipse(-18, -28, 20, 13, '#bbf7d0');
+      ctx.strokeStyle = '#14532d'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(-16, -34, 15, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+      [-20, 4].forEach(function (ex) {
+        ellipse(ex, -50, 8, 9, '#fef9c3');
+        ellipse(ex + 3, -48, 3.6, 4.6, '#14532d');
+      });
+      ctx.strokeStyle = '#14532d'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(-30, -64); ctx.lineTo(-10, -56); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(14, -64); ctx.lineTo(-2, -56); ctx.stroke();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath(); ctx.moveTo(-38, -66); ctx.quadraticCurveTo(-16, -112, 22, -100);
+      ctx.quadraticCurveTo(48, -92, 44, -62); ctx.quadraticCurveTo(0, -76, -38, -66); ctx.closePath(); ctx.fill();
+      ellipse(46, -58, 13, 13, '#f8fafc');
+      ctx.fillStyle = '#f8fafc'; rr(-40, -74, 82, 17, 8); ctx.fill();
+      ctx.restore();
+      ctx.font = '900 28px system-ui, sans-serif';
+      var btxt = '💚 GRINCH! BOO ' + state.grinch.boos + '/' + SETTINGS.grinchBoosNeeded;
+      var bw2 = ctx.measureText(btxt).width + 44;
+      ctx.fillStyle = 'rgba(20,83,45,.94)'; rr(gx - bw2 / 2, gy - 172, bw2, 50, 25); ctx.fill();
+      ctx.strokeStyle = '#86efac'; ctx.lineWidth = 3; rr(gx - bw2 / 2, gy - 172, bw2, 50, 25); ctx.stroke();
+      ctx.fillStyle = '#f0fdf4'; ctx.textAlign = 'center';
+      ctx.fillText(btxt, gx, gy - 138);
+      ctx.textAlign = 'left';
+    }
     // fireworks: starburst trails + glow
     particles.forEach(function (pt) {
       var a = Math.max(0, pt.life / 60);
@@ -1225,12 +1512,22 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ events
   TikLive.on('join', function (ev) {
     ppNoteEvent(); ppLookX = 300;
+    elfXP(ev.viewer, 1);
     ppFloater(300, 600, '👋 ' + ev.viewer.name, '#bae6fd', 40);
     feed.push({ viewer: ev.viewer, text: 'joined the pile! No sign-up needed — gifts, likes and comments all help 🎅' });
   });
   TikLive.on('comment', function (ev) {
     ppNoteEvent(); ppLookX = 548;
     state.totalComments++;
+    addJingle(0.5);
+    // depth commands (consumed; normal comments still float a present)
+    var word = String(ev.text || '').trim().toUpperCase().replace(/[^A-Z😇😈 ]/g, '').split(/\s+/)[0];
+    if (word === 'UNWRAP') { tryUnwrap(ev.viewer); renderHUD(); return; }
+    if (word === 'JINGLE') { tryJingle(ev.viewer); renderHUD(); return; }
+    if (word === 'BOO') { tryBoo(ev.viewer); renderHUD(); return; }
+    if (word === 'NICE' || String(ev.text || '').indexOf('😇') >= 0) { castVote(ev.viewer, 'nice'); renderHUD(); return; }
+    if (word === 'NAUGHTY' || String(ev.text || '').indexOf('😈') >= 0) { castVote(ev.viewer, 'naughty'); renderHUD(); return; }
+    elfXP(ev.viewer, 1);
     ppBurst(548, 560, 16, ['#fde047', '#86efac', '#ffffff'], .85);
     floatPresent(ev.viewer.name); // commenter's name rides on a floating present
     feed.push({ viewer: ev.viewer, text: ev.text });
@@ -1239,6 +1536,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     ppNoteEvent(); ppLookX = 548;
     var n = ev.count || 1;
     state.totalLikes += n;
+    elfXP(ev.viewer, Math.min(5, Math.ceil(n / 25)));
+    addJingle(Math.min(6, n * 0.05));
     if (n >= 20) ppFloater(430, 520, '❤️ ' + n + ' likes!', '#f9a8d4', 44);
     likeMeter.add(n);
   });
@@ -1246,8 +1545,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     ppNoteEvent(); ppLookX = 548;
     state.totalGifts++;
     var coins = ev.coins || 0;
-    var n = Math.round(coins * SETTINGS.giftToPresentRate);
     var tier = ev.tier || TikLive.tier(coins);
+    // NAUGHTY vote winning: gifts drop extra presents into the pile
+    var n = Math.round(coins * SETTINGS.giftToPresentRate *
+      (voteBuff() === 'naughty' ? SETTINGS.naughtyGiftMult : 1));
+    elfXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 10 : 5);
+    addJingle(tier === 'large' ? 22 : tier === 'medium' ? 14 : 8);
     ppAnticipateUntil = Date.now() + 650;
     if (tier !== 'large') ppFloater(516, 250, (tier === 'small' ? '🐧 penguin' : '🪝 crane') + ' incoming…', '#fef3c7', 44);
     ppFloater(650, 520, '+' + TikLive.fmtNum(n) + ' presents!', '#fde047', 48);
@@ -1298,6 +1601,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('follow', function (ev) {
     ppNoteEvent(); ppLookX = 548;
     state.totalFollows++;
+    elfXP(ev.viewer, 5); addJingle(5);
     ppFloater(548, 470, '🎁 +' + SETTINGS.followBurst + ' follow burst!', '#bbf7d0', 46);
     ppBurst(548, 560, 24, ['#86efac', '#fde047', '#ffffff'], 1);
     ppComboBump();
@@ -1308,6 +1612,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('share', function (ev) {
     ppNoteEvent(); ppLookX = 548;
     state.totalShares++;
+    elfXP(ev.viewer, 5); addJingle(5);
     ppFloater(548, 470, '📣 +' + SETTINGS.shareBurst + ' share burst!', '#bae6fd', 46);
     ppBurst(548, 560, 22, ['#7dd3fc', '#fde047', '#ffffff'], 1);
     ppComboBump();
@@ -1333,6 +1638,28 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     // empty room: a slow trickle of new presents keeps the pile growing
     if (state.pile < 50) addPresents(Math.ceil(SETTINGS.autoTrickleRate / 10), null);
+    // depth timers: charge decay, golden sinking, Grinch steal, vote expiry
+    if (!isJingling() && !isTangled()) state.jingleCharge = Math.max(0, state.jingleCharge - 0.05);
+    if (state.golden && Date.now() >= state.golden.until) {
+      state.golden = null; state.goldensMissed++;
+      feed.push({ viewer: null, text: '✨ Nobody unwrapped it — the Golden Present sank back into the pile!' });
+      ppCallout('✨ GOLDEN PRESENT SANK AWAY…');
+      if (state.goldenPending > 0) { state.goldenPending--; revealGolden(); }
+    }
+    maybeGrinch();
+    if (state.grinch && Date.now() >= state.grinch.until) {
+      var steal = Math.min(SETTINGS.grinchStealCap, Math.floor(state.pile * SETTINGS.grinchStealFrac));
+      state.grinch = null; state.grinchSteals++; state.stolen += steal;
+      state.grinchCooldownUntil = Date.now() + SETTINGS.grinchCooldownSeconds * 1000;
+      state.pile = Math.max(0, state.pile - steal);
+      removeVisible(steal);
+      feed.push({ viewer: null, text: '💚 The Grinch stole ' + TikLive.fmtNum(steal) + ' presents! BOO him next time!' });
+      ppCallout('💚 GRINCH STOLE ' + TikLive.fmtNum(steal) + ' PRESENTS!', 3400);
+      ppFloater(516, 430, '💚 −' + TikLive.fmtNum(steal) + ' stolen!', '#86efac', 52);
+      ppShake(8, 520); TikLive.audio.thud();
+      save();
+    }
+    voteCounts(); // prune expired votes
     // particles
     particles.forEach(function (pt) { pt.x += pt.vx; pt.y += pt.vy; pt.vy += 0.08; pt.life--; });
     particles = particles.filter(function (pt) { return pt.life > 0; });
@@ -1367,6 +1694,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     { event: { type: 'follow', viewer: { name: 'Ethan', photoUrl: '' } }, delayMs: 300 },
     { event: { type: 'share', viewer: { name: 'Luna', photoUrl: '' } }, delayMs: 300 },
     { event: { type: 'comment', viewer: { name: 'Omar', photoUrl: '' }, text: 'Ho ho ho!' }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Ivy', photoUrl: '' }, text: 'NICE' }, delayMs: 300 },
+    { event: { type: 'comment', viewer: { name: 'Ava', photoUrl: '' }, text: 'UNWRAP' }, delayMs: 300 },
     { event: { type: 'like', viewer: { name: 'Ivy', photoUrl: '' }, count: 40 }, delayMs: 300 }
   ];
 
@@ -1383,7 +1712,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         totalGifts: state.totalGifts, totalLikes: state.totalLikes,
         totalComments: state.totalComments, totalFollows: state.totalFollows,
         totalShares: state.totalShares, likePulseCount: state.likePulseCount,
-        craneGrabs: state.craneGrabs, fireworks: state.fireworks
+        craneGrabs: state.craneGrabs, fireworks: state.fireworks,
+        collectRate: Math.round(collectRate() * 100) / 100,
+        collectMult: Math.round(collectMult() * 100) / 100,
+        golden: state.golden ? { secsLeft: Math.max(0, Math.ceil((state.golden.until - Date.now()) / 1000)) } : null,
+        goldenPending: state.goldenPending, nextGoldenAt: state.nextGoldenAt,
+        goldensClaimed: state.goldensClaimed, goldensMissed: state.goldensMissed,
+        goldenCollected: state.goldenCollected,
+        jingleCharge: Math.round(state.jingleCharge * 10) / 10,
+        jingling: isJingling(), tangled: isTangled(),
+        jingles: state.jingles, tangles: state.tangles,
+        grinch: state.grinch ? { boos: state.grinch.boos,
+          secsLeft: Math.max(0, Math.ceil((state.grinch.until - Date.now()) / 1000)) } : null,
+        grinchWins: state.grinchWins, grinchSteals: state.grinchSteals, stolen: state.stolen,
+        votes: voteCounts(), voteBuff: voteBuff(),
+        elves: JSON.parse(JSON.stringify(state.elves)), rankUps: state.rankUps, topElf: topElf()
       };
     },
     reset: function () {
@@ -1396,6 +1739,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalFollows = 0; state.totalShares = 0; state.likePulseCount = 0;
       state.craneGrabs = 0; state.fireworks = 0; state.pendingPresents = 0;
       state.collectFrac = 0;
+      state.golden = null; state.goldenPending = 0; state.nextGoldenAt = SETTINGS.goldenEveryAdded;
+      state.goldensClaimed = 0; state.goldensMissed = 0; state.goldenCollected = 0;
+      state.jingleCharge = 0; state.jingleUntil = 0; state.tangleUntil = 0;
+      state.jingles = 0; state.tangles = 0;
+      state.grinch = null; state.grinchCooldownUntil = 0;
+      state.grinchWins = 0; state.grinchSteals = 0; state.stolen = 0;
+      state.votes = {}; state.elves = {}; state.rankUps = 0;
       pool.length = 0; particles = []; ppFloaters = []; ppParts = [];
       ppCombo = 0; ppBestCombo = 0; ppComboEl.className = 'hidden'; ppTensionKey = '';
       ppCollectedShown = 0; ppBankShown = 0; ppPrevBlaster = 1;

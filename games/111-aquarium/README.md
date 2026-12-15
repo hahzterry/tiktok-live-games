@@ -83,8 +83,39 @@ stage-ups, tricks and crowning, name pill + circular photo/initial
 avatar over each viewer fish, engine synth audio only (bloops, gulp
 thud, shark/crowning fanfare), fully offline.
 
+## Depth pass (bespoke)
+One 48px strip between header and tank (scene height unchanged,
+1342px measured): tide charge, GROW/FEAST vote, context chip
+(NET/SNIP, RESCUE, golden shell), Tank Crew XP rank. All depth
+words exact-match and are intercepted BEFORE the comment handler —
+a depth word never spawns a fish or triggers the flip trick by
+itself; only a successful SURGE/SHELL benefit auto-claims a fish,
+exactly like an unjoined gifter.
+- **Tide charge:** plain chat +3 (5s/viewer), `SURGE` pumps +6
+  (5s), gifts +6/+10/+14, likes +1/10, share/follow +5. At 60-99
+  `SURGE` claims it: claimer's own fish +12 growth credit + 6
+  pellets (unjoined claimer auto-claims; over tank cap the credit
+  banks on the waiting entry). At 100 unspent: WHIRLPOOL — pellets
+  wash away, biggest fish spooked off hunting 10s. Growth and
+  banked credit are never taken; shark cap untouched.
+- **Vote:** `GROW` vs `FEAST`, first to 3 distinct, switchable,
+  45s. GROW: every gift +4 bonus growth. FEAST: food drops +4
+  pellets, meals +4 growth, hunt cooldown halved.
+- **Hazard:** `NET` x3 distinct (or periodic, 50s, 2+ viewer fish)
+  vs `SNIP` x3 in 8s (+10 charge) or it bites: charge -15 floored
+  at 0, pellets scooped, biggest fish spooked. 20s cooldown.
+- **Comeback:** smallest viewer fish trails biggest by 40+ growth
+  opens `RESCUE` x3 distinct: +15 growth credit + instant respawn.
+  Once per crowning cycle, re-arms each cycle.
+- **Golden shell:** every 5 gifts a shell glints; `SHELL` claims
+  it — claimer's fish (auto-claimed if none) gets a 60s hunt
+  shield (predators ignore it) +6 growth credit.
+- **Tank Crew XP:** Fry/Swimmer/Reef Keeper/Captain/Tank Legend,
+  persisted in localStorage (`111-aquarium-crew`), top fan on the
+  strip. Reset clears depth state + crew XP.
+
 ## Test
-`bash tests/run-all.sh 111-aquarium` — sequence claims fish by join,
+`node tests/depth-111.mjs` — depth proof (54 checks). `bash tests/run-all.sh 111-aquarium` — sequence claims fish by join,
 `fish` and `me`, feeds the tank with likes/share/follow, grows Ava
 through small/medium/large gifts into a shark that hunts, and
 reaches the biggest-fish crowning ceremony.

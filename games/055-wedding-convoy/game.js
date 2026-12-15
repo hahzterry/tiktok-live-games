@@ -148,16 +148,18 @@ release:function(id){if(id&&api())api().release(id);}};})();
     renderConvoy(); renderRoster(); renderHud();
     return car;
   }
-  function moveForward(name) {
-    var i = state.carOrder.indexOf(name);
-    if (i <= 0) return false;
-    // Never leapfrog a house car at the very front into position 0 confusion:
-    // a plain swap with the car ahead is the whole mechanic.
-    var tmp = state.carOrder[i - 1];
-    state.carOrder[i - 1] = state.carOrder[i];
-    state.carOrder[i] = tmp;
-    renderConvoy(); renderRoster();
-    return true;
+  function moveForward(name, steps) {
+    var moved = false;
+    for (var k = 0; k < (steps || 1); k++) {
+      var i = state.carOrder.indexOf(name);
+      if (i <= 0) break;
+      var tmp = state.carOrder[i - 1];
+      state.carOrder[i - 1] = state.carOrder[i];
+      state.carOrder[i] = tmp;
+      moved = true;
+    }
+    if (moved) { renderConvoy(); renderRoster(); }
+    return moved;
   }
   function sortedGifters() {
     return Object.keys(state.gifters).sort(function (a, b) {
@@ -168,6 +170,15 @@ release:function(id){if(id&&api())api().release(id);}};})();
   // ------------------------------------------------------------ party / stages
   function addParty(points, why) {
     if (points <= 0 || state.finale) return;
+    // Depth vote modes: SERENADE sweetens gifts, PARADE boosts share/follow.
+    if (typeof D !== 'undefined' && D && D.mode === 'serenade' && why === 'gift') {
+      points += 2;
+      feed.push({ viewer: null, text: '🎻 SERENADE bonus +2 party!' });
+    } else if (typeof D !== 'undefined' && D && D.mode === 'parade' &&
+               (why === 'share' || why === 'follow')) {
+      points += 2;
+      feed.push({ viewer: null, text: '🎺 PARADE bonus +2 party!' });
+    }
     state.partyPoints += points;
     // Honk waves on 25/50/75% milestones of the current stage.
     [25, 50, 75].forEach(function (m) {
@@ -218,6 +229,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     renderHud(); save();
   }
   function newRoute() {
+    resetRouteDepth(); // depth: fresh fizz/vote/jam/escort/bouquet/shield each route (crew persists)
     state.finale = false;
     state.stageIndex = 0;
     state.partyPoints = 0;
@@ -322,9 +334,227 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (state.carOrder.length) feed.push({ viewer: null, text: '🚗 Convoy restored — ' + state.carOrder.length + ' cars on the road!' });
   }
 
+  /* ---- DEPTH PASS (bespoke wedding convoy): champagne FIZZ — POP calls
+     the bottle (+6 fizz, 5s per-viewer, joins the convoy) and normal
+     comments/likes/gifts/shares/follows also charge it; at 60-99 POP
+     bursts the cork (+4 party, honk wave, popper's car surges 2 spots
+     forward), at 100 unspent the bottle FIZZES OUT (-5 party). SERENADE
+     vs PARADE vote, first to 3, switchable, 45s (serenade: gifts +2
+     party; parade: share/follow +2 party and re-comments move 2 spots).
+     Periodic TRAFFIC JAM (also chat-summoned JAM once 3+ real cars roll)
+     vs DETOUR x3 distinct in 8s (+10 fizz) or the jam costs -5 party
+     and shuffles the front real car back 3 spots. ESCORT x3 comeback:
+     once 6+ real cars roll, the back 3 real cars leap to the front of
+     the convoy (+3 party), once per route. A GOLDEN BOUQUET to claim
+     (CATCH: decorated car to the front + shield vs the next fizz-out/jam
+     penalty) every 5 gifts. Convoy Crew XP ranks persisted in
+     localStorage. All depth words exact-match, no-op during the finale. ---- */
+  var CREW_KEY = '055-wedding-convoy-crew';
+  var D = { fizz: 0, pops: 0, fizzOuts: 0, fizzOutUntil: 0,
+    serenadeVotes: 0, paradeVotes: 0, mode: null, modeUntil: 0, voters: {},
+    jams: 0, lastJamAt: 0, hazardUntil: 0, detour: null, detourWins: 0, jamWins: 0,
+    nextJamAt: Date.now() + 50000, jamCallers: {},
+    escort: null, escortWins: 0, escortUsed: false,
+    goldenPending: 0, catches: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, popAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Guest', 'Usher', 'Attendant', 'Best Mate', 'Toastmaster'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' of the Convoy Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return !state.finale; }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '💐 The golden-bouquet shield absorbs the ' + reason + ' — the party rolls on!' });
+    renderDepth();
+    return true;
+  }
+  function loseParty(n) {
+    state.partyPoints = Math.max(0, state.partyPoints - n);
+    renderHud(); save();
+  }
+  function addFizz(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.fizz + n >= 100) {
+      D.fizz = 0; D.fizzOuts++; D.fizzOutUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🍾🫧 FIZZ-OUT! The champagne hit 100 unspent — foam everywhere!' });
+      burst('🫧', 8); TikLive.audio.thud();
+      if (!consumeShield('fizz-out')) {
+        loseParty(5);
+        feed.push({ viewer: null, text: '🫧 The convoy mops up — party meter -5!' });
+      }
+    } else D.fizz += n;
+    renderDepth();
+  }
+  function checkEscort() {
+    if (!depthActive() || D.escort || D.escortUsed || realCars().length < 6) return;
+    D.escort = { by: {}, count: 0 };
+    feed.push({ viewer: null, text: '🚗🚗🚗 The back of the convoy is stranded — chat: ESCORT x3 to bring the last 3 cars up front!' });
+    renderDepth();
+  }
+  function startJam(caller) {
+    var now = Date.now();
+    D.lastJamAt = now; D.hazardUntil = now + 8000; D.jams++;
+    D.nextJamAt = now + 60000;
+    D.detour = { by: {}, count: 0 };
+    if (caller) D.jamCallers[caller] = (D.jamCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🚦 TRAFFIC JAM ahead' + (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: DETOUR x3 in 8s or the convoy loses party and places!' });
+    burst('🚦', 6); TikLive.audio.thud();
+    renderDepth();
+  }
+  function resetRouteDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.fizz = 0; D.fizzOutUntil = 0;
+    D.serenadeVotes = 0; D.paradeVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.detour = null; D.nextJamAt = Date.now() + 50000;
+    D.escort = null; D.escortUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.popAt = {};
+  }
+  function resetDepthAll() {
+    resetRouteDepth();
+    D.pops = 0; D.fizzOuts = 0;
+    D.jams = 0; D.lastJamAt = 0; D.detourWins = 0; D.jamWins = 0; D.jamCallers = {};
+    D.escortWins = 0; D.catches = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { fizz: document.getElementById('d-fizz'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.fizzOutUntil) set(dEls.fizz, '🍾🫧 FIZZ-OUT!', 'd-bad');
+    else set(dEls.fizz, D.fizz >= 60 ? '🍾 POP ' + D.fizz + '!' : '🍾 fizz ' + D.fizz + '/60',
+      D.fizz >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🎻SERENADE ' + D.serenadeVotes + '·🎺PARADE ' + D.paradeVotes +
+      (D.mode === 'serenade' ? ' 🎻' : D.mode === 'parade' ? ' 🎺' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🚦 DETOUR ' + (D.detour ? D.detour.count : 0) + '/3', 'd-bad');
+    else if (D.escort) set(dEls.context, '🚗 ESCORT ' + D.escort.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '💐 CATCH ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '💐 bouquet shield up', 'd-ready');
+    else set(dEls.context, '💐 bouquet ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Convoy Crew XP', '');
+  }
+  // Depth words are exact-match only ("pop it" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '💬 reception in progress — hold that shout for the next route!' }); return; }
+    if (word === 'POP') {
+      if (D.fizz >= 60) {
+        D.fizz = 0; D.pops++; awardXP(ev.viewer, 10);
+        addCar(ev);
+        var surged = moveForward(name, 2);
+        honkWave('pop');
+        feed.push({ viewer: null, text: '🍾 POP! ' + name + ' pops the champagne — +4 party' +
+          (surged ? ', their car surges 2 spots forward!' : '!') });
+        burst('🍾', 7); TikLive.audio.fanfare();
+        addParty(4, 'pop');
+        checkEscort();
+      } else if (Date.now() - (D.popAt[name] || 0) >= 5000) {
+        D.popAt[name] = Date.now();
+        addCar(ev);
+        feed.push({ viewer: ev.viewer, text: '🍾 shakes the bottle — fizz ' + (D.fizz + 6) + '/60 (POP bursts at 60-99!)' });
+        addFizz(6);
+        checkEscort();
+      }
+    } else if (word === 'SERENADE' || word === 'PARADE') {
+      var side = word === 'SERENADE' ? 'serenade' : 'parade';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'serenade') D.serenadeVotes--; else if (prev === 'parade') D.paradeVotes--;
+        D.voters[name] = side;
+        if (side === 'serenade') D.serenadeVotes++; else D.paradeVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'serenade' ? '🎻 SERENADE' : '🎺 PARADE') +
+          ' — SERENADE ' + D.serenadeVotes + ' · PARADE ' + D.paradeVotes + ' (first to 3 sets the route vibe!)' });
+        if (D.serenadeVotes >= 3 || D.paradeVotes >= 3) {
+          D.mode = D.serenadeVotes >= 3 ? 'serenade' : 'parade';
+          D.modeUntil = Date.now() + 45000;
+          D.serenadeVotes = 0; D.paradeVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'serenade'
+            ? '🎻 SERENADE for 45s — every gift earns +2 bonus party!'
+            : '🎺 PARADE for 45s — share/follow +2 party, re-comments move 2 spots!' });
+          burst(D.mode === 'serenade' ? '🎻' : '🎺', 5); TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'JAM') {
+      if (realCars().length < 3)
+        feed.push({ viewer: ev.viewer, text: '🚦 the road is clear — get 3 real cars rolling first!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastJamAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🚦 traffic is flowing again — recharging!' });
+      else startJam(name);
+    } else if (word === 'DETOUR') {
+      if (Date.now() < D.hazardUntil && D.detour && !D.detour.by[name]) {
+        D.detour.by[name] = 1; D.detour.count++;
+        awardXP(ev.viewer, 5);
+        if (D.detour.count >= 3) {
+          D.hazardUntil = 0; D.detour = null; D.detourWins++;
+          feed.push({ viewer: null, text: '🛣️ DETOUR! The convoy slips down a side street — jam dodged, +10 fizz!' });
+          burst('🛣️', 5); TikLive.audio.pop();
+          addFizz(10);
+        } else feed.push({ viewer: ev.viewer, text: '🛣️ DETOUR ' + D.detour.count + '/3 — find another side street!' });
+      }
+    } else if (word === 'ESCORT') {
+      if (D.escort && !D.escort.by[name]) {
+        D.escort.by[name] = 1; D.escort.count++;
+        awardXP(ev.viewer, 10);
+        if (D.escort.count >= 3) {
+          D.escort = null; D.escortUsed = true; D.escortWins++;
+          var back = realCars().slice(-3);
+          state.carOrder = state.carOrder.filter(function (n) { return back.indexOf(n) < 0; });
+          state.carOrder = back.concat(state.carOrder);
+          feed.push({ viewer: null, text: '🚗💨 ESCORT! ' + back.join(', ') +
+            ' are escorted from the back to the front of the convoy — +3 party!' });
+          burst('🎉', 6); TikLive.audio.fanfare();
+          renderConvoy(); renderRoster();
+          addParty(3, 'escort');
+        } else feed.push({ viewer: ev.viewer, text: '🚗 ESCORT ' + D.escort.count + '/3 — escort the back cars up!' });
+      }
+    } else if (word === 'CATCH') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.catches++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        addCar(ev, { decorated: true });
+        state.carOrder = [name].concat(state.carOrder.filter(function (n) { return n !== name; }));
+        feed.push({ viewer: null, text: '💐 ' + name + ' CATCHES the golden bouquet — decorated car to the front + shield vs the next fizz-out/jam!' });
+        burst('💐', 7); TikLive.audio.chaChing();
+        renderConvoy(); renderRoster(); renderHud();
+        checkEscort();
+      }
+    }
+    renderDepth(); renderHud(); save();
+  }
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var word = String(ev.text || '').trim().toUpperCase();
+    if (['POP', 'SERENADE', 'PARADE', 'JAM', 'DETOUR', 'ESCORT', 'CATCH'].indexOf(word) >= 0) {
+      handleDepthWord(ev, word); return;
+    }
     var isJoin = true;
     if (SETTINGS.joinWords.length) {
       var words = String(ev.text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
@@ -337,16 +567,21 @@ release:function(id){if(id&&api())api().release(id);}};})();
       feed.push({ viewer: ev.viewer, text: '🚗 joined the convoy at #' + state.carOrder.length + '! 📯' });
       TikLive.audio.pop();
     } else if (cooldowns.check('comment:' + name, SETTINGS.commentCooldownMs)) {
-      if (moveForward(name)) {
+      if (moveForward(name, D.mode === 'parade' && depthActive() ? 2 : 1)) {
         feed.push({ viewer: ev.viewer, text: '🚗💨 moved forward in the convoy!' });
       }
     }
+    if (depthActive() && Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addFizz(3); // depth: comments charge fizz
+    }
+    checkEscort(); renderDepth();
     save();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
     likeMeter.add(n);
+    if (depthActive()) addFizz(Math.min(10, Math.floor(n / 20))); // depth: likes charge fizz
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
@@ -355,6 +590,18 @@ release:function(id){if(id&&api())api().release(id);}};})();
     celebrateQueue.push({
       run: function () {
         var name = ev.viewer.name;
+        if (depthActive()) { // depth: gifts charge fizz, earn XP, drop golden bouquets
+          var dtier = TikLive.tier(ev.coins);
+          if (dtier === 'large') { awardXP(ev.viewer, 20); addFizz(14); }
+          else if (dtier === 'medium') { awardXP(ev.viewer, 8); addFizz(10); }
+          else { awardXP(ev.viewer, 5); addFizz(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '💐 Every 5th gift tosses a GOLDEN BOUQUET — first CATCH takes the front + shield!' });
+          }
+          renderDepth();
+        }
         if (!state.gifters[name]) state.gifters[name] = { viewer: viewerObj(ev), coins: 0 };
         state.gifters[name].coins += ev.coins;
         state.gifters[name].viewer = viewerObj(ev);
@@ -375,6 +622,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
           TikLive.audio.fanfare();
         }
         addParty(SETTINGS.giftPartyPoints[tier], 'gift');
+        checkEscort(); renderDepth();
         renderLeaderboard(); renderHud(); save();
       }
     });
@@ -384,7 +632,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
     addCar(ev);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the convoy! +' + SETTINGS.sharePartyPoints + ' party 🎉' });
     TikLive.audio.pop();
+    if (depthActive()) { awardXP(ev.viewer, 3); addFizz(5); } // depth: shares charge fizz
     addParty(SETTINGS.sharePartyPoints, 'share');
+    checkEscort(); renderDepth();
     save();
   });
   TikLive.on('follow', function (ev) {
@@ -395,7 +645,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ? '➕ followed — car decorated with ribbons and balloons! 🎀🎈'
       : '➕ followed and joins with a decorated car! 🎀🎈' });
     TikLive.audio.pop();
+    if (depthActive()) { awardXP(ev.viewer, 5); addFizz(5); } // depth: follows charge fizz
     addParty(SETTINGS.followPartyPoints, 'follow');
+    checkEscort(); renderDepth();
     save();
   });
   TikLive.on('join', function (ev) {
@@ -409,6 +661,29 @@ release:function(id){if(id&&api())api().release(id);}};})();
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze finale timer
     if (state.finale && Date.now() >= state.finaleEndsAt) newRoute();
+    // depth: periodic traffic jam, hazard expiry, vibe expiry, escort watch
+    var now = Date.now();
+    if (depthActive() && realCars().length >= 3 &&
+        now >= D.nextJamAt && now >= D.hazardUntil && now - D.lastJamAt >= 20000) startJam(null);
+    if (D.detour && now >= D.hazardUntil) {
+      D.detour = null; D.jamWins++;
+      feed.push({ viewer: null, text: '🚦 The jam swallows the convoy — party -5, front car shuffled back!' });
+      TikLive.audio.thud();
+      if (!consumeShield('traffic jam')) {
+        loseParty(5);
+        var front = realCars()[0];
+        if (front) {
+          var fi = state.carOrder.indexOf(front);
+          state.carOrder = state.carOrder.filter(function (n) { return n !== front; });
+          state.carOrder.splice(Math.min(fi + 3, state.carOrder.length), 0, front);
+          renderConvoy(); renderRoster();
+        }
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkEscort();
+    renderDepth();
   }, 250);
   // Ambient drive: even an empty room slowly parties (house cars + bride/groom).
   setInterval(function () {
@@ -473,6 +748,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
     else if (emoji === '🎊' || emoji === '🎉') wcConfetti(38, false);
     else if (emoji === '💐') { wcConfetti(26, true); wcHearts(6, WCW / 2, 320); }
     else if (emoji === '📯') wcNotes(5);
+    else if (emoji === '🍾') { wcConfetti(34, false); wcHearts(6, WCW / 2, 320); }
+    else if (emoji === '🫧') wcConfetti(24, true);
+    else if (emoji === '🚦' || emoji === '🛣️') wcNotes(4);
   }
   var wcPillQ = [];
   function wcPill(x, y, text, gold, viewer) { wcPillQ.push([x, y, text, gold, viewer]); }
@@ -1014,7 +1292,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   SETTINGS.aiCars.forEach(function (name) {
     addCar({ viewer: { name: name, photoUrl: '' } }, { ai: true });
   });
-  renderConvoy(); renderRoster(); renderLeaderboard(); renderHud();
+  renderConvoy(); renderRoster(); renderLeaderboard(); renderHud(); renderDepth();
   feed.push({ viewer: null, text: '💒 The wedding convoy is rolling! Comment to join with your car! 🚗💨' });
 
   window.__tikliveDemoSequence = [
@@ -1056,7 +1334,24 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        fizz: D.fizz, pops: D.pops, fizzOuts: D.fizzOuts,
+        serenadeVotes: D.serenadeVotes, paradeVotes: D.paradeVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        jams: D.jams, jamActive: Date.now() < D.hazardUntil,
+        detour: D.detour ? D.detour.count : null,
+        detourWins: D.detourWins, jamWins: D.jamWins,
+        jamInMs: Math.max(0, D.nextJamAt - Date.now()),
+        topJamCaller: topOf(D.jamCallers, false),
+        escort: D.escort ? D.escort.count : null,
+        escortWins: D.escortWins, escortUsed: D.escortUsed,
+        goldenPending: D.goldenPending, catches: D.catches, giftsSeen: D.giftsSeen,
+        shield: D.shield, shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank, rankName: RANK_NAMES[D.crew[n].rank] }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1071,11 +1366,12 @@ release:function(id){if(id&&api())api().release(id);}};})();
       finaleEl.classList.add('hidden');
       wcParticles = []; wcFlash = {}; wcJoinAt = {}; wcPrevHonks = 0;
       cooldowns.reset();
+      resetDepthAll();
       store.clear();
       SETTINGS.aiCars.forEach(function (name) {
         addCar({ viewer: { name: name, photoUrl: '' } }, { ai: true });
       });
-      renderConvoy(); renderRoster(); renderLeaderboard(); renderHud();
+      renderConvoy(); renderRoster(); renderLeaderboard(); renderHud(); renderDepth();
     }
   });
 })();

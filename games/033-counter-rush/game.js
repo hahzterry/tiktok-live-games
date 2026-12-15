@@ -125,6 +125,100 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var cooldowns = TikLive.createCooldowns();
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
+  /* ---- DEPTH PASS: SIZZLE meter (chat SIZZLE at 60-99 = free sides for the
+     queue + cooking jump, 100 = burnt batch), EXPRESS/GOURMET kitchen vote,
+     periodic GREASE FLARE vs VENT x3, SECOND x3 comeback for stranded
+     unserved customers, GOLDEN TICKET every 5 gifts, Counter Crew XP ranks
+     persisted in localStorage ---- */
+  var D = { sizzle: 0, sizzleServices: 0, burntBatches: 0,
+    expressVotes: 0, gourmetVotes: 0, mode: null, voters: {},
+    flares: 0, lastFlareAt: 0, flareUntil: 0, nextFlareAt: Date.now() + 30000,
+    vent: null, ventWins: 0,
+    second: null, secondSaves: 0, secondUsed: false,
+    ticketsPending: 0, ticketsClaimed: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Counter Newbie', 'Counter Regular', 'Taste Tester', 'Sous Chef', 'Head Chef'];
+  var RANK_SHORT = ['Newbie', 'Regular', 'Taster', 'Sous', 'Head Chef'];
+  var CREW_KEY = SETTINGS.gameId + ':crew';
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { /* storage unavailable */ }
+  function saveCrew() {
+    try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) { /* storage unavailable */ }
+  }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function addSizzle(n) {
+    if (D.sizzle + n >= 100) { // gamble: SIZZLE at 60-99 or the batch burns
+      D.sizzle = 0; D.burntBatches++;
+      state.coins = Math.max(0, state.coins - 15);
+      state.cooks.forEach(function (cook) {
+        if (cook.state === 'cooking') cook.progress *= 0.5;
+      });
+      state.orders.forEach(function (o) { if (o.state === 'cooking') o.progress *= 0.5; });
+      feed.push({ viewer: null, text: '🔥 BURNT BATCH! The sizzle meter hit 100 unspent — till -15 coins, cooking orders knocked back half!' });
+      TikLive.audio.thud();
+    } else D.sizzle += n;
+  }
+  function triggerFlare(callerName) {
+    D.lastFlareAt = Date.now(); D.flareUntil = Date.now() + 15000;
+    D.nextFlareAt = Date.now() + 45000;
+    D.flares++; D.vent = { by: {}, count: 0 };
+    if (callerName) D.chaos[callerName] = (D.chaos[callerName] || 0) + 1;
+    feed.push({ viewer: null, text: '🧯 GREASE FLARE' + (callerName ? ' — ' + callerName + ' knocked the pan' : ' in the kitchen') +
+      '! Smoke slows the cooks to half speed — chat: VENT x3!' });
+    TikLive.audio.thud();
+  }
+  function checkSecond() {
+    if (!D.second && !D.secondUsed && waitingUnserved() >= 4) {
+      D.second = { by: {}, count: 0 };
+      feed.push({ viewer: null, text: '🍽️ Customers are stranded unserved — chat: SECOND x3 for a SECOND HELPING rescue (front of queue + free order)!' });
+    }
+  }
+  function resetDepthShift() {
+    D.sizzle = 0; D.expressVotes = 0; D.gourmetVotes = 0; D.mode = null; D.voters = {};
+    D.flareUntil = 0; D.vent = null; D.nextFlareAt = Date.now() + 30000;
+    D.second = null; D.secondUsed = false;
+  }
+  function resetDepthAll() {
+    resetDepthShift();
+    D.sizzleServices = 0; D.burntBatches = 0; D.flares = 0; D.lastFlareAt = 0;
+    D.ventWins = 0; D.secondSaves = 0;
+    D.ticketsPending = 0; D.ticketsClaimed = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) { /* storage unavailable */ }
+  }
+  var dEls = { sizzle: document.getElementById('d-sizzle'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.sizzle, D.sizzle >= 60 ? '🔥 SIZZLE ' + D.sizzle + '!' : '🔥 sizzle ' + D.sizzle + '/60',
+      D.sizzle >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️EXPRESS ' + D.expressVotes + '·GOURMET ' + D.gourmetVotes +
+      (D.mode === 'express' ? ' ⚡' : D.mode === 'gourmet' ? ' 👨‍🍳' : ''), D.mode ? 'd-ready' : '');
+    if (D.second) set(dEls.context, '🍽️ SECOND ' + D.second.count + '/3!', 'd-bad');
+    else if (Date.now() < D.flareUntil) set(dEls.context,
+      '🧯 VENT ' + (D.vent ? D.vent.count : 0) + '/3', 'd-bad');
+    else if (D.ticketsPending > 0) set(dEls.context, '🎟️ TICKET ×' + D.ticketsPending + '!', 'd-ready');
+    else set(dEls.context, '🎟️ ticket ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Counter Crew XP', '');
+  }
 
   var canvas = document.getElementById('cr-canvas');
   var ctx = canvas.getContext('2d');
@@ -157,7 +251,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     return state.shiftActive ? 1 - Math.max(0, state.shiftEndsAt - Date.now()) / SETTINGS.shiftLengthMs : 1;
   }
   function rushActive() { return Date.now() < state.rushUntil; }
-  function cookSpeed() { return rushActive() ? SETTINGS.rushSpeedMultiplier : 1; }
+  function cookSpeed() {
+    var mult = rushActive() ? SETTINGS.rushSpeedMultiplier : 1;
+    if (D.mode === 'express') mult *= 1.4;       // EXPRESS vote: faster, plainer
+    else if (D.mode === 'gourmet') mult *= 0.75; // GOURMET vote: slower, richer
+    if (Date.now() < D.flareUntil) mult *= 0.5;  // grease-flare smoke
+    return mult;
+  }
   function cookTimeFor(tier) {
     return tier === 'large' ? SETTINGS.cookTimeFeastMs
       : tier === 'medium' ? SETTINGS.cookTimeComboMs : SETTINGS.cookTimeSimpleMs;
@@ -192,18 +292,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       return !state.orders.some(function (o) { return o.viewer === n && (o.state === 'cooking' || o.state === 'waiting'); });
     }).length;
   }
-  function placeOrder(viewer, tier, coins, gifterName) {
+  function placeOrder(viewer, tier, coins, gifterName, free) {
     var menu = theme().menu[tier];
     var ticket = {
       id: state.nextOrderId++,
       viewer: viewer.name, photoUrl: viewer.photoUrl || '',
       tier: tier, items: menu.items.slice(), label: menu.label,
-      coins: menu.coins, state: 'waiting', progress: 0,
+      coins: free ? 0 : menu.coins, state: 'waiting', progress: 0,
       placedAt: Date.now(), cookTimeMs: cookTimeFor(tier),
       gifter: gifterName || viewer.name
     };
     // Top-customer credit goes to whoever paid for the order.
-    state.topCustomerCoins[ticket.gifter] = (state.topCustomerCoins[ticket.gifter] || 0) + menu.coins;
+    if (!free) state.topCustomerCoins[ticket.gifter] = (state.topCustomerCoins[ticket.gifter] || 0) + menu.coins;
     if (state.orders.length < SETTINGS.orderRailCap) {
       state.orders.push(ticket);
       feed.push({ viewer: viewer, text: '🎫 Order #' + ticket.id + ' on the rail: ' + ticket.label + ' (' + tier + ') — ' + ticket.items.join(' + ') });
@@ -227,7 +327,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function serveOrder(cook, order) {
     var waitMs = Date.now() - order.placedAt;
     var stars = starsForWait(waitMs);
-    state.coins += order.coins;
+    var payCoins = order.coins;
+    if (D.mode === 'gourmet') { payCoins = Math.round(order.coins * 1.5); stars += 1; }
+    else if (D.mode === 'express') { stars = Math.max(1, stars - 1); }
+    state.coins += payCoins;
     state.stars += stars;
     state.ordersCompleted++;
     if (state.fastestOrderMs == null || waitMs < state.fastestOrderMs) {
@@ -240,12 +343,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var qi = state.queue.indexOf(order.viewer);
     if (qi !== -1) state.queue.splice(qi, 1);
     state.orders.splice(state.orders.indexOf(order), 1);
-    feed.push({ viewer: { name: order.viewer, photoUrl: order.photoUrl }, text: '🍽️ Order #' + order.id + ' served! ' + order.label + ' +' + order.coins + ' coins, ' + stars + '⭐ (' + Math.round(waitMs / 1000) + 's wait)' });
+    feed.push({ viewer: { name: order.viewer, photoUrl: order.photoUrl }, text: '🍽️ Order #' + order.id + ' served! ' + order.label + ' +' + payCoins + ' coins, ' + stars + '⭐ (' + Math.round(waitMs / 1000) + 's wait)' });
     TikLive.audio.chaChing();
     var sp2 = queuePos(Math.max(0, Math.min(11, qi)));
     fxBurst(sp2.x, sp2.feet - 170 * sp2.s, 16, ['#f472b6', '#ef4444', '#fda4af'], 'heart', 150);
     fxBurst(540, 500, 14, ['#facc15'], 'coin', 170);
-    fxText(sp2.x, sp2.feet - 250 * sp2.s, '+' + order.coins + ' 🪙  ' + stars + '⭐', '#fde68a', 38);
+    fxText(sp2.x, sp2.feet - 250 * sp2.s, '+' + payCoins + ' 🪙  ' + stars + '⭐', '#fde68a', 38);
     promoteWaitingOrders();
     renderHud(); renderRail(); save();
   }
@@ -326,6 +429,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.orders = [];
     state.waitingOrders = [];
     state.overwhelmed = false;
+    resetDepthShift();
+    lastNpcCustomer = Date.now();
     state.cooks.forEach(function (c) { c.state = 'idle'; c.orderId = null; c.progress = 0; c.tx = null; c.ty = null; });
     themeNameEl.textContent = theme().emoji + ' ' + theme().name;
     feed.push({ viewer: null, text: '🌅 Shift ' + state.shift + ' starts at the ' + theme().name + '! Comment anything to join the queue.' });
@@ -344,6 +449,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     rushFillEl.style.width = Math.min(100, state.rushEnergy) + '%';
     rushValEl.textContent = Math.round(state.rushEnergy) + ' / ' + SETTINGS.rushThreshold;
     shiftFillEl.style.width = Math.round(shiftProgress() * 100) + '%';
+    renderDepth();
   }
   function renderRail() {
     railCountEl.textContent = '(' + state.orders.length + '/' + SETTINGS.orderRailCap + ' on rail' +
@@ -989,6 +1095,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       pill('No customers in line — comment anything to join the queue!', 540, 800, 30, 'rgba(28,10,2,.78)', '#fff');
       drawDish(540, 920, 1.5, 'large');
     }
+    // Depth event banners (visible even when the strip chip is covered).
+    if (Date.now() < D.flareUntil) {
+      pill('🧯 GREASE FLARE — chat VENT ×3! (' + (D.vent ? D.vent.count : 0) + '/3)', 540, 402, 30, '#b91c1c', '#fff');
+    }
+    if (D.second) {
+      pill('🍽️ SECOND ×3 rescues the stranded! (' + D.second.count + '/3)', 540, 640, 30, '#7c2d12', '#fde68a');
+    }
     // Rush banner + frame glow.
     if (rushActive()) {
       var pulse = 0.65 + 0.35 * Math.sin(now / 160);
@@ -1032,10 +1145,102 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!state.shiftActive) return;
     state.rushEnergy += batch * SETTINGS.rushEnergyPerLike;
     if (state.rushEnergy >= SETTINGS.rushThreshold) triggerRush();
+    addSizzle(Math.min(25, Math.floor(batch / 10))); // likes heat the sizzle meter
     renderHud(); save();
   });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var name = ev.viewer.name;
+    var word = String(ev.text || '').trim().toUpperCase();
+    if (word === 'SIZZLE' || word === 'EXPRESS' || word === 'GOURMET' || word === 'FLARE' ||
+        word === 'VENT' || word === 'SECOND' || word === 'TICKET') {
+      if (word === 'SIZZLE') {
+        if (D.sizzle < 60) feed.push({ viewer: ev.viewer, text: '🔥 sizzle at ' + D.sizzle + '/60 — comments, likes and gifts heat it up!' });
+        else {
+          D.sizzle = 0; D.sizzleServices++; awardXP(ev.viewer, 10);
+          var sides = state.queue.length * 5;
+          state.coins += sides;
+          state.cooks.forEach(function (cook) {
+            if (cook.state === 'cooking') cook.progress = Math.min(0.99, cook.progress + 0.4);
+          });
+          state.orders.forEach(function (o) {
+            if (o.state === 'cooking') o.progress = Math.min(0.99, o.progress + 0.4);
+          });
+          feed.push({ viewer: null, text: '🔥 SIZZLE SERVICE! ' + name + ' called it — free sides for the queue (+' + sides + ' coins), cooking orders jump ahead!' });
+          TikLive.audio.fanfare();
+          fxText(540, 250, '🔥 SIZZLE SERVICE! 🔥', '#fb923c', 44);
+        }
+      } else if (word === 'EXPRESS' || word === 'GOURMET') {
+        var side = word === 'EXPRESS' ? 'express' : 'gourmet';
+        var prev = D.voters[name];
+        if (prev !== side) {
+          if (prev === 'express') D.expressVotes--; else if (prev === 'gourmet') D.gourmetVotes--;
+          D.voters[name] = side;
+          if (side === 'express') D.expressVotes++; else D.gourmetVotes++;
+          if (!prev) awardXP(ev.viewer, 2);
+          D.mode = D.expressVotes > D.gourmetVotes ? 'express'
+            : D.gourmetVotes > D.expressVotes ? 'gourmet' : null;
+          feed.push({ viewer: ev.viewer, text: (side === 'express' ? '⚡ EXPRESS' : '👨‍🍳 GOURMET') +
+            ' vote — EXPRESS ' + D.expressVotes + ' · GOURMET ' + D.gourmetVotes +
+            (D.mode === 'express' ? ' (cooks 1.4× faster, -1⭐)' : D.mode === 'gourmet' ? ' (cooks slower, +50% coins, +1⭐)' : ' (tied — house style)') });
+        }
+      } else if (word === 'FLARE') {
+        if (Date.now() < D.flareUntil || Date.now() - D.lastFlareAt < 20000) {
+          feed.push({ viewer: ev.viewer, text: '🧯 the kitchen needs a breather — flare recharging!' });
+        } else triggerFlare(name);
+      } else if (word === 'VENT') {
+        if (Date.now() < D.flareUntil && D.vent && !D.vent.by[name]) {
+          D.vent.by[name] = 1; D.vent.count++;
+          awardXP(ev.viewer, 5);
+          if (D.vent.count >= 3) {
+            D.flareUntil = 0; D.vent = null; D.ventWins++;
+            state.coins += 10;
+            feed.push({ viewer: null, text: '🧯 VENT CREW clears the smoke — cooks back to full speed, +10 coins saved batch!' });
+            TikLive.audio.pop();
+          } else feed.push({ viewer: ev.viewer, text: '🧯 VENT ' + D.vent.count + '/3 — keep fanning!' });
+        }
+      } else if (word === 'SECOND') {
+        if (D.second && !D.second.by[name]) {
+          D.second.by[name] = 1; D.second.count++;
+          awardXP(ev.viewer, 10);
+          if (D.second.count >= 3) {
+            D.second = null; D.secondSaves++; D.secondUsed = true;
+            var stranded = state.queue.filter(function (n) {
+              var c = state.customers[n];
+              return c && !c.served && !state.orders.some(function (o) {
+                return o.viewer === n && (o.state === 'cooking' || o.state === 'waiting');
+              });
+            }).sort(function (a, b) {
+              return state.customers[a].joinedAt - state.customers[b].joinedAt;
+            }).slice(0, 3);
+            state.queue = stranded.concat(state.queue.filter(function (n) {
+              return stranded.indexOf(n) === -1;
+            }));
+            stranded.forEach(function (n) {
+              placeOrder({ name: n, photoUrl: state.customers[n].photoUrl || '' },
+                'small', 0, 'SECOND HELPING', true);
+            });
+            feed.push({ viewer: null, text: '🍽️ SECOND HELPING! ' + stranded.join(', ') +
+              ' jump to the front with a free order each!' });
+            TikLive.audio.fanfare();
+          } else feed.push({ viewer: ev.viewer, text: '🍽️ SECOND ' + D.second.count + '/3 — more voices for the stranded!' });
+        }
+      } else if (word === 'TICKET') {
+        if (D.ticketsPending > 0) {
+          D.ticketsPending--; D.ticketsClaimed++;
+          state.coins += 30;
+          awardXP(ev.viewer, 15);
+          if (!state.customers[name]) joinQueue(ev.viewer, false);
+          var qi = state.queue.indexOf(name);
+          if (qi > 0) { state.queue.splice(qi, 1); state.queue.unshift(name); }
+          feed.push({ viewer: ev.viewer, text: '🎟️ ' + name + ' claimed the GOLDEN TICKET — +30 coins and straight to the FRONT of the queue!' });
+          TikLive.audio.chaChing();
+        }
+      }
+      renderHud(); renderRail(); save();
+      return;
+    }
+    if (cooldowns.check('sizzle:' + name, 5000)) { awardXP(ev.viewer, 1); addSizzle(3); }
     var isOrderWord = /\border\b/i.test(ev.text || '');
     var c = state.customers[ev.viewer.name];
     if (!c) {
@@ -1059,6 +1264,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addSizzle(18); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addSizzle(12); }
+    else { awardXP(ev.viewer, 5); addSizzle(8); }
+    if (state.totalGifts % 5 === 0 && D.ticketsPending < 3) {
+      D.ticketsPending++;
+      feed.push({ viewer: null, text: '🎟️ Every 5th gift drops a GOLDEN TICKET — first TICKET claims +30 coins and the front of the queue!' });
+    }
+    renderDepth();
     queueFx.push({
       run: function () {
         if (!state.shiftActive) {
@@ -1089,6 +1302,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addSizzle(5);
     npcCounter++;
     var npcName = 'NPC Guest ' + npcCounter;
     joinQueue({ name: npcName, photoUrl: '' }, true);
@@ -1097,6 +1311,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addSizzle(8);
     var c = state.customers[ev.viewer.name];
     if (!c) {
       c = joinQueue(ev.viewer, false);
@@ -1131,6 +1346,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var dt = Math.min(1, (now - lastTick) / 1000);
     lastTick = now;
     if (!state.shiftActive) { renderHud(); return; }
+    // Periodic grease flare; smoke clears on VENT x3 or blows over.
+    if (now >= D.nextFlareAt && now >= D.flareUntil) triggerFlare(null);
+    else if (D.vent && now >= D.flareUntil) {
+      D.vent = null;
+      feed.push({ viewer: null, text: '🧯 The flare smoke finally blew over on its own.' });
+    }
+    checkSecond();
     // Cooks: take the next waiting ticket, walk to a station, cook, serve.
     state.cooks.forEach(function (cook, ci) {
       var stationX = ci === 0 ? 200 : 880;
@@ -1221,7 +1443,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         fastestOrderBy: state.fastestOrderBy,
         totalComments: state.totalComments, totalLikes: state.totalLikes,
         totalGifts: state.totalGifts, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        queueNames: state.queue.slice(),
+        sizzle: D.sizzle, sizzleServices: D.sizzleServices, burntBatches: D.burntBatches,
+        expressVotes: D.expressVotes, gourmetVotes: D.gourmetVotes, mode: D.mode,
+        cookSpeedMult: Math.round(cookSpeed() * 100) / 100,
+        flares: D.flares, flareActive: Date.now() < D.flareUntil,
+        vent: D.vent ? D.vent.count : 0, ventWins: D.ventWins,
+        second: D.second ? D.second.count : null, secondSaves: D.secondSaves,
+        ticketsPending: D.ticketsPending, ticketsClaimed: D.ticketsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1249,6 +1485,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalShares = 0;
       state.totalFollows = 0;
       state.cooks.forEach(function (c) { c.state = 'idle'; c.orderId = null; c.progress = 0; c.tx = null; c.ty = null; });
+      resetDepthAll();
+      lastNpcCustomer = Date.now();
+      cooldowns.reset();
       resultOverlayEl.classList.add('hidden');
       store.clear();
       renderHud(); renderRail();
@@ -1270,12 +1509,22 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   combo: '🍟 ORDER RUSH', scale: [587,659,740,880,988,1175,1319,1568], leaderVerb: 'is top customer',
   labels: { like: 'RUSH ENERGY', share: '🔁 NEW CUSTOMER', follow: '➕ FRONT OF QUEUE',
     giftSmall: '🧾 ORDER IN!', giftMedium: '🍔 COMBO ORDER!', giftLarge: '🍽️ FEAST — TRIPLE PAY!' },
-  prompts: ['💬 Comment to join the queue!', '🎁 Gift = place an order on the rail!',
-    '❤️ 100 likes = RUSH MODE, cooks 2x faster!', '🔁 Share brings a new customer in'],
+  prompts: ['🔥 SIZZLE 60+ · EXPRESS/GOURMET · VENT ×3',
+    '💬 Comment to join the queue!', '🎁 Gift = place an order on the rail!',
+    '❤️ 100 likes = RUSH MODE, cooks 2x faster!',
+    '🍽️ SECOND ×3 rescues stranded · 🎟️ TICKET = +30'],
   attract: ['💬 Comment anything to join the queue', '🎁 Gifts become orders the cooks make live',
     '❤️ Likes charge RUSH MODE — 2x cooking speed', '⭐ Fast service earns stars before the shift ends'],
   focal: function (ev) { return ev.type === 'gift' ? [0.5, 0.4] : [0.5, 0.68]; },
-  commentLabel: function (ev) { return '🧍 IN THE QUEUE'; },
+  commentLabel: function (ev) { var w = String(ev.text || '').trim().toUpperCase();
+    if (w === 'SIZZLE') return '🔥 SIZZLE!';
+    if (w === 'EXPRESS') return '⚡ EXPRESS VOTE';
+    if (w === 'GOURMET') return '👨‍🍳 GOURMET VOTE';
+    if (w === 'FLARE') return '🧯 GREASE FLARE!';
+    if (w === 'VENT') return '🧯 VENT!';
+    if (w === 'SECOND') return '🍽️ SECOND HELPING!';
+    if (w === 'TICKET') return '🎟️ GOLDEN TICKET!';
+    return '🧍 IN THE QUEUE'; },
   hero: function (s) { return { v: s.coins, danger: s.queue >= 9,
     sub: 'Serve the queue before the shift ends!' }; }, // pass7
   leader: function (s) { return s.topCustomer ? '@' + s.topCustomer : null; },

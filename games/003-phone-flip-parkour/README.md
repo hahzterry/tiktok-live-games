@@ -28,6 +28,26 @@ to Course 1.
 - **Disconnect**: the phone freezes; it resumes on reconnect. Progress
   (best time, wins, falls, resets) persists for 5 minutes.
 
+## Depth systems (chat-driven, defaults unchanged until chat acts)
+
+- **FLIP** 🌀: comment `FLIP` — the phone backflips for −6% battery
+  (3 s cooldown, needs >6%). +10 style on a platform; flipping over a gap
+  (or landing a gap mid-flip) is a GAP FLIP: +12% battery, +40 style.
+  Style milestones (100/250/500/1000) pay +10% battery. Near misses and
+  course clears also add style.
+- **Drive modes**: comment `ECO` / `SPORT` / `NORMAL` — 3 distinct votes
+  switch mode. ECO = 135 px/s, drain 1.1%/s (barely clears gaps);
+  SPORT = 215 px/s, drain 3.6%/s; NORMAL = the original 150 / 2.
+  Low battery (<20%) still caps speed at 90 in every mode.
+- **GUARD** 🛡️: 5 distinct viewers comment `GUARD` to arm a block —
+  the next large-gift RESET is blocked once (guard consumed, reset
+  cooldown untouched), then chat can re-guard.
+- **CO-PILOT** 🧭: the viewer with the most winning-side steers
+  (minimum 3, strictly ahead) becomes co-pilot; their LEFT/RIGHT vote
+  counts double until someone out-steers them.
+- **Clean-jump streak** 🦘: landing each gap without falling pays
+  +2% battery × streak (cap +6) and +15 style; a fall resets the streak.
+
 ## Note on the gift mapping
 
 The source prompt gives the large gift two jobs at once: the help table says

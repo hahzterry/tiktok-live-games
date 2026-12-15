@@ -159,3 +159,24 @@
 /* PASS13: footer prompt lifted clear of chat zone + action rail */
 #stage #wc-bottom{translate:0 -490px;width:76%;margin-right:auto;position:relative;z-index:30;pointer-events:none}
 
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 951px; header tightened to reclaim the footprint) */
+#depth-strip{position:relative;z-index:10000;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#14532d,#166534);
+  border:3px solid rgba(253,224,71,.95);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fef9c3;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fde68a;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#wc-header{padding-top:14px}
+#wc-title{font-size:50px;line-height:1.05}
+#wc-subtitle{font-size:23px}
+#wc-hud{margin-top:4px}
+.wc-hud-box{padding:3px 12px}
+.wc-hud-k{font-size:16px}
+.wc-hud-v{font-size:27px;line-height:1.1}
+#wc-progress{margin-top:2px}

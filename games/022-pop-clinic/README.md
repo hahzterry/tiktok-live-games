@@ -12,8 +12,9 @@ drawn, stream-safe close-up, never medical footage.
   (random), large = tick.
 - **❤️ Likes** — power the next squeeze: batched likes add pressure to
   the active spot.
-- **💬 Comment** — your name appears in the waiting-room ticker; no
-  gameplay effect.
+- **💬 Comment** — your name appears in the waiting-room ticker.
+  Exact-word commands work too: **SQUEEZE**, **NEXT**, **GENTLE**,
+  **HARD**, **CREAM** (see Depth pass below).
 - **➕ Follow** — a small spot (pimple) with your name.
 - **🔁 Share** — a ⭐ priority spot, auto-selected and popped next.
 
@@ -27,6 +28,26 @@ the skin clears → new gifts plant fresh spots. Endless session with a
 "spots popped tonight" counter and a clear-board celebration when the
 count hits zero. Optional timed mode (`SETTINGS.timedMode = true`):
 3-minute rounds with a popped-count score.
+
+## Depth pass (chat-driven clinic)
+
+- **💬 SQUEEZE** — chat squeezes the active spot (+10 GENTLE / +22 HARD,
+  1.5s per-viewer cooldown; auto-triages the oldest spot if none is
+  active). Landing the pop when the spot was already ripe (60%+ GENTLE,
+  85%+ HARD) is a **🎯 PERFECT POP** (+15 XP to the finisher).
+- **💬 NEXT** — triage: cycles the active spot to the next patient.
+- **🤲 GENTLE / 💪 HARD vote** — leading style sets squeeze power and the
+  perfect window (tie = GENTLE: weaker squeeze, wider window).
+- **🧴 BREAKOUT + CREAM comeback** — 8+ spots on screen = breakout;
+  3 distinct viewers commenting **CREAM** fire a soothing wave
+  (+35 pressure on every spot), then a 30s grace before it can re-arm.
+- **👑 MEGA cyst** — every 10th gift plants a boss spot (size 1.5,
+  threshold ×2.2, auto-selected); popping it pays the owner +15 XP.
+- **🩺 Staff ranks** — XP for helping (gift 5/10/20 by tier, squeeze,
+  cream, votes, follow/share, spot popped): Intern → Nurse → Doctor →
+  Surgeon → Chief of Pops. One compact strip under the hero shows
+  breakout / squeeze+vote / mega countdown / top staff; the CTA line
+  contextualises the next command. Proof: `node tests/depth-022.mjs`.
 
 ## Tools
 

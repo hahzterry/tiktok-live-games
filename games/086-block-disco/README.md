@@ -80,6 +80,40 @@ chips, top seat-holders leaderboard and the party feed.
 - The dethroned king drops to a VIP table. The sitting king
   gifting again tops up their throne value.
 
+## Depth pass (chat systems, both modes)
+
+One 48px strip under the header; depth state carries across the
+voxel/club switch. Depth words are exact-match and intercepted
+before the any-comment join, so they never join or bust a move as
+a normal comment (only a successful SOLO/BALL claim itself puts
+its claimer on the floor).
+
+- **🔊 Bass charge / 🔦 SOLO** — separate from party energy.
+  SOLO pumps +6 (5s per viewer); chat +3 (5s gate), likes +1 per
+  20, gifts +6/+10/+14 by tier, share/follow +5. At 60–99 SOLO
+  claims a spotlight solo: front row (stool/VIP/throne seats are
+  never demoted), glow, 10s dance, +15 party energy toward THE
+  DROP. At 100 unspent: speaker feedback, energy −15 (floor 0),
+  every dancer stumbles.
+- **🔦 LASER vs 🪩 MIRROR vote** — first to 3 distinct voters,
+  switchable, 45s. Laser: every party-energy gain +50% (rounded
+  up). Mirror: dance durations double, follows also glow.
+- **⚡ Power flicker vs RESET x3** — 3 distinct FLICKER chants
+  (or periodic, crew 3+) vs RESET x3 distinct in 8s (+10 bass);
+  expiry bites energy −12 / bass −15 (floors 0) and stumbles
+  the floor.
+- **🙌 LIFT x3 comeback** — with 6+ dancers and someone seated
+  stool+, the earliest human stuck floor-seat in the back rows
+  is lifted to the glowing front row (+10 energy); once until
+  THE DROP re-arms it (or 90s pass).
+- **🪩 Golden disco ball** — every 5 gifts; BALL claims front
+  glow +12 energy and a shield vs the next feedback/flicker.
+- **🏆 Disco Crew XP** — ranks Wallflower → Disco Legend,
+  persisted in localStorage.
+
+Proof: `node tests/depth-086.mjs` (52 checks), screenshots
+`tests/screenshots/depth/086-*.png`.
+
 ## Edge cases
 
 - **Empty room** — AI dancers (🤖) fill the floor and energy

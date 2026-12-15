@@ -51,8 +51,63 @@
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
   var feed = TikLive.feed(5);
+
+  /* ---- DEPTH PASS: BOUNCE trampoline charge, LEAP/CREEP vote, HUSH chaos
+     vs ENCORE x3, NET x3 fall rescue, PRIZE per 5 gifts, Circus Crew XP ---- */
+  var D = { bounce: 0, bounces: 0, pops: 0,
+    leapVotes: 0, creepVotes: 0, mode: null, voters: {},
+    hushActive: false, encore: null, encoreWins: 0, hushCommands: 0, lastHushAt: 0,
+    net: null, netSaves: 0, prizePending: 0, prizesClaimed: 0,
+    applause: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Roustabout', 'Juggler', 'Acrobat', 'Ringmaster', 'Big Top Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addBounce(n) {
+    if (D.bounce + n >= 100) { // gamble: BOUNCE at 60-99 or the drumskin pops
+      D.bounce = 0; D.pops++;
+      state.drumIndex = Math.max(0, state.drumIndex - 1);
+      D.applause = Math.max(0, D.applause - 10);
+      feed.push({ viewer: null, text: '🥁💥 DRUMSKIN POP! Charge hit 100 unspent — knocked back a drum!' });
+      TikLive.audio.beep(140, 350);
+    } else D.bounce += n;
+    renderDepth();
+  }
+  var dEls = { bounce: document.getElementById('d-bounce'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.bounce, D.bounce >= 60 ? '🤸 BOUNCE ' + D.bounce + '!' : '🤸 bounce ' + D.bounce + '/60',
+      D.bounce >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️LEAP ' + D.leapVotes + '·CREEP ' + D.creepVotes +
+      (D.mode === 'leap' ? ' 🔥' : D.mode === 'creep' ? ' 🐢' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.net) set(dEls.context, '🕸️ NET ' + D.net.count + '/3!', 'd-bad');
+    else if (D.hushActive) set(dEls.context,
+      '🤫 ENCORE ' + (D.encore ? D.encore.count : 0) + '/3', 'd-bad');
+    else if (D.prizePending > 0) set(dEls.context, '🎁 PRIZE ×' + D.prizePending + '!', 'd-ready');
+    else set(dEls.context, '🎁 prize ' + (state.totalGifts % 5) + '/5·👏' + Math.round(D.applause), '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Big Top ', '') + '·' + top.v + 'XP'
+      : '🏆 Crew XP', '');
+  }
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
+    addBounce(Math.min(25, Math.floor(batch / 10))); // likes pump the trampoline
     if (state.musicPlaying) {
       state.musicMeter = Math.min(SETTINGS.musicMeterTarget, state.musicMeter + batch * SETTINGS.likeMeterValue * 0.2);
     } else {
@@ -156,6 +211,7 @@
     } else {
       clownEl.classList.add('hidden');
     }
+    renderDepth();
     meterFillEl.style.width = Math.min(100, (state.musicMeter / SETTINGS.musicMeterTarget) * 100) + '%';
     renderDrums();
     playerEl.style.bottom = (150 + state.drumIndex * 0) + 'px';
@@ -225,6 +281,7 @@
     state.clownRemainingMs = 0;
     state.musicMeter = 0;
     state.musicRestarts++;
+    D.hushActive = false; D.encore = null; // band back = hush broken
     startBand();
     TikLive.audio.fanfare();
     statusEl.textContent = '🎵 The band plays on! (' + reason + ')';
@@ -245,6 +302,10 @@
     TikLive.audio.sad();
     statusEl.textContent = '💥 ' + reason + ' Lives left: ' + state.lives;
     feed.push({ viewer: null, text: '💥 ' + reason + ' (' + state.lives + ' lives left)' });
+    if (state.lives > 0) { // comeback: NET x3 within 10s restores life + drum
+      D.net = { by: {}, count: 0, until: Date.now() + 10000 };
+      feed.push({ viewer: null, text: '🕸️ SAFETY NET! 3 viewers type NET to haul them back (+1 life, +1 drum)!' });
+    } else D.net = null;
     if (state.lives <= 0) {
       showOverlay('🤡', 'RUN OVER', 'The clown wins this run. The drums reset — go again!', 4500);
       state.lives = SETTINGS.livesPerRun;
@@ -260,11 +321,13 @@
   function jump() {
     if (!TikLive.isConnected()) return;
     if (state.drumIndex >= state.drumsTotal) return;
-    if (!state.musicPlaying && Math.random() < SETTINGS.slipChanceStopped) {
+    var slip = SETTINGS.slipChanceStopped * (D.mode === 'leap' ? 1.6 : D.mode === 'creep' ? 0.4 : 1);
+    if (!state.musicPlaying && Math.random() < slip) {
       loseLife('You slipped on a silent drum!');
       return;
     }
     state.drumIndex++;
+    D.applause += D.mode === 'leap' ? 10 : D.mode === 'creep' ? 2 : 5;
     boing();
     playerEl.classList.remove('jumping');
     void playerEl.offsetWidth; // restart the jump animation
@@ -292,17 +355,25 @@
   TikLive.on('gift', function (ev) {
     lastActor = ev.viewer;
     state.totalGifts++;
+    if (state.totalGifts % 5 === 0) { D.prizePending++;
+      feed.push({ viewer: null, text: '🎁 PRIZE DRUM dropped (every 5 gifts) — type PRIZE to claim!' }); }
     if (!state.musicPlaying) {
       // Any gift while the music is stopped restarts it; larger gifts banish the clown longer.
       if (ev.tier === 'large') state.banishedUntil = Date.now() + SETTINGS.banishBonusMs + 10000;
       else if (ev.tier === 'medium') state.banishedUntil = Date.now() + SETTINGS.banishBonusMs;
       feed.push({ viewer: ev.viewer, text: '🎁 sent a gift — the band restarts!' });
+      awardXP(ev.viewer, ev.tier === 'large' ? 20 : ev.tier === 'medium' ? 10 : 5);
+      addBounce(8);
       restartMusic(ev.viewer.name + ' gifted the band back');
       return;
     }
     if ((ev.coins || 0) >= SETTINGS.musicStopMinCoins) {
-      stopMusic(ev.viewer);
+      if (stopMusic(ev.viewer)) {
+        D.chaos[ev.viewer.name] = (D.chaos[ev.viewer.name] || 0) + 1;
+        awardXP(ev.viewer, 3); addBounce(4);
+      }
     } else {
+      awardXP(ev.viewer, 5); addBounce(8);
       state.musicMeter = Math.min(SETTINGS.musicMeterTarget, state.musicMeter + 2);
       feed.push({ viewer: ev.viewer, text: '🎁 sent a small gift — thank you! (+2 music meter)' });
       render();
@@ -311,6 +382,85 @@
   TikLive.on('like', function (ev) { lastActor = ev.viewer; likeMeter.add(ev.count || 1); });
   TikLive.on('comment', function (ev) {
     lastActor = ev.viewer;
+    var cmd = (ev.text || '').trim().toLowerCase();
+    var name = ev.viewer && ev.viewer.name;
+    if (cmd === 'bounce') {
+      if (D.bounce < 60) feed.push({ viewer: ev.viewer, text: '🤸 bounce at ' + D.bounce + '/60 — likes, comments and gifts pump it up!' });
+      else {
+        D.bounce = 0; D.bounces++; D.applause += 10;
+        state.drumIndex = Math.min(state.drumsTotal - 1, state.drumIndex + 2);
+        if (state.clownActive) state.clownRemainingMs = Math.min(state.clownCountdownMs, state.clownRemainingMs + 3000);
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: ev.viewer, text: '🤸 BOUNCE! Trampoline springs them +2 drums' + (state.clownActive ? ' and delays the clown!' : '!') });
+      }
+      render(); save(); return;
+    }
+    if (cmd === 'leap' || cmd === 'creep') {
+      var side = cmd, prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'leap') D.leapVotes--; else if (prev === 'creep') D.creepVotes--;
+        D.voters[name] = side;
+        if (side === 'leap') D.leapVotes++; else D.creepVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.leapVotes > D.creepVotes ? 'leap' : D.creepVotes > D.leapVotes ? 'creep' : null;
+        feed.push({ viewer: ev.viewer, text: '🗳️ ' + side.toUpperCase() + ' vote — LEAP ' + D.leapVotes + ' · CREEP ' + D.creepVotes +
+          (D.mode === 'leap' ? ' (daring: applause trickles, slippery in silence!)' : D.mode === 'creep' ? ' (careful: clown slower, surer feet)' : ' (tied — normal pace)') });
+      }
+      render(); return;
+    }
+    if (cmd === 'hush') {
+      if (Date.now() - D.lastHushAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🤫 the hush is recharging — chaos needs a breather!' });
+      } else {
+        D.lastHushAt = Date.now(); D.hushCommands++;
+        D.chaos[name] = (D.chaos[name] || 0) + 1;
+        D.hushActive = true; D.encore = { by: {}, count: 0 };
+        D.bounce = Math.max(0, D.bounce - 20); state.musicMeter = 0;
+        if (state.clownActive) state.clownRemainingMs = Math.max(500, state.clownRemainingMs - 2000);
+        feed.push({ viewer: ev.viewer, text: '🤫 HUSH! Band shushed — bounce drained, meter wiped. ENCORE x3 to fight back!' });
+      }
+      render(); return;
+    }
+    if (cmd === 'encore') {
+      if (D.hushActive && D.encore && !D.encore.by[name]) {
+        D.encore.by[name] = 1; D.encore.count++;
+        awardXP(ev.viewer, 5);
+        if (D.encore.count >= 3) {
+          D.hushActive = false; D.encore = null; D.encoreWins++; D.applause += 15;
+          state.musicMeter = Math.min(SETTINGS.musicMeterTarget, state.musicMeter + 20);
+          feed.push({ viewer: null, text: '👏 ENCORE x3! The crowd roars the band back — +30 bounce, +20 meter!' });
+          addBounce(30);
+          if (!state.musicPlaying && state.musicMeter >= SETTINGS.musicMeterTarget) restartMusic('the ENCORE roared the band back');
+        } else feed.push({ viewer: ev.viewer, text: '👏 ENCORE ' + D.encore.count + '/3 — keep them coming!' });
+      }
+      render(); return;
+    }
+    if (cmd === 'net') {
+      if (D.net && Date.now() <= D.net.until && !D.net.by[name]) {
+        D.net.by[name] = 1; D.net.count++; D.net.until += 3000;
+        awardXP(ev.viewer, 10);
+        if (D.net.count >= 3) {
+          D.net = null; D.netSaves++; D.applause += 20;
+          state.lives = Math.min(SETTINGS.livesPerRun, state.lives + 1);
+          state.drumIndex = Math.min(state.drumsTotal - 1, state.drumIndex + 1);
+          feed.push({ viewer: null, text: '🕸️ NET x3! Hauled back — life and drum restored!' });
+        } else feed.push({ viewer: ev.viewer, text: '🕸️ NET ' + D.net.count + '/3 — more hands on the net!' });
+      }
+      render(); save(); return;
+    }
+    if (cmd === 'prize') {
+      if (D.prizePending > 0) {
+        D.prizePending--; D.prizesClaimed++;
+        awardXP(ev.viewer, 15);
+        if (state.lives < SETTINGS.livesPerRun) { state.lives++;
+          feed.push({ viewer: ev.viewer, text: '🎁 PRIZE claimed — extra life!' }); }
+        else { D.applause += 50;
+          feed.push({ viewer: ev.viewer, text: '🎁 PRIZE claimed — +50 applause (lives full) +30 bounce!' }); }
+        addBounce(30);
+      }
+      render(); save(); return;
+    }
+    awardXP(ev.viewer, 1); addBounce(3); // normal comment pumps the trampoline
     var text = (ev.text || '').toLowerCase();
     if (SETTINGS.commentCountsTowardMeter && text.indexOf(SETTINGS.musicKeyword.toLowerCase()) !== -1) {
       if (!state.musicPlaying) {
@@ -328,6 +478,7 @@
   });
   TikLive.on('follow', function (ev) {
     lastActor = ev.viewer;
+    awardXP(ev.viewer, 5); addBounce(8);
     state.musicMeter = Math.min(SETTINGS.musicMeterTarget, state.musicMeter + SETTINGS.followMeterValue);
     feed.push({ viewer: ev.viewer, text: '🎉 new follower — +' + SETTINGS.followMeterValue + ' beats to the music meter!' });
     if (!state.musicPlaying && state.musicMeter >= SETTINGS.musicMeterTarget) restartMusic('a new follower joined the band');
@@ -335,6 +486,7 @@
   });
   TikLive.on('share', function (ev) {
     lastActor = ev.viewer;
+    awardXP(ev.viewer, 3); addBounce(5);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — the crowd grows!' });
   });
   TikLive.on('join', function (ev) {
@@ -350,8 +502,14 @@
 
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect pauses mid-jump; resume on last safe drum
+    if (D.mode === 'leap' && state.musicPlaying) D.applause += 0.25; // daring pays
+    if (D.net && Date.now() > D.net.until) {
+      D.net = null;
+      feed.push({ viewer: null, text: '🕸️ The safety net is packed away…' });
+    }
+    renderDepth();
     if (state.clownActive && !state.musicPlaying) {
-      state.clownRemainingMs -= 250;
+      state.clownRemainingMs -= 250 * (D.mode === 'creep' ? 0.6 : D.mode === 'leap' ? 1.3 : 1);
       if (state.clownRemainingMs <= 0) {
         state.clownRemainingMs = 0;
         clownCatchesPlayer();
@@ -740,7 +898,20 @@
         stopper: state.stopper ? state.stopper.name : null,
         musicMeter: Math.floor(state.musicMeter), musicMeterTarget: SETTINGS.musicMeterTarget,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
-        musicStops: state.musicStops, musicRestarts: state.musicRestarts, falls: state.falls
+        musicStops: state.musicStops, musicRestarts: state.musicRestarts, falls: state.falls,
+        bounce: D.bounce, bounces: D.bounces, pops: D.pops,
+        leapVotes: D.leapVotes, creepVotes: D.creepVotes, mode: D.mode,
+        hushActive: D.hushActive, encore: D.encore ? D.encore.count : 0,
+        encoreWins: D.encoreWins, hushCommands: D.hushCommands,
+        net: D.net ? D.net.count : null, netSaves: D.netSaves,
+        prizePending: D.prizePending, prizesClaimed: D.prizesClaimed,
+        applause: Math.round(D.applause),
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -762,6 +933,11 @@
       state.falls = 0;
       state.lastStopAt = 0;
       state.banishedUntil = 0;
+      D.bounce = 0; D.bounces = 0; D.pops = 0;
+      D.leapVotes = 0; D.creepVotes = 0; D.mode = null; D.voters = {};
+      D.hushActive = false; D.encore = null; D.encoreWins = 0; D.hushCommands = 0; D.lastHushAt = 0;
+      D.net = null; D.netSaves = 0; D.prizePending = 0; D.prizesClaimed = 0;
+      D.applause = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
       overlayEl.classList.add('hidden');
       statusEl.textContent = 'The band is playing. Jump!';
       store.clear();

@@ -58,6 +58,7 @@
   var feed = TikLive.feed(5);
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
+    addJingle(Math.min(25, Math.floor(batch / 10))); // likes jingle the sleigh bells
     render();
     save();
   });
@@ -77,6 +78,73 @@
   var sleighEl = document.getElementById('sh-sleigh');
   var goalOverlayEl = document.getElementById('sh-goal-overlay');
   document.getElementById('sh-feed').appendChild(feed.root);
+
+  /* ---- DEPTH PASS: HOHO jingle meter vs backfire, COZY/QUICK pace vote,
+     NAUGHTY chaos vs WARM x3, PATIENT x3 long-wait comeback, golden
+     stocking per 5 wishes, elf XP ranks ---- */
+  var D = { jingle: 0, hohos: 0, backfires: 0,
+    cozyVotes: 0, quickVotes: 0, paceMode: null, voters: {},
+    naughty: false, warm: null, warmWins: 0, naughtyCommands: 0, lastNaughtyAt: 0,
+    patient: null, patientPicks: 0,
+    stockingPending: 0, stockingsClaimed: 0, stockingsDropped: 0,
+    elves: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Wish Maker', 'Elf Helper', 'Reindeer Friend', 'Head Elf', 'Santa Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.elves[viewer.name] || (D.elves[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addJingle(n) {
+    if (D.jingle + n >= 100) { // gamble: spend the jingle at 60-99 or it backfires
+      D.jingle = 0; D.backfires++;
+      state.queue.reverse(); // startled reindeer — the line shuffles end to end
+      feed.push({ viewer: null, text: '🔔💥 JINGLE BACKFIRE! Charge hit 100 unspent — the reindeer startle and the line shuffles!' });
+      TikLive.audio.beep(140, 350);
+      render();
+    } else D.jingle += n;
+  }
+  function resetVotes() { D.cozyVotes = 0; D.quickVotes = 0; D.paceMode = null; D.voters = {}; }
+  // Longest-waiting child who was bumped behind someone (e.g. by a line
+  // skip): earliest joinedAt in the queue, but only if not already front.
+  function patientCandidate() {
+    if (state.queue.length < 2) return null;
+    var best = 0;
+    for (var i = 1; i < state.queue.length; i++) {
+      if ((state.queue[i].joinedAt || 0) < (state.queue[best].joinedAt || 0)) best = i;
+    }
+    return best > 0 ? { idx: best, child: state.queue[best] } : null;
+  }
+  var dEls = { jingle: document.getElementById('d-jingle'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.jingle, D.jingle >= 60 ? '🔔HOHO ' + D.jingle + '!' : '🔔jingle ' + D.jingle + '/60',
+      D.jingle >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️COZY' + D.cozyVotes + '·QUICK' + D.quickVotes +
+      (D.paceMode === 'quick' ? ' ⚡' : D.paceMode === 'cozy' ? ' 🛋️' : ''),
+      D.paceMode ? 'd-ready' : '');
+    var cand = patientCandidate();
+    if (D.naughty) set(dEls.context, '🧦NAUGHTY WARM' + (D.warm ? D.warm.count : 0) + '/3', 'd-bad');
+    else if (D.stockingPending > 0) set(dEls.context, '🧦STOCKING ×' + D.stockingPending + '!', 'd-ready');
+    else if (cand) set(dEls.context, '💛PATIENT' + (D.patient ? D.patient.count : 0) + '/3·' +
+      cand.child.viewer.name.slice(0, 6), 'd-ready');
+    else set(dEls.context, '🧦stocking ' + (state.granted % 5) + '/5', '');
+    var top = topOf(D.elves, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 6) + '·' + top.rank.replace('Wish ', '').replace('Elf ', '').replace('Reindeer ', '').replace('Santa ', '').replace(' Elf', '') + '·' + top.v + 'XP'
+      : '🏆 Elf XP', '');
+  }
 
   // ------------------------------------------------------------ audio (WebAudio synth, no files)
   var audioCtx = null;
@@ -126,6 +194,7 @@
     renderQueue();
     renderNiceList();
     renderCurrent();
+    renderDepth();
   }
   function renderQueue() {
     queueEl.innerHTML = '';
@@ -214,7 +283,10 @@
     seatNextIfEmpty();
   }
   function updateQuickMode() {
-    state.quickWishes = state.queue.length > SETTINGS.quickWishesThreshold;
+    // COZY/QUICK pace vote overrides the auto rule; tie/no vote = auto.
+    state.quickWishes = D.paceMode === 'quick' ? true
+      : D.paceMode === 'cozy' ? false
+      : state.queue.length > SETTINGS.quickWishesThreshold;
   }
   function seatNextIfEmpty() {
     if (state.current || !state.queue.length) return;
@@ -237,6 +309,12 @@
     if (!state.current) { seatNext(); return; }
     var c = state.current;
     state.granted++;
+    if (state.granted % 5 === 0) { // milestone: golden stocking drops
+      D.stockingPending++; D.stockingsDropped++;
+      feed.push({ viewer: null, text: '🧦✨ ' + state.granted + ' wishes granted — a GOLDEN STOCKING dropped! Chat: STOCKING to claim it!' });
+    }
+    resetVotes(); // new child, new pace vote
+    updateQuickMode();
     chime();
     statusEl.textContent = '🎁 ' + c.viewer.name + ' got ' + c.present + '! Merry Christmas!';
     feed.push({ viewer: c.viewer, text: '🎁 received ' + c.present + ' — wish granted!' });
@@ -281,11 +359,106 @@
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
-    queueFx.push({ run: function () { joinQueue(ev.viewer, ev.text, ''); } });
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    if (cmd === 'HOHO' || cmd === 'HO HO HO') {
+      if (D.jingle < 60) { feed.push({ viewer: ev.viewer, text: '🔔 jingle at ' + D.jingle + '/60 — likes, comments and gifts ring the bells!' }); }
+      else {
+        D.jingle = 0; D.hohos++;
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: ev.viewer, text: '🎅 ' + name + ' rang the bells — HO HO HO! Santa’s big laugh grants the wish on his lap!' });
+        sleighBells();
+        if (state.current) finishVisit(); else render();
+      }
+    } else if (cmd === 'COZY' || cmd === 'QUICK') {
+      var side = cmd === 'QUICK' ? 'quick' : 'cozy';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'cozy') D.cozyVotes--; else if (prev === 'quick') D.quickVotes--;
+        D.voters[name] = side;
+        if (side === 'cozy') D.cozyVotes++; else D.quickVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.paceMode = D.quickVotes > D.cozyVotes ? 'quick' : D.cozyVotes > D.quickVotes ? 'cozy' : null;
+        updateQuickMode();
+        feed.push({ viewer: ev.viewer, text: (side === 'quick' ? '⚡ QUICK' : '🛋️ COZY') +
+          ' vote — COZY ' + D.cozyVotes + ' · QUICK ' + D.quickVotes +
+          (D.paceMode === 'quick' ? ' (quick wishes for this child!)' : D.paceMode === 'cozy' ? ' (long cosy visit!)' : ' (tied — auto pace)') });
+      }
+      render();
+    } else if (cmd === 'NAUGHTY') {
+      if (D.naughty || Date.now() - D.lastNaughtyAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🧦 the coal is already out — chaos needs a breather!' });
+      } else {
+        D.lastNaughtyAt = Date.now(); D.naughtyCommands++; D.naughty = true; D.warm = null;
+        D.chaos[name] = (D.chaos[name] || 0) + 1;
+        feed.push({ viewer: ev.viewer, text: '🧦💨 ' + name + ' dumped COAL in the stocking — Nice List frozen! Chat: WARM ×3 (hot cocoa) melts it!' });
+        TikLive.audio.beep(160, 300);
+      }
+      render();
+    } else if (cmd === 'WARM') {
+      if (!D.naughty) { /* no coal to melt: no-op */ }
+      else {
+        if (!D.warm) D.warm = { by: {}, count: 0 };
+        if (!D.warm.by[name]) {
+          D.warm.by[name] = 1; D.warm.count++;
+          awardXP(ev.viewer, 5);
+          if (D.warm.count >= 3) {
+            D.naughty = false; D.warm = null; D.warmWins++;
+            feed.push({ viewer: null, text: '☕✨ HOT COCOA! The coal melts — Santa is jolly again and the Nice List reopens!' });
+            chime();
+          } else feed.push({ viewer: ev.viewer, text: '☕ WARM ' + D.warm.count + '/3 — more cocoa!' });
+        }
+      }
+      render();
+    } else if (cmd === 'PATIENT') {
+      var cand = patientCandidate();
+      if (!cand) { /* nobody bumped behind a skipper: no-op */ }
+      else {
+        if (!D.patient) D.patient = { by: {}, count: 0 };
+        if (!D.patient.by[name]) {
+          D.patient.by[name] = 1; D.patient.count++;
+          awardXP(ev.viewer, 5);
+          if (D.patient.count >= 3) {
+            var pick = patientCandidate(); // re-check: line may have moved
+            D.patient = null;
+            if (pick) {
+              var child = state.queue.splice(pick.idx, 1)[0];
+              child.badge = '💛 PATIENT PICK';
+              state.queue.unshift(child);
+              D.patientPicks++;
+              feed.push({ viewer: null, text: '💛 PATIENT PICK! ' + child.viewer.name + ' waited longest — restored to the FRONT of the line!' });
+              chime();
+            }
+          } else feed.push({ viewer: ev.viewer, text: '💛 PATIENT ' + D.patient.count + '/3 for ' + cand.child.viewer.name + ' — two more hearts!' });
+        }
+      }
+      render();
+    } else if (cmd === 'STOCKING') {
+      if (D.stockingPending > 0) {
+        D.stockingPending--; D.stockingsClaimed++;
+        awardXP(ev.viewer, 15);
+        if (state.current && state.current.present && state.current.present.indexOf('🌟 GOLDEN') !== 0) {
+          state.current.present = '🌟 GOLDEN ' + state.current.present;
+        }
+        feed.push({ viewer: ev.viewer, text: '🧦✨ ' + name + ' claimed the GOLDEN STOCKING: golden present + bells ringing!' });
+        TikLive.audio.chaChing();
+        addJingle(30); // careful: claiming at 70+ jingle backfires
+      }
+      render();
+    } else {
+      awardXP(ev.viewer, 1); addJingle(3);
+      queueFx.push({ run: function () { joinQueue(ev.viewer, ev.text, ''); } });
+      renderDepth();
+    }
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var coins = ev.coins || 0;
+    if (coins >= SETTINGS.sleighRideMinCoins) { awardXP(ev.viewer, 20); addJingle(18); }
+    else if (coins >= SETTINGS.lineSkipMinCoins) { awardXP(ev.viewer, 3); addJingle(4);
+      D.chaos[ev.viewer.name] = (D.chaos[ev.viewer.name] || 0) + 1; } // line-skip = chaos
+    else { awardXP(ev.viewer, 5); addJingle(8); }
+    renderDepth();
     if (coins >= SETTINGS.sleighRideMinCoins) {
       queueFx.push({ run: function () { startSleighRide(ev.viewer); } });
     } else if (coins >= SETTINGS.lineSkipMinCoins) {
@@ -316,7 +489,7 @@
   TikLive.on('like', function (ev) {
     var name = ev.viewer.name;
     state.niceLikes[name] = (state.niceLikes[name] || 0) + (ev.count || 1);
-    if (state.niceLikes[name] >= SETTINGS.niceListLikeThreshold && state.niceList.indexOf(name) === -1) {
+    if (!D.naughty && state.niceLikes[name] >= SETTINGS.niceListLikeThreshold && state.niceList.indexOf(name) === -1) {
       state.niceList.unshift(name);
       if (state.niceList.length > SETTINGS.niceListMax) state.niceList.pop();
       feed.push({ viewer: ev.viewer, text: '😇 is now on SANTA’S NICE LIST!' });
@@ -324,7 +497,9 @@
     likeMeter.add(ev.count || 1);
   });
   TikLive.on('follow', function (ev) {
+    awardXP(ev.viewer, 5); addJingle(8);
     queueFx.push({ run: function () { joinQueue(ev.viewer, '', '🆕 NEW FOLLOWER'); } });
+    renderDepth();
   });
   TikLive.on('share', function (ev) {
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — Santa waves hello!' });
@@ -1122,7 +1297,23 @@
         niceListCount: state.niceList.length, sleighRides: state.sleighRides,
         lineSkips: state.lineSkips, quickWishes: state.quickWishes,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
-        totalComments: state.totalComments, goal: SETTINGS.sessionGoal, goalReached: state.goalReached
+        totalComments: state.totalComments, goal: SETTINGS.sessionGoal, goalReached: state.goalReached,
+        jingle: D.jingle, hohos: D.hohos, backfires: D.backfires,
+        cozyVotes: D.cozyVotes, quickVotes: D.quickVotes, paceMode: D.paceMode,
+        naughty: D.naughty, warm: D.warm ? D.warm.count : 0, warmWins: D.warmWins,
+        naughtyCommands: D.naughtyCommands,
+        patient: D.patient ? D.patient.count : 0,
+        patientCandidate: (function () { var c = patientCandidate();
+          return c ? c.child.viewer.name : null; })(),
+        patientPicks: D.patientPicks,
+        stockingPending: D.stockingPending, stockingsClaimed: D.stockingsClaimed,
+        stockingsDropped: D.stockingsDropped,
+        elves: JSON.parse(JSON.stringify(D.elves)),
+        topElf: (function () { var t = topOf(D.elves, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1141,6 +1332,13 @@
       state.quickWishes = false;
       state.answerIdx = 0;
       state.sleighRider = null;
+      D.jingle = 0; D.hohos = 0; D.backfires = 0;
+      resetVotes();
+      D.naughty = false; D.warm = null; D.warmWins = 0;
+      D.naughtyCommands = 0; D.lastNaughtyAt = 0;
+      D.patient = null; D.patientPicks = 0;
+      D.stockingPending = 0; D.stockingsClaimed = 0; D.stockingsDropped = 0;
+      D.elves = {}; D.chaos = {}; D.rankUps = 0;
       sleighEl.classList.add('hidden');
       goalOverlayEl.classList.add('hidden');
       statusEl.textContent = 'Santa is by the fire, waiting for the first child…';

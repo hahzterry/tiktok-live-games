@@ -196,6 +196,7 @@
       SETTINGS.dragonCoinsThreshold + '+ = sky dragon');
     feed.push({ text: l.emoji + ' Entered ' + l.name });
     TikLive.audio.beep(659, 200);
+    if (typeof depthEnterLand === 'function') depthEnterLand(); // depth: second wind re-arms per land
     render();
   }
   function startRest() {
@@ -329,10 +330,341 @@
     render();
   }
 
+  /* ---- DEPTH PASS (bespoke castle-road; calm ride unchanged, calmMode
+     stays locked on — no traps, no win/lose, arrival never at risk):
+     Lantern charge — likes (+1 per 10), plain chat (+3, 5s per-viewer
+     gate) and LANTERN pumps (+6, 5s) raise it, gifts (+6/+10/+14 by
+     tier), shares and follows (+5) too; at 60-99 LANTERN claims it:
+     a golden lantern surge (+4s tailwind, +40 scenery, claimer's
+     lantern lit on the path). At 100 unspent a gentle PETAL SCATTER:
+     scenery -20 floored at 0 and the rider eases to x0.75 for 4s —
+     distance, land/arrival progress and queued paid gifts/effects are
+     never taken. GALLOP vs STROLL tactic vote, first to 3 distinct,
+     switchable, 45s (gallop: speed x1.25; stroll: speed x0.85 but
+     likes fill scenery x2). MIST weather: 3 distinct viewers chanting
+     MIST (or the periodic armed mist while riding) vs BELLS x3
+     distinct in 8s (+10 charge) or it settles (charge -15 floored,
+     scenery -15 floored, x0.7 ease for 4s). SECONDWIND x3 comeback:
+     opens on a long stretch far from the castle (40%+ into a land
+     with 90m+ still to go — sunset pressure, never a
+     fail state) for +5s tailwind, +30 scenery and +10 charge, once
+     per land, re-armed each new land/run. A GOLDEN KEY to claim
+     (GOLDENKEY: shield vs the next scatter/mist, +2.5s tailwind,
+     +20 scenery) every 5 gifts. Road Crew XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive) and
+     are intercepted BEFORE comment petal/campfire seating, so a depth
+     word never floats as a petal and never takes a campfire seat;
+     inactive BELLS/SECONDWIND/GOLDENKEY are no-ops with no XP. ---- */
+  var CREW_KEY = '110-castle-road-crew';
+  var D = { charge: 0, lanternClaims: 0, overflows: 0, overflowUntil: 0,
+    gallopVotes: 0, strollVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, bells: null,
+    bellsWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    landKey: null, landStartedAt: Date.now(),
+    goldenPending: 0, goldenClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, slowUntil: 0, slowFactor: 1,
+    fans: {}, rankUps: 0, chatAt: {}, lanternAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Wanderer', 'Path Friend', 'Lantern Keeper', 'Castle Guide', 'Sunset Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the road crew.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { speedMult: 1, sceneryMult: 1, modeMult: 1, penaltyMult: 1 };
+    if (typeof D === 'undefined' || !D) return d;
+    var t = Date.now();
+    if (D.mode && t < D.modeUntil) {
+      if (D.mode === 'gallop') d.modeMult = 1.25;
+      else if (D.mode === 'stroll') { d.modeMult = 0.85; d.sceneryMult = 2; }
+    }
+    if (t < D.slowUntil) d.penaltyMult = D.slowFactor;
+    d.speedMult = Math.round(d.modeMult * d.penaltyMult * 1000) / 1000;
+    return d;
+  }
+  function addTailwind(ms) {
+    state.tailwindLeftMs = Math.min(SETTINGS.tailwindMaxMs, state.tailwindLeftMs + ms);
+  }
+  function addScenery(n) {
+    state.scenery += n;
+    while (state.scenery >= SETTINGS.sceneryGoal) {
+      state.scenery -= SETTINGS.sceneryGoal;
+      state.sceneryBlooms++;
+      petalBurst(18, '🌸 Scenery bloom! The road bursts into petals.');
+      feed.push({ text: '🌸 scenery bloom #' + state.sceneryBlooms });
+    }
+  }
+  function lightLantern(name) {
+    if (state.lanterns.indexOf(name) === -1) {
+      state.lanterns.push(name);
+      if (state.lanterns.length > SETTINGS.lanternCap) state.lanterns.shift();
+    }
+  }
+  function consumeShield(reason) {
+    if (D.shield) {
+      D.shield = false; D.shieldedPenalties++;
+      feed.push({ viewer: null, text: '🗝️ The golden key shield keeps the road calm through the ' + reason + '.' });
+      renderDepth();
+      return true;
+    }
+    if (state.shieldLeftMs > 0) {
+      state.shieldLeftMs = 0; D.shieldedPenalties++;
+      feed.push({ viewer: null, text: '🛡️ ' + (state.shieldBy || 'The') +
+        ' shield keeps the road calm through the ' + reason + '.' });
+      renderDepth();
+      return true;
+    }
+    return false;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🏮🌸 Lantern charge hit 100 unspent — PETAL SCATTER!' });
+      if (!consumeShield('petal scatter')) {
+        state.scenery = Math.max(0, state.scenery - 20);
+        D.slowFactor = 0.75; D.slowUntil = Date.now() + 4000;
+        setStatus('🌸 Petals scatter in the breeze — scenery -20 (floored), rider eases a moment. No distance lost.');
+        feed.push({ viewer: null, text: '🌸 Petal scatter: scenery -20 floored at 0, speed x0.75 for 4s — claim LANTERN at 60-99! Distance and queued paid gifts safe.' });
+        petalBurst(14);
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function remainingDistance() {
+    return (SETTINGS.lands.length - 1 - state.landIndex) * SETTINGS.landDistance +
+      Math.max(0, SETTINGS.landDistance - state.distanceInLand);
+  }
+  function depthEnterLand() {
+    if (typeof D === 'undefined' || !D) return;
+    var key = state.runNumber + ':' + state.landIndex;
+    if (D.landKey !== key) {
+      D.landKey = key;
+      D.landStartedAt = Date.now();
+      D.comeback = null;          // unclaimed second wind expires with the land
+      D.comebackUsed = false;     // re-armed each land (and each new run)
+    }
+    renderDepth();
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed) return;
+    if (state.phase !== 'ride') return;
+    if (state.distanceInLand < SETTINGS.landDistance * 0.4) return; // a long stretch…
+    if (remainingDistance() < 90) return;              // …still far from the castle
+    D.comeback = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🌅 The castle is still ' + Math.round(remainingDistance()) +
+      'm off and the light is turning — chat: SECONDWIND x3 for a tailwind lift!' });
+    setStatus('🌬️ SECONDWIND x3 to lift the rider toward the castle!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.bells = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('🌫️ MIST rolls over the road! Chat BELLS x3 in 8s to ring it clear!');
+    feed.push({ viewer: null, text: '🌫️ MIST' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: BELLS x3 in 8s or the road goes quiet and slow.' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.bells = null; D.hazardWins++;
+    if (consumeShield('mist')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    state.scenery = Math.max(0, state.scenery - 15);
+    D.slowFactor = 0.7; D.slowUntil = Date.now() + 4000;
+    setStatus('🌫️ The mist settles — charge -15, scenery -15 (both floored), rider eases. The castle still waits.');
+    feed.push({ viewer: null, text: '🌫️ Mist settles: charge -15 and scenery -15, floored at 0, speed x0.7 for 4s. Distance and queued paid gifts safe.' });
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.lanternClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.gallopVotes = 0; D.strollVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.bells = null;
+    D.bellsWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.landKey = null; D.landStartedAt = Date.now();
+    D.goldenPending = 0; D.goldenClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.slowUntil = 0; D.slowFactor = 1;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.lanternAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { lantern: document.getElementById('d-lantern'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.lantern, '🌸 PETAL SCATTER!', 'd-bad');
+    else set(dEls.lantern, D.charge >= 60 ? '🏮 LANTERN ' + D.charge + '!' : '🏮 lantern ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🐎GALLOP ' + D.gallopVotes + '·🚶STROLL ' + D.strollVotes +
+      (D.mode === 'gallop' ? ' 🐎' : D.mode === 'stroll' ? ' 🚶' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🔔 BELLS ' + (D.bells ? D.bells.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '🌬️ SECONDWIND ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌫️ MIST ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🗝️ GOLDENKEY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🗝️ golden shield up', 'd-ready');
+    else set(dEls.context, '🗝️ golden key ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Road Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    rememberViewer(ev.viewer);
+    state.lastEvent = 'depth:' + word + ':' + name;
+    if (word === 'LANTERN') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.lanternClaims++; awardXP(ev.viewer, 10);
+        addTailwind(4000); addScenery(40); lightLantern(name);
+        petalBurst(16);
+        feed.push({ viewer: null, text: '🏮 LANTERN! ' + name +
+          ' claims the lantern charge — golden surge: +4s tailwind, +40 scenery, their lantern lit!' });
+        setStatus('🏮 LANTERN! ' + name + ' lights the whole road gold!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.lanternAt[name] || 0) >= 5000) {
+        D.lanternAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🏮 tends the lantern charge — ' +
+          (D.charge + 6) + '/60 (LANTERN claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'GALLOP' || word === 'STROLL') {
+      var vside = word === 'GALLOP' ? 'gallop' : 'stroll';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'gallop') D.gallopVotes--; else if (prev === 'stroll') D.strollVotes--;
+        D.voters[name] = vside;
+        if (vside === 'gallop') D.gallopVotes++; else D.strollVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'gallop' ? '🐎 GALLOP' : '🚶 STROLL') +
+          ' — GALLOP ' + D.gallopVotes + ' · STROLL ' + D.strollVotes +
+          ' (first to 3 sets the pace).' });
+        if (D.gallopVotes >= 3 || D.strollVotes >= 3) {
+          D.mode = D.gallopVotes >= 3 ? 'gallop' : 'stroll';
+          D.modeUntil = Date.now() + 45000;
+          D.gallopVotes = 0; D.strollVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'gallop'
+            ? '🐎 GALLOP pace for 45s — rider speed x1.25 toward the castle!'
+            : '🚶 STROLL pace for 45s — speed x0.85, but likes fill the scenery x2!' });
+          render();
+        }
+      }
+    } else if (word === 'MIST') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌫️ the road stays clear — no mist right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌫️ MIST ' + D.chantVotes +
+          '/3 — fog gathers over the road…' });
+      }
+    } else if (word === 'BELLS') {
+      if (Date.now() < D.hazardUntil && D.bells && !D.bells.by[name]) {
+        D.bells.by[name] = 1; D.bells.count++;
+        awardXP(ev.viewer, 5);
+        if (D.bells.count >= 3) {
+          D.hazardUntil = 0; D.bells = null; D.bellsWins++;
+          setStatus('🔔 BELLS — the mist rings clear, golden road again!');
+          feed.push({ viewer: null, text: '🔔 BELLS — chat rings the mist clear, +10 lantern charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🔔 BELLS ' + D.bells.count + '/3 — ring it clear!' });
+      }
+    } else if (word === 'SECONDWIND') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          addTailwind(5000); addScenery(30);
+          petalBurst(16);
+          feed.push({ viewer: null, text: '🌬️ SECONDWIND — ' + voters.join(', ') +
+            ' lift the rider: +5s tailwind, +30 scenery, +10 lantern charge!' });
+          setStatus('🌬️ SECONDWIND! A kind wind carries the rider on!');
+          TikLive.audio.fanfare();
+          render();
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '🌬️ SECONDWIND ' + D.comeback.count + '/3 — keep calling…' });
+      }
+    } else if (word === 'GOLDENKEY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.goldenClaims++; D.shield = true;
+        state.shieldLeftMs = SETTINGS.shieldMs; state.shieldBy = name;
+        awardXP(ev.viewer, 15);
+        addTailwind(2500); addScenery(20);
+        petalBurst(12);
+        feed.push({ viewer: null, text: '🗝️ ' + name +
+          ' claims the GOLDEN KEY — shield up, +2.5s tailwind, +20 scenery. The castle gate glints ahead!' });
+        setStatus('🗝️ GOLDEN KEY! ' + name + ' takes the golden key!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🗝️ A GOLDEN KEY glints on the road — chat: GOLDENKEY to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+  }
+  renderDepth();
+  // depth: periodic mist, hazard expiry, pace expiry, second-wind watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'ride' &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.bells && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     var viewer = rememberViewer(ev.viewer);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE petal/campfire seating,
+    // so a depth word never floats as a petal and never takes a seat
+    if (['LANTERN', 'GALLOP', 'STROLL', 'MIST', 'BELLS', 'SECONDWIND', 'GOLDENKEY'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
+    // Plain chat raises lantern charge (5s per-viewer gate) + crew XP.
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) {
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     if (state.phase === 'rest') {
       var seated = state.seats.some(function (s) { return s.name === viewer.name; });
       if (!seated && state.cooldowns.check('seat:' + viewer.name, SETTINGS.commentCooldownMs)) {
@@ -362,7 +694,8 @@
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
-    state.scenery += batch * SETTINGS.sceneryPerLike;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise lantern charge
+    state.scenery += batch * SETTINGS.sceneryPerLike * depthDelta().sceneryMult; // depth STROLL x2
     while (state.scenery >= SETTINGS.sceneryGoal) {
       state.scenery -= SETTINGS.sceneryGoal;
       state.sceneryBlooms++;
@@ -382,6 +715,7 @@
     rememberViewer(ev.viewer);
     // No join step to miss: every gift lands, overflow queues FIFO.
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop golden keys (paid gift queued first, never dropped)
     render();
   });
   TikLive.on('follow', function (ev) {
@@ -395,6 +729,7 @@
     floatingName(viewer.name, '🏮');
     setMoment('🏮 ' + viewer.name + ' followed — a lantern lights on the path!');
     feed.push({ viewer: viewer, text: '➕ followed — 🏮 lantern lit' });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise lantern charge
     TikLive.audio.chaChing();
     render();
   });
@@ -404,6 +739,7 @@
     state.lastEvent = 'share:' + viewer.name;
     petalBurst(20, '🔁 ' + viewer.name + ' shared — a burst of petals!');
     feed.push({ viewer: viewer, text: '🔁 shared — 🌸 petal burst' });
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise lantern charge
     TikLive.audio.pop();
     render();
   });
@@ -1873,6 +2209,7 @@
       if (!SETTINGS.calmMode && state.gustLeftMs > 0 && state.shieldLeftMs <= 0) {
         speed *= SETTINGS.gustSlowFactor;
       }
+      speed *= depthDelta().speedMult; // depth pace vote + gentle scatter/mist ease
       state.speed = Math.min(SETTINGS.speedCap, speed);
       var moved = state.speed * dt;
       state.distanceInLand += moved;
@@ -1927,6 +2264,7 @@
     reset: function () {
       state = freshState();
       store.clear();
+      if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP
       $('cr-seats').innerHTML = '';
       $('cr-ceremony').classList.add('hidden');
       enterLand();
@@ -1945,7 +2283,7 @@
         activeEffect: state.activeEffect ? state.activeEffect.kind : null,
         effectQueue: state.effectQueue.length,
         giftQueue: state.giftQueue.length,
-        shieldActive: state.shieldLeftMs > 0,
+        shieldActive: state.shieldLeftMs > 0 || D.shield,
         seats: state.seats.length,
         lanterns: state.lanterns.length,
         scenery: Math.round(state.scenery),
@@ -1956,7 +2294,30 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        calmMode: SETTINGS.calmMode,
+        tailwindLeftMs: Math.max(0, Math.round(state.tailwindLeftMs)),
+        shieldLeftMs: Math.max(0, Math.round(state.shieldLeftMs)),
+        seatNames: state.seats.map(function (x) { return x.name; }),
+        lanternNames: state.lanterns.slice(),
+        remainingDistance: Math.round(remainingDistance()),
+        charge: D.charge, lanternClaims: D.lanternClaims, overflows: D.overflows,
+        gallopVotes: D.gallopVotes, strollVotes: D.strollVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, bells: D.bells ? D.bells.count : null,
+        bellsWins: D.bellsWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, goldenClaims: D.goldenClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

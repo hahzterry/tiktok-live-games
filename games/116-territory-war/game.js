@@ -405,6 +405,7 @@
     });
   }
   function startLobby() {
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.comebackUsed = false; D.convoy = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth RESUPPLY re-arms per round
     resetMap();
     state.phase = 'lobby';
     state.phaseEndsAt = now() + SETTINGS.lobbyMs;
@@ -447,6 +448,7 @@
   }
   function endRound(reason) {
     if (state.phase === 'ceremony') return;
+    if (typeof D !== 'undefined' && D) { D.comeback = null; D.convoy = null; D.hazardUntil = 0; D.chantBy = {}; D.chantVotes = 0; } // depth: no blockade bite in ceremony
     state.phase = 'ceremony';
     state.phaseEndsAt = now() + SETTINGS.ceremonyMs;
     var ranked = SETTINGS.countries.map(function (c, i) {
@@ -551,7 +553,7 @@
       state.units.push({ kind: a.kind, country: a.country, owner: a.owner,
         x0: from[0], y0: from[1], x: from[0], y: from[1], tx: tx, ty: ty,
         fortId: fortId, startAt: t,
-        travelMs: SETTINGS.attacks[a.kind].travelMs });
+        travelMs: SETTINGS.attacks[a.kind].travelMs * (typeof depthDelta === 'function' ? depthDelta().travelMult : 1) }); // depth BLITZ/ENTRENCH
       state.attacksLaunched++;
       state.lastEvent = 'attack:' + a.kind + ':' + a.owner;
       if (a.kind === 'missile' || a.kind === 'orbital') {
@@ -569,7 +571,7 @@
     var fort = unit.fortId >= 0 ? state.forts[unit.fortId] : null;
     var defender = fort ? fort.owner : -1;
     var shielded = defender >= 0 && shieldLeft(defender) > 0;
-    var radius = spec.paintCells * (shielded ? 0.7 : 1);
+    var radius = spec.paintCells * (shielded ? 0.7 : 1) * (typeof depthDelta === 'function' ? depthDelta().paintMult : 1); // depth BLITZ/ENTRENCH
     var changed = paintAt(unit.tx, unit.ty, unit.country, radius, unit.owner);
     state.explosions.push({ x: unit.tx, y: unit.ty, at: now(),
       big: unit.kind === 'missile' || unit.kind === 'orbital' });
@@ -582,7 +584,7 @@
       unit.kind === 'orbital' ? 54 : 40);
     score(unit.owner, spec.fortDamage);
     if (fort && fort.owner !== unit.country && spec.fortDamage > 0) {
-      var dmg = Math.round(spec.fortDamage * (shielded ? SETTINGS.shieldFactor : 1));
+      var dmg = Math.round(spec.fortDamage * (shielded ? SETTINGS.shieldFactor : 1) * (typeof depthDelta === 'function' ? depthDelta().fortDmgMult : 1)); // depth ENTRENCH
       fort.hp -= dmg;
       pop(fort.x / canvas.width * 100, fort.y / canvas.height * 100,
         '💥 -' + dmg + (shielded ? ' 🛡️' : ''));
@@ -651,20 +653,376 @@
     save();
   }
 
+  /* ---- DEPTH PASS (bespoke territory-war; enlist/gift-attack core
+     unchanged): BARRAGE artillery charge — BARRAGE pumps (+6, 5s
+     per-viewer gate), battle-cry/plain chat (+3, 5s gate), gifts
+     (+6/+10/+14 by tier), likes (+1 per 10), follows/shares (+5)
+     raise it; at 60-99 BARRAGE claims it for the CLAIMER'S country
+     (an unenlisted claimer auto-enlists the weakest country exactly
+     like an unenlisted gifter, and joins only on the claim):
+     frontier paint + country shield + capital repair 15 + a queued
+     bonus squad (the queue carries over rounds, so even a ceremony
+     claim still pays). At 100 unspent a SUPPLY COLLAPSE checks the
+     leading country: its shield is stripped and its weakest held
+     capital takes -12 HP floored at 20 (never flips, no territory
+     lost, queued paid attacks/gifts safe, never ends the round).
+     BLITZ vs ENTRENCH doctrine vote, first to 3 distinct,
+     switchable, 45s (blitz: units travel x0.7 but paint x0.85;
+     entrench: travel x1.3 but paint x1.2 and fort damage x1.3).
+     BLOCKADE hazard: 3 distinct chanting BLOCKADE (or the periodic
+     blockade during war) vs CONVOY x3 distinct in 8s (+10 charge,
+     weakest country shielded + repaired) or it bites (charge -15,
+     leader shield stripped, leader capital -8 floored at 20).
+     RESUPPLY x3 comeback: opens in war when the weakest country
+     (least territory) trails the leader by 7+ points — RESUPPLY x3
+     distinct pays it frontier paint + shield + capital repair 20 +
+     a queued tank, once per round, re-armed each round. A golden
+     AIRDROP to claim every 5 gifts (AIRDROP: smaller paint +
+     shield + repair 10 + queued squad for the claimer's country,
+     plus an airdrop shield vs the next supply collapse/blockade
+     bite; unenlisted claimer auto-enlists weakest like a gift).
+     War Room XP ranks persisted in localStorage. All depth words
+     exact-match (case-insensitive) and are intercepted BEFORE
+     country name/flag/number parsing — and no depth word (BARRAGE/
+     BLITZ/ENTRENCH/BLOCKADE/CONVOY/RESUPPLY/AIRDROP) matches a
+     country alias — so a depth word never enlists, switches sides
+     or fires a battle cry by itself; only a successful BARRAGE/
+     AIRDROP claim auto-enlists an unenlisted claimer, like a gift.
+     Inactive CONVOY/RESUPPLY/AIRDROP are no-ops with no XP. ---- */
+  var CREW_KEY = '116-territory-war-crew';
+  var D = { charge: 0, barrageClaims: 0, overflows: 0, overflowUntil: 0,
+    blitzVotes: 0, entrenchVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, convoy: null,
+    convoyWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, airdropClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    fans: {}, rankUps: 0, chatAt: {}, barrageAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Recruit', 'Corporal', 'Sergeant', 'Captain', 'Field Marshal'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🎖️ ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the war room.' }); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { travelMult: 1, paintMult: 1, fortDmgMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'blitz') { d.travelMult = 0.7; d.paintMult = 0.85; }
+    else if (D.mode === 'entrench') { d.travelMult = 1.3; d.paintMult = 1.2; d.fortDmgMult = 1.3; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🪂 The airdrop shield absorbs the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function weakestPctIdx() {
+    var best = 0;
+    for (var i = 1; i < SETTINGS.countries.length; i++) {
+      if (pct(i) < pct(best) ||
+          (pct(i) === pct(best) && capitalsHeld(i) < capitalsHeld(best))) best = i;
+    }
+    return best;
+  }
+  function shieldCountry(idx) {
+    var until = Math.max(now(), state.shields[idx] || 0) + SETTINGS.shieldMs;
+    state.shields[idx] = Math.min(now() + SETTINGS.shieldMaxMs, until);
+  }
+  function repairCountry(idx, amt) {
+    var mine = state.forts.filter(function (f) { return f.owner === idx; })
+      .sort(function (a, b) { return a.hp - b.hp; });
+    if (!mine.length) return 0;
+    var before = mine[0].hp;
+    mine[0].hp = Math.min(SETTINGS.fortHp, mine[0].hp + amt);
+    return Math.round(mine[0].hp - before);
+  }
+  function checkLeaderCapital(dmg) {
+    var li = leaderIdx();
+    delete state.shields[li];
+    var mine = state.forts.filter(function (f) { return f.owner === li; })
+      .sort(function (a, b) { return a.hp - b.hp; });
+    if (mine.length) mine[0].hp = Math.max(20, mine[0].hp - dmg); // floored: never flips
+    return li;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '💣💨 Artillery charge hit 100 unspent — SUPPLY COLLAPSE!' });
+      if (!consumeShield('supply collapse')) {
+        var li = checkLeaderCapital(12);
+        setBanner('💥 SUPPLY COLLAPSE! ' + country(li).flag + ' ' +
+          country(li).name.toUpperCase() + ' is checked — claim BARRAGE at 60-99!');
+        feed.push({ viewer: null, text: '💥 Supply collapse: leading ' + country(li).flag +
+          ' ' + country(li).name + ' loses its shield, weakest capital -12 HP floored at 20' +
+          ' (never flips). Queued paid attacks/gifts safe.' });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function claimCountry(viewer) {
+    // Country-aware claim: the claimer's own country; unenlisted
+    // auto-enlists the weakest exactly like an unenlisted gifter.
+    return ensureTeam(viewer, '(claim auto-enlist)');
+  }
+  function countryBenefit(viewer, idx, kind) {
+    var radius = kind === 'barrage' ? 4.2 : kind === 'comeback' ? 3.5 : 3.0;
+    var repairAmt = kind === 'barrage' ? 15 : kind === 'comeback' ? 20 : 10;
+    var ft = frontierTarget(idx);
+    var changed = paintAt(ft[0], ft[1], idx, radius * depthDelta().paintMult, viewer.name);
+    shieldCountry(idx);
+    var repaired = repairCountry(idx, repairAmt);
+    queueAttack(kind === 'comeback' ? 'tank' : 'squad', idx, viewer.name);
+    return { changed: changed, repaired: repaired };
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback || D.comebackUsed || state.phase !== 'war') return;
+    var wi = weakestPctIdx(), li = leaderIdx();
+    if (pct(li) - pct(wi) < 7) return;
+    D.comeback = { by: {}, count: 0, voters: [], target: wi };
+    feed.push({ viewer: null, text: '📦 ' + country(wi).flag + ' ' + country(wi).name +
+      ' trails by ' + (pct(li) - pct(wi)).toFixed(1) + '% — chat comeback: RESUPPLY x3 to lift them!' });
+    setStatus('📦 RESUPPLY x3 to lift trailing ' + country(wi).flag + ' ' + country(wi).name + '!');
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.convoy = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setStatus('⛔ BLOCKADE! Supply lines cut — chat CONVOY x3 in 8s!');
+    feed.push({ viewer: null, text: '⛔ BLOCKADE' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: CONVOY x3 in 8s or the blockade bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.convoy = null; D.hazardWins++;
+    if (consumeShield('blockade')) return;
+    D.charge = Math.max(0, D.charge - 15);
+    var li = checkLeaderCapital(8);
+    setStatus('⛔ The blockade bites — charge -15, ' + country(li).flag + ' capital -8 (floored at 20)!');
+    feed.push({ viewer: null, text: '⛔ Blockade bite: artillery charge -15, leading ' +
+      country(li).flag + ' ' + country(li).name + ' shield stripped, capital -8 floored at 20.' +
+      ' Queued paid attacks/gifts safe.' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.barrageClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.blitzVotes = 0; D.entrenchVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.convoy = null;
+    D.convoyWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.goldenPending = 0; D.airdropClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.fans = {}; D.rankUps = 0; D.chatAt = {}; D.barrageAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { barrage: document.getElementById('d-barrage'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.barrage, '💥 SUPPLY COLLAPSE!', 'd-bad');
+    else set(dEls.barrage, D.charge >= 60 ? '💣 BARRAGE ' + D.charge + '!' : '💣 barrage ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⚡BLITZ ' + D.blitzVotes + '·🧱ENTRENCH ' + D.entrenchVotes +
+      (D.mode === 'blitz' ? ' ⚡' : D.mode === 'entrench' ? ' 🧱' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🚚 CONVOY ' + (D.convoy ? D.convoy.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '📦 RESUPPLY ' + D.comeback.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '⛔ BLOCKADE ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🪂 AIRDROP ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪂 airdrop shield up', 'd-ready');
+    else set(dEls.context, '🪂 airdrop ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 War Room XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var viewer = rememberViewer(ev.viewer);
+    state.lastEvent = 'depth:' + word.toLowerCase() + ':' + name;
+    if (word === 'BARRAGE') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.barrageClaims++; awardXP(ev.viewer, 10);
+        var idx = claimCountry(viewer);
+        var ben = countryBenefit(viewer, idx, 'barrage');
+        confetti(10, ['💣', '🎖️', country(idx).flag]);
+        feed.push({ viewer: null, text: '💣 BARRAGE! ' + name + ' fires the artillery for ' +
+          country(idx).flag + ' ' + country(idx).name + ' — +' + ben.changed +
+          ' cells, shield up, capital +' + ben.repaired + ' HP, bonus squad queued!' });
+        setStatus('💣 BARRAGE! ' + name + ' shells the frontier for ' +
+          country(idx).flag + ' ' + country(idx).name + '!');
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      } else if (Date.now() - (D.barrageAt[name] || 0) >= 5000) {
+        D.barrageAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '💣 pumps the artillery charge — ' +
+          (D.charge + 6) + '/60 (BARRAGE claims at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'BLITZ' || word === 'ENTRENCH') {
+      var vside = word === 'BLITZ' ? 'blitz' : 'entrench';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'blitz') D.blitzVotes--; else if (prev === 'entrench') D.entrenchVotes--;
+        D.voters[name] = vside;
+        if (vside === 'blitz') D.blitzVotes++; else D.entrenchVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'blitz' ? '⚡ BLITZ' : '🧱 ENTRENCH') +
+          ' — BLITZ ' + D.blitzVotes + ' · ENTRENCH ' + D.entrenchVotes +
+          ' (first to 3 sets the doctrine).' });
+        if (D.blitzVotes >= 3 || D.entrenchVotes >= 3) {
+          D.mode = D.blitzVotes >= 3 ? 'blitz' : 'entrench';
+          D.modeUntil = Date.now() + 45000;
+          D.blitzVotes = 0; D.entrenchVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'blitz'
+            ? '⚡ BLITZ doctrine for 45s — units travel x0.7, but paint x0.85!'
+            : '🧱 ENTRENCH doctrine for 45s — travel x1.3, but paint x1.2 and fort damage x1.3!' });
+          render();
+        }
+      }
+    } else if (word === 'BLOCKADE') {
+      if (state.phase === 'ceremony' || Date.now() < D.hazardUntil ||
+          Date.now() - D.lastHazardAt < 15000)
+        feed.push({ viewer: ev.viewer, text: '⛔ the supply lines hold — no blockade right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '⛔ BLOCKADE ' + D.chantVotes +
+          '/3 — the supply lines strain…' });
+      }
+    } else if (word === 'CONVOY') {
+      if (Date.now() < D.hazardUntil && D.convoy && !D.convoy.by[name]) {
+        D.convoy.by[name] = 1; D.convoy.count++;
+        awardXP(ev.viewer, 5);
+        if (D.convoy.count >= 3) {
+          D.hazardUntil = 0; D.convoy = null; D.convoyWins++;
+          var wi = weakestPctIdx();
+          shieldCountry(wi); repairCountry(wi, 10);
+          setStatus('🚚 CONVOY — chat breaks the blockade, supplies roll!');
+          feed.push({ viewer: null, text: '🚚 CONVOY — chat breaks the blockade: +10 artillery' +
+            ' charge, weakest ' + country(wi).flag + ' ' + country(wi).name + ' shielded + repaired.' });
+          addCharge(10);
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🚚 CONVOY ' + D.convoy.count + '/3 — break the blockade!' });
+      }
+    } else if (word === 'RESUPPLY') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var voters = D.comeback.voters;
+          var target = D.comeback.target;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          var cben = countryBenefit(viewer, target, 'comeback');
+          confetti(12, ['📦', '🎖️', country(target).flag]);
+          feed.push({ viewer: null, text: '📦 RESUPPLY — chat comeback! ' +
+            voters.join(', ') + ' lift trailing ' + country(target).flag + ' ' +
+            country(target).name + ': +' + cben.changed + ' cells, shield up, capital +' +
+            cben.repaired + ' HP, tank queued!' });
+          setStatus('📦 RESUPPLY! Trailing ' + country(target).flag + ' ' +
+            country(target).name + ' gets a second wind!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '📦 RESUPPLY ' + D.comeback.count + '/3 — keep shouting…' });
+      }
+    } else if (word === 'AIRDROP') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.airdropClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var midx = claimCountry(viewer);
+        var mben = countryBenefit(viewer, midx, 'airdrop');
+        confetti(12, ['🪂', '🎖️', country(midx).flag]);
+        feed.push({ viewer: null, text: '🪂 ' + name +
+          ' claims the golden AIRDROP for ' + country(midx).flag + ' ' + country(midx).name +
+          ' — +' + mben.changed + ' cells, shield up, capital +' + mben.repaired +
+          ' HP, bonus squad queued, and its crates shield the war room from the' +
+          ' next supply collapse or blockade.' });
+        setStatus('🪂 AIRDROP! ' + name + ' takes the golden airdrop!');
+        TikLive.audio.fanfare();
+        render();
+        checkComeback();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🪂 A golden AIRDROP drifts over the map — chat: AIRDROP to claim it!' });
+    }
+    awardXP(ev.viewer, ev.tier === 'small' ? 5 : ev.tier === 'medium' ? 8 : 20);
+    addCharge(ev.tier === 'small' ? 6 : ev.tier === 'medium' ? 10 : 14);
+    checkComeback();
+  }
+  renderDepth();
+  // depth: periodic blockade, hazard expiry, doctrine expiry, comeback watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (state.phase === 'war' && t >= D.nextHazardAt && t >= D.hazardUntil &&
+        t - D.lastHazardAt >= 15000) startHazard(null);
+    if (D.convoy && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   function human(ev) { state.lastHumanAt = now(); return rememberViewer(ev.viewer); }
   TikLive.on('comment', function (ev) {
     var viewer = human(ev);
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    // depth words exact-match, intercepted BEFORE country name/flag/
+    // number parsing (none matches a country alias), so a depth word
+    // never enlists, switches sides or fires a battle cry by itself
+    if (['BARRAGE', 'BLITZ', 'ENTRENCH', 'BLOCKADE', 'CONVOY', 'RESUPPLY', 'AIRDROP'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     var idx = parseCountry(ev.text || '');
     if (idx >= 0) {
-      enlist(viewer, idx, '');
+      if (enlist(viewer, idx, '')) awardXP(ev.viewer, 2); // depth war-room XP
     } else if (idx === -2) {
       state.lastEvent = 'invalid-number:' + viewer.name;
       promptFormats(viewer);
       feed.push({ viewer: viewer, text: '❓ invalid country number' });
     } else {
       var mine = state.teams[viewer.name];
+      if (Date.now() - (D.chatAt[viewer.name] || 0) >= 5000) { // depth: chat raises artillery charge
+        D.chatAt[viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+      }
       if (mine != null && SETTINGS.battleCry) {
         state.lastEvent = 'battle-cry:' + viewer.name;
         score(viewer.name, 1);
@@ -683,6 +1041,7 @@
   });
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.totalLikes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise artillery charge
     render();
   });
   TikLive.on('like', function (ev) {
@@ -711,6 +1070,7 @@
   TikLive.on('gift', function (ev) {
     human(ev);
     state.totalGifts++;
+    depthGift(ev); // depth: gifts raise charge, earn XP, drop airdrops
     state.giftQueue.push({ viewer: ev.viewer, coins: ev.coins, tier: ev.tier });
     render();
   });
@@ -728,6 +1088,7 @@
         ' ' + country(idx).name + ' (+' + changed + ' cells)!');
       feed.push({ viewer: viewer, text: '➕ followed — 🚩 flag planted ' + country(idx).flag });
     }
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows raise artillery charge
     TikLive.audio.chaChing();
     render();
   });
@@ -742,6 +1103,7 @@
         country(idx).flag + ' ' + country(idx).name + '!');
       feed.push({ viewer: viewer, text: '🔁 shared — 🪖 bonus squad' });
     }
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares raise artillery charge
     TikLive.audio.pop();
     render();
   });
@@ -761,6 +1123,7 @@
     var wins = state.wins, round = state.round;
     state = freshState();
     state.wins = wins; state.round = round;
+    if (typeof resetDepthAll === 'function') resetDepthAll(); // depth + crew XP (fresh war)
     store.clear();
     startLobby();
   }
@@ -1706,6 +2069,7 @@
     });
     prevBoardOrder = brows.map(function (r) { return r.name; });
     updateTensionAttractPrompt();
+    renderDepth();
     $('tw-capitalwatch').innerHTML = state.forts.map(function (f) {
       return '<div class="tw-castle-row">⭐ ' + country(f.owner).flag + ' ' +
         TikLive.escapeHtml(country(f.owner).name) + ' — ' + Math.max(0, Math.round(f.hp)) +
@@ -1739,9 +2103,9 @@
     tEl.textContent = msg;
     tEl.style.display = msg ? 'block' : 'none';
     var cta = $('tw-cta');
-    if (state.phase === 'lobby') cta.innerHTML = '💬 Enlist: comment a country <b>NAME, FLAG or NUMBER</b>!';
-    else if (state.phase === 'war') cta.innerHTML = '🎁 Gifts launch attacks for YOUR country · ❤️ 100 likes = 🛡️ shield · 🔁 share = bonus squad';
-    else cta.innerHTML = '🏆 Next war soon — enlist by name, flag or number!';
+    if (state.phase === 'lobby') cta.innerHTML = '💬 Enlist <b>NAME/FLAG/NUMBER</b> · 💣 BARRAGE claims 60-99 · ⚡BLITZ/🧱ENTRENCH vote';
+    else if (state.phase === 'war') cta.innerHTML = '🎁 Gifts attack · ❤️ 100 likes = 🛡️ · 💣 BARRAGE 60-99 · 🪂 AIRDROP per 5 gifts';
+    else cta.innerHTML = '🏆 Next war soon — enlist · 💣 BARRAGE 60-99 · 📦 RESUPPLY lifts the weakest';
     var attract = $('tw-attract');
     if (state.phase === 'lobby' && !Object.keys(state.teams).length) {
       attract.style.display = 'flex';
@@ -1850,7 +2214,30 @@
         lastEvent: state.lastEvent,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        teamsByViewer: Object.assign({}, state.teams),
+        fortHp: state.forts.map(function (f) { return Math.round(f.hp); }),
+        fortOwners: state.forts.map(function (f) { return country(f.owner).name; }),
+        shieldCountries: SETTINGS.countries.map(function (c, i) {
+          return shieldLeft(i) > 0 ? c.name : null; }).filter(Boolean),
+        charge: D.charge, barrageClaims: D.barrageClaims, overflows: D.overflows,
+        blitzVotes: D.blitzVotes, entrenchVotes: D.entrenchVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: Math.max(0, D.modeUntil - Date.now()),
+        depthDelta: depthDelta(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes, convoy: D.convoy ? D.convoy.count : null,
+        convoyWins: D.convoyWins, hazardWins: D.hazardWins,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? country(D.comeback.target).name : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, airdropClaims: D.airdropClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        fanXP: (function () { var o = {}; for (var n in D.fans)
+          o[n] = { xp: D.fans[n].xp, rank: D.fans[n].rank }; return o; })(),
+        topFan: topFan()
       };
     }
   });

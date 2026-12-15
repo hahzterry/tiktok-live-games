@@ -94,6 +94,79 @@
   var queueFx = TikLive.createQueue({ minGapMs: 200 });
   var feed = TikLive.feed(5);
   var topBoard = TikLive.leaderboard(SETTINGS.leaderboardRows);
+  /* ---- DEPTH PASS: AURORA grid charge (60-99 discharge, 100 = grid
+     surge), LANTERN/BEACON vote, ECLIPSE chaos vs TORCH x3, RELIGHT x3
+     comeback (revives a dark country), COMET every 5 gifts, Night
+     Watch XP ranks ---- */
+  var D = { aurora: 0, auroraFires: 0, surges: 0,
+    lanternVotes: 0, beaconVotes: 0, mode: null, voters: {},
+    torch: null, torchWins: 0, eclipses: 0, lastEclipseAt: 0, eclipseUntil: 0,
+    relight: null, relightSaves: 0, relightUsed: false,
+    cometPending: 0, cometClaimed: 0, crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Spark', 'Lantern Bearer', 'Lighthouse Keeper', 'Aurora Warden', 'Dawn Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function litCountries() { return SETTINGS.countries.filter(function (c) { return !state.out[c.id]; }); }
+  function dimmestLit() {
+    var lit = litCountries().sort(function (a, b) { return state.lights[a.id] - state.lights[b.id]; });
+    return lit.length ? lit[0] : null;
+  }
+  function addAurora(n) {
+    if (D.aurora + n >= 100) { // gamble: discharge at 60-99 or the grid surges
+      D.aurora = 0; D.surges++;
+      var bright = litCountries().sort(function (a, b) { return state.lights[b.id] - state.lights[a.id]; }).slice(0, 5);
+      bright.forEach(function (c) {
+        state.lights[c.id] = Math.max(0, state.lights[c.id] - 10);
+        if (state.lights[c.id] <= 0) countryOut(c);
+      });
+      feed.push({ viewer: null, text: '⚡ GRID SURGE! Aurora hit 100 unspent — the 5 brightest countries lose 10 light!' });
+      spawnFx(540, 300, 'smoke', 16, '#facc15');
+      TikLive.audio.thud();
+    } else D.aurora += n;
+  }
+  function resetVotes() { D.lanternVotes = 0; D.beaconVotes = 0; D.mode = null; D.voters = {}; }
+  var dEls = { aurora: document.getElementById('d-aurora'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.aurora, D.aurora >= 60 ? '🌌 AURORA ' + D.aurora + '!' : '🌌 aurora ' + D.aurora + '/60',
+      D.aurora >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️LANTERN ' + D.lanternVotes + '·BEACON ' + D.beaconVotes +
+      (D.mode === 'lantern' ? ' 🏮' : D.mode === 'beacon' ? ' 🔆' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.relight) set(dEls.context, '🕯️ RELIGHT ' + D.relight.count + '/3!', 'd-bad');
+    else if (Date.now() < D.eclipseUntil) set(dEls.context,
+      '🌑 TORCH ' + (D.torch ? D.torch.count : 0) + '/3', 'd-bad');
+    else if (D.cometPending > 0) set(dEls.context, '☄️ COMET ×' + D.cometPending + '!', 'd-ready');
+    else set(dEls.context, '☄️ comet ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Lantern ', '').replace('Lighthouse ', '').replace('Aurora ', '').replace('Dawn ', '') + '·' + top.v + 'XP'
+      : '🏆 Night Watch XP', '');
+  }
+  function maybeOpenRelight() {
+    if (D.relight || D.relightUsed || !state.nightActive) return;
+    var dim = dimmestLit();
+    if (state.outOrder.length > 0 || (dim && state.lights[dim.id] <= 30)) {
+      D.relight = { by: {}, count: 0 };
+      feed.push({ viewer: null, text: '🕯️ RELIGHT window open — chat RELIGHT ×3 to revive a dark country (or boost the dimmest)!' });
+      TikLive.audio.pop();
+    }
+  }
 
   var canvas = document.getElementById('pw-canvas');
   var ctx = canvas.getContext('2d');
@@ -147,15 +220,16 @@
   function drainPerSec() {
     return 100 / ((SETTINGS.nightLengthMs / 1000) * SETTINGS.drainFractionOfNight);
   }
-  function addLight(countryId, amount, viewerName) {
+  function addLight(countryId, amount, viewerName, bypass) {
     if (!state.nightActive || state.out[countryId]) return 0;
+    if (D.mode === 'beacon' && !bypass) amount *= 1.5; // BEACON stance: feeds burn brighter
     var now = Date.now();
     if (now - state.lightAddedWindowAt >= 1000) {
       state.lightAddedWindowAt = now;
       state.lightAddedThisSecond = {};
     }
     var added = state.lightAddedThisSecond[countryId] || 0;
-    var allowed = Math.max(0, SETTINGS.maxLightPerSecondPerCountry - added);
+    var allowed = bypass ? amount : Math.max(0, SETTINGS.maxLightPerSecondPerCountry - added);
     var give = Math.min(amount, allowed);
     if (give <= 0) return 0;
     state.lightAddedThisSecond[countryId] = added + give;
@@ -184,6 +258,7 @@
     feed.push({ viewer: null, text: '🌑 ' + country.flag + ' ' + country.name + ' went DARK! Its lights are out.' });
     var op = cpos(country); spawnFx(op.x, op.y - 40, 'smoke', 12, '#94a3b8');
     TikLive.audio.sad();
+    maybeOpenRelight();
     renderHud();
     save();
   }
@@ -226,6 +301,8 @@
     state.nightActive = true;
     state.outOrder = [];
     state.out = {};
+    D.relight = null; D.relightUsed = false; D.eclipseUntil = 0; D.torch = null;
+    lastTick = Date.now();
     SETTINGS.countries.forEach(function (c) { state.lights[c.id] = 100; });
     spawnFx(540, 420, 'spark', 30, '#fde047');
     feed.push({ viewer: null, text: '🌃 Night ' + state.night + ' begins — all of Europe glows again! Write your country!' });
@@ -274,6 +351,7 @@
         };
       });
     topBoard.render(rows);
+    renderDepth();
   }
   // ------------------------------------------------------------ presentation fx
   var fx = [];
@@ -588,6 +666,103 @@
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    if (cmd === 'AURORA') {
+      if (D.aurora < 60) { feed.push({ viewer: ev.viewer, text: '🌌 aurora at ' + D.aurora + '/60 — comments, likes and gifts charge the grid!' }); }
+      else {
+        D.aurora = 0; D.auroraFires++;
+        litCountries().forEach(function (c) { addLight(c.id, 12, name, true); });
+        awardXP(ev.viewer, 10);
+        feed.push({ viewer: null, text: '🌌 ' + name + ' discharged the AURORA — +12 light over every lit country!' });
+        spawnFx(540, 220, 'confetti', 40);
+        TikLive.audio.fanfare();
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'LANTERN' || cmd === 'BEACON') {
+      var side = cmd === 'LANTERN' ? 'lantern' : 'beacon';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'lantern') D.lanternVotes--; else if (prev === 'beacon') D.beaconVotes--;
+        D.voters[name] = side;
+        if (side === 'lantern') D.lanternVotes++; else D.beaconVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.lanternVotes > D.beaconVotes ? 'lantern' : D.beaconVotes > D.lanternVotes ? 'beacon' : null;
+        feed.push({ viewer: ev.viewer, text: (side === 'lantern' ? '🏮 LANTERN' : '🔆 BEACON') +
+          ' vote — LANTERN ' + D.lanternVotes + ' · BEACON ' + D.beaconVotes +
+          (D.mode === 'lantern' ? ' (lights drain slower!)' : D.mode === 'beacon' ? ' (feeds burn +50% brighter!)' : ' (tied — neutral)') });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'ECLIPSE') {
+      if (Date.now() < D.eclipseUntil || Date.now() - D.lastEclipseAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🌑 the moon is recharging — chaos needs a breather!' });
+      } else {
+        D.lastEclipseAt = Date.now(); D.eclipseUntil = Date.now() + 15000;
+        D.eclipses++; D.chaos[name] = (D.chaos[name] || 0) + 1;
+        D.torch = { by: {}, count: 0 };
+        litCountries().forEach(function (c) {
+          state.lights[c.id] = Math.max(0, state.lights[c.id] - 12);
+          if (state.lights[c.id] <= 0) countryOut(c);
+        });
+        feed.push({ viewer: null, text: '🌑 ' + name + ' called an ECLIPSE! Every country loses 12 light, drain ×2 — chat: TORCH ×3 to clear it!' });
+        spawnFx(540, 260, 'smoke', 18, '#94a3b8');
+        TikLive.audio.thud();
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'TORCH') {
+      if (Date.now() < D.eclipseUntil && D.torch && !D.torch.by[name]) {
+        D.torch.by[name] = 1; D.torch.count++;
+        awardXP(ev.viewer, 5);
+        if (D.torch.count >= 3) {
+          D.eclipseUntil = 0; D.torch = null; D.torchWins++;
+          litCountries().forEach(function (c) { addLight(c.id, 6, name, true); });
+          feed.push({ viewer: null, text: '🔥 TORCH CREW clears the eclipse — +6 light over every lit country!' });
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🔥 TORCH ' + D.torch.count + '/3 — keep the flames up!' });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'RELIGHT') {
+      if (D.relight && !D.relight.by[name]) {
+        D.relight.by[name] = 1; D.relight.count++;
+        awardXP(ev.viewer, 10);
+        if (D.relight.count >= 3) {
+          D.relight = null; D.relightUsed = true; D.relightSaves++;
+          var darkId = state.outOrder[state.outOrder.length - 1];
+          if (darkId) {
+            delete state.out[darkId];
+            state.outOrder = state.outOrder.filter(function (id) { return id !== darkId; });
+            state.lastOneOut = state.outOrder.length ? state.outOrder[state.outOrder.length - 1] : null;
+            state.lights[darkId] = 40;
+            var dc = countryById(darkId), dp = cpos(dc);
+            spawnFx(dp.x, dp.y - 40, 'confetti', 30);
+            feed.push({ viewer: null, text: '🕯️ RELIGHT CREW revives ' + dc.flag + ' ' + dc.name + ' at 40% light!' });
+          } else {
+            var dim = dimmestLit();
+            if (dim) addLight(dim.id, 30, name, true);
+            feed.push({ viewer: null, text: '🕯️ RELIGHT CREW boosts the dimmest country' + (dim ? ' ' + dim.flag + ' ' + dim.name : '') + ' by +30 light!' });
+          }
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ RELIGHT ' + D.relight.count + '/3 — two more hands!' });
+      }
+      renderHud(); save(); return;
+    }
+    if (cmd === 'COMET') {
+      if (D.cometPending > 0) {
+        D.cometPending--; D.cometClaimed++;
+        var targetId = state.teams[name] || (dimmestLit() || {}).id;
+        var gained = targetId ? addLight(targetId, 18, name, true) : 0;
+        awardXP(ev.viewer, 15);
+        feed.push({ viewer: ev.viewer, text: '☄️ claimed the COMET — +' + Math.round(gained) + ' light' +
+          (targetId ? ' for ' + countryById(targetId).flag + ' ' + countryById(targetId).name : '') + ', aurora charging!' });
+        TikLive.audio.chaChing();
+        addAurora(20);
+      }
+      renderHud(); save(); return;
+    }
     var country = matchCountry(ev.text);
     if (!country) {
       feed.push({ viewer: ev.viewer, text: '💬 "' + (ev.text.length > 40 ? ev.text.slice(0, 40) + '…' : ev.text) + '" — no country in that comment. Write your country to light it up!' });
@@ -598,6 +773,7 @@
       feed.push({ viewer: ev.viewer, text: '💬 light on cooldown for ' + country.flag + ' ' + country.name + ' — try again in a few seconds' });
       return;
     }
+    awardXP(ev.viewer, 1); addAurora(3); // feeding your country charges the grid
     queueFx.push({
       run: function () {
         var switched = joinTeam(ev.viewer.name, country);
@@ -615,6 +791,13 @@
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'small') { awardXP(ev.viewer, 5); addAurora(6); }
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 10); addAurora(10); }
+    else { awardXP(ev.viewer, 20); addAurora(18); }
+    if (state.totalGifts % 5 === 0 && D.cometPending < 3) {
+      D.cometPending++;
+      feed.push({ viewer: null, text: '☄️ Every 5th gift drops a COMET — first COMET claims it!' });
+    }
     var countryId = state.teams[ev.viewer.name];
     if (!countryId) {
       feed.push({ viewer: ev.viewer, text: '🎁 sent a gift but has no country yet — write your country first to light it up!' });
@@ -645,12 +828,15 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addAurora(Math.min(25, Math.floor(n / 10))); // likes charge the grid
+    renderDepth();
     var countryId = state.teams[ev.viewer.name];
     if (!countryId) return; // likes only trickle once the liker has picked a country
     var gave = addLight(countryId, n * SETTINGS.likeLightPerLike, ev.viewer.name);
     if (gave > 0) { renderHud(); save(); }
   });
   TikLive.on('follow', function (ev) {
+    awardXP(ev.viewer, 5); addAurora(8);
     var countryId = state.teams[ev.viewer.name];
     if (!countryId) {
       feed.push({ viewer: ev.viewer, text: '➕ followed — write your country to give it a light boost!' });
@@ -668,6 +854,7 @@
     });
   });
   TikLive.on('share', function (ev) {
+    awardXP(ev.viewer, 3); addAurora(5);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — tell your country to come light it up!' });
   });
   TikLive.on('join', function (ev) {
@@ -681,7 +868,10 @@
     var now = Date.now();
     var dt = Math.min(1, (now - lastTick) / 1000);
     lastTick = now;
-    var drain = drainPerSec() * dt;
+    var drain = drainPerSec() * dt *
+      (D.mode === 'lantern' ? 0.6 : 1) * (Date.now() < D.eclipseUntil ? 2 : 1);
+    if (D.torch && Date.now() >= D.eclipseUntil) D.torch = null;
+    maybeOpenRelight();
     SETTINGS.countries.forEach(function (c) {
       if (state.out[c.id]) return;
       state.lights[c.id] = Math.max(0, state.lights[c.id] - drain);
@@ -731,7 +921,20 @@
         teams: Object.keys(state.teams).length,
         totalComments: state.totalComments, totalLikes: state.totalLikes,
         totalGifts: state.totalGifts,
-        totalLightGiven: Math.round(state.totalLightGiven)
+        totalLightGiven: Math.round(state.totalLightGiven),
+        aurora: D.aurora, auroraFires: D.auroraFires, surges: D.surges,
+        lanternVotes: D.lanternVotes, beaconVotes: D.beaconVotes, mode: D.mode,
+        torch: D.torch ? D.torch.count : 0, torchWins: D.torchWins,
+        eclipses: D.eclipses, eclipseActive: Date.now() < D.eclipseUntil,
+        relight: D.relight ? D.relight.count : null, relightSaves: D.relightSaves,
+        cometPending: D.cometPending, cometClaimed: D.cometClaimed,
+        minLight: (function () { var d = dimmestLit(); return d ? Math.round(state.lights[d.id]) : 0; })(),
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -754,6 +957,13 @@
         state.teamMembers[c.id] = {};
         state.topContributors[c.id] = {};
       });
+      D.aurora = 0; D.auroraFires = 0; D.surges = 0;
+      resetVotes();
+      D.torch = null; D.torchWins = 0; D.eclipses = 0; D.lastEclipseAt = 0; D.eclipseUntil = 0;
+      D.relight = null; D.relightSaves = 0; D.relightUsed = false;
+      D.cometPending = 0; D.cometClaimed = 0; D.crew = {}; D.chaos = {}; D.rankUps = 0;
+      cooldowns.reset();
+      lastTick = Date.now();
       dawnOverlayEl.classList.add('hidden');
       store.clear();
       renderHud();

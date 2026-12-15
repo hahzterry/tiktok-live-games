@@ -294,3 +294,14 @@ button.mb-bottle:focus-visible { outline: 3px solid #294e60; outline-offset: 5px
 #stage::after{content:"🏖️ 🐚 🦀 ⭐ 🪣";position:absolute;left:0;right:0;bottom:170px;
   text-align:center;font-size:84px;letter-spacing:28px;opacity:.95;pointer-events:none;
   filter:drop-shadow(0 8px 10px rgba(90,40,0,.35))}
+
+/* ==== DEPTH PASS: treasure / pop / storm / tide vote / beachcomber strip ==== */
+#depth-strip{position:relative;z-index:2;margin:352px auto 0; /* clears engine legend+MVP+MOOD stack above the sea */max-width:1020px;background:linear-gradient(170deg,rgba(74,42,14,.94),rgba(14,70,80,.94));
+  border:2.5px solid rgba(255,209,102,.65);border-radius:18px;padding:9px 12px 8px;box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.d-chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.d-chip{font-size:21px;font-weight:900;color:#fef9c3;background:rgba(255,255,255,.13);
+  border:2px solid rgba(255,209,102,.45);border-radius:999px;padding:2px 12px;white-space:nowrap}
+.d-chip.d-ready{color:#451a03;background:#ffd166;border-color:#fff;animation:mb2-cta-pulse 1s ease-in-out infinite alternate}
+.d-chip.d-bad{color:#fff;background:#b91c1c;border-color:#fecaca}
+.d-cmds{text-align:center;font-size:20px;font-weight:700;color:#fde68a;margin-top:7px}
+.d-cmds b{color:#fff}

@@ -229,6 +229,7 @@
     state.damaged = {};
     state.streamerTrimFpm = 0;
     state.streamerTouchedApproach = false;
+    if (typeof D !== 'undefined' && D) { D.mayday = null; D.maydayUsed = false; } // depth: MAYDAY re-arms per flight
     state.result = null;
     state.phaseEndsAt = Date.now() + SETTINGS.boardingMs;
     $('sp-ceremony').className = 'hidden';
@@ -264,6 +265,7 @@
     if (Date.now() < state.turbulenceUntil) v += SETTINGS.turbulenceVspeed;
     if (state.streamerTouchedApproach) v += state.streamerTrimFpm;
     else v -= SETTINGS.autoPilotFlareFpm; // unattended fallback flare
+    if (depthComfort()) v -= 120; // depth COMFORT vote: gentler approach
     return Math.max(60, Math.round(v));
   }
   function endFlight(landed, reason) {
@@ -385,6 +387,294 @@
     applyGift(head);
   }
 
+  /* ---- DEPTH PASS (bespoke sky-pilot; boarding/flight/landing loop
+     unchanged): CABIN ENERGY charge — plain chat (+3, 5s per-viewer
+     gate) and CLIMB pumps (+6, 5s) charge the cabin, likes (+1 per
+     10), gifts (+6/+10/+14 by tier), shares and follows (+5) too; at
+     60-99 CLIMB claims a CLIMB SURGE (+8 hull, 5s thrust boost,
+     shield, claimer boards), at 100 unspent the energy discharges as
+     TURBULENCE: -10 hull floored at 25% (never kills outright),
+     approach shaken +160 fpm for 4s, thrust boost lost. CRUISE vs
+     COMFORT cabin vote, first to 3 distinct, switchable, 45s
+     (cruise: route progress x1.3; comfort: hull regen +1/s airborne
+     and touchdown V/S -120 fpm). STORM CELL hazard: 3 distinct
+     viewers chanting STORM (or the periodic armed cell, crew 3+)
+     vs EVADE x3 distinct in 8s (+10 charge) or it bites (-8 hull
+     floored at 25%, charge -15, turbulence). MAYDAY x3 comeback:
+     hull under 35% airborne opens MAYDAY, 3 distinct viewers repair
+     +25 hull and clear turbulence — once per flight, re-armed when
+     the next flight boards. GOLDEN WINGS to claim (WINGS: shield vs
+     the next turbulence/storm bite, +5 hull, thrust boost, claimer
+     boards) every 5 gifts. Flight Crew XP ranks persisted in
+     localStorage. All depth words exact-match (case-insensitive) and
+     are intercepted BEFORE the BOARD/FLY comment path, so a depth
+     word never takes a seat by itself (only a successful CLIMB/WINGS
+     benefit boards the claimer); inactive EVADE/MAYDAY/WINGS are
+     no-ops. ---- */
+  var CREW_KEY = '094-sky-pilot-crew';
+  var D = { charge: 0, climbClaims: 0, overflows: 0, overflowUntil: 0,
+    cruiseVotes: 0, comfortVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, evade: null,
+    evadeWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    mayday: null, maydayWins: 0, maydayUsed: false,
+    goldenPending: 0, wingsClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chatAt: {}, climbAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Passenger', 'Cabin Crew', 'First Officer', 'Captain', 'Sky Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the flight crew.' }); }
+    saveCrew();
+  }
+  function depthCruiseFactor() {
+    return (typeof D !== 'undefined' && D && D.mode === 'cruise') ? 1.3 : 1;
+  }
+  function depthComfort() { return typeof D !== 'undefined' && !!D && D.mode === 'comfort'; }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🪽 The golden wings shield the plane from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Depth hull loss: floored at 25% so a depth penalty can never end
+  // the flight by itself (gift damage still can, as before).
+  function depthHullLoss(n) {
+    var before = state.hull;
+    if (state.hull > 25) state.hull = Math.max(25, state.hull - n);
+    return Math.round(before - state.hull);
+  }
+  function checkMayday() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.mayday || D.maydayUsed) return;
+    if (state.phase !== 'flying' || state.hull >= 35) return;
+    D.mayday = { by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '🆘 Hull at ' + Math.round(state.hull) +
+      '% — chat comeback: MAYDAY x3 to emergency-repair +25 hull!' });
+    setMoment('🆘 MAYDAY! Hull critical — chat MAYDAY x3!');
+    renderDepth();
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🌪️ Cabin energy hit 100 unspent — TURBULENCE!' });
+      if (!consumeShield('turbulence')) {
+        var lost = depthHullLoss(10);
+        state.turbulenceUntil = Date.now() + SETTINGS.turbulenceMs;
+        state.thrustBoostUntil = 0;
+        setMoment('🌪️ TURBULENCE! Hull -' + lost + '% (floored at 25%) — claim CLIMB at 60-99!');
+        feed.push({ viewer: null, text: '🌪️ Turbulence: hull -' + lost +
+          '% floored at 25%, approach shaken, thrust boost lost (flight safe).' });
+        TikLive.audio.sad();
+        checkMayday();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.evade = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('⛈️ STORM CELL ahead — chat EVADE x3 in 8s!');
+    feed.push({ viewer: null, text: '⛈️ STORM CELL' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: EVADE x3 in 8s or the cell bites!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.evade = null; D.hazardWins++;
+    if (consumeShield('storm cell')) return;
+    var lost = depthHullLoss(8);
+    state.turbulenceUntil = Date.now() + SETTINGS.turbulenceMs;
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('⛈️ The storm cell bites — hull -' + lost + '%, energy -15!');
+    feed.push({ viewer: null, text: '⛈️ Storm bite: hull -' + lost +
+      '% floored at 25%, cabin energy -15, approach shaken (flight safe).' });
+    TikLive.audio.sad();
+    checkMayday();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.climbClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.cruiseVotes = 0; D.comfortVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.evade = null;
+    D.evadeWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.mayday = null; D.maydayWins = 0; D.maydayUsed = false;
+    D.goldenPending = 0; D.wingsClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chatAt = {}; D.climbAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { climb: document.getElementById('d-climb'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.climb, '🌪️ TURBULENCE!', 'd-bad');
+    else set(dEls.climb, D.charge >= 60 ? '⬆️ CLIMB ' + D.charge + '!' : '⚡ energy ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🚀CRUISE ' + D.cruiseVotes + '·🛋️COMFORT ' + D.comfortVotes +
+      (D.mode === 'cruise' ? ' 🚀' : D.mode === 'comfort' ? ' 🛋️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⛈️ EVADE ' + (D.evade ? D.evade.count : 0) + '/3', 'd-bad');
+    else if (D.mayday) set(dEls.context, '🆘 MAYDAY ' + D.mayday.count + '/3', 'd-bad');
+    else if (D.chantVotes > 0) set(dEls.context, '⛈️ STORM ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🪽 WINGS ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪽 golden shield up', 'd-ready');
+    else set(dEls.context, '🪽 wings ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Flight Crew XP', '');
+  }
+  function boardClaimer(ev, how) {
+    if (state.phase !== 'ceremony' && !isSeated(ev.viewer.name)) board(ev, how);
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'CLIMB') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.climbClaims++; awardXP(ev.viewer, 10);
+        boardClaimer(ev, 'CLIMB surge');
+        state.hull = Math.min(SETTINGS.hullStart, state.hull + 8);
+        state.thrustBoostUntil = Date.now() + SETTINGS.thrustBoostMs;
+        D.shield = true;
+        burst('⬆️');
+        feed.push({ viewer: null, text: '⬆️ CLIMB SURGE — ' + name +
+          ' calls the climb: +8 hull, thrust boost, golden shield up!' });
+        setMoment('⬆️ CLIMB SURGE! ' + name + ' sends the plane climbing!');
+        TikLive.audio.fanfare();
+        render();
+      } else if (Date.now() - (D.climbAt[name] || 0) >= 5000) {
+        D.climbAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '⚡ charges the cabin — ' +
+          (D.charge + 6) + '/60 (CLIMB surges at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'CRUISE' || word === 'COMFORT') {
+      var vside = word === 'CRUISE' ? 'cruise' : 'comfort';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'cruise') D.cruiseVotes--; else if (prev === 'comfort') D.comfortVotes--;
+        D.voters[name] = vside;
+        if (vside === 'cruise') D.cruiseVotes++; else D.comfortVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'cruise' ? '🚀 CRUISE' : '🛋️ COMFORT') +
+          ' — CRUISE ' + D.cruiseVotes + ' · COMFORT ' + D.comfortVotes +
+          ' (first to 3 sets the cabin).' });
+        if (D.cruiseVotes >= 3 || D.comfortVotes >= 3) {
+          D.mode = D.cruiseVotes >= 3 ? 'cruise' : 'comfort';
+          D.modeUntil = Date.now() + 45000;
+          D.cruiseVotes = 0; D.comfortVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'cruise'
+            ? '🚀 CRUISE cabin for 45s — route progress x1.3!'
+            : '🛋️ COMFORT cabin for 45s — hull regen +1/s airborne, landing V/S -120 fpm!' });
+          render();
+        }
+      }
+    } else if (word === 'STORM') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '⛈️ the skies are calm — no storm cell right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '⛈️ STORM ' + D.chantVotes +
+          '/3 — the cabin is calling the storm cell in!' });
+      }
+    } else if (word === 'EVADE') {
+      if (Date.now() < D.hazardUntil && D.evade && !D.evade.by[name]) {
+        D.evade.by[name] = 1; D.evade.count++;
+        awardXP(ev.viewer, 5);
+        if (D.evade.count >= 3) {
+          D.hazardUntil = 0; D.evade = null; D.evadeWins++;
+          setMoment('⛈️ Evaded! The plane slips around the storm cell!');
+          feed.push({ viewer: null, text: '⛈️ EVADE — chat steers around the cell, +10 cabin energy.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '⛈️ EVADE ' + D.evade.count + '/3 — steer around the cell!' });
+      }
+    } else if (word === 'MAYDAY') {
+      if (D.mayday && !D.mayday.by[name]) {
+        D.mayday.by[name] = 1; D.mayday.count++;
+        D.mayday.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.mayday.count >= 3) {
+          var voters = D.mayday.voters;
+          D.mayday = null; D.maydayUsed = true; D.maydayWins++;
+          state.hull = Math.min(SETTINGS.hullStart, state.hull + 25);
+          state.turbulenceUntil = 0;
+          burst('🆘');
+          feed.push({ viewer: null, text: '🆘 MAYDAY — chat comeback! ' +
+            voters.join(', ') + ' emergency-repair +25 hull, turbulence cleared!' });
+          setMoment('🆘 MAYDAY answered! Hull +25 — the flight lives!');
+          TikLive.audio.fanfare();
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '🆘 MAYDAY ' + D.mayday.count + '/3 — save the flight!' });
+      }
+    } else if (word === 'WINGS') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.wingsClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        boardClaimer(ev, 'golden wings');
+        state.hull = Math.min(SETTINGS.hullStart, state.hull + 5);
+        state.thrustBoostUntil = Date.now() + SETTINGS.thrustBoostMs;
+        burst('🪽');
+        feed.push({ viewer: null, text: '🪽 ' + name +
+          ' claims the GOLDEN WINGS — +5 hull, thrust boost, and their shine shields the plane from the next turbulence or storm bite.' });
+        setMoment('🪽 GOLDEN WINGS! ' + name + ' takes the golden wings!');
+        TikLive.audio.fanfare();
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🪽 GOLDEN WINGS appear over the cabin — chat: WINGS to claim them!' });
+    }
+    awardXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 8 : 5);
+    addCharge(tier === 'large' ? 14 : tier === 'medium' ? 10 : 6);
+    checkMayday();
+  }
+  renderDepth();
+  // depth: periodic storm cell, hazard expiry, cabin-mode expiry,
+  // comfort regen, mayday watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.evade && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    if (D.mode === 'comfort' && state.phase === 'flying' && state.hull < SETTINGS.hullStart)
+      state.hull = Math.min(SETTINGS.hullStart, state.hull + 0.25); // +1/s airborne
+    checkMayday();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   var likeMeter = TikLive.createLikeMeter(500, function (batch) {
     state.likeBank += batch;
@@ -397,10 +687,16 @@
       TikLive.audio.pop();
       render();
     }
+    addCharge(Math.floor(batch / 10)); // depth: likes charge the cabin
   });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
     rememberViewer(ev);
+    var exact = (ev.text || '').trim().toUpperCase();
+    // depth words are intercepted BEFORE BOARD/FLY (no seat taken)
+    if (['CLIMB', 'CRUISE', 'COMFORT', 'STORM', 'EVADE', 'MAYDAY', 'WINGS'].indexOf(exact) >= 0) {
+      handleDepthWord(ev, exact); render(); return;
+    }
     var text = (ev.text || '').trim().toLowerCase();
     var word = text.split(/\s+/)[0];
     if (SETTINGS.boardKeywords.indexOf(word) !== -1) {
@@ -419,6 +715,9 @@
     if (!state.cooldowns.check('cheer:' + ev.viewer.name, 3000)) return;
     feed.push({ viewer: ev.viewer, text: isSeated(ev.viewer.name)
       ? '💺 cheers from their seat!' : '👋 type BOARD to take a seat!' });
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat charges cabin
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
+    }
     render();
   });
   TikLive.on('like', function (ev) {
@@ -431,6 +730,7 @@
     rememberViewer(ev);
     state.pendingGifts.push({ ev: ev, at: Date.now() });
     pumpGifts();
+    depthGift(ev, TikLive.tier(ev.coins)); // depth: gifts charge cabin, earn XP, drop golden wings
     render();
   });
   TikLive.on('share', function (ev) {
@@ -441,6 +741,7 @@
     feed.push({ viewer: ev.viewer, text: '🔁 shared — cabin applauds! 👏' });
     burst('👏');
     TikLive.audio.pop();
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge cabin
     render();
   });
   TikLive.on('follow', function (ev) {
@@ -448,6 +749,7 @@
     rememberViewer(ev);
     feed.push({ viewer: ev.viewer, text: '➕ followed the airline!' });
     if (SETTINGS.autoBoardOnFollow && state.phase !== 'ceremony') board(ev, 'follow');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge cabin
     render();
   });
   TikLive.on('join', function (ev) {
@@ -559,6 +861,7 @@
       : '';
     repairBoard.render(rowsFrom(state.repaired));
     damageBoard.render(rowsFrom(state.damaged));
+    if (typeof renderDepth === 'function') renderDepth();
   }
   var lastTick = Date.now();
   setInterval(function () {
@@ -570,7 +873,7 @@
     if (state.phase === 'boarding' && now >= state.phaseEndsAt) takeoff();
     else if (state.phase === 'flying') {
       var boosted = now < state.thrustBoostUntil;
-      state.progress += (dt / (state.flightDurationMs || SETTINGS.flightMs)) * (boosted ? 1.25 : 1);
+      state.progress += (dt / (state.flightDurationMs || SETTINGS.flightMs)) * (boosted ? 1.25 : 1) * depthCruiseFactor(); // depth CRUISE vote
       if (state.progress >= 1) { state.progress = 1; land(); }
     } else if (state.phase === 'ceremony' && now >= state.phaseEndsAt) {
       startBoarding(true);
@@ -584,6 +887,7 @@
   function reset() {
     var landed = state.landed, crashed = state.crashed;
     state = freshState();
+    if (typeof D !== 'undefined' && D) resetDepthAll();
     state.landed = landed;
     state.crashed = crashed;
     $('sp-ceremony').className = 'hidden';
@@ -613,7 +917,28 @@
         totalComments: state.totalComments,
         totalShares: state.totalShares,
         totalFollows: state.totalFollows,
-        totalJoins: state.totalJoins
+        totalJoins: state.totalJoins,
+        hullExact: Math.round(state.hull * 100) / 100,
+        progressExact: Math.round(state.progress * 10000) / 10000,
+        thrustBoostRemainingMs: Math.max(0, state.thrustBoostUntil - Date.now()),
+        charge: D.charge, climbClaims: D.climbClaims, overflows: D.overflows,
+        cruiseVotes: D.cruiseVotes, comfortVotes: D.comfortVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        cruiseFactor: depthCruiseFactor(),
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        evade: D.evade ? D.evade.count : null,
+        evadeWins: D.evadeWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        mayday: D.mayday ? D.mayday.count : null,
+        maydayWins: D.maydayWins, maydayUsed: D.maydayUsed,
+        goldenPending: D.goldenPending, wingsClaims: D.wingsClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crewXP: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var tp = topOf(D.crew, true);
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     }
   });

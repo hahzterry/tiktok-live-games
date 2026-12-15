@@ -261,16 +261,31 @@
       TikLive.audio.chaChing();
       burst(emoji);
     }
+    if (viewer && typeof D !== 'undefined' && D && depthMode() === 'drill') {
+      // depth DRILL vote: precise drilling chips +25 credits per block
+      state.credits += 25; D.drillChips++;
+      state.treasureValue[viewer.name] = (state.treasureValue[viewer.name] || 0) + 25;
+    }
     return true;
   }
   // Punch points chew through blocks left-to-right, overflow carries
   // into the next intact block. Returns points actually applied.
   function applyPoints(points, viewer, label, emoji) {
     if (state.phase !== 'smash') return 0;
+    // depth WRECK vote: area splash, punch points x1.5
+    if (viewer && typeof D !== 'undefined' && D && depthMode() === 'wreck')
+      points = Math.floor(points * 1.5);
     var remaining = points;
     var appliedTotal = 0;
     var firstIndex = -1;
-    for (var i = 0; i < state.blocks.length && remaining > 0; i++) {
+    // depth DRILL vote: punches drill hidden-treasure blocks first
+    var order = state.blocks.map(function (_, ix) { return ix; });
+    if (typeof D !== 'undefined' && D && depthMode() === 'drill')
+      order.sort(function (a, b2) {
+        return ((state.blocks[b2].treasure ? 1 : 0) - (state.blocks[a].treasure ? 1 : 0)) || (a - b2);
+      });
+    for (var oi = 0; oi < order.length && remaining > 0; oi++) {
+      var i = order[oi];
       var b = state.blocks[i];
       if (b.hp <= 0) continue;
       if (firstIndex === -1) firstIndex = i;
@@ -298,6 +313,7 @@
       feed.push({ viewer: viewer, text: label });
     }
     checkWallCleared(viewer);
+    if (typeof D !== 'undefined' && D) checkHeave(); // depth comeback watch
     render();
     return appliedTotal;
   }
@@ -324,6 +340,7 @@
     TikLive.audio.thud();
     if (viewer && label) feed.push({ viewer: viewer, text: label });
     checkWallCleared(viewer);
+    if (typeof D !== 'undefined' && D) checkHeave(); // depth comeback watch
     render();
     return targets.length;
   }
@@ -368,6 +385,8 @@
   }
   function nextWall() {
     state.level++;
+    if (typeof D !== 'undefined' && D) { D.heaveUsed = false;
+      if (D.heave && D.heave.level !== state.level) D.heave = null; } // depth: HEAVE re-arms per wall
     state.blocks = freshWall(state.level);
     state.phase = 'smash';
     state.wallStartedAt = Date.now();
@@ -380,14 +399,14 @@
     save();
     render();
   }
-  function vacuumSweep(viewer) {
+  function vacuumSweep(viewer, mult) {
     if (state.rubble <= 0) {
       if (viewer) feed.push({ viewer: viewer, text: '🌀 vacuum sweep — no rubble yet!' });
       render();
       return 0;
     }
     var units = state.rubble;
-    var value = units * SETTINGS.creditsPerRubble;
+    var value = units * SETTINGS.creditsPerRubble * (mult || 1); // depth HEAVE surge x2
     state.rubble = 0;
     state.credits += value;
     if (viewer) {
@@ -403,6 +422,300 @@
     render();
     return value;
   }
+
+
+  /* ---- DEPTH PASS (bespoke wall-breaker; wall/crew/vacuum loop unchanged):
+     TNT FUSE charge — likes (+1 per 10), plain chat (+3, 5s per-viewer
+     gate) and BOOM pumps (+6, 5s) light the fuse, gifts (+6/+10/+14 by
+     tier), shares and follows (+5) too; at 60-99 BOOM detonates: 2 extra
+     blocks break for the claimer, shield up, claimer joins the crew; at
+     100 unspent the charge DUST-COLLAPSES: up to 2 broken non-treasure
+     blocks re-cover at half HP, floored at 6 broken blocks (a cleared
+     wall is never undone; with nothing to re-cover, credits -100 floored
+     at 0). DRILL vs WRECK crew vote, first to 3 distinct, switchable,
+     45s (drill: punches target hidden-treasure blocks first and every
+     block broken chips +25 credits; wreck: punch points x1.5 splash).
+     DUST STORM hazard: 3 distinct viewers chanting STORM (or the
+     periodic armed storm, crew 3+) vs MASK x3 distinct in 8s (+10
+     charge) or it bites (vacuum jammed 10s, charge -15). HEAVE x3
+     comeback: wall over 85% broken (<=3 standing) or rubble pile 18+
+     opens HEAVE x3 distinct for a vacuum surge (rubble swept at double
+     credits) plus 1 bonus block — once per wall, re-armed on the next
+     wall. A GOLDEN PICK to claim (PICK: 1 block strike + shield vs the
+     next collapse or storm bite) every 5 gifts. Demolition Crew XP
+     ranks persisted in localStorage. All depth words exact-match
+     (case-insensitive) and are intercepted BEFORE the BREAK/VACUUM
+     comment path, so a depth word never joins the crew or sweeps rubble
+     by itself (only a successful BOOM/PICK benefit joins the crew);
+     inactive MASK/HEAVE/PICK are no-ops. ---- */
+  var CREW_KEY = '095-wall-breaker-crew';
+  var D = { charge: 0, boomClaims: 0, overflows: 0, overflowUntil: 0,
+    drillVotes: 0, wreckVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, mask: null,
+    maskWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0, jamUntil: 0,
+    heave: null, heaveWins: 0, heaveUsed: false,
+    goldenPending: 0, pickClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, drillChips: 0,
+    crew: {}, rankUps: 0, chatAt: {}, boomAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Rookie', 'Laborer', 'Sledgehand', 'Foreman', 'Demo Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' on the demo crew.' }); }
+    saveCrew();
+  }
+  function depthMode() {
+    return (typeof D !== 'undefined' && D && D.mode && Date.now() < D.modeUntil) ? D.mode : null;
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '⛏️ The golden shield holds the crew safe from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  // Dust collapse: re-cover up to 2 broken non-treasure blocks at half
+  // HP, floored at 6 broken blocks — banked progress below that floor
+  // and any cleared wall are never undone. Nothing to re-cover (or the
+  // floor reached): credits -100, floored at 0.
+  function dustCollapse() {
+    var broken = state.blocks.filter(function (b) { return b.hp <= 0; }).length;
+    var recovered = 0;
+    for (var i = state.blocks.length - 1; i >= 0 && recovered < 2 && broken > 6; i--) {
+      var b = state.blocks[i];
+      if (b.hp <= 0 && !b.treasure) {
+        b.hp = Math.ceil(b.maxHp / 2); b.brokenBy = null;
+        broken--; recovered++; wallDirty = true;
+      }
+    }
+    var loss = 0;
+    if (!recovered) { loss = Math.min(100, state.credits); state.credits -= loss; }
+    return { recovered: recovered, loss: loss };
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🧨 TNT fuse hit 100 unspent — DUST COLLAPSE!' });
+      if (!consumeShield('dust collapse')) {
+        var c = dustCollapse();
+        setMoment('💨 DUST COLLAPSE! ' + (c.recovered
+          ? c.recovered + ' blocks re-covered in dust (floor: 6 broken safe)'
+          : '-' + c.loss + ' credits buried') + ' — detonate BOOM at 60-99!');
+        feed.push({ viewer: null, text: '💨 Collapse: ' + (c.recovered
+          ? c.recovered + ' broken blocks re-covered at half HP, floored at 6 broken; cleared walls safe.'
+          : 'credits -' + c.loss + ' (floored at 0); wall progress safe.') });
+        TikLive.audio.sad();
+        render();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkHeave() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.heave || D.heaveUsed || state.phase !== 'smash') return;
+    var standing = intactBlocks();
+    if (standing > Math.floor(blockCount() * 0.15) && state.rubble < 18) return;
+    D.heave = { level: state.level, by: {}, count: 0, voters: [] };
+    feed.push({ viewer: null, text: '💪 ' + (standing <= Math.floor(blockCount() * 0.15)
+      ? 'Wall nearly clear (' + standing + ' standing)' : 'Rubble pile huge (' + state.rubble + ')') +
+      ' — chat comeback: HEAVE x3 for a double-credit vacuum surge + 1 block!' });
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.mask = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    setMoment('🌪️ DUST STORM! Dust chokes the site — chat MASK x3 in 8s!');
+    feed.push({ viewer: null, text: '🌪️ DUST STORM' +
+      (caller ? ' (called in by ' + caller + ')' : '') +
+      ' — chat: MASK x3 in 8s or the vacuum jams!' });
+    renderDepth();
+  }
+  function hazardBite() {
+    D.mask = null; D.hazardWins++;
+    if (consumeShield('dust storm')) return;
+    D.jamUntil = Date.now() + 10000;
+    D.charge = Math.max(0, D.charge - 15);
+    setMoment('🌪️ Dust storm bites — vacuum jammed 10s, fuse -15!');
+    feed.push({ viewer: null, text: '🌪️ Storm bite: vacuum jammed 10s (manual VACUUM blocked too), fuse charge -15 (wall + credits safe).' });
+    TikLive.audio.sad();
+    render();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.boomClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.drillVotes = 0; D.wreckVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.mask = null;
+    D.maskWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0; D.jamUntil = 0;
+    D.heave = null; D.heaveWins = 0; D.heaveUsed = false;
+    D.goldenPending = 0; D.pickClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.drillChips = 0;
+    D.crew = {}; D.rankUps = 0; D.chatAt = {}; D.boomAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { boom: document.getElementById('d-boom'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.boom, '💨 COLLAPSE!', 'd-bad');
+    else set(dEls.boom, D.charge >= 60 ? '🧨 BOOM ' + D.charge + '!' : '🧨 fuse ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '⛏️DRILL ' + D.drillVotes + '·🏗️WRECK ' + D.wreckVotes +
+      (depthMode() === 'drill' ? ' ⛏️' : depthMode() === 'wreck' ? ' 🏗️' : ''), depthMode() ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌪️ MASK ' + (D.mask ? D.mask.count : 0) + '/3', 'd-bad');
+    else if (D.heave) set(dEls.context, '💪 HEAVE ' + D.heave.count + '/3', 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🌪️ STORM ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '⛏️ PICK ×' + D.goldenPending + '!', 'd-ready');
+    else if (Date.now() < D.jamUntil) set(dEls.context, '🌀 vacuum jammed', 'd-bad');
+    else if (D.shield) set(dEls.context, '⛏️ golden shield up', 'd-ready');
+    else set(dEls.context, '⛏️ pick ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Demo XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'BOOM') {
+      if (D.charge >= 60 && state.phase === 'smash') {
+        D.charge = 0; D.boomClaims++; awardXP(ev.viewer, 10);
+        if (!state.crew[name]) state.crew[name] = true;
+        D.shield = true;
+        burst('🧨');
+        feed.push({ viewer: null, text: '🧨 BOOM — ' + name +
+          ' detonates the TNT: 2 extra blocks break, golden shield up!' });
+        setMoment('🧨 BOOM! ' + name + ' blows 2 extra blocks out of the wall!');
+        TikLive.audio.fanfare();
+        breakBlocks(2, ev.viewer, '🧨 TNT blast breaks 2 blocks!', '🧨');
+        render();
+      } else if (D.charge >= 60) {
+        feed.push({ viewer: ev.viewer, text: '🧨 fuse lit — BOOM again when the next wall stands!' });
+      } else if (Date.now() - (D.boomAt[name] || 0) >= 5000) {
+        D.boomAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🧨 lights the fuse — ' +
+          (D.charge + 6) + '/60 (BOOM detonates at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'DRILL' || word === 'WRECK') {
+      var vside = word === 'DRILL' ? 'drill' : 'wreck';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'drill') D.drillVotes--; else if (prev === 'wreck') D.wreckVotes--;
+        D.voters[name] = vside;
+        if (vside === 'drill') D.drillVotes++; else D.wreckVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'drill' ? '⛏️ DRILL' : '🏗️ WRECK') +
+          ' — DRILL ' + D.drillVotes + ' · WRECK ' + D.wreckVotes +
+          ' (first to 3 sets the tool).' });
+        if (D.drillVotes >= 3 || D.wreckVotes >= 3) {
+          D.mode = D.drillVotes >= 3 ? 'drill' : 'wreck';
+          D.modeUntil = Date.now() + 45000;
+          D.drillVotes = 0; D.wreckVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'drill'
+            ? '⛏️ DRILL tool for 45s — punches target treasure blocks, +25 chip per break!'
+            : '🏗️ WRECK tool for 45s — punch points x1.5 splash!' });
+          render();
+        }
+      }
+    } else if (word === 'STORM') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌪️ the site air is clear — no storm right now.' });
+      else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else feed.push({ viewer: ev.viewer, text: '🌪️ STORM ' + D.chantVotes +
+          '/3 — the crowd is calling the dust storm in!' });
+      }
+    } else if (word === 'MASK') {
+      if (Date.now() < D.hazardUntil && D.mask && !D.mask.by[name]) {
+        D.mask.by[name] = 1; D.mask.count++;
+        awardXP(ev.viewer, 5);
+        if (D.mask.count >= 3) {
+          D.hazardUntil = 0; D.mask = null; D.maskWins++;
+          setMoment('😷 Masked up! The storm breaks around the crew!');
+          feed.push({ viewer: null, text: '😷 MASK — chat masks up, +10 fuse charge.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '😷 MASK ' + D.mask.count + '/3 — mask up, crew!' });
+      }
+    } else if (word === 'HEAVE') {
+      if (D.heave && !D.heave.by[name]) {
+        D.heave.by[name] = 1; D.heave.count++;
+        D.heave.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.heave.count >= 3) {
+          var voters = D.heave.voters;
+          D.heave = null; D.heaveUsed = true; D.heaveWins++;
+          burst('💪');
+          var swept = vacuumSweep(ev.viewer, 2);
+          feed.push({ viewer: null, text: '💪 HEAVE — chat comeback! ' +
+            voters.join(', ') + ' surge the vacuum (double credits, +' + swept +
+            ') and heave 1 more block down!' });
+          setMoment('💪 HEAVE! Vacuum surge + bonus block!');
+          TikLive.audio.fanfare();
+          breakBlocks(1, ev.viewer, '💪 heave breaks a bonus block!', '💪');
+          render();
+        } else feed.push({ viewer: ev.viewer, text: '💪 HEAVE ' + D.heave.count + '/3 — heave, crew!' });
+      }
+    } else if (word === 'PICK') {
+      if (D.goldenPending > 0 && state.phase === 'smash') {
+        D.goldenPending--; D.pickClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        if (!state.crew[name]) state.crew[name] = true;
+        burst('⛏️');
+        feed.push({ viewer: null, text: '⛏️ ' + name +
+          ' claims the GOLDEN PICK — 1 block strike, and its shine shields the crew from the next collapse or storm.' });
+        setMoment('⛏️ GOLDEN PICK! ' + name + ' strikes a block down!');
+        TikLive.audio.fanfare();
+        breakBlocks(1, ev.viewer, '⛏️ golden pick strike!', '⛏️');
+        render();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev, tier) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '⛏️ A GOLDEN PICK lands on site — chat: PICK to claim it!' });
+    }
+    awardXP(ev.viewer, tier === 'large' ? 20 : tier === 'medium' ? 8 : 5);
+    addCharge(tier === 'large' ? 14 : tier === 'medium' ? 10 : 6);
+    checkHeave();
+  }
+  renderDepth();
+  // depth: periodic storm, hazard expiry, tool-mode expiry, heave watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startHazard(null);
+    if (D.mask && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    if (D.heave && D.heave.level !== state.level) D.heave = null; // wall turned over; re-evaluate
+    checkHeave();
+    renderDepth();
+  }, 250);
 
   // ------------------------------------------------------------ gift queue
   function applyGift(g) {
@@ -453,6 +766,7 @@
       applyPoints(SETTINGS.likesPerImpact, state.lastLiker,
         '👊 fist impact from ' + SETTINGS.likesPerImpact + ' likes!', '👊');
     }
+    addCharge(Math.floor(batch / 10)); // depth: likes light the fuse
     render();
   });
   TikLive.on('comment', function (ev) {
@@ -460,9 +774,15 @@
     rememberViewer(ev);
     var text = (ev.text || '').trim().toLowerCase();
     var words = text.split(/\s+/);
+    // depth words are intercepted BEFORE BREAK/VACUUM (no crew join/sweep)
+    var depthWord = text.toUpperCase();
+    if (['BOOM', 'DRILL', 'WRECK', 'STORM', 'MASK', 'HEAVE', 'PICK'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); render(); return;
+    }
     if (words.indexOf(SETTINGS.breakKeyword) !== -1) {
       if (!state.crew[ev.viewer.name]) {
         state.crew[ev.viewer.name] = true;
+        awardXP(ev.viewer, 2); // depth XP
         feed.push({ viewer: ev.viewer, text: '👷 joins the demolition crew!' });
         setLast(TikLive.avatarHTML(ev.viewer, 40) + ' <span>👷 <b>' +
           TikLive.escapeHtml(ev.viewer.name) + '</b> joined the crew — your avatar rides your punches!</span>');
@@ -474,13 +794,21 @@
       return;
     }
     if (words.indexOf(SETTINGS.vacuumKeyword) !== -1) {
+      if (Date.now() < D.jamUntil) { // depth storm jam blocks manual sweep
+        feed.push({ viewer: ev.viewer, text: '🌀 vacuum jammed by dust — MASK up next storm!' });
+        render();
+        return;
+      }
       if (!state.cooldowns.check('vacuum:' + ev.viewer.name, SETTINGS.vacuumCooldownMs)) {
         feed.push({ viewer: ev.viewer, text: '🌀 vacuum recharging…' });
         render();
         return;
       }
-      vacuumSweep(ev.viewer);
+      if (vacuumSweep(ev.viewer) > 0) awardXP(ev.viewer, 3); // depth XP
       return;
+    }
+    if (Date.now() - (D.chatAt[ev.viewer.name] || 0) >= 5000) { // depth: chat lights fuse
+      D.chatAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3);
     }
     if (!state.cooldowns.check('cheer:' + ev.viewer.name, 3000)) return;
     feed.push({ viewer: ev.viewer, text: '💬 cheers the crew on — type BREAK!' });
@@ -498,6 +826,7 @@
     // Paid gifts never drop: queued through the ceremony if needed,
     // they land on the next wall.
     state.pendingGifts.push({ ev: ev, at: Date.now() });
+    depthGift(ev, TikLive.tier(ev.coins)); // depth: gifts light fuse, XP, golden picks
     pumpGifts();
     render();
   });
@@ -508,6 +837,7 @@
     toast('💨 Dust cloud from ' + ev.viewer.name + '!');
     feed.push({ viewer: ev.viewer, text: '🔁 shared — dust cloud flair! 💨' });
     burst('💨');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares light the fuse
     TikLive.audio.pop();
     render();
   });
@@ -516,6 +846,7 @@
     rememberViewer(ev);
     state.crew[ev.viewer.name] = true;
     feed.push({ viewer: ev.viewer, text: '➕ followed — bonus punch!' });
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows light the fuse
     applyPoints(SETTINGS.followPunch, ev.viewer,
       '➕ bonus punch (' + SETTINGS.followPunch + ' pts)', '👊');
     render();
@@ -581,6 +912,7 @@
     if (wallDirty) renderWall();
     crewBoard.render(rowsFrom(state.crewPoints));
     treasureBoard.render(rowsFrom(state.treasureValue));
+    if (typeof renderDepth === 'function') renderDepth();
   }
   var lastVacuumAt = 0;
   var lastAutoPunchAt = Date.now();
@@ -597,6 +929,7 @@
     }
     // Auto-vacuum: rubble -> drain -> credits.
     if (SETTINGS.autoVacuum && state.rubble > 0 && state.phase === 'smash' &&
+        !(typeof D !== 'undefined' && D && Date.now() < D.jamUntil) && // depth storm jam
         now - lastVacuumAt >= SETTINGS.vacuumTickMs) {
       lastVacuumAt = now;
       var units = Math.min(state.rubble, SETTINGS.vacuumRate);
@@ -621,6 +954,7 @@
   function reset() {
     refreshGoal14(); /*pass14 goal*/
     state = freshState();
+    if (typeof D !== 'undefined' && D) resetDepthAll();
     $('wb-ceremony').className = 'hidden';
     wallDirty = true;
     save();
@@ -650,7 +984,27 @@
         totalComments: state.totalComments,
         totalShares: state.totalShares,
         totalFollows: state.totalFollows,
-        totalJoins: state.totalJoins
+        totalJoins: state.totalJoins,
+        treasureStanding: state.blocks.filter(function (b) { return b.treasure && b.hp > 0; }).length,
+        treasureHp: state.blocks.reduce(function (a, b) { return a + (b.treasure ? Math.max(0, b.hp) : 0); }, 0),
+        charge: D.charge, boomClaims: D.boomClaims, overflows: D.overflows,
+        drillVotes: D.drillVotes, wreckVotes: D.wreckVotes, mode: depthMode(),
+        modeRemainingMs: depthMode() ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        mask: D.mask ? D.mask.count : null,
+        maskWins: D.maskWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        chantVotes: D.chantVotes,
+        jamRemainingMs: Math.max(0, D.jamUntil - Date.now()),
+        heave: D.heave ? D.heave.count : null,
+        heaveWins: D.heaveWins, heaveUsed: D.heaveUsed,
+        goldenPending: D.goldenPending, pickClaims: D.pickClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties, drillChips: D.drillChips,
+        crewXP: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var tp = topOf(D.crew, true);
+          return tp ? { name: tp.name, xp: tp.v, rank: tp.rank } : null; })()
       };
     }
   });

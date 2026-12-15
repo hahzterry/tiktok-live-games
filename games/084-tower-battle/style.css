@@ -157,3 +157,26 @@
 #stage>[id$="-bottom"]{translate:0 -470px;width:76%;margin-right:auto;position:relative;z-index:30;pointer-events:none}
 #stage #tb-moment{transform:translateY(-230px);left:24px;max-width:72%} /*pass14*/
 
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 1275px; header tightened to reclaim the footprint) */
+#depth-strip{position:relative;z-index:10000;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:6px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#451a03,#9a3412);
+  border:3px solid rgba(253,186,116,.95);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fff7ed;background:rgba(0,0,0,.28);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#451a03;background:#fde68a;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#tb-header{padding-top:13px}
+#tb-title{font-size:54px;line-height:1.05}
+#tb-subtitle{font-size:27px}
+#tb-hud{margin-top:4px}
+.tb-hud-box{padding:3px 12px}
+.tb-hud-k{font-size:16px}
+.tb-hud-v{font-size:27px}
+#tb-progress{margin-top:2px}
+#tb-progress .tl-bar-label{font-size:20px}
+#tb-progress .tl-bar-track{height:16px}

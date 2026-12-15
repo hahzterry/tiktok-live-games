@@ -92,3 +92,28 @@ counted as rate-limited, hazards never flood the road).
   buttons / arrow keys, which works in either mode.
 - A checkpoint restart carries a 2s no-fall grace period so the truck
   cannot instantly re-fall on the same stretch of edge.
+
+## Depth pass (chat systems)
+
+One compact strip under the hero (horn · pace vote · context · top crew):
+
+- **📯 HONK** — likes/comments/gifts/follows pump the air horn. At 60+
+  any viewer's exact `HONK` scatters every goat and steadies the
+  trailer (+10 XP, +5 cargo/goat). Let it hit 100 unspent and it
+  **backfires**, lurching the trailer — spend it in the 60–99 window.
+- **🗳️ SEND / SAFE vote** — one vote per viewer per leg (switchable,
+  resets at each checkpoint/fall/delivery). SEND leading: +4 m/s,
+  1.6× drift, cargo points per metre. SAFE leading: −3 m/s, 0.5×
+  drift, trailer settles faster. Tie = normal pace.
+- **🌫️ FOG vs 🔦 LIGHTS** — exact `FOG` (20s cooldown) thickens the
+  fog; checkpoint fog banks do the same. Three distinct `LIGHTS`
+  burn it back to baseline (+5 XP each).
+- **🪝 WINCH comeback** — after a fall, 3 distinct `WINCH` haul the
+  truck back to 60 m before the fall point (+free rail, +20 cargo)
+  instead of the checkpoint. First WINCH extends the window 3s → 8s.
+- **📦 Supply crate** — every 5th rail built drops a crate; first
+  exact `CRATE` claims +25 cargo, +15 XP, +30 horn.
+- **🏆 Road Crew XP** — Spotter → Railhand (10) → Goat Whisperer (25)
+  → Convoy Captain (50) → Cliff Legend (100). Gifts/follows/votes/
+  rescues earn XP; medium gifts and FOG also tally a chaos leader.
+  Large convoy now also scatters goats. Proof: `node tests/depth-024.mjs`.

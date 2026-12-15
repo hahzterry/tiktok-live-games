@@ -83,6 +83,34 @@ per gift tier, free-dash distance, hype milestone and pulse,
 animal move/surge speeds, surge cap, bot animals on/off and bot
 dash rate, instruction text.
 
+## Depth pass (2026-12-15)
+
+Bespoke systems on top of the race loop, all exact-word commands
+(never a country name/alias/ISO code), no-op on the podium,
+per-race reset, shown in one 48px strip below the header (scene
+906px unchanged):
+
+- **Stampede Charge / GALLOP** — chat, likes, gifts, shares and
+  follows charge the meter; `GALLOP` taps it (+6) under 60 and
+  claims it at 60–99 (your animal +8m, +15 pts). At 100 unspent a
+  **dust devil** trips the leader −5m.
+- **TAILWIND / TURF vote** — first to 3, switchable, 45s.
+  Tailwind: gift dashes +3m. Turf: follow/share free dashes +4m.
+- **Dust storm / SHELTER** — periodic (armed 50s, in-race, 3+ real
+  viewers) or chat-spotted with `DUSTSTORM`; `SHELTER` x3 distinct
+  viewers in 8s (+10 charge) or the leader is blinded −6m.
+- **RALLY comeback** — once the trailing animal is 25m+ behind,
+  `RALLY` x3 surges it +12m (once per race, top supporter +15 pts).
+- **Golden Horseshoe** — every 5 gifts one is raised; first
+  `HORSESHOE` claims +10m, +20 pts and a shield against the next
+  dust-devil/storm penalty.
+- **Stampede Crew XP** — Foal → Sprinter → Galloper → Stampede
+  Star → Track Legend, persisted in localStorage across races and
+  reloads.
+
+Proof: `node tests/depth-062.mjs` (screenshots
+`tests/screenshots/depth/062-*.png`).
+
 ## How to test
 
 ```bash

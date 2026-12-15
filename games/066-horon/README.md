@@ -64,6 +64,41 @@ bouzouki), Arab Dabke (purple/gold, oud-darbuka), Wedding Hall
 (gold/ivory, piano-strings). Dancers bob on the beat; the bob
 rate follows the live tempo.
 
+## Depth pass (chat systems)
+
+One compact depth strip between header and scene (scene height
+unchanged at 1102px). All depth words are exact-match only
+(trim/lowercase whole comment); inactive words are no-ops with no
+XP, and depth is frozen while the ceremony celebration is up —
+the next dance resets depth but keeps Dance Crew XP.
+
+- **🎶 Rhythm charge / SPIN** — chat (+3, 5s/viewer), likes
+  (+1 per 20, cap 10), gifts (+6/+10/+14 by tier), share/follow
+  (+5) charge the rhythm. `SPIN` under 60 taps the beat (+6,
+  5s/viewer); at 60–99 it flourishes: claimer joins the circle,
+  spotlight + flower crown, +15 contributor pts, +10 party
+  energy, tempo +8 BPM. Hitting 100 unspent snaps a string:
+  energy −12, tempo back to base, top contributor −10 pts.
+- **🦵 KICK vs 🌊 SWAY vote** — first to 3, switchable, 45s
+  step style. KICK: gifts +5 bonus rhythm and +5 contributor
+  pts. SWAY: likes charge rhythm double.
+- **🌧️ RAIN vs COVER** — once 3+ dance crew stand, `RAIN`
+  (20s cooldown) or the periodic timer (~50s) starts a shower;
+  `COVER` x3 distinct viewers in 8s covers the circle
+  (+10 rhythm), expiry scatters it (energy −10, tempo −10,
+  top contributor −10 pts).
+- **📣 ENCORE comeback** — when the leading contributor leads
+  the trailing dancer by 30+ pts, `ENCORE` x3 distinct viewers
+  encores that dancer (+20 pts, spotlight + crown, +8 energy),
+  once per dance.
+- **🧺 GOLDEN TRAY** — every 5 gifts raises one; first `TRAY`
+  takes the front of the circle with gold crown + spotlight,
+  +20 pts, and a shield absorbing the next snap/rain penalty.
+- **🏆 Dance Crew XP** — Guest → Circle Dancer → Step Keeper →
+  Dance Captain → Horon Master (0/10/25/50/100 XP), persisted
+  in localStorage (`066-horon-crew`); reset clears depth, crew
+  and storage. Proof: `node tests/depth-066.mjs` (41 checks).
+
 ## Edge cases
 
 - **Spam** — one dancer per viewer; likes batched into tempo

@@ -101,6 +101,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   var cooldowns = TikLive.createCooldowns();
   var likeMeter = TikLive.createLikeMeter(1000, function (batch) {
     state.totalLikes += batch;
+    addKettle(Math.min(25, Math.floor(batch / 10))); // likes stoke the kettle
     var boosts = Math.floor(batch / SETTINGS.likeBoostEvery);
     if (boosts > 0) {
       state.boostUntil = Math.max(state.boostUntil, Date.now()) + boosts * SETTINGS.likeBoostDurationMs;
@@ -111,6 +112,75 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     render();
     save();
   });
+
+  /* ---- DEPTH PASS: kettle BREW sweet-spot, TURBO/COZY pace vote,
+     BLIZZARD chaos vs SHOVEL x3, THAW x3 comeback, present per 4 gifts,
+     Snow Crew XP ranks ---- */
+  var D = { kettle: 0, brews: 0, boilOvers: 0,
+    turboVotes: 0, cozyVotes: 0, mode: null, voters: {},
+    blizzardUntil: 0, blizzardCommands: 0, lastBlizzardAt: 0,
+    shovel: null, shovelWins: 0,
+    behind: false, thaw: null, thawSaves: 0,
+    presentPending: 0, presentsClaimed: 0,
+    crew: {}, chaos: {}, rankUps: 0 };
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Flake', 'Shoveler', 'Elf Friend', 'Cocoa Brewer', 'Santa Legend'];
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' promoted to ' + RANK_NAMES[b.rank] + '!' }); }
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function addKettle(n) {
+    if (D.kettle + n >= 100) { // gamble: BREW at 60-99 or it boils over
+      D.kettle = 0; D.boilOvers++;
+      state.cocoa = Math.max(0, state.cocoa - 10);
+      state.snowCleared = Math.max(0, state.snowCleared - 5);
+      feed.push({ viewer: null, text: '☕💥 KETTLE BOIL-OVER! Charge hit 100 unspent — cocoa spilled, snow slushes back!' });
+      fxSay('Boil-over! ☕💥', 'worried', 3000);
+      TikLive.audio.sad();
+    } else D.kettle += n;
+  }
+  function resetVotes() { D.turboVotes = 0; D.cozyVotes = 0; D.mode = null; D.voters = {}; }
+  function blizzardActive() { return Date.now() < D.blizzardUntil; }
+  function dExpire() {
+    if (D.thaw && Date.now() > D.thaw.until) { D.thaw = null; D.behind = false; }
+    if (!blizzardActive() && D.shovel) D.shovel = null; // stale SHOVEL tally expires with the blizzard
+  }
+  function openThaw() { // a setback while behind (or frozen) opens the comeback window
+    D.behind = true;
+    if (!D.thaw) D.thaw = { by: {}, count: 0, until: 0 };
+    D.thaw.until = Date.now() + 45000;
+  }
+  var dEls = { kettle: document.getElementById('d-kettle'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    dExpire();
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    set(dEls.kettle, D.kettle >= 60 ? '☕ BREW ' + D.kettle + '!' : '☕ kettle ' + D.kettle + '/60',
+      D.kettle >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🗳️TURBO ' + D.turboVotes + '·COZY ' + D.cozyVotes +
+      (D.mode === 'turbo' ? ' 🌀' : D.mode === 'cozy' ? ' 🧣' : ''),
+      D.mode ? 'd-ready' : '');
+    if (D.thaw) set(dEls.context, '🧊 THAW ' + D.thaw.count + '/3!', 'd-bad');
+    else if (blizzardActive()) set(dEls.context,
+      '🌨️ SHOVEL ' + (D.shovel ? D.shovel.count : 0) + '/3', 'd-bad');
+    else if (D.presentPending > 0) set(dEls.context, '🎁 PRESENT ×' + D.presentPending + '!', 'd-ready');
+    else set(dEls.context, '🎁 present ' + (state.totalGifts % 4) + '/4·☕' + Math.floor(state.cocoa), '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank.replace('Elf ', '').replace('Cocoa ', '').replace('Santa ', '') + '·' + top.v + 'XP'
+      : '🏆 Crew XP', '');
+  }
 
   var snowEl = document.getElementById('sr-snow');
   var cocoaEl = document.getElementById('sr-cocoa');
@@ -168,6 +238,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     var rate = tool().rate + SETTINGS.autoElfRate;
     state.elves.forEach(function () { rate += SETTINGS.elfRate; });
     if (Date.now() < state.boostUntil) rate *= SETTINGS.likeBoostValue;
+    if (D.mode === 'turbo') rate *= 1.4;       // TURBO vote: faster vacuum
+    else if (D.mode === 'cozy') rate *= 0.85;  // COZY vote: slower, cocoa drip instead
+    if (blizzardActive()) rate *= 0.5;         // blizzard chaos halves clearing
     return rate;
   }
   function isFrozen() { return Date.now() < state.frozenUntil; }
@@ -184,6 +257,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function completePart() {
     state.snowCleared = 0;
     state.partsCleared++;
+    resetVotes(); D.blizzardUntil = 0; D.shovel = null; D.thaw = null; D.behind = false;
     fxConfetti(); fxSay('Part cleared! 🎉', 'joy', 3400); fx.kettlePopUntil = Date.now() + 900;
     TikLive.audio.fanfare();
     ding();
@@ -249,6 +323,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!isFrozen() && state.snowCleared < t) {
       statusEl.textContent = 'Vacuuming ' + part().name + '… ' + Math.floor(clearRate()) + ' snow/sec — ' + Math.ceil(remaining) + ' to go';
     }
+    renderDepth();
   }
 
   // ------------------------------------------------------------ canvas scene (presentation only)
@@ -1227,6 +1302,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       fxSay('Brr… frozen solid! 🧊', 'frozen', SETTINGS.frozenDurationMs);
       TikLive.audio.sad();
     }
+    if (isFrozen() || state.snowCleared < target() * 0.5) { // behind after a setback: THAW x3 comeback
+      openThaw();
+      feed.push({ viewer: null, text: '🧊 Town is behind — THAW ×3 to rally back!' });
+    }
     render();
     save();
   }
@@ -1235,6 +1314,14 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
     var tier = ev.tier;
+    if (tier === 'small') { awardXP(ev.viewer, 5); addKettle(8); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 3); addKettle(4);
+      D.chaos[ev.viewer.name] = (D.chaos[ev.viewer.name] || 0) + 1; }
+    else { awardXP(ev.viewer, 20); addKettle(18); }
+    if (state.totalGifts % 4 === 0 && D.presentPending < 3) { // milestone: present every 4 gifts
+      D.presentPending++;
+      feed.push({ viewer: null, text: '🎁 Milestone present dropped (' + state.totalGifts + ' gifts) — PRESENT to claim it!' });
+    }
     if (tier === SETTINGS.sleighTier) { sendSleigh(ev.viewer); return; }
     if (tier === SETTINGS.hazardTier) { applyHazard(ev.viewer); return; }
     // Remaining tier (small by default): elves, or hazard if flipped.
@@ -1244,13 +1331,93 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('like', function (ev) { likeMeter.add(ev.count || 1); });
   TikLive.on('comment', function (ev) {
     state.totalComments++;
-    state.ticker = ev.viewer.name + ': “' + ev.text + '”';
-    fxFloat(420, 470, '💬 ' + ev.viewer.name, '#fde68a');
-    feed.push({ viewer: ev.viewer, text: '💬 ' + ev.text });
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    var name = ev.viewer.name;
+    dExpire();
+    if (cmd === 'BREW') {
+      if (D.kettle < 60) { feed.push({ viewer: ev.viewer, text: '☕ kettle at ' + D.kettle + '/60 — likes, comments and gifts stoke it up!' }); }
+      else {
+        D.kettle = 0; D.brews++;
+        awardXP(ev.viewer, 10);
+        state.cocoa += 10;
+        feed.push({ viewer: ev.viewer, text: '☕ BREWED! Hot cocoa surge clears a patch of snow!' });
+        fxSay('Cocoa surge! ☕', 'joy'); fxBurst(592, 640, ['#fbbf24', '#ffffff', '#7dd3fc'], 30, 1.2);
+        ding();
+        addSnow(Math.min(15, Math.max(0, target() - state.snowCleared)), 'brew');
+      }
+    } else if (cmd === 'TURBO' || cmd === 'COZY') {
+      var side = cmd === 'COZY' ? 'cozy' : 'turbo';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'turbo') D.turboVotes--; else if (prev === 'cozy') D.cozyVotes--;
+        D.voters[name] = side;
+        if (side === 'turbo') D.turboVotes++; else D.cozyVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        D.mode = D.turboVotes > D.cozyVotes ? 'turbo' : D.cozyVotes > D.turboVotes ? 'cozy' : null;
+        feed.push({ viewer: ev.viewer, text: (side === 'turbo' ? '🌀 TURBO' : '🧣 COZY') +
+          ' vote — TURBO ' + D.turboVotes + ' · COZY ' + D.cozyVotes +
+          (D.mode === 'turbo' ? ' (vacuum x1.4!)' : D.mode === 'cozy' ? ' (slower, cocoa drip!)' : ' (tied — normal pace)') });
+      }
+    } else if (cmd === 'BLIZZARD') {
+      if (Date.now() - D.lastBlizzardAt < 20000) {
+        feed.push({ viewer: ev.viewer, text: '🌨️ blizzard recharging — chaos needs a breather!' });
+      } else {
+        D.lastBlizzardAt = Date.now(); D.blizzardCommands++;
+        D.chaos[name] = (D.chaos[name] || 0) + 1;
+        D.blizzardUntil = Date.now() + 15000; D.shovel = null;
+        state.snowCleared = Math.max(0, state.snowCleared - 15);
+        fx.snowfallUntil = Date.now() + 3000; fxSay('BLIZZARD! 🌨️', 'worried', 3000);
+        feed.push({ viewer: ev.viewer, text: '🌨️ BLIZZARD! Snow dumps back, clearing halved — SHOVEL ×3 to dig out!' });
+        TikLive.audio.sad();
+      }
+    } else if (cmd === 'SHOVEL') {
+      if (!blizzardActive()) { /* no blizzard: no-op */ }
+      else {
+        if (!D.shovel) D.shovel = { by: {}, count: 0 };
+        if (!D.shovel.by[name]) {
+          D.shovel.by[name] = 1; D.shovel.count++;
+          awardXP(ev.viewer, 5);
+          if (D.shovel.count >= 3) {
+            D.blizzardUntil = 0; D.shovel = null; D.shovelWins++;
+            feed.push({ viewer: null, text: '🪏 SHOVEL CREW DIGS OUT! Blizzard beaten, patch cleared!' });
+            fxSay('Dug out! 🪏', 'joy'); fxConfetti();
+            addSnow(Math.min(10, Math.max(0, target() - state.snowCleared)), 'shovel');
+          } else feed.push({ viewer: ev.viewer, text: '🪏 SHOVEL ' + D.shovel.count + '/3 — keep digging!' });
+        }
+      }
+    } else if (cmd === 'THAW') {
+      if (D.thaw && !D.thaw.by[name]) {
+        D.thaw.by[name] = 1; D.thaw.count++;
+        D.thaw.until = Date.now() + 45000; // each hand on the kettle extends the window
+        awardXP(ev.viewer, 10);
+        if (D.thaw.count >= 3) {
+          D.thaw = null; D.behind = false; D.thawSaves++;
+          state.frozenUntil = 0; state.cocoa += 10;
+          feed.push({ viewer: null, text: '🔥 THAW RALLY! Town back on its feet — patch cleared, vacuum unfrozen!' });
+          fxSay('Thaw rally! 🔥', 'joy', 3200); fxConfetti(); ding();
+          addSnow(Math.min(20, Math.max(0, target() - state.snowCleared)), 'thaw');
+        } else feed.push({ viewer: ev.viewer, text: '🧊 THAW ' + D.thaw.count + '/3 — rally the town!' });
+      }
+    } else if (cmd === 'PRESENT') {
+      if (D.presentPending > 0) {
+        D.presentPending--; D.presentsClaimed++;
+        state.cocoa += 30;
+        awardXP(ev.viewer, 15); addKettle(20);
+        feed.push({ viewer: ev.viewer, text: '🎁 claimed the MILESTONE PRESENT: +30 cocoa, kettle stoked!' });
+        fxSay('Present! 🎁', 'wow'); fxConfetti();
+        TikLive.audio.chaChing();
+      }
+    } else {
+      awardXP(ev.viewer, 1); addKettle(3);
+      state.ticker = ev.viewer.name + ': “' + ev.text + '”';
+      fxFloat(420, 470, '💬 ' + ev.viewer.name, '#fde68a');
+      feed.push({ viewer: ev.viewer, text: '💬 ' + ev.text });
+    }
     render();
     save();
   });
   TikLive.on('follow', function (ev) {
+    awardXP(ev.viewer, 5); addKettle(8);
     state.cocoa += SETTINGS.followCocoaBonus;
     feed.push({ viewer: ev.viewer, text: '🎉 new follower — +' + SETTINGS.followCocoaBonus + ' cocoa bonus!' });
     fxHearts(9); fx.kettlePopUntil = Date.now() + 900; fxFloat(946, 478, '+' + SETTINGS.followCocoaBonus + ' cocoa', '#fbbf24'); fxSay('Cocoa bonus! ☕', 'joy');
@@ -1259,6 +1426,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     save();
   });
   TikLive.on('share', function (ev) {
+    awardXP(ev.viewer, 3); addKettle(5);
     feed.push({ viewer: ev.viewer, text: '🔁 shared the LIVE — the whole town is watching!' });
     fxSay('Thanks for sharing! 🔁', 'joy'); fxHearts(5);
   });
@@ -1299,6 +1467,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!TikLive.isConnected()) return; // progress persists across a short disconnect
     var now = Date.now();
     state.elves = state.elves.filter(function (e) { return e.until > now; });
+    if (D.mode === 'cozy') state.cocoa += 2; // COZY vote: cocoa drip
     if (!isFrozen()) {
       // Vacuum runs continuously: rate per second, ticked once per second.
       addSnow(clearRate(), 'auto');
@@ -1345,7 +1514,19 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         campaignsCompleted: state.campaignsCompleted, sleighsSent: state.sleighsSent,
         elvesSent: state.elvesSent, hazardsApplied: state.hazardsApplied,
         hazardsBlocked: state.hazardsBlocked, totalLikes: state.totalLikes,
-        totalGifts: state.totalGifts, totalComments: state.totalComments
+        totalGifts: state.totalGifts, totalComments: state.totalComments,
+        kettle: D.kettle, brews: D.brews, boilOvers: D.boilOvers,
+        turboVotes: D.turboVotes, cozyVotes: D.cozyVotes, mode: D.mode,
+        blizzard: blizzardActive(), blizzardCommands: D.blizzardCommands,
+        shovel: D.shovel ? D.shovel.count : 0, shovelWins: D.shovelWins,
+        behind: D.behind, thaw: D.thaw ? D.thaw.count : null, thawSaves: D.thawSaves,
+        presentPending: D.presentPending, presentsClaimed: D.presentsClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topChaos: (function () { var t = topOf(D.chaos, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1368,6 +1549,13 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalGifts = 0;
       state.totalComments = 0;
       state.lastHazardAt = {};
+      D.kettle = 0; D.brews = 0; D.boilOvers = 0;
+      resetVotes();
+      D.blizzardUntil = 0; D.blizzardCommands = 0; D.lastBlizzardAt = 0;
+      D.shovel = null; D.shovelWins = 0;
+      D.behind = false; D.thaw = null; D.thawSaves = 0;
+      D.presentPending = 0; D.presentsClaimed = 0;
+      D.crew = {}; D.chaos = {}; D.rankUps = 0;
       state.ticker = 'Welcome to Snow Rush — vacuum the snow!';
       fx.sleighAt = 0; fx.driftAt = 0; fx.snowfallUntil = 0; fx.say = ''; fx.parts = []; fx.floats = []; fx.confetti = []; fx.hearts = [];
       overlayEl.classList.add('hidden');

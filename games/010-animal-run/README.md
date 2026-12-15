@@ -17,6 +17,30 @@ makes its animal sprint. First animal across the finish line wins.
   = a small hop forward.
 - **Follow** — sprint for your country. **Share** — confetti on your
   animal. **Join** — welcome only.
+- **🎯 `PICK Brazil` / `BET Japan`** — bet the winner before the leader
+  hits 50% (then picks lock). Changeable until lock, doesn't join a
+  country. Correct pick = +50 jockey points, shown on the results screen.
+- **😮‍💨 `REST`** — your animal paces itself: +35 stamina, speed halved,
+  20s lane cooldown.
+
+## Depth systems
+
+- **⚡ Stamina + drafting:** sprints cost stamina (small 12 / medium 22 /
+  large 35) and a winded animal sprints weaker (down to 55%). Stamina
+  regens 4/s — or 12/s plus a speed pull while **drafting** 8–90 units
+  behind a rival. Bar + DRAFTING/WINDED tags on every lane.
+- **🟤 Terrain:** mud at 30–45% of the track slows everyone to 65%
+  (50% in rain), the hill at 60–75% to 80%. Bands drawn on the lanes.
+- **🌦️ Weather rotates every race:** sunny (fast), rain (mud bites,
+  stamina refills 1.5×), tailwind (+speed, drafting pulls harder),
+  heatwave (stamina costs 1.5× — REST matters). `?weather=rain` forces
+  the starting weather for testing.
+- **🌪️ Second wind:** trailing the leader by 250+ units triggers a
+  one-time surge, then gift sprints hit 1.5× and like-hops double while
+  the gap stays that big — comebacks are real, runaways aren't safe.
+- **🏇 Jockey ranks:** persistent viewer points (gift points, +50 correct
+  pick, +20 winning supporter) climb 🐣 Rookie → 🏇 Pro (60) → ⭐ Star
+  (150) → 👑 Legend (300); top jockey shown in the header strip.
 
 ## Races
 
@@ -59,6 +83,7 @@ mute (`TikLive.audio.setMuted(true)` from the `?sim=1` panel).
 
 ```bash
 bash tests/run-all.sh 010-animal-run
+node tests/depth-010.mjs   # depth systems proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/010-animal-run/?sim=1` and use the

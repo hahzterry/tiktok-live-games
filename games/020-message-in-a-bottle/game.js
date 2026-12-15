@@ -103,6 +103,45 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   function mbSyncMute() { if (mbMuteEl) mbMuteEl.textContent = TikLive.audio.isMuted() ? '🔇' : '🔊'; }
   if (mbMuteEl) mbMuteEl.addEventListener('click', function () { TikLive.audio.setMuted(!TikLive.audio.isMuted()); mbSyncMute(); });
   mbSyncMute();
+  /* ---- DEPTH PASS: TIDE/CALM vote, POP charge, DIG treasure, SHELTER storm, Beachcomber XP ---- */
+  var D = { tideVotes:0, calmVotes:0, charge:0, pops:0, foamOvers:0,
+    treasurePending:0, nextTreasureAt:15, treasuresClaimed:0,
+    storm:null, storms:0, stormWins:0, stormLosses:0, stormArmed:true,
+    beachcombers:{}, rankUps:0 };
+  var RANK_XP=[0,10,25,50,100];
+  var RANK_NAMES=['Drifter','Shell Seeker','Tide Walker','Bottle Keeper','Lighthouse Legend'];
+  function tideMode(){ return D.tideVotes>D.calmVotes?'tide':D.calmVotes>D.tideVotes?'calm':null; }
+  function effAutoMs(){ var m=tideMode(); return m==='tide'?10000:m==='calm'?30000:SETTINGS.autoOpenIntervalMs; }
+  function effDisplayMs(){ var m=tideMode(); return m==='tide'?8000:m==='calm'?18000:SETTINGS.displayDurationMs; }
+  function awardXP(viewer,amt){
+    if(!viewer||!viewer.name||!amt) return;
+    var b=D.beachcombers[viewer.name]||(D.beachcombers[viewer.name]={xp:0,rank:0});
+    var before=b.rank; b.xp+=amt;
+    while(b.rank<RANK_XP.length-1 && b.xp>=RANK_XP[b.rank+1]) b.rank++;
+    if(b.rank>before){ D.rankUps+=b.rank-before; mbCallout('🐚 '+viewer.name+' — '+RANK_NAMES[b.rank]+'!'); }
+  }
+  function topBeachcomber(){
+    var best=null;
+    for(var n in D.beachcombers){ var b=D.beachcombers[n];
+      if(!best||b.xp>best.xp) best={name:n,xp:b.xp,rank:RANK_NAMES[b.rank]}; }
+    return best;
+  }
+  function addCharge(amt){
+    D.charge+=amt;
+    if(D.charge>=100){ D.charge=0; D.foamOvers++; state.sparkle=Math.floor(state.sparkle/2);
+      mbCallout('🌊 FOAM-OVER! Charge wasted — POP at 70+ next time'); mbShake(3,320); }
+  }
+  function renderDepth(){
+    var set=function(id,txt,cls){ var e=document.getElementById(id); if(!e)return;
+      if(e.textContent!==txt)e.textContent=txt; e.className='d-chip'+(cls?' '+cls:''); };
+    set('d-treasure', D.treasurePending>0?'🏴‍☠️ TREASURE BURIED x'+D.treasurePending+' — DIG!':'🏴‍☠️ treasure at '+state.totalBottles+'/'+D.nextTreasureAt+' bottles', D.treasurePending>0?'d-ready':'');
+    set('d-pop', D.charge>=70?'🍾 charge '+D.charge+' — POP!':'🍾 POP charge '+D.charge+'/70', D.charge>=70?'d-ready':'');
+    set('d-storm', D.storm?'⛈️ STORM — SHELTER '+D.storm.shelters+'/3':'⛈️ storm at 8 waiting', D.storm?'d-bad':'');
+    var m=tideMode();
+    set('d-tide', '🌊 TIDE '+D.tideVotes+' · CALM '+D.calmVotes+(m?' — '+(m==='tide'?'fast 10s':'slow 30s'):' — vote!'), m?'d-ready':'');
+    var top=topBeachcomber();
+    set('d-rank', top?'🐚 '+top.name+' · '+top.rank+' · '+top.xp+' XP':'🐚 Beachcomber XP — help to rank up','');
+  }
   function mbFloater(x, y, text, color, size) { for (var di=0;di<mbJuice.floaters.length;di++) if ((mbJuice.floaters[di]._tlBase||mbJuice.floaters[di].text)===text){window._tlBumpFloat(mbJuice.floaters[di],text);return;} mbJuice.floaters.push({ x: Math.max(270, Math.min(810, x)), y: (function(){var cand=[y,y-115,y+115,y-230,y+230];for(var ci=0;ci<cand.length;ci++){var ok=true;for(var li=0;li<mbJuice.floaters.length;li++){var f=mbJuice.floaters[li];var fy=f.y;if(Math.abs(fy-cand[ci])<105){ok=false;break;}}if(ok)return cand[ci];}return cand[3];})() /*pass8 lane v2*/, text: text, color: color || '#fff', size: size || 40 }); if(!window._tlClaimFloat(mbJuice.floaters[mbJuice.floaters.length-1],'#mb-canvas',1500,110)){mbJuice.floaters.pop();return;} if (mbJuice.floaters.length > 3) window._tlReleaseFloat(mbJuice.floaters.shift()); } // pass8 dedupe/lane/cap
   function mbBurst(x, y, colors, n, shape) { mbJuice.bursts.push({ x: x, y: y, colors: colors, n: n || 24, shape: shape || 'star' }); }
   function mbShake(mag, ms) { mbJuice.shakeMag = Math.max(mbJuice.shakeMag, mag); mbJuice.shakeUntil = Math.max(mbJuice.shakeUntil, Date.now() + ms); }
@@ -142,7 +181,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     renderHud();
     var golden = state.queue.filter(function (b) { return b.kind === 'golden'; }).length;
     var cta;
-    if (!state.queue.length && !state.current) cta = '💬 Comment anything = your bottle washes up • 🎁 gift = GOLDEN bottle jumps the queue';
+    if (D.storm) cta = '⛈️ STORM over the beach — comment SHELTER (' + D.storm.shelters + '/3) to save the sparkle!';
+    else if (D.treasurePending > 0) cta = '🏴‍☠️ Treasure buried in the sand — comment DIG to claim +20 sparkle!';
+    else if (D.charge >= 70 && state.queue.length) cta = '🍾 Tide charge ' + D.charge + ' — comment POP to pop the next bottle open now!';
+    else if (!state.queue.length && !state.current) cta = '💬 Comment anything = your bottle washes up • 🎁 gift = GOLDEN • vote TIDE (fast) or CALM (slow)';
     else if (SETTINGS.sessionGoal > 0 && state.readCount >= SETTINGS.sessionGoal - 5 && !state.goalReached)
       cta = '🎯 ' + (SETTINGS.sessionGoal - state.readCount) + ' bottles from the goal — comment or gift to push it over!';
     else if (state.queue.length >= 8) cta = '🎁 A gift sends a GOLDEN bottle to the front'; // pass7: waiting count = header chip
@@ -158,8 +200,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     } else if (state.queue.length >= 10) { key = 'queue' + state.queue.length; msg = '🌊 THE TIDE IS FULL — ' + state.queue.length + ' BOTTLES!'; }
     else if (state.queue.length && state.queue[0].kind === 'golden') { key = 'goldnext' + state.queue[0].id; msg = '⭐ GOLDEN BOTTLE IS NEXT!'; }
     else if (SETTINGS.autoOpen && state.queue.length) {
-      var left = Math.ceil((SETTINGS.autoOpenIntervalMs - (now - state.lastOpenedAt)) / 1000);
-      if (left <= 5 && left > 0 && now - state.currentOpenedAt >= SETTINGS.displayDurationMs) {
+      var left = Math.ceil((effAutoMs() - (now - state.lastOpenedAt)) / 1000);
+      if (left <= 5 && left > 0 && now - state.currentOpenedAt >= effDisplayMs()) {
         key = 'auto' + state.queue[0].id; msg = '🍾 NEXT BOTTLE WASHES IN…';
       }
     }
@@ -240,6 +282,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     heldCountEl.textContent = String(state.heldCount);
     heldEl.style.display = state.heldCount > 0 ? 'block' : 'none';
     seaEl.style.setProperty('--sparkle', String(Math.min(1, state.sparkle / 20)));
+    renderDepth();
   }
   function renderCurrent() {
     var b = state.current;
@@ -316,7 +359,20 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       }
     }
     if (state.queue.includes(b)) lastBottleId = b.id;
+    if (kind === 'comment') { awardXP(viewer, 1); addCharge(4); }
+    else if (kind === 'follow' || kind === 'share') { awardXP(viewer, 3); addCharge(8); }
     state.totalBottles++;
+    if (state.totalBottles >= D.nextTreasureAt) {
+      D.treasurePending++; D.nextTreasureAt += 15;
+      mbCallout('🏴‍☠️ TREASURE BURIED — comment DIG!');
+      feed.push({ viewer: viewer, text: '🏴‍☠️ a treasure chest is buried in the sand — comment DIG!' });
+    }
+    if (!D.storm && D.stormArmed && state.queue.length >= 8) {
+      D.storm = { shelters: 0, by: {}, endsAt: Date.now() + 45000 };
+      D.storms++; D.stormArmed = false;
+      mbCallout('⛈️ STORM! Comment SHELTER x3!');
+      feed.push({ viewer: viewer, text: '⛈️ a storm rolls in over 8+ bottles — comment SHELTER x3!' });
+    }
     renderQueue();
     save();
     return b;
@@ -383,6 +439,43 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     mbNote(300, '');
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    if (cmd === 'TIDE' || cmd === 'CALM' || cmd === 'POP' || cmd === 'DIG' || cmd === 'SHELTER') {
+      if (cmd === 'TIDE' || cmd === 'CALM') {
+        if (cmd === 'TIDE') D.tideVotes++; else D.calmVotes++;
+        awardXP(ev.viewer, 2);
+        mbFloater(540, 600, (cmd === 'TIDE' ? '🌊 TIDE ' : '🏖️ CALM ') + D.tideVotes + '-' + D.calmVotes, '#cffafe', 44);
+        feed.push({ viewer: ev.viewer, text: 'voted ' + cmd + ' — bottles now open every ' + (effAutoMs() / 1000) + 's' });
+      } else if (cmd === 'POP') {
+        if (D.charge >= 70 && state.queue.length) {
+          D.charge = 0; D.pops++; state.sparkle += 10; awardXP(ev.viewer, 10);
+          mbCallout('🍾 ' + ev.viewer.name + ' POPPED THE CORK!');
+          feed.push({ viewer: ev.viewer, text: '🍾 POP! popped the next bottle open (+10 sparkle)' });
+          openBottle(state.queue[0]);
+        } else {
+          mbFloater(540, 600, D.charge < 70 ? '🍾 POP needs 70+ charge (' + D.charge + ')' : '🍾 POP needs a waiting bottle', '#e0fbff', 38);
+        }
+      } else if (cmd === 'DIG') {
+        if (D.treasurePending > 0) {
+          D.treasurePending--; D.treasuresClaimed++; state.sparkle += 20; awardXP(ev.viewer, 15);
+          mbCallout('🏴‍☠️ ' + ev.viewer.name + ' DUG UP THE TREASURE! +20 ✨');
+          mbBurst(540, 760, ['#ffd166', '#fff3b0', '#f9a8d4'], 40, 'star');
+          feed.push({ viewer: ev.viewer, text: '🏴‍☠️ dug up the buried treasure (+20 sparkle)' });
+        } else mbFloater(540, 600, '🏴‍☠️ no treasure buried yet', '#e0fbff', 38);
+      } else if (cmd === 'SHELTER') {
+        if (D.storm && !D.storm.by[ev.viewer.name]) {
+          D.storm.by[ev.viewer.name] = 1; D.storm.shelters++; awardXP(ev.viewer, 5);
+          mbFloater(540, 600, '⛈️ SHELTER ' + D.storm.shelters + '/3', '#cffafe', 44);
+          if (D.storm.shelters >= 3) {
+            D.storm = null; D.stormWins++; state.sparkle += 15;
+            mbCallout('☀️ STORM DRIVEN OFF! +15 ✨');
+            feed.push({ viewer: ev.viewer, text: '☀️ the beach sheltered together — storm gone (+15 sparkle)' });
+          }
+        } else if (!D.storm) mbFloater(540, 600, '☀️ no storm right now', '#e0fbff', 38);
+      }
+      renderHud(); save();
+      return;
+    }
     if (isFiltered(ev.text)) {
       state.heldCount++;
       mbJuice.mood = 'worried'; mbJuice.moodUntil = Date.now() + 2200;
@@ -407,6 +500,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       feed.push({ viewer: ev.viewer, text: 'sent a gift — thank you! 💛' });
       return;
     }
+    awardXP(ev.viewer, coins >= 500 ? 20 : coins >= 100 ? 10 : 5);
+    addCharge(18);
     queueFx.push({
       run: function () {
         addBottle(ev.viewer, 'A golden bottle, sent with ' + TikLive.fmtNum(coins) + ' coins — thank you!', 'golden', '⭐ GOLDEN');
@@ -421,6 +516,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     sparkleRemainder %= SETTINGS.likeSparkleEvery;
     if (sparkles > 0) {
       state.sparkle += sparkles;
+      addCharge(sparkles * 2);
       var newest = queueEl.querySelector('[data-bottle-id="' + lastBottleId + '"]');
       mbNote(700, '');
       if (n >= 20) { mbFloater(700, 620, '❤️ SPARKLE +' + sparkles + '!', '#f9a8d4', 46); mbBurst(700, 720, ['#fff3b0', '#f9a8d4', '#d9fbff'], 24, 'star'); mbComboBump(700, 740); }
@@ -453,9 +549,18 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!TikLive.isConnected()) return; // disconnect freezes the queue
     // Sparkle fades slowly so the sea calms between like bursts.
     if (state.sparkle > 0) { state.sparkle = Math.max(0, state.sparkle - 0.2); renderHud(); }
+    if (state.queue.length < 8) D.stormArmed = true;
+    if (D.storm && Date.now() >= D.storm.endsAt) {
+      D.storm = null; D.stormLosses++; state.sparkle = 0;
+      var gold = state.queue.filter(function (b) { return b.kind === 'golden'; });
+      var rest = state.queue.filter(function (b) { return b.kind !== 'golden'; }).reverse();
+      state.queue = gold.concat(rest);
+      mbCallout('⛈️ STORM SCATTERED THE BOTTLES!');
+      renderQueue();
+    }
     if (SETTINGS.autoOpen && state.queue.length &&
-        Date.now() - state.lastOpenedAt >= SETTINGS.autoOpenIntervalMs &&
-        Date.now() - state.currentOpenedAt >= SETTINGS.displayDurationMs) {
+        Date.now() - state.lastOpenedAt >= effAutoMs() &&
+        Date.now() - state.currentOpenedAt >= effDisplayMs()) {
       openNext();
     }
   }, 1000);
@@ -490,7 +595,16 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         goal: SETTINGS.sessionGoal, goalReached: state.goalReached,
         currentBottle: state.current ? { viewer: state.current.viewer.name, text: state.current.text, kind: state.current.kind } : null,
-        currentOpenedAt: state.currentOpenedAt
+        currentOpenedAt: state.currentOpenedAt,
+        tideVotes: D.tideVotes, calmVotes: D.calmVotes, tideMode: tideMode(),
+        autoOpenIntervalMs: effAutoMs(), displayDurationMs: effDisplayMs(),
+        tideCharge: D.charge, pops: D.pops, foamOvers: D.foamOvers,
+        treasurePending: D.treasurePending, nextTreasureAt: D.nextTreasureAt,
+        treasuresClaimed: D.treasuresClaimed,
+        storm: D.storm ? { shelters: D.storm.shelters, secsLeft: Math.max(0, Math.ceil((D.storm.endsAt - Date.now()) / 1000)) } : null,
+        storms: D.storms, stormWins: D.stormWins, stormLosses: D.stormLosses,
+        beachcombers: JSON.parse(JSON.stringify(D.beachcombers)),
+        topBeachcomber: topBeachcomber(), rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -509,6 +623,10 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalGifts = 0;
       state.goalReached = false;
       goalOverlayEl.classList.add('hidden');
+      D.tideVotes = 0; D.calmVotes = 0; D.charge = 0; D.pops = 0; D.foamOvers = 0;
+      D.treasurePending = 0; D.nextTreasureAt = 15; D.treasuresClaimed = 0;
+      D.storm = null; D.storms = 0; D.stormWins = 0; D.stormLosses = 0; D.stormArmed = true;
+      D.beachcombers = {}; D.rankUps = 0;
       mbCombo = 0; mbBestCombo = 0; mbQueueShown = 0; mbReadShown = 0; mbGoalShown = 0;
       mbPrevQueue = -1; mbPrevRead = -1; mbPrevOrder = []; mbTensionKey = ''; mbCtaCache = '';
       mbJuice.floaters = []; mbJuice.bursts = [];

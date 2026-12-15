@@ -133,6 +133,111 @@
   document.getElementById('bb-target').textContent = String(SETTINGS.finishAltitude);
   document.getElementById('bb-feed').appendChild(feed.root);
 
+  /* ---- DEPTH PASS (bespoke balloon race): BURNER HEAT charged by chat —
+     BURN at 60-99 turbo-burns the caller's balloon (+12 altitude + super
+     burner; banked as lift if they have no country yet), 100 unspent is an
+     OVERHEAT scorching the leader (-10); THERMAL vs BARRAGE sky vote, first
+     to 3 (thermal: likes x2 with doubled cap; barrage: cannon damage x2)
+     for 45s; periodic STORM GUST (also chat-summoned STORM) dragging every
+     balloon down 1/s vs ANCHOR x3; TAILWIND x3 comeback when a balloon
+     trails the leader by 30+ (+15 to the trailer, once per race); a GOLDEN
+     BALLOON to claim (GOLD, +10) every 5 gifts; Balloon Crew XP ranks
+     persisted in localStorage. ---- */
+  var CREW_KEY = '042-balloon-battle-balloon-crew';
+  var D = { heat: 0, burns: 0, overheats: 0, overheatUntil: 0, bankedBy: {},
+    thermalVotes: 0, barrageVotes: 0, mode: null, modeUntil: 0, voters: {},
+    storms: 0, lastStormAt: 0, hazardUntil: 0, anchor: null, anchorWins: 0, stormWins: 0,
+    nextStormAt: Date.now() + 50000, stormCallers: {},
+    tailwind: null, tailwindTarget: null, tailwindSaves: 0, tailwindUsed: false,
+    goldPending: 0, goldClaimed: 0, crew: {}, rankUps: 0, chargeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Ground Crew', 'Rigger', 'Pilot', 'Captain', 'Sky Legend'];
+  var RANK_SHORT = ['Ground', 'Rigger', 'Pilot', 'Captain', 'Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🏆 ' + viewer.name + ' is now a ' + RANK_NAMES[b.rank] + ' of the Balloon Crew!' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null,
+        rankShort: withRank ? RANK_SHORT[map[n].rank] : null }; }
+    return best;
+  }
+  function bankLift(name, amt) { D.bankedBy[name] = (D.bankedBy[name] || 0) + amt; }
+  function checkComeback() {
+    if (D.tailwind || D.tailwindUsed || state.phase !== 'race' || state.countryOrder.length < 2) return;
+    var lead = leader(); if (!lead) return;
+    var low = null;
+    state.countryOrder.forEach(function (code) { var c = state.countries[code];
+      if (!low || c.altitude < low.altitude) low = c; });
+    if (!low || low === lead || lead.altitude - low.altitude < 30) return;
+    D.tailwind = { by: {}, count: 0 }; D.tailwindTarget = low.code; D.tailwindUsed = true;
+    feed.push({ viewer: null, text: '🌬️ ' + low.flag + ' ' + low.name + ' trails by ' +
+      Math.round(lead.altitude - low.altitude) + ' — chat: TAILWIND x3 to blow them back into the race (+15)!' });
+    renderDepth();
+  }
+  function addHeat(n) {
+    if (n <= 0) return;
+    if (D.heat + n >= 100) {
+      D.heat = 0; D.overheats++; D.overheatUntil = Date.now() + 8000;
+      var lead = leader();
+      if (lead && lead.altitude > 0) addAltitude(lead.code, -10, null);
+      feed.push({ viewer: null, text: '🥵 OVERHEAT! Burner heat hit 100 unspent' +
+        (lead ? ' — ' + lead.flag + ' ' + lead.name + ' scorched, -10 altitude!' : '!') });
+      TikLive.audio.thud();
+    } else D.heat += n;
+  }
+  function startStorm(caller) {
+    var now = Date.now();
+    D.lastStormAt = now; D.hazardUntil = now + 15000; D.storms++;
+    D.nextStormAt = now + 60000;
+    D.anchor = { by: {}, count: 0 };
+    if (caller) D.stormCallers[caller] = (D.stormCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '⛈️ STORM GUST' + (caller ? ' (summoned by ' + caller + ')' : '') +
+      ' — every balloon dragged down! Chat: ANCHOR x3 to hold the fleet!' });
+    TikLive.audio.thud();
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.heat = 0; D.burns = 0; D.overheats = 0; D.overheatUntil = 0; D.bankedBy = {};
+    D.thermalVotes = 0; D.barrageVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.storms = 0; D.lastStormAt = 0; D.hazardUntil = 0; D.anchor = null; D.anchorWins = 0; D.stormWins = 0;
+    D.nextStormAt = Date.now() + 50000; D.stormCallers = {};
+    D.tailwind = null; D.tailwindTarget = null; D.tailwindSaves = 0; D.tailwindUsed = false;
+    D.goldPending = 0; D.goldClaimed = 0; D.crew = {}; D.rankUps = 0; D.chargeAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { heat: document.getElementById('d-heat'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overheatUntil) set(dEls.heat, '🥵 OVERHEAT!', 'd-bad');
+    else set(dEls.heat, D.heat >= 60 ? '🔥 BURN ' + D.heat + '!' : '🔥 heat ' + D.heat + '/60',
+      D.heat >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌡️THERMAL ' + D.thermalVotes + '·💥BARRAGE ' + D.barrageVotes +
+      (D.mode === 'thermal' ? ' 🌡️' : D.mode === 'barrage' ? ' 💥' : ''), D.mode ? 'd-ready' : '');
+    if (D.tailwind) set(dEls.context, '🌬️ TAILWIND ' + D.tailwind.count + '/3!', 'd-ready');
+    else if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⚓ ANCHOR ' + (D.anchor ? D.anchor.count : 0) + '/3', 'd-bad');
+    else if (D.goldPending > 0) set(dEls.context, '🏆 GOLD ×' + D.goldPending + '!', 'd-ready');
+    else set(dEls.context, '🏆 gold ' + (state.totalGifts % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rankShort + '·' + top.v + 'XP'
+      : '🏆 Balloon Crew XP', '');
+  }
+
+
   // ------------------------------------------------------------ helpers
   function normText(s) {
     return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -224,8 +329,9 @@
     if (!c) return;
     var now = Date.now();
     if (now - c.capWindowAt >= 1000) { c.capWindowAt = now; c.capApplied = 0; }
-    var allowed = Math.max(0, SETTINGS.likeCapPerSecPerCountry - c.capApplied);
-    var amount = Math.min(batch * SETTINGS.likeAltitude, allowed);
+    var thermal = D.mode === 'thermal'; // depth: THERMAL likes x2, cap doubled
+    var allowed = Math.max(0, SETTINGS.likeCapPerSecPerCountry * (thermal ? 2 : 1) - c.capApplied);
+    var amount = Math.min(batch * SETTINGS.likeAltitude * (thermal ? 2 : 1), allowed);
     c.capApplied += amount;
     if (amount > 0) addAltitude(code, amount, null);
   }
@@ -261,6 +367,7 @@
     if (state.mode === 'timeTrial') state.raceEndsAt = Date.now() + SETTINGS.timeTrialTargetMs;
     else if (armRoundMs() > 0) state.raceEndsAt = Date.now() + effRoundMs;
     state.nextCannonAt = Date.now() + SETTINGS.cannonIntervalMs;
+    D.nextStormAt = Date.now() + 50000; D.tailwind = null; D.tailwindTarget = null; D.tailwindUsed = false; // depth
     state.winner = null;
     state.timeTrialResult = null;
     statusEl.textContent = state.mode === 'timeTrial'
@@ -273,6 +380,7 @@
   function endRace(winnerCode, reason) {
     if (state.phase !== 'race') return;
     state.phase = 'results';
+    D.hazardUntil = 0; D.anchor = null; D.tailwind = null; D.tailwindTarget = null; // depth: storm/comeback end with race
     state.resultsEndsAt = Date.now() + SETTINGS.resultsMs;
     state.winner = winnerCode;
     if (state.mode === 'timeTrial') state.timeTrialResult = reason === 'finish' ? 'complete' : 'timeout';
@@ -311,22 +419,23 @@
       state.countries[code].capApplied = 0;
     });
     statusEl.textContent = '💬 Comment your country to join its balloon!';
-    renderAll(); save();
+    D.hazardUntil = 0; D.anchor = null; D.tailwind = null; D.tailwindTarget = null; renderAll(); save();
   }
   function fireCannons() {
     if (state.countryOrder.length < 2) return; // solo time trial: no one to shoot at
     var lead = leader();
     var second = secondPlace();
     if (!lead || !second) return;
+    var dmg = SETTINGS.cannonDamage * (D.mode === 'barrage' ? 2 : 1); // depth: BARRAGE cannons x2
     var hits = [];
     state.countryOrder.forEach(function (code) {
       var c = state.countries[code];
       var target = (c === lead) ? second : lead;
-      target.altitude = Math.max(0, target.altitude - SETTINGS.cannonDamage);
+      target.altitude = Math.max(0, target.altitude - dmg);
       hits.push(c.flag + '→' + target.flag);
     });
     spawnCannonFx();
-    feed.push({ viewer: null, text: '💥 Cannons fire! ' + lead.flag + ' ' + lead.name + ' takes −' + SETTINGS.cannonDamage + ' (' + hits.join(', ') + ')' });
+    feed.push({ viewer: null, text: '💥 Cannons fire! ' + lead.flag + ' ' + lead.name + ' takes −' + dmg + ' (' + hits.join(', ') + ')' });
     TikLive.audio.thud();
     renderTrack(); renderBars();
   }
@@ -406,24 +515,129 @@
     }).join('');
   }
   function renderAll() {
-    renderHud(); renderTrack(); renderBars();
+    renderHud(); renderTrack(); renderBars(); renderDepth();
     tickerEl.textContent = state.ticker;
   }
 
   // ------------------------------------------------------------ events
+
+  // Depth words are exact-match only ("burn please" stays a normal comment).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    var code = state.viewerCountry[name];
+    if (word === 'BURN') {
+      if (D.heat < 60) feed.push({ viewer: ev.viewer, text: '🔥 burner heat at ' + D.heat + '/60 — comments, likes and gifts stoke it!' });
+      else {
+        D.heat = 0; D.burns++; awardXP(ev.viewer, 10);
+        if (code && state.countries[code]) {
+          addAltitude(code, 12, name);
+          state.countries[code].burnerUntil = Date.now() + SETTINGS.superBurnerMs;
+          feed.push({ viewer: null, text: '🔥 TURBO BURN! ' + name + ' stoked ' +
+            state.countries[code].flag + ' ' + state.countries[code].name + ' — +12 altitude + super burner!' });
+        } else {
+          bankLift(name, 12);
+          feed.push({ viewer: null, text: '🔥 TURBO BURN! ' + name + ' banked +12 lift — comment your country to spend it!' });
+        }
+        burst('🔥', 8); TikLive.audio.fanfare();
+      }
+    } else if (word === 'THERMAL' || word === 'BARRAGE') {
+      var side = word === 'THERMAL' ? 'thermal' : 'barrage';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'thermal') D.thermalVotes--; else if (prev === 'barrage') D.barrageVotes--;
+        D.voters[name] = side;
+        if (side === 'thermal') D.thermalVotes++; else D.barrageVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'thermal' ? '🌡️ THERMAL' : '💥 BARRAGE') +
+          ' sky — THERMAL ' + D.thermalVotes + ' · BARRAGE ' + D.barrageVotes + ' (first to 3 sets the sky!)' });
+        if (D.thermalVotes >= 3 || D.barrageVotes >= 3) {
+          D.mode = D.thermalVotes >= 3 ? 'thermal' : 'barrage';
+          D.modeUntil = Date.now() + 45000;
+          D.thermalVotes = 0; D.barrageVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'thermal'
+            ? '🌡️ THERMAL SKY for 45s — every like lifts double, ride the updraft!'
+            : '💥 BARRAGE SKY for 45s — cannon damage doubled, mind the leader!' });
+          TikLive.audio.pop();
+        }
+      }
+    } else if (word === 'STORM') {
+      if (state.phase !== 'race')
+        feed.push({ viewer: ev.viewer, text: '⛈️ no race in the sky — the storm has nothing to drag!' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastStormAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '⛈️ the storm needs to gather again — gust recharging!' });
+      else startStorm(name);
+    } else if (word === 'ANCHOR') {
+      if (Date.now() < D.hazardUntil && D.anchor && !D.anchor.by[name]) {
+        D.anchor.by[name] = 1; D.anchor.count++;
+        awardXP(ev.viewer, 5);
+        if (D.anchor.count >= 3) {
+          var holders = Object.keys(D.anchor.by);
+          D.hazardUntil = 0; D.anchor = null; D.anchorWins++;
+          holders.forEach(function (n) { var hc = state.viewerCountry[n];
+            if (hc && state.countries[hc]) addAltitude(hc, 3, n); });
+          feed.push({ viewer: null, text: '⚓ ANCHORED! The fleet holds against the gust — holders +3 altitude!' });
+          TikLive.audio.pop();
+        } else feed.push({ viewer: ev.viewer, text: '⚓ ANCHOR ' + D.anchor.count + '/3 — hold the fleet!' });
+      }
+    } else if (word === 'TAILWIND') {
+      if (D.tailwind && !D.tailwind.by[name]) {
+        D.tailwind.by[name] = 1; D.tailwind.count++;
+        awardXP(ev.viewer, 10);
+        if (D.tailwind.count >= 3) {
+          var target = D.tailwindTarget;
+          D.tailwind = null; D.tailwindTarget = null; D.tailwindSaves++;
+          if (target && state.countries[target]) {
+            addAltitude(target, 15, null);
+            feed.push({ viewer: null, text: '🌬️ TAILWIND! A gust catches ' +
+              state.countries[target].flag + ' ' + state.countries[target].name + ' — +15 altitude, back in the race!' });
+          }
+          TikLive.audio.fanfare();
+        } else feed.push({ viewer: ev.viewer, text: '🌬️ TAILWIND ' + D.tailwind.count + '/3 — blow them back in!' });
+      }
+    } else if (word === 'GOLD') {
+      if (D.goldPending > 0) {
+        D.goldPending--; D.goldClaimed++;
+        awardXP(ev.viewer, 15);
+        if (code && state.countries[code]) {
+          addAltitude(code, 10, name);
+          feed.push({ viewer: null, text: '🏆 ' + name + ' claimed the GOLDEN BALLOON — +10 altitude for ' +
+            state.countries[code].flag + ' ' + state.countries[code].name + '!' });
+        } else {
+          bankLift(name, 10);
+          feed.push({ viewer: null, text: '🏆 ' + name + ' claimed the GOLDEN BALLOON — +10 lift banked, comment your country!' });
+        }
+        TikLive.audio.chaChing();
+      }
+    }
+    renderDepth(); renderTrack(); renderBars(); save();
+  }
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (depthWord === 'BURN' || depthWord === 'THERMAL' || depthWord === 'BARRAGE' ||
+        depthWord === 'STORM' || depthWord === 'ANCHOR' || depthWord === 'TAILWIND' || depthWord === 'GOLD') {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
+    // depth: chat stokes burner heat + crew XP (per-viewer 5s)
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addHeat(3);
+    }
     var code = parseCountry(ev.text);
-    if (!code) return; // unrecognised country words are ignored (logged for the alias list)
+    if (!code) { renderDepth(); return; } // unrecognised country words are ignored (logged for the alias list)
     var c = joinCountry(ev.viewer.name, code, ev);
     if (state.viewerCountry[ev.viewer.name] === code) {
       feed.push({ viewer: ev.viewer, text: '💬 joined ' + c.flag + ' ' + c.name + '!' });
+      var banked = D.bankedBy[ev.viewer.name] || 0; // depth: banked lift lands on joining
+      if (banked > 0) { delete D.bankedBy[ev.viewer.name]; addAltitude(code, banked, ev.viewer.name);
+        feed.push({ viewer: ev.viewer, text: '🎈 banked lift spent — +' + banked + ' altitude for ' + c.flag + ' ' + c.name + '!' }); }
     }
     renderAll(); save();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addHeat(Math.min(25, Math.floor(n / 10))); renderDepth(); // depth: likes stoke heat
     var code = state.viewerCountry[ev.viewer.name];
     if (!code) {
       feed.push({ viewer: ev.viewer, text: '❤️ liked! Comment your country to lift a balloon!' });
@@ -434,6 +648,14 @@
   });
   TikLive.on('gift', function (ev) {
     state.totalGifts++;
+    if (ev.tier === 'large') { awardXP(ev.viewer, 20); addHeat(18); } // depth
+    else if (ev.tier === 'medium') { awardXP(ev.viewer, 8); addHeat(12); }
+    else { awardXP(ev.viewer, 5); addHeat(8); }
+    if (state.totalGifts % 5 === 0 && D.goldPending < 3) {
+      D.goldPending++;
+      feed.push({ viewer: null, text: '🏆 Every 5th gift launches a GOLDEN BALLOON — first GOLD claims +10 altitude!' });
+    }
+    renderDepth();
     var code = state.viewerCountry[ev.viewer.name];
     if (!code) {
       feed.push({ viewer: ev.viewer, text: '🎁 gift received — comment your country so it lifts a balloon!' });
@@ -467,6 +689,7 @@
   });
   TikLive.on('share', function (ev) {
     state.totalShares++;
+    awardXP(ev.viewer, 3); addHeat(5); renderDepth(); // depth
     var code = state.viewerCountry[ev.viewer.name];
     if (!code) { feed.push({ viewer: ev.viewer, text: '🔁 shared! Comment your country to lift a balloon!' }); return; }
     var c = state.countries[code];
@@ -476,6 +699,7 @@
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    awardXP(ev.viewer, 5); addHeat(8); renderDepth(); // depth
     var code = state.viewerCountry[ev.viewer.name];
     if (!code) { feed.push({ viewer: ev.viewer, text: '➕ followed! Comment your country to lift a balloon!' }); return; }
     var c = state.countries[code];
@@ -491,6 +715,25 @@
   setInterval(function () {
     if (!TikLive.isConnected()) return; // disconnect: freeze altitudes and timer
     var now = Date.now();
+    // depth: periodic storm, hazard drag/expiry, sky expiry, comeback watch
+    if (state.phase === 'race' && now >= D.nextStormAt && now >= D.hazardUntil &&
+        now - D.lastStormAt >= 20000) startStorm(null);
+    if (D.anchor && now >= D.hazardUntil) {
+      D.anchor = null; D.stormWins++;
+      var gustLead = leader();
+      if (gustLead && gustLead.altitude > 0) addAltitude(gustLead.code, -8, null);
+      feed.push({ viewer: null, text: '⛈️ The gust wins — ' + (gustLead ? gustLead.flag + ' ' + gustLead.name + ' torn down -8 altitude!' : 'the fleet is scattered!') });
+    }
+    if (state.phase === 'race' && now < D.hazardUntil) {
+      state.countryOrder.forEach(function (code) {
+        var c = state.countries[code];
+        c.altitude = Math.max(0, c.altitude - 0.25); // storm drag 1/s
+      });
+      renderTrack(); renderBars();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
     if (state.phase === 'lobby') {
       if (state.countryOrder.length >= SETTINGS.autoStartThreshold) startCountdown();
       else if (now >= state.lobbyEndsAt && state.countryOrder.length >= 1) startCountdown();
@@ -1200,7 +1443,24 @@
         ticker: state.ticker,
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows
+        totalFollows: state.totalFollows,
+        heat: D.heat, burns: D.burns, overheats: D.overheats,
+        overheatActive: Date.now() < D.overheatUntil,
+        bankedBy: JSON.parse(JSON.stringify(D.bankedBy)),
+        thermalVotes: D.thermalVotes, barrageVotes: D.barrageVotes, skyMode: D.mode,
+        skyModeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        storms: D.storms, stormActive: Date.now() < D.hazardUntil,
+        stormInMs: Math.max(0, D.nextStormAt - Date.now()),
+        anchor: D.anchor ? D.anchor.count : 0, anchorWins: D.anchorWins, stormWins: D.stormWins,
+        tailwind: D.tailwind ? D.tailwind.count : null, tailwindTarget: D.tailwindTarget,
+        tailwindSaves: D.tailwindSaves,
+        goldPending: D.goldPending, goldClaimed: D.goldClaimed,
+        crew: JSON.parse(JSON.stringify(D.crew)),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        topStormCaller: (function () { var t = topOf(D.stormCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -1221,6 +1481,7 @@
       state.totalShares = 0;
       state.totalFollows = 0;
       state.lobbyEndsAt = Date.now() + SETTINGS.lobbyMs;
+      resetDepthAll();
       store.clear();
       renderAll();
     }

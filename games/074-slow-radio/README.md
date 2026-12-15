@@ -55,6 +55,49 @@ first). If the queue is empty the easel draws a decorative portrait
 streamer can skip songs, mute, and pick the **portrait of the
 night** from the gallery (highest-value finished portrait).
 
+## Depth pass (chat systems on top of the show)
+
+One 48px strip between the header and the scene shows tube warmth,
+the tempo vote, the live context (static/lift/vinyl/shield) and the
+top Night Crew rank. All depth words are exact-match comments, so
+song titles (including "Moonlight Static"), `for …` dedications and
+`portrait` keep working as before.
+
+- **🔥 Tube warmth / `GLOW`** — chat (+3, 5s per viewer), likes
+  (+1 per 20, capped), gifts (+6/+10/+14 by tier), shares/follows
+  (+5) and `GLOW` tube taps (+6, 5s per viewer) charge the amp's
+  warmth. At **60–99**, `GLOW` claims the golden glow: signal +20,
+  the current song plays 3s longer, and the claimer's queued/current
+  portrait upgrades one frame tier. At **100 unspent** the tubes
+  **overheat**: signal −25 and the current portrait smudges (+2s
+  redraw).
+- **🗳️ `SLOW` vs `SWING` vote** — first to 3 (switchable, duplicate
+  votes ignored) sets the tempo for 45s. SLOW (ballad mode): likes
+  charge warmth double. SWING (dance-floor mode): shares/follows
+  charge warmth double.
+- **📻 Static storm / `TUNE`** — periodically (and when chat spots
+  `STATIC`, once 3+ Night Crew stand, 20s cooldown) a static storm
+  rolls in for 8s. Three distinct `TUNE` comments clear it (+10
+  warmth, signal +10); uncountered, the portrait at the back of the
+  easel queue fades out (signal −25 if the queue is empty).
+- **📶 `LIFT` comeback** — when the easel queue piles up 4+ deep (or
+  signal sinks to 15), three distinct `LIFT` comments lift the show:
+  signal +30 and the current portrait hurries 2s sooner. Once per
+  song; the next song re-arms it.
+- **✨ Golden vinyl / `VINYL`** — every 5th gift drops a golden
+  vinyl. First `VINYL` claims it: the claimer's portrait jumps to
+  the front of the easel queue in a gold (large) frame — or a free
+  medium portrait if they have none — plus a shield that absorbs the
+  next overheat or static-storm penalty.
+- **🏆 Night Crew XP** — chat, votes, gifts, shares/follows, TUNE,
+  LIFT, GLOW and VINYL claims earn XP toward Dial Surfer → Night Owl
+  → Request Regular → Studio Favourite → Golden Voice (0/10/25/50/
+  100 XP), persisted in `localStorage` (`074-slow-radio-crew`)
+  across songs and reloads; reset clears it.
+
+Proof: `node tests/depth-074.mjs` (41 checks, screenshots in
+`tests/screenshots/depth/074-*.png`).
+
 ## Edge cases
 
 - **Spam** — one portrait per gifter at a time (upgrades, no

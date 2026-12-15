@@ -19,6 +19,29 @@ route boards.
   calls — flip `largeGiftMode` to `'sabotage'` for 🌪️ −20% hull).
 - **❤️ Likes** — every 100 likes feeds the engines: +2% thrust for
   5 s (the plane covers ground faster while boosted).
+- **⚡ Cabin energy** — plain chat (+3), likes (+1 per 10), gifts
+  (+6/+10/+14 by tier), shares/follows (+5) and `CLIMB` pumps (+6)
+  charge the cabin. At 60–99, comment **`CLIMB`** for a climb surge:
+  +8 hull, 5s thrust boost, golden shield, and the claimer boards.
+  At 100 unspent the energy discharges as 🌪️ turbulence: −10 hull
+  floored at 25% (never kills outright), approach shaken, boost lost.
+- **🚀 `CRUISE` vs 🛋️ `COMFORT`** — cabin vote, first to 3 distinct
+  viewers, switchable, 45s. Cruise: route progress ×1.3. Comfort:
+  hull regen +1/s airborne and touchdown V/S −120 fpm.
+- **⛈️ `STORM` x3 vs `EVADE` x3** — 3 distinct viewers chanting
+  `STORM` (or the periodic armed cell) summon a storm cell; 3
+  distinct `EVADE` in 8s steer around it (+10 energy), or it bites:
+  −8 hull floored at 25%, energy −15, turbulence.
+- **🆘 `MAYDAY` x3** — hull under 35% airborne opens the comeback;
+  3 distinct viewers emergency-repair +25 hull and clear turbulence.
+  Once per flight, re-armed when the next flight boards.
+- **🪽 `WINGS`** — every 5 gifts, golden wings appear; claiming them
+  gives +5 hull, a thrust boost, a shield against the next
+  turbulence/storm bite, and a seat for the claimer.
+- **🏆 Flight Crew XP** — contributors earn XP (gifts, votes, evades,
+  maydays, claims) and rank up Passenger → Cabin Crew → First
+  Officer → Captain → Sky Legend, persisted in localStorage.
+  Depth words are exact-match and never take a seat by themselves.
 - **➕ Follow** — boards a passenger automatically.
 - **🔁 Share** — cabin applause.
 - **Join** — gate prompt to type BOARD.
@@ -43,6 +66,11 @@ toast naming the viewer ("Maya bumped the controls!").
 | Share | 👏 cabin applause | 10s per-viewer cooldown |
 | Follow | Auto-board | `autoBoardOnFollow` flips it |
 | Join (room entry) | — | "type BOARD" gate prompt |
+| Comment `CLIMB` | Pump +6 energy; at 60–99 claim surge | +8 hull, thrust, shield, claimer boards; 100 unspent = turbulence −10 hull floored 25% |
+| Comment `CRUISE` / `COMFORT` | Cabin vote, first to 3, 45s | Cruise progress ×1.3; comfort regen +1/s, V/S −120 fpm |
+| Comment `STORM` x3 / `EVADE` x3 | Storm cell vs counter | Evade +10 energy; expiry −8 hull floored 25%, energy −15 |
+| Comment `MAYDAY` x3 | Hull <35% comeback | +25 hull, turbulence cleared; once per flight |
+| Comment `WINGS` | Claim golden wings (per 5 gifts) | +5 hull, thrust, shield, claimer boards |
 
 All values are suggested defaults (not stated on the source page)
 and editable in `SETTINGS` at the top of `game.js`.

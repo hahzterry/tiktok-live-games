@@ -163,3 +163,25 @@ body.ic-clean #ic-streamer, body.ic-clean #ic-session { display: none !important
 #stage #ic-bottom{translate:0 -505px;width:76%;margin-right:auto;position:relative;z-index:30;pointer-events:none}
 #stage #ic-banner-main{font-size:32px;padding:8px 14px}
 #stage #ic-banner-free{font-size:26px;padding:6px 14px}
+
+/* DEPTH PASS: one 48px strip between header and scene (scene height
+   unchanged at 1168px; header tightened to reclaim the footprint) */
+#depth-strip{position:relative;z-index:10000;flex:0 0 auto;display:flex;gap:5px;justify-content:space-between;align-items:center;
+  box-sizing:border-box;height:48px;margin:3px 24px 0;padding:0 10px;overflow:hidden;white-space:nowrap;
+  background:linear-gradient(170deg,#831843,#9d174d);
+  border:3px solid rgba(253,224,71,.95);border-radius:999px;box-shadow:0 10px 26px rgba(0,0,0,.35)}
+.d-chip{box-sizing:border-box;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;opacity:1;visibility:visible;
+  font-size:17px;font-weight:900;color:#fff7ed;background:rgba(0,0,0,.35);
+  border:2px solid rgba(255,255,255,.35);border-radius:999px;padding:4px 8px;white-space:nowrap}
+#depth-strip .d-chip.tl-card-yielded{visibility:visible!important}
+.d-chip.d-ready{color:#713f12;background:#fde047;border-color:#fff}
+.d-chip.d-bad{color:#fff;background:#7f1d1d;border-color:#fda4af}
+#ic-header{padding-top:6px}
+#ic-title{font-size:60px;line-height:1.05}
+#ic-progress{margin-top:8px}
+#ic-goal-line{margin-top:0}
+#ic-hud{margin-top:6px}
+.ic-hud-box{padding:4px 10px}
+#ic-goals{margin-top:6px}
+#ic-freeze{margin-top:6px}
+#ic-scene{margin-top:6px}

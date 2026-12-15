@@ -303,6 +303,7 @@
       rule: clean,
       job: generateJob(clean, viewer.name),
       skip: !!opts.skip,
+      tag: opts.tag || '',
       gold: !!opts.gold,
       guaranteed: !!opts.guaranteed,
       verdict: '',
@@ -404,7 +405,8 @@
     el.formNo.textContent = 'No. ' + String(entry.formNo).padStart(4, '0');
     el.formFace.innerHTML = TikLive.avatarHTML(entry.viewer, 118);
     el.formName.textContent = entry.viewer.name;
-    el.formSkip.classList.toggle('hidden', !entry.skip);
+    el.formSkip.textContent = entry.tag || '⚡ SKIPPED THE LINE';
+    el.formSkip.classList.toggle('hidden', !(entry.skip || entry.tag));
     el.formRule.textContent = '“' + entry.rule + '”';
     el.formJob.textContent = entry.job;
     el.formStamp.className = 'hidden';
@@ -428,10 +430,12 @@
 
   var SUSPICIOUS = /ban|steal|rob|cheat|lie|lying|jail|prison|kill|fight|hate|kick|trap|scam/i;
   function decideVerdict(entry) {
-    if (entry.guaranteed) return 'approved';
-    var p = SETTINGS.baseApprove + (coffeeActive() ? SETTINGS.coffeeApproveBonus : 0);
+    if (entry.guaranteed) { if (typeof D !== 'undefined' && D) D.lastApproveP = 1; return 'approved'; }
+    var p = SETTINGS.baseApprove + (coffeeActive() ? SETTINGS.coffeeApproveBonus : 0)
+      + depthDelta().approveBonus; // depth OPEN/CLOSED town-gate vote
     if (entry.rule.length < 14) p -= 0.18;            // lazy rule
     if (/except me/i.test(entry.rule)) p += 0.05;     // format bonus
+    if (typeof D !== 'undefined' && D) D.lastApproveP = Math.round(p * 1000) / 1000;
     var roll = rng();
     if (roll < p) return 'approved';
     if (SUSPICIOUS.test(entry.rule) || rng() < SETTINGS.jailShareOfRejects) return 'jail';
@@ -439,6 +443,9 @@
   }
 
   function startNext() {
+    if (typeof D !== 'undefined' && D && Date.now() < D.hazardUntil) {
+      phase = current ? phase : 'idle'; return; // depth FORMSTORM: gate paused
+    }
     if (current || !queue.length) { phase = current ? phase : 'idle'; return; }
     current = queue.shift();
     phase = 'walkin'; phaseAt = now();
@@ -486,6 +493,7 @@
       TikLive.audio.sad();
       addFloat(DESK.x, 640, '🚫 DENIED', '#fca5a5', 46);
     }
+    depthOnVerdict(entry); // depth APPEAL comeback / council session
     persist(); updateHud();
   }
 
@@ -503,7 +511,11 @@
     updateHud();
     startNext();
     if (!current) {
-      subtitle('OFFICER STAMPS', pickLine('idle', null), null);
+      if (typeof D !== 'undefined' && D && Date.now() < D.hazardUntil) {
+        subtitle('OFFICER STAMPS', 'Formstorm! Comment FILE x3 to clear my desk!', null);
+      } else {
+        subtitle('OFFICER STAMPS', pickLine('idle', null), null);
+      }
     }
   }
 
@@ -534,7 +546,7 @@
       }
     } else if (phase === 'read') {
       e.walk += 0.02;
-      if (dt > 2100) {
+      if (dt > 2100 * depthDelta().intervalMult) { // depth OPEN slower / CLOSED faster
         setPhase('judge');
         subtitle('OFFICER STAMPS',
           e.skip ? 'A line skipper, huh? Let me see that form…'
@@ -543,7 +555,7 @@
       }
     } else if (phase === 'judge') {
       e.walk += 0.02;
-      if (dt > 1700) { setPhase('stamp'); applyVerdict(e); }
+      if (dt > 1700 * depthDelta().intervalMult) { setPhase('stamp'); applyVerdict(e); }
     } else if (phase === 'stamp') {
       if (dt > (e.verdict === 'approved' ? 2400 : 1700)) {
         setPhase('exit');
@@ -573,6 +585,351 @@
     }
   }
 
+  /* ---- DEPTH PASS (bespoke Pebbleton; rule/verdict/coffee/gift core
+     unchanged): stamp-INK charge — SEAL pumps (+6, 5s per-viewer
+     gate), rules (+3), gifts (+6/+10/+14 by tier), likes (+1 per 10),
+     follows/shares (+5) raise it; at 60-99 SEAL claims the TOWN SEAL
+     for the claimer: front of queue + guaranteed approval + gold ID
+     (banked if they have not commented a rule yet). At 100 unspent
+     the INK SPILLS: charge resets, coffee mood is halved (floored
+     at 0) and any coffee window ends — citizens, counts, queue,
+     forms and paid skips are never touched. OPEN vs CLOSED town-gate
+     vote, first to 3 distinct, switchable, 45s (OPEN: approval
+     +12pts but read/judge x1.15 slower; CLOSED: approval -12pts but
+     x0.75 faster; guaranteed/gift approvals unaffected). FORMSTORM
+     hazard: 3 distinct chanting FORMSTORM (or periodic while anyone
+     waits/at desk) vs FILE x3 distinct in 8s (+10 ink, coffee +15)
+     or it bites (ink -15 and coffee -20, both floored at 0, coffee
+     window ends); the gate pauses (no new applicant called) while
+     forms bury the desk. APPEAL x3 comeback: opens for the latest
+     denied/jailed viewer (re-queued at the front, guaranteed, normal
+     ID) or the back of a 4+ queue (lifted to front, guaranteed),
+     once per council session — re-armed after 3 further verdicts.
+     A GOLDEN KEY to claim every 5 gifts (GOLDKEY: front/banked +
+     guaranteed + gold ID + a shield vs the next ink spill or
+     formstorm bite). Town Hall XP ranks persisted in localStorage.
+     CRITICAL: any comment is a rule here, so all depth words
+     (SEAL/OPEN/CLOSED/FORMSTORM/FILE/APPEAL/GOLDKEY) are exact-match
+     single words (case-insensitive) intercepted BEFORE rule enqueue,
+     cooldown and already-in-line checks — verified no collision with
+     SUSPICIOUS/job-topic parsing (none matches those patterns as a
+     rule) — so a depth word is never queued, judged, shown on a
+     form, or read aloud (depth feedback is floats/strip only, no
+     TTS). "seal please" etc. is still a rule. Inactive
+     FILE/APPEAL/GOLDKEY are no-ops with no XP. ---- */
+  var CREW_KEY = '121-pebbleton-crew';
+  var D = { charge: 0, sealClaims: 0, overflows: 0, overflowUntil: 0,
+    openVotes: 0, closedVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, file: null,
+    fileWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, chantBy: {}, chantVotes: 0,
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    verdictsSinceAppeal: 0, deniedPending: null,
+    goldenPending: 0, goldkeyClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0, banked: {}, lastApproveP: null,
+    fans: {}, rankUps: 0, sealAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.fans = savedCrew; } catch (e) { D.fans = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Visitor', 'Newcomer', 'Resident', 'Town Regular', 'Honorary Mayor'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.fans)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.fans[viewer.name] || (D.fans[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      addFloat(540, 560, '🎖️ ' + viewer.name + ' is now ' + RANK_NAMES[b.rank] + '!', '#fde68a', 40); }
+    saveCrew();
+  }
+  function topFan() {
+    var best = null;
+    for (var n in D.fans) { var v = D.fans[n].xp;
+      if (!best || v > best.v) best = { name: n, v: v, rank: RANK_NAMES[D.fans[n].rank] }; }
+    return best;
+  }
+  function depthDelta() {
+    var d = { approveBonus: 0, intervalMult: 1 };
+    if (typeof D === 'undefined' || !D || !D.mode || Date.now() >= D.modeUntil) return d;
+    if (D.mode === 'open') { d.approveBonus = 0.12; d.intervalMult = 1.15; }
+    else if (D.mode === 'closed') { d.approveBonus = -0.12; d.intervalMult = 0.75; }
+    return d;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    addFloat(540, 540, '🗝️ Golden key shield absorbs the ' + reason + '!', '#fde68a', 42);
+    renderDepth();
+    return true;
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      if (!consumeShield('ink spill')) {
+        // floored penalty: coffee halved (never below 0), window ends;
+        // citizens/counts/queue/forms/paid skips untouched
+        state.coffee = Math.floor(state.coffee / 2);
+        state.coffeeUntil = 0;
+        addFloat(540, 520, '💥 INK SPILL! Coffee halved — claim SEAL at 60-99!', '#fca5a5', 46);
+        TikLive.audio.sad();
+        updateHud();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  // Front-of-queue / guaranteed / gold lift, banked if not queued yet.
+  function liftEntry(name, opts) {
+    var entry = findEntry(name);
+    if (entry && entry === current && (phase === 'stamp' || phase === 'exit')) entry = null;
+    if (entry) {
+      if (opts.guaranteed) entry.guaranteed = true;
+      if (opts.gold) entry.gold = true;
+      if (opts.tag) entry.tag = opts.tag;
+      var idx = queue.indexOf(entry);
+      if (idx > 0) { queue.splice(idx, 1); queue.unshift(entry); }
+      if (entry === current && (phase === 'walkin' || phase === 'read' || phase === 'judge')) {
+        el.formSkip.textContent = entry.tag || '⚡ SKIPPED THE LINE';
+        el.formSkip.classList.remove('hidden');
+      }
+      updateHud();
+      return entry;
+    }
+    var b = D.banked[name] || (D.banked[name] = {});
+    if (opts.guaranteed) b.guaranteed = true;
+    if (opts.gold) b.gold = true;
+    if (opts.tag) b.tag = opts.tag;
+    return null;
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comeback && D.comeback.kind === 'queue' && D.comeback.count === 0
+        && D.deniedPending) {
+      D.comeback = null; // appeal desk prioritises a denied viewer
+    }
+    if (D.comeback) {
+      var c = D.comeback, stale = false;
+      if (c.kind === 'denied') {
+        stale = false; // snapshot target; a newer denial queues behind it
+      } else {
+        stale = !queue.some(function (q) { return q.viewer.name === c.target; });
+      }
+      if (stale) D.comeback = null; else return;
+    }
+    if (D.comebackUsed) return;
+    if (D.deniedPending) {
+      D.comeback = { by: {}, count: 0, voters: [], kind: 'denied',
+        target: D.deniedPending.viewer.name,
+        viewer: D.deniedPending.viewer, rule: D.deniedPending.rule };
+    } else if (queue.length >= 4) {
+      D.comeback = { by: {}, count: 0, voters: [], kind: 'queue',
+        target: queue[queue.length - 1].viewer.name };
+    } else return;
+    addFloat(540, 600, '⚖️ APPEAL x3 to bring back ' + D.comeback.target + '!', '#bfdbfe', 42);
+    renderDepth();
+  }
+  function depthOnVerdict(entry) {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.comebackUsed) {
+      D.verdictsSinceAppeal++;
+      if (D.verdictsSinceAppeal >= 3) { // next council session
+        D.comebackUsed = false; D.verdictsSinceAppeal = 0;
+      }
+    }
+    if (entry.verdict === 'approved') {
+      if (D.deniedPending && D.deniedPending.viewer.name === entry.viewer.name) {
+        D.deniedPending = null;
+      }
+      if (D.comeback && D.comeback.target === entry.viewer.name) D.comeback = null;
+    } else {
+      D.deniedPending = { viewer: entry.viewer, rule: entry.rule };
+    }
+    checkComeback();
+    renderDepth();
+  }
+  function startHazard(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.file = { by: {}, count: 0 };
+    D.chantBy = {}; D.chantVotes = 0;
+    addFloat(540, 520, '🗂️ FORMSTORM! Comment FILE x3!', '#fda4af', 52);
+    burst(OFFICER.x, 760, 40, ['#ffffff', '#fde68a', '#bfdbfe'], ['rect']);
+    TikLive.audio.sad();
+    officer.waveAt = now();
+    renderDepth();
+  }
+  function hazardBite() {
+    D.file = null; D.hazardWins++;
+    if (consumeShield('formstorm')) { renderDepth(); return; }
+    D.charge = Math.max(0, D.charge - 15);   // floored at 0
+    state.coffee = Math.max(0, state.coffee - 20); // floored at 0
+    state.coffeeUntil = 0;
+    addFloat(540, 520, '🗂️ Forms bury the desk — ink -15, coffee -20. Queue safe!', '#fca5a5', 42);
+    TikLive.audio.sad();
+    updateHud();
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.sealClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.openVotes = 0; D.closedVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.file = null;
+    D.fileWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.chantBy = {}; D.chantVotes = 0;
+    D.comeback = null; D.comebackWins = 0; D.comebackUsed = false;
+    D.verdictsSinceAppeal = 0; D.deniedPending = null;
+    D.goldenPending = 0; D.goldkeyClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0; D.banked = {}; D.lastApproveP = null;
+    D.fans = {}; D.rankUps = 0; D.sealAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { seal: document.getElementById('d-seal'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D || typeof dEls === 'undefined' || !dEls) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.seal, '💥 INK SPILL!', 'd-bad');
+    else set(dEls.seal, D.charge >= 60 ? '🏅 SEAL ' + D.charge + '!' : '🖋️ ink ' + D.charge + '/60 SEAL',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, 'OPEN ' + D.openVotes + '·CLOSED ' + D.closedVotes +
+      (D.mode === 'open' ? ' 🏘️' : D.mode === 'closed' ? ' 🚧' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🗂️ FILE ' + (D.file ? D.file.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '⚖️ APPEAL ' + D.comeback.count + '/3 @' + D.comeback.target.slice(0, 8), 'd-ready');
+    else if (D.chantVotes > 0) set(dEls.context, '🗂️ FORMSTORM ' + D.chantVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🗝️ GOLDKEY ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🗝️ shield up', 'd-ready');
+    else if (D.giftsSeen % 5 > 0) set(dEls.context, '🗝️ key ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    else set(dEls.context, '🗂️ FORMSTORM→FILE', '');
+    var top = topFan();
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Town Hall XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SEAL') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.sealClaims++; awardXP(ev.viewer, 10);
+        var found = liftEntry(name, { guaranteed: true, gold: true, tag: '🏅 TOWN SEAL' });
+        addFloat(540, 540, '🏅 ' + name + ' claims the TOWN SEAL!' +
+          (found ? ' Front + gold ID!' : ' Banked for their rule!'), '#fde68a', 44);
+        burst(OFFICER.x, 760, 55, ['#facc15', '#ffffff', '#4ade80'], ['star', 'rect']);
+        TikLive.audio.fanfare();
+        checkComeback();
+      } else if (Date.now() - (D.sealAt[name] || 0) >= 5000) {
+        D.sealAt[name] = Date.now();
+        addCharge(6);
+      }
+    } else if (word === 'OPEN' || word === 'CLOSED') {
+      var vside = word === 'OPEN' ? 'open' : 'closed';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'open') D.openVotes--; else if (prev === 'closed') D.closedVotes--;
+        D.voters[name] = vside;
+        if (vside === 'open') D.openVotes++; else D.closedVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        if (D.openVotes >= 3 || D.closedVotes >= 3) {
+          D.mode = D.openVotes >= 3 ? 'open' : 'closed';
+          D.modeUntil = Date.now() + 45000;
+          D.openVotes = 0; D.closedVotes = 0; D.voters = {};
+          addFloat(540, 540, D.mode === 'open'
+            ? '🏘️ Gate OPEN 45s — approvals +12, judging slower!'
+            : '🚧 Gate CLOSED 45s — approvals -12, judging faster!', '#bfdbfe', 42);
+          TikLive.audio.chaChing();
+        }
+      }
+    } else if (word === 'FORMSTORM') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 15000) {
+        // desk holds — no storm right now
+      } else if (!D.chantBy[name]) {
+        D.chantBy[name] = 1; D.chantVotes++;
+        if (D.chantVotes >= 3) startHazard(name);
+        else addFloat(540, 600, '🗂️ FORMSTORM ' + D.chantVotes + '/3…', '#fda4af', 40);
+      }
+    } else if (word === 'FILE') {
+      if (Date.now() < D.hazardUntil && D.file && !D.file.by[name]) {
+        D.file.by[name] = 1; D.file.count++;
+        awardXP(ev.viewer, 5);
+        if (D.file.count >= 3) {
+          D.hazardUntil = 0; D.file = null; D.fileWins++;
+          if (!coffeeActive()) {
+            state.coffee = Math.min(SETTINGS.coffeeGoal, state.coffee + 15);
+          }
+          addFloat(540, 540, '🗂️ FILED! Desk clear — +10 ink, coffee +15!', '#4ade80', 44);
+          TikLive.audio.fanfare();
+          updateHud();
+          addCharge(10);
+        } else addFloat(540, 600, '🗂️ FILE ' + D.file.count + '/3…', '#bfdbfe', 40);
+      }
+    } else if (word === 'APPEAL') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        D.comeback.voters.push(name);
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var c = D.comeback;
+          D.comeback = null; D.comebackUsed = true; D.verdictsSinceAppeal = 0;
+          D.comebackWins++;
+          var existing = findEntry(c.target);
+          if (c.kind === 'denied' && (!existing ||
+              (existing === current && (phase === 'stamp' || phase === 'exit')))) {
+            var entry = makeEntry(c.viewer, c.rule,
+              { guaranteed: true, tag: '⚖️ APPEAL GRANTED' });
+            entry.x = -140; entry.y = 1010; entry.h = 252;
+            enqueue(entry, true);
+          } else {
+            liftEntry(c.target, { guaranteed: true, tag: '⚖️ APPEAL GRANTED' });
+          }
+          if (D.deniedPending && D.deniedPending.viewer.name === c.target) {
+            D.deniedPending = null;
+          }
+          addFloat(540, 540, '⚖️ APPEAL GRANTED — ' + c.target + ' is back at the front!', '#4ade80', 44);
+          burst(DESK.x, 760, 45, ['#4ade80', '#ffffff', '#facc15'], ['star', 'circle']);
+          TikLive.audio.fanfare();
+          updateHud();
+        } else addFloat(540, 600, '⚖️ APPEAL ' + D.comeback.count + '/3…', '#bfdbfe', 40);
+      }
+    } else if (word === 'GOLDKEY') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.goldkeyClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var gfound = liftEntry(name, { guaranteed: true, gold: true, tag: '🗝️ GOLDEN KEY' });
+        addFloat(540, 540, '🗝️ ' + name + ' claims the GOLDEN KEY!' +
+          (gfound ? ' Front + gold ID + shield!' : ' Banked + shield up!'), '#fde68a', 44);
+        burst(OFFICER.x, 760, 55, ['#facc15', '#f59e0b', '#ffffff'], ['star', 'rect']);
+        TikLive.audio.fanfare();
+        checkComeback();
+      }
+    }
+    renderDepth();
+  }
+  function depthGift(ev) {
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0) {
+      D.goldenPending++;
+      addFloat(540, 540, '🗝️ A GOLDEN KEY gleams at town hall — comment GOLDKEY!', '#fde68a', 44);
+    }
+    var tier = ev.tier || (ev.coins >= 500 ? 'large' : ev.coins >= 100 ? 'medium' : 'small');
+    awardXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 8 : 20);
+    addCharge(tier === 'small' ? 6 : tier === 'medium' ? 10 : 14);
+  }
+  renderDepth();
+  // depth: periodic formstorm, hazard expiry, gate-vote expiry, comeback watch
+  setInterval(function () {
+    var t = Date.now();
+    if (t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 15000) {
+      if (queue.length || current) startHazard(null);
+      else D.nextHazardAt = t + 10000; // empty gate: storm waits for applicants
+    }
+    if (D.file && t >= D.hazardUntil) hazardBite();
+    if (D.mode && t >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ---------------------------------------------------------- events
   function viewerOf(ev) {
     return { name: String((ev.viewer && ev.viewer.name) || 'Viewer'),
@@ -581,6 +938,14 @@
   }
   TikLive.on('comment', function (ev) {
     var text = String(ev.text || '').trim();
+    // depth words exact-match, intercepted BEFORE rule enqueue/cooldown/
+    // already-in-line — any other comment is a rule, these never are
+    var depthWord = text.toUpperCase();
+    if (['SEAL', 'OPEN', 'CLOSED', 'FORMSTORM', 'FILE', 'APPEAL', 'GOLDKEY']
+        .indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord);
+      return;
+    }
     if (text.length < 2 || text.charAt(0) === '!') return;
     var viewer = viewerOf(ev);
     if (!cooldowns.check('rule:' + viewer.name.toLowerCase(),
@@ -591,7 +956,17 @@
     }
     var entry = makeEntry(viewer, text);
     entry.x = -140; entry.y = 1010; entry.h = 252;
-    if (enqueue(entry)) {
+    var banked = D.banked[viewer.name]; // depth SEAL/GOLDKEY banked lift
+    if (banked) {
+      if (banked.guaranteed) entry.guaranteed = true;
+      if (banked.gold) entry.gold = true;
+      if (banked.tag) entry.tag = banked.tag;
+    }
+    if (enqueue(entry, !!(banked && banked.guaranteed))) {
+      if (banked) delete D.banked[viewer.name];
+      awardXP(viewer, 2); // depth Town Hall XP
+      addCharge(3); // depth: rules raise stamp ink
+      checkComeback();
       addFloat(300, 700, '📋 ' + viewer.name + ' joined the queue', '#ffffff', 38);
       TikLive.audio.pop();
     }
@@ -599,6 +974,7 @@
 
   var likeMeter = TikLive.createLikeMeter(800, function (batch) {
     state.likes += batch;
+    addCharge(Math.floor(batch / 10)); // depth: likes raise stamp ink
     if (!coffeeActive()) {
       state.coffee = Math.min(SETTINGS.coffeeGoal,
         state.coffee + batch * SETTINGS.coffeePerLike);
@@ -622,6 +998,8 @@
   TikLive.on('gift', function (ev) {
     var viewer = viewerOf(ev);
     state.gifts += 1;
+    depthGift(ev); // depth: gifts raise ink, earn XP, drop golden keys
+    delete D.banked[viewer.name];
     var coins = ev.coins || 0;
     var entry = findEntry(viewer.name);
     if (!entry) {
@@ -663,6 +1041,8 @@
       h: 190 + rng() * 30, walk: rng() * 6, retarget: 0 });
     if (wanderers.length > 9) wanderers.shift();
     if (kind === 'follow' || kind === 'share') {
+      awardXP(viewer, kind === 'follow' ? 5 : 3); // depth Town Hall XP
+      addCharge(5); // depth: follows/shares raise stamp ink
       hearts(540, 760, 6);
       if (!current) {
         subtitle('OFFICER STAMPS',
@@ -1486,13 +1866,43 @@
         lastJob: state.lastJob,
         lastRule: state.lastRule,
         jobsSeen: state.jobsSeen.length,
-        jobBankSize: jobBankSize()
+        jobBankSize: jobBankSize(),
+        charge: D.charge, sealClaims: D.sealClaims, overflows: D.overflows,
+        openVotes: D.openVotes, closedVotes: D.closedVotes,
+        mode: D.mode && Date.now() < D.modeUntil ? D.mode : null,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        depthDelta: depthDelta(), lastApproveP: D.lastApproveP,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        file: D.file ? D.file.count : null,
+        fileWins: D.fileWins, hazardWins: D.hazardWins, chantVotes: D.chantVotes,
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackTarget: D.comeback ? D.comeback.target : null,
+        comebackKind: D.comeback ? D.comeback.kind : null,
+        comebackUsed: D.comebackUsed, comebackWins: D.comebackWins,
+        verdictsSinceAppeal: D.verdictsSinceAppeal,
+        deniedPending: D.deniedPending ? D.deniedPending.viewer.name : null,
+        goldenPending: D.goldenPending, goldkeyClaims: D.goldkeyClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        banked: JSON.parse(JSON.stringify(D.banked)),
+        queueNames: queue.map(function (q) { return q.viewer.name; }),
+        queueDetail: queue.map(function (q) { return { name: q.viewer.name,
+          guaranteed: q.guaranteed, gold: q.gold, skip: q.skip, tag: q.tag }; }),
+        currentGuaranteed: current ? current.guaranteed : null,
+        currentGold: current ? current.gold : null,
+        currentTag: current ? current.tag : null,
+        fanXP: JSON.parse(JSON.stringify(D.fans)), topFan: topFan(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
       queue = []; current = null; phase = 'idle';
       state.coffee = 0; state.coffeeUntil = 0;
-      state.rulesReceived = 0; state.gifts = 0; state.likes = 0;
+      state.rulesReceived = 0; state.gifts = 0; state.likes = 0; state.joins = 0;
+      state.lastVerdict = ''; state.lastRule = ''; state.lastJob = '';
+      el.mood.classList.add('hidden');
+      resetDepthAll(); // depth + Town Hall XP (fresh town book)
       hideForm(); hideIdCard(); updateHud();
       subtitle('OFFICER STAMPS', pickLine('idle', null), null);
     }

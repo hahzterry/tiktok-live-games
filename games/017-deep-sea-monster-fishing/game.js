@@ -52,7 +52,27 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     sinkRate: 0.4,             // monster slowly sinks back, metres per second
     sinkPerDepth: 0.002,       // extra sink per second per metre of depth
     roundEndSeconds: 8,        // catch/snap overlay length before the next round
-    maxLeaderboard: 5
+    maxLeaderboard: 5,
+    // ---- depth pass systems ----
+    chestEveryPulled: 40,      // a treasure chest surfaces per this many metres pulled (lifetime)
+    chestSeconds: 45,          // GRAB window before it sinks back down
+    chestPull: 10,             // GRAB hauls the monster up this many metres
+    chestCool: 20,             // GRAB also cools the line this much
+    winchAt: 70,               // HEAVE sweet spot starts here (100 = overwind)
+    heavePull: 15,             // HEAVE power-haul, metres
+    heaveCool: 10,             // HEAVE also cools the line this much
+    overwindHeat: 15,          // charge hitting 100 unspent strains the line (+heat, capped 99)
+    rageAtFrac: 0.5,           // monster rages first time depth <= this fraction of round start
+    rageSeconds: 45,           // CHOP the tentacle off before this or it dives
+    rageChopsNeeded: 3,        // distinct CHOP viewers needed
+    rageHeatMult: 1.5,         // line heat rate multiplier while raging
+    rageDive: 20,              // rage timeout: monster dives this many metres
+    rageDiveHeat: 10,          // rage timeout: plus this much heat (capped 99)
+    chopCool: 25,              // cutting the tentacle cools the line this much
+    chopPull: 5,               // ...and hauls this many metres (credited to final chopper)
+    voteSeconds: 60,           // BAIT/CHUM votes live this long (one per viewer)
+    baitCommentPull: 3,        // BAIT winning: comment pull metres (base 2)
+    chumShareCool: 25          // CHUM winning: share cooling (base 15)
   };
 
   // ------------------------------------------------------------ state
@@ -78,7 +98,15 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     snaps: 0,
     lastCatchTop: null,
     lastSnapTop: null,
-    roundEndsAt: 0
+    roundEndsAt: 0,
+    // ---- depth pass ----
+    pulledLifetime: 0,
+    chest: null, chestPending: 0, nextChestAt: SETTINGS.chestEveryPulled, // {until} surfaced chest
+    chestsClaimed: 0, chestsMissed: 0,
+    winchCharge: 0, heaves: 0, overwinds: 0,
+    rage: null, rageDoneThisRound: false, rageWins: 0, rageEscapes: 0, // {until, chops, choppers:{}}
+    votes: {},           // name -> {side:'bait'|'chum', until}
+    crew: {}, rankUps: 0 // name -> {xp, rank}; persists across rounds
   };
   var store = TikLive.createStore(SETTINGS.gameId);
   var cooldowns = TikLive.createCooldowns();
@@ -168,7 +196,9 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     return SETTINGS.startDepth + state.depthLevel * SETTINGS.depthIncreasePerCatch;
   }
   function heatRate() {
-    return SETTINGS.baseHeatRate + state.depth * SETTINGS.heatPerDepth;
+    var r = SETTINGS.baseHeatRate + state.depth * SETTINGS.heatPerDepth;
+    if (state.rage) r *= SETTINGS.rageHeatMult; // kraken rage: line strains faster
+    return r;
   }
   function sinkRate() {
     return SETTINGS.sinkRate + state.depth * SETTINGS.sinkPerDepth;
@@ -195,6 +225,81 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       p.firstAt = now; // reached the new (higher) total just now
     }
     state.totalPulls += metres;
+    state.pulledLifetime += metres;
+    while (state.pulledLifetime >= state.nextChestAt) {
+      state.nextChestAt += SETTINGS.chestEveryPulled;
+      if (state.chest) state.chestPending++;
+      else revealChest();
+    }
+  }
+  // ---- depth: treasure chest (GRAB), winch charge, rage, vote, sailor ranks ----
+  function revealChest() {
+    state.chest = { until: Date.now() + SETTINGS.chestSeconds * 1000 };
+    dsCallout('🪙 TREASURE CHEST SURFACED — type GRAB!');
+    feed.push({ viewer: null, text: '🪙 A treasure chest surfaced! First GRAB hauls −' + SETTINGS.chestPull + ' m and cools −' + SETTINGS.chestCool + ' heat' });
+    dsFloater(516, 300, '🪙 GRAB THE CHEST!', '#fde047', 54);
+  }
+  function addWinch(amount) {
+    if (state.phase !== 'fishing') return;
+    state.winchCharge += amount;
+    if (state.winchCharge >= 100) {
+      state.winchCharge = 0; state.overwinds++;
+      state.heat = Math.min(99, state.heat + SETTINGS.overwindHeat);
+      dsCallout('⚙️ OVERWIND! Line strained +' + SETTINGS.overwindHeat + ' heat — HEAVE at 70+!', true, 3000);
+      dsShake(10, 600);
+      feed.push({ viewer: null, text: '⚙️ Winch overwound! +' + SETTINGS.overwindHeat + ' heat. Type HEAVE at 70+ charge next time' });
+    }
+  }
+  var SAILOR_RANKS = [
+    { xp: 0, name: 'Deckhand' }, { xp: 10, name: 'Rigger' }, { xp: 25, name: 'Harpooner' },
+    { xp: 50, name: 'Captain' }, { xp: 100, name: 'Krakenbane' }
+  ];
+  function sailorRankIdx(xp) {
+    var idx = 0;
+    SAILOR_RANKS.forEach(function (r, i) { if (xp >= r.xp) idx = i; });
+    return idx;
+  }
+  function addXP(viewer, amount) {
+    if (!viewer || amount <= 0) return;
+    var c = state.crew[viewer.name];
+    if (!c) {
+      if (Object.keys(state.crew).length >= 200) return; // flood cap
+      c = state.crew[viewer.name] = { xp: 0, rank: 0 };
+    }
+    c.xp += amount;
+    var idx = sailorRankIdx(c.xp);
+    if (idx > c.rank) {
+      c.rank = idx; state.rankUps++;
+      dsFloater(516, 380, '⚓ ' + viewer.name + ' → ' + SAILOR_RANKS[idx].name.toUpperCase() + '!', '#fde68a', 48);
+      feed.push({ viewer: viewer, text: '⚓ promoted to ' + SAILOR_RANKS[idx].name + ' (' + c.xp + ' XP)' });
+      if (idx >= 3) dsCallout('⚓ ' + viewer.name.toUpperCase() + ' IS NOW ' + SAILOR_RANKS[idx].name.toUpperCase() + '!');
+    }
+  }
+  function voteTally() {
+    var now = Date.now(), bait = 0, chum = 0;
+    Object.keys(state.votes).forEach(function (n) {
+      var v = state.votes[n];
+      if (v.until <= now) { delete state.votes[n]; return; }
+      if (v.side === 'bait') bait++; else chum++;
+    });
+    return { bait: bait, chum: chum, buff: bait > chum ? 'bait' : chum > bait ? 'chum' : null };
+  }
+  function effCommentPull() { return voteTally().buff === 'bait' ? SETTINGS.baitCommentPull : SETTINGS.commentPull; }
+  function effShareCool() { return voteTally().buff === 'chum' ? SETTINGS.chumShareCool : SETTINGS.shareCool; }
+  function topSailor() {
+    var best = null;
+    Object.keys(state.crew).forEach(function (n) {
+      var c = state.crew[n];
+      if (!best || c.xp > best.xp) best = { name: n, xp: c.xp, rank: SAILOR_RANKS[c.rank].name };
+    });
+    return best;
+  }
+  function haul(viewer, metres) { // depth pull credited to viewer; true if it caught
+    var pulled = Math.min(state.depth, metres);
+    state.depth -= pulled;
+    creditPull(viewer, pulled);
+    if (state.depth <= 0) { endRoundCaught(); return true; }
+    return false;
   }
   function coolLine(amount, viewer, label) {
     var before = state.heat;
@@ -273,13 +378,17 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     }
     // persistent prompt = best next action for the current depth/heat
     var dsStunned = Date.now() < state.stunUntil;
+    var dsVote = voteTally();
     var dsNextCta = state.phase === 'caught' ? '🎁 Gifts ready the next dive • ❤️ Likes reel' // pass7: caught fact = overlay
       : state.phase === 'snapped' ? '💥 Snapped! Next round is shallower…'
-      : state.heat >= 85 ? '🔥 LINE ABOUT TO SNAP! 🔁 Share cools −15 • 💣 Medium bomb cools −30 • 🚢 Large sub cools fully'
-      : state.depth <= 20 ? '🌊 SO CLOSE! 💬 Comment = −2 m • ❤️ Likes reel • ⭐ Follow = −5 m'
+      : state.rage ? '🐙 KRAKEN RAGE! Type CHOP — ' + state.rage.chops + '/' + SETTINGS.rageChopsNeeded + ' chops to cut the tentacle!'
+      : state.chest ? '🪙 TREASURE CHEST! First to type GRAB hauls −' + SETTINGS.chestPull + ' m + cools −' + SETTINGS.chestCool + '!'
+      : state.winchCharge >= SETTINGS.winchAt ? '⚙️ WINCH CHARGED ' + Math.floor(state.winchCharge) + '! Type HEAVE for −' + SETTINGS.heavePull + ' m before it overwinds!'
+      : state.heat >= 85 ? '🔥 LINE ABOUT TO SNAP! 🔁 Share cools −' + effShareCool() + ' • 💣 Medium bomb cools −30 • 🚢 Large sub cools fully'
+      : state.depth <= 20 ? '🌊 SO CLOSE! 💬 Comment = −' + effCommentPull() + ' m • ❤️ Likes reel • ⭐ Follow = −5 m'
       : dsStunned ? '💣 Monster stunned — heat paused! 💬 Comment + ❤️ likes NOW!'
-      : state.heat >= 65 ? '⚠️ Heat rising! 🔁 Share = cool line • 💣 Bomb stuns • 💬 Comment = −2 m'
-      : '❤️ Likes reel • 💬 Comment = −2 m • 🔁 Share cools • 💣 Small/medium bomb • 🚢 Large rescue sub −30 m';
+      : state.heat >= 65 ? '⚠️ Heat rising! 🔁 Share = cool −' + effShareCool() + ' • 💣 Bomb stuns • 💬 Comment = −' + effCommentPull() + ' m'
+      : '❤️ Likes reel • 💬 Comment = −' + effCommentPull() + ' m • 🔁 Share cools −' + effShareCool() + ' • ⌨️ GRAB chest • HEAVE 70+ • BAIT/CHUM vote';
     if (dsNextCta !== dsCtaText) { dsCtaText = dsNextCta; dsCtaEl.textContent = dsNextCta; }
     dsCtaEl.classList.toggle('ds-attract', Date.now() - dsLastEventAt > 18000 || dsEventCount === 0);
     var dsSortedPullers = Object.keys(state.pullers).map(function (n) { return state.pullers[n].total; }).sort(function (a, b) { return b - a; });
@@ -301,6 +410,41 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       dsLastCreakAt = Date.now();
       TikLive.audio.beep(140 + state.heat * 2.2, 90);
     }
+    renderDepth();
+  }
+  var dChest = document.getElementById('d-chest'), dWinch = document.getElementById('d-winch'),
+      dRage = document.getElementById('d-rage'), dVote = document.getElementById('d-bait'),
+      dSailor = document.getElementById('d-sailor');
+  function renderDepth() {
+    if (!dChest) return;
+    var now = Date.now();
+    if (state.chest) {
+      dChest.textContent = '🪙 GRAB! ' + Math.max(0, Math.ceil((state.chest.until - now) / 1000)) + 's';
+      dChest.className = 'd-chip d-ready';
+    } else {
+      dChest.textContent = '🪙 chest at ' + state.nextChestAt + ' m pulled · ' + state.chestsClaimed + ' grabbed';
+      dChest.className = 'd-chip';
+    }
+    dWinch.textContent = state.winchCharge >= SETTINGS.winchAt
+      ? '⚙️ HEAVE! winch ' + Math.floor(state.winchCharge) + '/100'
+      : '⚙️ winch ' + Math.floor(state.winchCharge) + '/' + SETTINGS.winchAt + ' to HEAVE';
+    dWinch.className = 'd-chip' + (state.winchCharge >= SETTINGS.winchAt ? ' d-ready' : '');
+    if (state.rage) {
+      dRage.textContent = '🐙 RAGE! CHOP ' + state.rage.chops + '/' + SETTINGS.rageChopsNeeded + ' · ' +
+        Math.max(0, Math.ceil((state.rage.until - now) / 1000)) + 's';
+      dRage.className = 'd-chip d-bad';
+    } else {
+      dRage.textContent = '🐙 rage at half depth · ' + state.rageWins + ' tentacles cut';
+      dRage.className = 'd-chip';
+    }
+    var vt = voteTally();
+    dVote.textContent = vt.buff === 'bait' ? '🪱 BAIT ' + vt.bait + '-' + vt.chum + ' · comment −' + SETTINGS.baitCommentPull + ' m'
+      : vt.buff === 'chum' ? '🦐 CHUM ' + vt.chum + '-' + vt.bait + ' · share cools −' + SETTINGS.chumShareCool
+      : '🗳️ BAIT/CHUM vote! ' + vt.bait + '-' + vt.chum;
+    dVote.className = 'd-chip' + (vt.buff ? ' d-ready' : '');
+    var ts = topSailor();
+    dSailor.textContent = ts ? '⚓ ' + ts.name + ' · ' + ts.rank + ' · ' + ts.xp + ' XP' : '⚓ help = Sailor XP';
+    dSailor.className = 'd-chip';
   }
   function spawnBubbles(n) {
     for (var i = 0; i < n; i++) {
@@ -342,6 +486,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     state.pullers = {};
     state.totalPulls = 0;
     overlayEl.classList.add('hidden');
+    state.rage = null; state.rageDoneThisRound = false;
+    if (state.chest) { state.chest = null; if (state.chestPending > 0) { state.chestPending--; revealChest(); } }
     dsCombo = 0; dsBestCombo = 0; dsComboEl.className = 'hidden'; dsTensionKey = '';
     dsDepthShown = state.depth; dsHeatShown = 0; dsPrevPullerOrder = []; dsPrevTopName = '';
     dsCallout('🌊 ROUND ' + state.round + ' — MONSTER AT ' + Math.round(state.depth) + ' M!');
@@ -399,6 +545,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       dsComboBump();
     }
     state.totalLikes += n;
+    addXP(ev.viewer, 1);
     if (state.phase !== 'fishing') return;
     var prior = pendingReels.get(ev.viewer.name);
     pendingReels.set(ev.viewer.name, { viewer: ev.viewer, count: n + (prior ? prior.count : 0) });
@@ -406,20 +553,77 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
   TikLive.on('comment', function (ev) {
     dsNoteEvent(); dsLookTarget = 'boat';
     state.totalComments++;
+    // depth commands: exact word, case-insensitive, consumed (no normal pull, no cooldown)
+    var cmd = String(ev.text || '').trim().toUpperCase();
+    if (cmd === 'GRAB' || cmd === 'HEAVE' || cmd === 'CHOP' || cmd === 'BAIT' || cmd === 'CHUM') {
+      if (cmd === 'BAIT' || cmd === 'CHUM') {
+        var side = cmd.toLowerCase(), hadVote = !!state.votes[ev.viewer.name];
+        state.votes[ev.viewer.name] = { side: side, until: Date.now() + SETTINGS.voteSeconds * 1000 };
+        if (!hadVote) addXP(ev.viewer, 2);
+        var vt2 = voteTally();
+        feed.push({ viewer: ev.viewer, text: (side === 'bait' ? '🪱 voted BAIT (comment −' + SETTINGS.baitCommentPull + ' m)' : '🦐 voted CHUM (share cools −' + SETTINGS.chumShareCool + ')') +
+          ' — vote ' + vt2.bait + '-' + vt2.chum });
+        dsComboBump();
+      } else if (state.phase === 'fishing' && cmd === 'GRAB' && state.chest) {
+        state.chest = null; state.chestsClaimed++;
+        coolLine(SETTINGS.chestCool, ev.viewer, '🪙 GRAB! Chest claimed');
+        addXP(ev.viewer, 15); addWinch(6);
+        dsFloater(516, 430, '🪙 −' + SETTINGS.chestPull + ' m ' + ev.viewer.name + '!', '#fde047', 56);
+        dsBurst(516, 560, 44, ['#fde047', '#fbbf24', '#ffffff'], 1.5);
+        dsCallout('🪙 ' + ev.viewer.name.toUpperCase() + ' GRABBED THE CHEST!');
+        dsComboBump(); TikLive.audio.fanfare(); spawnBubbles(10);
+        var caughtGrab = haul(ev.viewer, SETTINGS.chestPull);
+        if (!caughtGrab && state.chestPending > 0) { state.chestPending--; revealChest(); }
+      } else if (state.phase === 'fishing' && cmd === 'HEAVE' && state.winchCharge >= SETTINGS.winchAt) {
+        state.winchCharge = 0; state.heaves++;
+        coolLine(SETTINGS.heaveCool, ev.viewer, '⚙️ HEAVE! Power haul');
+        addXP(ev.viewer, 10);
+        dsFloater(516, 470, '⚙️ HEAVE −' + SETTINGS.heavePull + ' m ' + ev.viewer.name + '!', '#fef9c3', 58);
+        dsBurst(516, 620, 52, ['#e0f2fe', '#fde047', '#ffffff'], 1.6);
+        dsShake(9, 600); dsCallout('⚙️ HEAVE-HO! −' + SETTINGS.heavePull + ' M!');
+        dsComboBump(); TikLive.audio.thud();
+        haul(ev.viewer, SETTINGS.heavePull);
+      } else if (state.phase === 'fishing' && cmd === 'CHOP' && state.rage && !state.rage.choppers[ev.viewer.name]) {
+        state.rage.choppers[ev.viewer.name] = true;
+        state.rage.chops++;
+        addXP(ev.viewer, 5);
+        dsFloater(516, 500, '🪓 CHOP ' + state.rage.chops + '/' + SETTINGS.rageChopsNeeded + ' ' + ev.viewer.name + '!', '#fca5a5', 52);
+        dsBurst(700, 640, 30, ['#c084fc', '#fca5a5', '#ffffff'], 1.3);
+        dsShake(6, 400); dsComboBump(); TikLive.audio.pop();
+        if (state.rage.chops >= SETTINGS.rageChopsNeeded) {
+          state.rage = null; state.rageWins++;
+          coolLine(SETTINGS.chopCool, ev.viewer, '🪓 Tentacle cut!');
+          dsCallout('🪓 TENTACLE CUT — LINE COOLED −' + SETTINGS.chopCool + '!');
+          dsBurst(516, 600, 56, ['#86efac', '#7dd3fc', '#ffffff'], 1.6);
+          haul(ev.viewer, SETTINGS.chopPull);
+        } else {
+          feed.push({ viewer: ev.viewer, text: '🪓 CHOP! Tentacle ' + state.rage.chops + '/' + SETTINGS.rageChopsNeeded + ' — need ' + (SETTINGS.rageChopsNeeded - state.rage.chops) + ' more choppers!' });
+        }
+      } else {
+        // command with nothing to act on: hint only, no pull, no XP
+        feed.push({ viewer: ev.viewer, text: cmd === 'GRAB' ? '🪙 no chest surfaced yet — pull ' + Math.max(0, Math.ceil(state.nextChestAt - state.pulledLifetime)) + ' m more'
+          : cmd === 'HEAVE' ? '⚙️ winch at ' + Math.floor(state.winchCharge) + '/' + SETTINGS.winchAt + ' — help to charge it'
+          : '🐙 no tentacle to chop — rage hits at half depth' });
+      }
+      renderHUD();
+      return;
+    }
     // first like/comment of the round marks a viewer as a puller
     if (!cooldowns.check('comment:' + ev.viewer.name, SETTINGS.commentCooldownMs)) {
       feed.push({ viewer: ev.viewer, text: ev.text + ' (pull on cooldown — 3s)' });
       return;
     }
     if (state.phase === 'fishing') {
-      var pulled = Math.min(state.depth, SETTINGS.commentPull);
+      var pullAmt = effCommentPull();
+      var pulled = Math.min(state.depth, pullAmt);
       state.depth -= pulled;
       creditPull(ev.viewer, pulled);
+      addXP(ev.viewer, 1); addWinch(4);
       dsFloater(516, 560, '💪 −' + pulled + ' m ' + ev.viewer.name + '!', '#fef9c3', 48);
       dsBurst(516, 650, 24, ['#e0f2fe', '#7dd3fc', '#ffffff'], 1.05);
       dsShake(4, 320); dsComboBump();
       dsMoodOverride = 'scared'; dsMoodUntil = Date.now() + 900;
-      feed.push({ viewer: ev.viewer, text: '💪 strong pull! −' + SETTINGS.commentPull + ' m' });
+      feed.push({ viewer: ev.viewer, text: '💪 strong pull! −' + pullAmt + ' m' });
       TikLive.audio.pop();
       if (state.depth <= 0) endRoundCaught();
     }
@@ -431,7 +635,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     if (!cooldowns.check('share:' + ev.viewer.name, SETTINGS.shareCooldownMs)) return;
     if (state.phase === 'fishing') {
       var dsHeatBefore = state.heat;
-      coolLine(SETTINGS.shareCool, ev.viewer, '🔁 share cooled the line');
+      coolLine(effShareCool(), ev.viewer, '🔁 share cooled the line');
+      addXP(ev.viewer, 3); addWinch(8);
       dsFloater(660, 360, '❄️ −' + Math.round(dsHeatBefore - state.heat) + ' heat!', '#a5f3fc', 46);
       dsBurst(660, 430, 24, ['#a5f3fc', '#e0f2fe', '#ffffff'], 1);
       dsComboBump();
@@ -446,6 +651,7 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       var pulled = Math.min(state.depth, SETTINGS.followPull);
       state.depth -= pulled;
       creditPull(ev.viewer, pulled);
+      addXP(ev.viewer, 5); addWinch(10);
       dsFloater(516, 500, '⭐ −' + pulled + ' m ' + ev.viewer.name + '!', '#fde68a', 50);
       dsBurst(516, 600, 30, ['#fde047', '#ffffff', '#7dd3fc'], 1.2);
       dsComboBump();
@@ -466,6 +672,8 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
     queue.push({
       run: function () {
         if (state.phase !== 'fishing') { feed.push({ viewer: ev.viewer, text: 'gift landed between rounds — saved for the next dive 🎁' }); return; }
+        addXP(ev.viewer, tier === 'small' ? 5 : tier === 'medium' ? 10 : 20);
+        addWinch(tier === 'small' ? 12 : tier === 'medium' ? 18 : 25);
         if (tier === 'small') {
           state.bombs++;
           state.stunUntil = Date.now() + SETTINGS.bombStunSeconds * 1000;
@@ -517,6 +725,29 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       return;
     }
     var dt = 0.1;
+    // depth timers: chest sinks, kraken rage starts/expires
+    if (state.chest && now >= state.chest.until) {
+      state.chest = null; state.chestsMissed++;
+      feed.push({ viewer: null, text: '🪙 The chest sank back down — GRAB faster next time!' });
+      if (state.chestPending > 0) { state.chestPending--; revealChest(); }
+    }
+    if (!state.rage && !state.rageDoneThisRound && state.depth > 0 &&
+        state.depth <= roundStartDepth() * SETTINGS.rageAtFrac) {
+      state.rageDoneThisRound = true;
+      state.rage = { until: now + SETTINGS.rageSeconds * 1000, chops: 0, choppers: {} };
+      dsCallout('🐙 KRAKEN RAGE — type CHOP x' + SETTINGS.rageChopsNeeded + '!', true, 3400);
+      dsShake(12, 700);
+      feed.push({ viewer: null, text: '🐙 Halfway up and the kraken RAGES! Tentacle on the boat — ' + SETTINGS.rageChopsNeeded + ' distinct CHOPs cut it, or it dives +' + SETTINGS.rageDive + ' m' });
+      TikLive.audio.thud();
+    }
+    if (state.rage && now >= state.rage.until) {
+      state.rage = null; state.rageEscapes++;
+      state.depth = Math.min(roundStartDepth() * 2, state.depth + SETTINGS.rageDive);
+      state.heat = Math.min(99, state.heat + SETTINGS.rageDiveHeat);
+      dsCallout('🐙 IT DIVED +' + SETTINGS.rageDive + ' M!', true, 3200);
+      dsShake(12, 700);
+      feed.push({ viewer: null, text: '🐙 Nobody cut the tentacle — the monster dived +' + SETTINGS.rageDive + ' m and strained the line' });
+    }
     // line heat rises constantly, faster at greater depth — unless stunned
     if (now >= state.stunUntil) {
       state.heat = Math.min(100, state.heat + heatRate() * dt);
@@ -578,7 +809,21 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
         totalFollows: state.totalFollows,
         bombs: state.bombs, subs: state.subs,
         catches: state.catches, snaps: state.snaps,
-        lastCatchTop: state.lastCatchTop, lastSnapTop: state.lastSnapTop
+        lastCatchTop: state.lastCatchTop, lastSnapTop: state.lastSnapTop,
+        // depth pass
+        pulledLifetime: Math.round(state.pulledLifetime * 10) / 10,
+        chest: state.chest ? { secsLeft: Math.max(0, Math.ceil((state.chest.until - Date.now()) / 1000)) } : null,
+        chestPending: state.chestPending, nextChestAt: state.nextChestAt,
+        chestsClaimed: state.chestsClaimed, chestsMissed: state.chestsMissed,
+        winchCharge: Math.round(state.winchCharge * 10) / 10,
+        heaves: state.heaves, overwinds: state.overwinds,
+        rage: state.rage ? { chops: state.rage.chops, secsLeft: Math.max(0, Math.ceil((state.rage.until - Date.now()) / 1000)) } : null,
+        rageWins: state.rageWins, rageEscapes: state.rageEscapes,
+        votes: (function () { var v = voteTally(); return { bait: v.bait, chum: v.chum }; })(),
+        voteBuff: voteTally().buff,
+        commentPull: effCommentPull(), shareCool: effShareCool(),
+        crew: JSON.parse(JSON.stringify(state.crew)),
+        rankUps: state.rankUps, topSailor: topSailor()
       };
     },
     reset: function () {
@@ -592,6 +837,12 @@ setInterval(function(){if(!(window.TikLive&&TikLive.floats))return;
       state.totalShares = 0; state.totalFollows = 0;
       state.bombs = 0; state.subs = 0; state.catches = 0; state.snaps = 0;
       state.lastCatchTop = null; state.lastSnapTop = null;
+      state.pulledLifetime = 0; state.chest = null; state.chestPending = 0;
+      state.nextChestAt = SETTINGS.chestEveryPulled;
+      state.chestsClaimed = 0; state.chestsMissed = 0;
+      state.winchCharge = 0; state.heaves = 0; state.overwinds = 0;
+      state.rage = null; state.rageDoneThisRound = false; state.rageWins = 0; state.rageEscapes = 0;
+      state.votes = {}; state.crew = {}; state.rankUps = 0;
       overlayEl.classList.add('hidden');
       dsCombo = 0; dsBestCombo = 0; dsComboEl.className = 'hidden'; dsTensionKey = '';
       dsDepthShown = state.depth; dsHeatShown = 0; dsPrevPullerOrder = []; dsPrevTopName = '';

@@ -77,6 +77,39 @@ gift→catch table (weight ranges, species lists, icons), whale-shark
 chance and minimum weight, reel-in length, max concurrent reels,
 like-nibble on/off, likes-per-nibble and bait credit, bot anglers.
 
+## Depth pass (2026-12-15)
+
+One 48px strip between header and scene (scene stays 1006px; header/CTA
+tightened to reclaim the footprint). All depth words are exact-match
+comments and none collide with the `ME`/`FISH` seat keywords; they are
+no-ops during the ceremony, and a new round resets depth (crew XP
+persists).
+
+- **🌊 Pond tide / `REEL`** — chat (+3, 5s per-viewer), likes, gifts,
+  shares and follows charge the tide; `REEL` under 60 stirs it (+6,
+  5s per-viewer). At 60–99 `REEL` lands a **+5.0 kg tide haul** for the
+  claimer. At 100 unspent the **TIDE SURGE** washes 6 kg off the leader.
+- **🎣 `LURE` vs 🪱 `BAIT` vote** — first to 3 distinct voters
+  (switchable) sets the pond style for 45s: LURE doubles tide from
+  likes, BAIT doubles tide from shares/follows.
+- **🦩 Heron / `SCARE` ×3** — a heron dives periodically (50s, then
+  60s) or when chat spots `HERON` (3+ dock crew, 20s cooldown). Three
+  distinct `SCARE` in 8s scare it off (+10 tide); expiry steals 3 kg
+  from the leader.
+- **💦 `SPLASH` ×3 comeback** — once the leader is 20+ kg ahead of the
+  trailing seated angler, three distinct `SPLASH` land that angler a
+  +10.0 kg comeback haul, once per round.
+- **✨ Golden bobber / `BOBBER`** — every 5th gift drops one; first
+  `BOBBER` claims +2.0 kg and a shield that absorbs the next surge or
+  heron penalty.
+- **🏆 Dock Crew XP** — chat/votes/gifts/shares/follows/depth plays earn
+  XP; ranks Pond Rookie → Bait Hand → Angler Pro → Dock Captain → Pond
+  Legend, persisted in `localStorage` (`070-fishing-pond-crew`).
+
+Proof: `node tests/depth-070.mjs` — 43/43, screenshots
+`tests/screenshots/depth/070-*.png` (idle/feature/hazard/comeback/
+ceremony/flood/phone).
+
 ## How to test
 
 ```bash

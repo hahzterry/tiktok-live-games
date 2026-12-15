@@ -23,6 +23,34 @@ Queen at the end of each reign.
   +20 rank points; an existing villager gets +20 points.
 - **Join** — arrives at the village gates (cosmetic).
 
+## Depth systems (chat words, exact match)
+
+- **🎺 Royal Fervor / FANFARE** — comments (+3, 5s cooldown), likes
+  (+1 per 10, cap 25), gifts (+8/+12/+18 by tier), shares/follows (+5)
+  charge fervor. At 60–99, `FANFARE` throws a royal parade: every real
+  villager +5 pts, +1 building piece, fervor resets. At 100 unspent a
+  **Fervor Riot** trashes the square: −75 village growth, −2 buildings.
+- **🍖 FEAST vs 🧱 FORTIFY vote** — first word to 3 distinct voters
+  (switchable) sets a 45s decree: FEAST doubles comment/like/share/
+  follow points; FORTIFY makes every gift build 2 pieces.
+- **🐉 Dragon Raid / GUARD** — a dragon raids every ~60s (first at 50s,
+  needs ≥2 real villagers; `DRAGON` summons one, 20s cooldown). `GUARD`
+  from 3 distinct viewers within 15s drives it off (+1 building, every
+  villager +3 pts); unguarded it loots −100 growth, −3 buildings.
+- **🏚️ REBUILD comeback** — a riot or dragon looting leaves the village
+  reeling; `REBUILD` from 3 distinct viewers restores +60 growth,
+  +2 buildings and +5 pts to every villager.
+- **👑 Golden Crown** — every 5th gift drops one (max 3 pending); first
+  `GOLDEN` claims +50 pts, a house upgrade and +1 building piece.
+- **🏆 Court Favor titles** — participation XP (comment 1, vote 2,
+  share 3, follow/guard 5, gift 5/8/20, fanfare/rebuild 10, golden 15)
+  ranks viewers Page → Herald (10) → Banneret (25) → Castellan (50) →
+  Royal Favorite (100), persisted in localStorage across reloads.
+
+Saying a depth word still moves the viewer into the village, but earns
+no comment point and adds no fervor. Proof: `node tests/depth-050.mjs`
+(33 assertions, screenshots in `tests/screenshots/depth/050-*.png`).
+
 ## Rank ladder
 
 Peasant (0) → Villager (50) → Guard (150) → Knight (300) →

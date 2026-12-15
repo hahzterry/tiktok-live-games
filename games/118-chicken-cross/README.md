@@ -65,3 +65,28 @@ trombone), fully offline.
 like-hops, follows, shares, a small sabotage car, medium/large help
 flights and a 2500-coin golden flight, and the chicken reaches the
 far side for the victory ceremony (or gets flattened trying).
+
+## Depth pass (chat systems)
+- **🐔 CLUCK charge:** CLUCK pumps (+6), go-cheers/chat (+3), gifts
+  (+6/+10/+14 by tier), likes (+1 per 10), follows/shares (+5) raise it.
+  At 60–99 CLUCK claims a queued +2-lane helper flight (carries over
+  runs) and resets the eagle clock; at 100 unspent a FEATHER FRENZY
+  knocks the chicken back 2 lanes floored at its last 5-lane checkpoint
+  (never ends the run, queued paid flights/cars/hops safe).
+- **💨 DASH / 🐢 CREEP pace vote** (first to 3, 45s): dash = autopilot
+  hops faster, traffic x1.25, eagle sooner; creep = hops slower,
+  traffic x0.75, eagle later.
+- **🚗 RUSH HOUR hazard:** RUSH x3 (or periodic) makes traffic x1.5 vs
+  HONK x3 in 8s (+10 charge, free hop) or it bites (charge −15,
+  knockback 1 checkpoint-floored).
+- **🚀 BOOST x3 comeback:** opens once per run when sabotage gifts this
+  run reach 2 and outnumber help gifts; queues a +3-lane rescue flight,
+  re-armed each run.
+- **🌽 Golden CORN** every 5 gifts: CORN claims a +1-lane flight plus a
+  shield vs the next feather frenzy / rush-hour bite.
+- **🏆 Crossing Crew XP ranks** (Hatchling → Golden Hen) persisted in
+  localStorage, shown in the one 48px depth strip. Depth words
+  exact-match before go-cheer parsing and none is `go`, so a depth word
+  never cheers.
+- Proof: `node tests/depth-118.mjs` (47 checks), screenshots
+  `tests/screenshots/depth/118-*.png`. Scene height unchanged 1453px.

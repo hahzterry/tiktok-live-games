@@ -50,3 +50,30 @@ fully offline.
 `bash tests/run-all.sh 110-castle-road` — sequence rides all four
 lands, seats commenters at three campfires, fires tailwind, shield,
 balloon and dragon gifts, and reaches the castle arrival ceremony.
+
+## Depth pass
+Calm/no-fail systems layered on the ride (`calmMode` stays locked on;
+penalties only ease speed / scatter scenery floored at 0 — distance,
+land/arrival progress and queued paid gifts are never taken). Depth
+words are exact-match and intercepted before comment petal/campfire
+seating, so they never float as a petal and never take a seat:
+- **LANTERN** — lantern charge from pumps (+6), plain chat (+3),
+  gifts (+6/+10/+14), likes (+1/10), share/follow (+5). Claim at
+  60–99: +4 s tailwind, +40 scenery, claimer's lantern lit. At 100
+  unspent: petal scatter (scenery −20 floored, speed ×0.75 for 4 s).
+- **GALLOP / STROLL** — first-to-3 distinct pace vote, switchable,
+  45 s: gallop speed ×1.25; stroll speed ×0.85 but likes fill
+  scenery ×2.
+- **MIST vs BELLS** — MIST ×3 distinct (or periodic mist while
+  riding) vs BELLS ×3 in 8 s (+10 charge); expiry settles gentle
+  (charge/scenery −15 floored, speed ×0.7 for 4 s). Shield absorbs.
+- **SECONDWIND** — comeback ×3 on a long stretch far from the
+  castle (40%+ into a land, 90 m+ to go): +5 s tailwind, +30
+  scenery, +10 charge. Once per land, re-armed each land/run.
+- **GOLDENKEY** — golden key every 5 gifts: shield vs next
+  scatter/mist, +2.5 s tailwind, +20 scenery.
+- **Road Crew XP** — ranks Wanderer → Sunset Legend, persisted in
+  localStorage (`110-castle-road-crew`); reset clears depth + XP.
+One 48 px depth strip between header and scene (scene height
+unchanged at 1540 px at 1080×1920). Proof: `node tests/depth-110.mjs`
+(50 checks + idle/busy/phone screenshots in `tests/screenshots/depth/`).

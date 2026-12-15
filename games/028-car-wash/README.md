@@ -96,3 +96,32 @@ lights, floor) with a dirt layer that the washer erases. The dirt
 mask is clipped to the car-body path, so mud never renders outside
 the car. The nozzle is visible at the bottom centre and aims from
 there, as specified.
+
+## Depth pass (chat systems)
+
+Exact-word commands (case-insensitive); anything else is a normal mud
+comment as before. Commands never throw mud.
+
+- **BLAST** — pressure tank charges from landed mud comments (+3), likes
+  (batch/10, cap 25), gifts (+8/+4/+18 by tier), follows (+8), shares
+  (+5). At 60–99, BLAST blasts 20 dirt off. Let it hit 100 unspent and
+  the hose bursts: tank empties, pressure resets, +8 dirt splashes back.
+- **SOAP / RINSE** — switchable wash vote (tie = neutral, duplicate vote
+  is a no-op). SOAP leading: suds melt dirt slowly. RINSE leading:
+  washer pressure floor ×1.6. Votes reset on each new car.
+- **MUDSTORM** — chaos: +6 dirt instantly, then mud rains (+1.5/s for
+  15s); 20s cooldown. **SCRUB ×3** distinct viewers clears the storm
+  and scrubs 6 dirt off.
+- **RALLY ×3** — comeback: opens once per car when clean ≤30% (or ≤30s
+  left and clean <70%). Three distinct RALLYs: 15 dirt off, +20s,
+  pressure ×2 for 8s.
+- **WAX** — every 5th gift drops a wax (max 3 banked); first WAX claims
+  it: 10 dirt polished off, +30 tank (can burst the hose — timing!).
+- **Wash Crew XP ranks** — Sponge → Scrubber (10) → Foam Ace (25) →
+  Wax Wizard (50) → Splash Legend (100). XP from comments, votes,
+  scrubs, rallies, blasts, wax claims, gifts, follows, shares. Mud
+  buckets and mudstorms feed a chaos tally.
+
+One compact depth strip under the hero shows tank/vote/context/rank.
+Proof: `node tests/depth-028.mjs` (26 checks, screenshots in
+`tests/screenshots/depth/028-*.png`).

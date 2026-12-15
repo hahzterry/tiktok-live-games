@@ -33,6 +33,34 @@ caravan sets out, with ambushes hitting harder each run.
   have a side, +10 points to it.
 - **Join** — a traveller appears on the road (cosmetic).
 
+### Depth words (exact-match chat commands, rolling phase only)
+
+- **🐴 Momentum / `GALLOP`** — ordinary comments (+3, 5s per viewer),
+  likes (+1 per 10, cap 25) and gifts (+8/+12/+18 by tier) charge
+  momentum. At 60–99, `GALLOP` surges the caravan +8% of the road and
+  patches the weakest cart +10 HP. At 100 unspent the horses
+  **stampede**: front cart takes 10 damage and the caravan crawls 5s.
+- **⚡ `SHORTCUT` / 🏔️ `HIGHROAD`** — route vote, first to 3 distinct
+  voters (switchable), 45s: shortcut = speed ×1.6 but cart damage
+  ×1.5; highroad = speed ×0.75 but cart damage halved.
+- **🪨 `ROCKSLIDE` → `CLEAR` ×3** — a rockslide blocks the road every
+  ~50s (or when chat summons `ROCKSLIDE`, 20s cooldown, after 5% of
+  the road). Three distinct `CLEAR` comments within 12s shift the
+  boulders (+3% road, weakest cart +10 HP); otherwise the front cart
+  takes 20 and the caravan crawls 5s.
+- **📯 `RALLY` ×3** — comeback, once per run: opens when a cart is
+  looted or alive-cart HP drops to 40%. Three distinct `RALLY`
+  comments regroup the caravan: every alive cart +25 HP, shield
+  raised, +5% of the road.
+- **🧲 `HORSESHOE`** — every 5th gift drops a Golden Horseshoe; first
+  `HORSESHOE` claims it: every alive cart +15 HP, shield raised,
+  +4% of the road.
+- **🏆 Road Crew ranks** — participation XP (comments, votes, gifts,
+  shares, follows, depth plays) persisted in localStorage:
+  Trailhand → Outrider (10) → Road Warden (25) → Caravan Captain
+  (50) → Gate Legend (100). The one-row strip under the header shows
+  momentum, route vote, hazard/rally/horseshoe state and top crew.
+
 ## Side meters & thresholds
 
 Each side has a vertical meter beside the road. Every 30 side

@@ -157,7 +157,8 @@
   function danceMove(d, ev, longDance) {
     if (!d) return;
     d.move = MOVES[Math.floor(Math.random() * MOVES.length)];
-    d.danceUntil = now() + (longDance ? SETTINGS.danceMs : 2600);
+    var mirrorMul = (typeof D !== 'undefined' && D && D.styleMode === 'mirror') ? 2 : 1; // depth MIRROR vote
+    d.danceUntil = now() + (longDance ? SETTINGS.danceMs : 2600) * mirrorMul;
     d.points += 1;
     feed.push({ viewer: ev.viewer, text: '🕺 busts a ' + d.move + '!' });
     setMoment('🕺 ' + d.name + ' — ' + d.move + '!');
@@ -166,6 +167,8 @@
 
   // ------------------------------------------------------------ energy + drop
   function addEnergy(amount, why) {
+    if (typeof D !== 'undefined' && D && D.styleMode === 'laser' && amount > 0)
+      amount = Math.ceil(amount * 1.5); // depth LASER vote: energy gains +50%
     if (state.phase === 'drop') { state.energy += amount; return; }
     state.energy += amount;
     if (state.energy >= SETTINGS.energyTarget) fireDrop(why);
@@ -177,6 +180,7 @@
     state.energy = Math.max(0, state.energy - SETTINGS.energyTarget);
     refreshGoal14(); /*pass14 goal*/
     state.phaseEndsAt = now() + SETTINGS.dropMs;
+    if (typeof D !== 'undefined' && D) { D.liftUsed = false; D.lift = null; D.liftTarget = null; } // depth: DROP re-arms LIFT
     $('bd-drop-sub').textContent = '⚡ Energy maxed (' + why + ') — lights, lasers ' +
       'and confetti! ' + state.dancerOrder.length + ' dancers going wild. Drop #' +
       state.drops + '!';
@@ -414,9 +418,302 @@
     $('bd-scene').className = 'mode-' + state.mode;
   }
 
+  /* ---- DEPTH PASS (bespoke block-disco): BASS charge — a meter
+     separate from party energy. SOLO pumps the bass (+6, 5s
+     per-viewer) and plain chat (+3, 5s gate), likes (+1 per 20),
+     gifts (+6/+10/+14 by tier), shares and follows (+5) also
+     charge it; at 60-99 SOLO claims a SPOTLIGHT SOLO (claimer
+     joins if needed, front row unless already seated higher —
+     the stool/VIP/throne ladder is never demoted — glow, 10s
+     dance, +15 party energy toward THE DROP), at 100 unspent
+     SPEAKER FEEDBACK (party energy -15 floor 0, every dancer
+     stumbles). LASER vs MIRROR style vote, first to 3, switchable,
+     45s (laser: every party-energy gain +50% rounded up; mirror:
+     dance durations double and follows also glow). POWER FLICKER
+     hazard: 3 distinct viewers chanting FLICKER (or the periodic
+     armed flicker, crew 3+) vs RESET x3 distinct in 8s (+10 bass)
+     or it bites (energy -12 floor 0, bass -15 floor 0, stumble).
+     LIFT x3 comeback: with 6+ dancers and someone seated stool+,
+     the earliest-joined human stuck floor-seat in the back rows
+     gets lifted to the front row (glow, 10s dance, +10 energy),
+     once until THE DROP re-arms it (or 90s pass). A GOLDEN DISCO
+     BALL to claim (BALL: front/glow/10s dance, +12 energy, +
+     shield vs the next feedback/flicker bite) every 5 gifts.
+     Disco Crew XP ranks persisted in localStorage. All depth
+     words exact-match (case-insensitive) and are intercepted
+     BEFORE the any-comment join/dance handling, so they never
+     join or bust a move as a normal comment (only a successful
+     SOLO/BALL claim itself puts its claimer on the floor);
+     inactive RESET/LIFT/BALL are no-ops. Depth is live in BOTH
+     modes; switching voxel/club preserves all depth state. ---- */
+  var CREW_KEY = '086-block-disco-crew';
+  var D = { charge: 0, soloClaims: 0, overflows: 0, overflowUntil: 0,
+    laserVotes: 0, mirrorVotes: 0, styleMode: null, styleUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, flickerReset: null,
+    resetWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, flickerBy: {}, flickerVotes: 0,
+    lift: null, liftTarget: null, liftWins: 0, liftUsed: false, liftRearmAt: 0,
+    goldenPending: 0, ballClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, soloAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Wallflower', 'Floor Filler', 'Groove Regular', 'Mirror Star', 'Disco Legend'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Disco Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🪩 The golden disco ball shields the party from the ' + reason + '.' });
+    renderDepth();
+    return true;
+  }
+  function stumbleAll(moveLabel) {
+    state.dancerOrder.forEach(function (n) {
+      state.dancers[n].danceUntil = 0;
+      state.dancers[n].move = moveLabel;
+    });
+  }
+  // Spotlight placement shared by SOLO/BALL/LIFT: front row + glow +
+  // dance, but a stool/VIP/throne seat is never demoted to front.
+  function spotlight(d, moveLabel) {
+    if (!d) return;
+    if (seatRank(d.seat) < seatRank('front')) d.seat = 'front';
+    d.y = 88; d.glow = true; d.move = moveLabel;
+    d.danceUntil = now() + SETTINGS.danceMs * (D.styleMode === 'mirror' ? 2 : 1);
+  }
+  function addCharge(n) {
+    if (n <= 0) return;
+    if (D.charge + n >= 100) {
+      D.charge = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔊 Bass hit 100 unspent — SPEAKER FEEDBACK!' });
+      if (!consumeShield('speaker feedback')) {
+        state.energy = Math.max(0, state.energy - 15);
+        stumbleAll('😵 feedback stumble');
+        setMoment('🔊 SPEAKER FEEDBACK! Energy -15, the floor stumbles — claim SOLO at 60-99!');
+        feed.push({ viewer: null, text: '🔊 Feedback screech: party energy -15, every dancer stumbles.' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+    } else D.charge += n;
+    renderDepth();
+  }
+  function checkLift() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.lift || D.liftUsed) return;
+    if (state.dancerOrder.length < 6) return;
+    var seated = state.dancerOrder.some(function (n) {
+      return seatRank(state.dancers[n].seat) >= seatRank('stool');
+    });
+    if (!seated) return;
+    var back = state.dancerOrder.map(function (n) { return state.dancers[n]; })
+      .filter(function (d) { return !d.bot && d.seat === 'floor' && d.y <= 44; })
+      .sort(function (a, b) { return a.joinedAt - b.joinedAt; });
+    if (!back.length) return;
+    D.lift = { by: {}, count: 0 };
+    D.liftTarget = back[0].name;
+    feed.push({ viewer: null, text: '🙌 ' + D.liftTarget +
+      ' is stuck in the back row while seats fill up — chat: LIFT x3 to lift them to the front!' });
+    renderDepth();
+  }
+  function startFlicker(caller) {
+    var t = Date.now();
+    D.lastHazardAt = t; D.hazardUntil = t + 8000; D.hazards++;
+    D.nextHazardAt = t + 60000;
+    D.flickerReset = { by: {}, count: 0 };
+    D.flickerBy = {}; D.flickerVotes = 0;
+    setMoment('⚡ POWER FLICKER! The lights stutter — chat RESET x3 in 8s!');
+    feed.push({ viewer: null, text: '⚡ POWER FLICKER' +
+      (caller ? ' (chanted in by ' + caller + ')' : '') +
+      ' — chat: RESET x3 in 8s or the party loses energy!' });
+    renderDepth();
+  }
+  function flickerBite() {
+    D.flickerReset = null; D.hazardWins++;
+    if (consumeShield('power flicker')) return;
+    state.energy = Math.max(0, state.energy - 12);
+    D.charge = Math.max(0, D.charge - 15);
+    stumbleAll('😵 flicker stumble');
+    setMoment('⚡ The flicker bites! Energy -12, bass -15, the floor stumbles!');
+    feed.push({ viewer: null, text: '⚡ Flicker bite: party energy -12, bass -15, dancers stumble.' });
+    TikLive.audio.sad();
+    renderAll();
+  }
+  function resetDepthAll() {
+    D.charge = 0; D.soloClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.laserVotes = 0; D.mirrorVotes = 0; D.styleMode = null; D.styleUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.flickerReset = null;
+    D.resetWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.flickerBy = {}; D.flickerVotes = 0;
+    D.lift = null; D.liftTarget = null; D.liftWins = 0; D.liftUsed = false; D.liftRearmAt = 0;
+    D.goldenPending = 0; D.ballClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.soloAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { solo: document.getElementById('d-solo'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.solo, '🔊 FEEDBACK!', 'd-bad');
+    else set(dEls.solo, D.charge >= 60 ? '🔦 SOLO ' + D.charge + '!' : '🔊 bass ' + D.charge + '/60',
+      D.charge >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🔦LASER ' + D.laserVotes + '·🪩MIRROR ' + D.mirrorVotes +
+      (D.styleMode === 'laser' ? ' 🔦' : D.styleMode === 'mirror' ? ' 🪩' : ''), D.styleMode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '⚡ RESET ' + (D.flickerReset ? D.flickerReset.count : 0) + '/3', 'd-bad');
+    else if (D.lift) set(dEls.context,
+      '🙌 LIFT ' + D.lift.count + '/3 for ' + String(D.liftTarget).slice(0, 8) + '!', 'd-ready');
+    else if (D.flickerVotes > 0) set(dEls.context, '⚡ FLICKER ' + D.flickerVotes + '/3', 'd-bad');
+    else if (D.goldenPending > 0) set(dEls.context, '🪩 BALL ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪩 golden shield up', 'd-ready');
+    else set(dEls.context, '🪩 ball ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Disco Crew XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (word === 'SOLO') {
+      if (D.charge >= 60) {
+        D.charge = 0; D.soloClaims++; awardXP(ev.viewer, 10);
+        var sd = ensureDancer(ev);
+        spotlight(sd, '🔦 spotlight solo');
+        if (sd) sd.points += 10;
+        burst('🔦');
+        feed.push({ viewer: null, text: '🔦 SPOTLIGHT SOLO — ' + name +
+          ' takes the front row glowing, +15 party energy!' });
+        setMoment('🔦 SPOTLIGHT SOLO! ' + name + ' owns the front row!');
+        TikLive.audio.fanfare();
+        addEnergy(15, 'spotlight solo');
+        renderAll();
+      } else if (Date.now() - (D.soloAt[name] || 0) >= 5000) {
+        D.soloAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🔊 pumps the bass — ' +
+          (D.charge + 6) + '/60 (SOLO claims the spotlight at 60-99).' });
+        addCharge(6);
+      }
+    } else if (word === 'LASER' || word === 'MIRROR') {
+      var vside = word === 'LASER' ? 'laser' : 'mirror';
+      var prev = D.voters[name];
+      if (prev !== vside) {
+        if (prev === 'laser') D.laserVotes--; else if (prev === 'mirror') D.mirrorVotes--;
+        D.voters[name] = vside;
+        if (vside === 'laser') D.laserVotes++; else D.mirrorVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (vside === 'laser' ? '🔦 LASER' : '🪩 MIRROR') +
+          ' — LASER ' + D.laserVotes + ' · MIRROR ' + D.mirrorVotes +
+          ' (first to 3 sets the club style).' });
+        if (D.laserVotes >= 3 || D.mirrorVotes >= 3) {
+          D.styleMode = D.laserVotes >= 3 ? 'laser' : 'mirror';
+          D.styleUntil = Date.now() + 45000;
+          D.laserVotes = 0; D.mirrorVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.styleMode === 'laser'
+            ? '🔦 LASER style for 45s — every party-energy gain +50%!'
+            : '🪩 MIRROR style for 45s — dances last double, follows glow!' });
+          renderAll();
+        }
+      }
+    } else if (word === 'FLICKER') {
+      if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '⚡ the power is steady — no flicker right now.' });
+      else if (!D.flickerBy[name]) {
+        D.flickerBy[name] = 1; D.flickerVotes++;
+        if (D.flickerVotes >= 3) startFlicker(name);
+        else feed.push({ viewer: ev.viewer, text: '⚡ FLICKER ' + D.flickerVotes +
+          '/3 — the crowd is summoning the power flicker!' });
+      }
+    } else if (word === 'RESET') {
+      if (Date.now() < D.hazardUntil && D.flickerReset && !D.flickerReset.by[name]) {
+        D.flickerReset.by[name] = 1; D.flickerReset.count++;
+        awardXP(ev.viewer, 5);
+        if (D.flickerReset.count >= 3) {
+          D.hazardUntil = 0; D.flickerReset = null; D.resetWins++;
+          setMoment('⚡ Reset! The lights blaze back on!');
+          feed.push({ viewer: null, text: '⚡ RESET — the crew resets the breaker, +10 bass.' });
+          addCharge(10);
+        } else feed.push({ viewer: ev.viewer, text: '⚡ RESET ' + D.flickerReset.count + '/3 — reset the breaker!' });
+      }
+    } else if (word === 'LIFT') {
+      if (D.lift && !D.lift.by[name]) {
+        D.lift.by[name] = 1; D.lift.count++;
+        awardXP(ev.viewer, 10);
+        if (D.lift.count >= 3) {
+          var target = D.liftTarget;
+          D.lift = null; D.liftTarget = null; D.liftUsed = true;
+          D.liftRearmAt = Date.now() + 90000; D.liftWins++;
+          var td = state.dancers[target];
+          spotlight(td, '🙌 lifted!');
+          if (td) td.points += 10;
+          burst('🙌');
+          feed.push({ viewer: null, text: '🙌 LIFT — chat lifts back-row ' +
+            target + ' to the glowing front row, +10 party energy!' });
+          setMoment('🙌 LIFT! ' + target + ' rides the crowd to the front row!');
+          TikLive.audio.fanfare();
+          addEnergy(10, 'crowd lift');
+          renderAll();
+        } else feed.push({ viewer: ev.viewer, text: '🙌 LIFT ' + D.lift.count +
+          '/3 — lift ' + D.liftTarget + ' to the front!' });
+      }
+    } else if (word === 'BALL') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.ballClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var bd = ensureDancer(ev);
+        spotlight(bd, '🪩 golden ball');
+        if (bd) bd.points += 10;
+        burst('🪩');
+        feed.push({ viewer: null, text: '🪩 ' + name +
+          ' claims the GOLDEN DISCO BALL — front row glow, +12 party energy, and its shine shields the party from the next feedback or flicker.' });
+        setMoment('🪩 GOLDEN DISCO BALL! ' + name + ' takes the golden ball!');
+        TikLive.audio.fanfare();
+        addEnergy(12, 'golden disco ball');
+        renderAll();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic flicker, hazard expiry, style expiry, lift watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var t = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 20000) startFlicker(null);
+    if (D.flickerReset && t >= D.hazardUntil) flickerBite();
+    if (D.styleMode && t >= D.styleUntil) { D.styleMode = null; D.styleUntil = 0; }
+    if (D.liftUsed && D.liftRearmAt && t >= D.liftRearmAt) D.liftUsed = false;
+    checkLift();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    // depth words are intercepted BEFORE the any-comment join/dance
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['SOLO', 'LASER', 'MIRROR', 'FLICKER', 'RESET', 'LIFT', 'BALL'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var words = String(ev.text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
     var isJoin = SETTINGS.joinKeywords.some(function (k) { return words.indexOf(k) !== -1; });
     var isDanceWord = SETTINGS.danceWords.some(function (k) { return words.indexOf(k) !== -1; });
@@ -426,6 +723,9 @@
         d = joinFloor(ev);
         if (d) danceMove(d, ev, isDanceWord);
         addEnergy(isDanceWord ? SETTINGS.energyDanceWord : SETTINGS.energyComment, 'chat');
+        if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+          D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges bass
+        }
         renderAll();
         return;
       }
@@ -435,11 +735,15 @@
     if (!state.cooldowns.check('move:' + ev.viewer.name, SETTINGS.moveCooldownMs)) return;
     danceMove(d, ev, isDanceWord);
     addEnergy(isDanceWord ? SETTINGS.energyDanceWord : SETTINGS.energyComment, 'chat');
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addCharge(3); // depth: chat charges bass
+    }
     renderAll();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    addCharge(Math.min(10, Math.floor(n / 20))); // depth: likes charge bass
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerBatch);
@@ -474,6 +778,16 @@
       challengeThrone(ev, ev.coins || 0);
       addEnergy(SETTINGS.energyLargeGift, 'gifts');
     }
+    // depth: gifts charge bass, earn XP, drop golden disco balls
+    if (tier === 'large') { awardXP(ev.viewer, 20); addCharge(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addCharge(10); }
+    else { awardXP(ev.viewer, 5); addCharge(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🪩 Every 5th gift drops a GOLDEN DISCO BALL — first BALL takes it (front glow, +12 energy, shield).' });
+    }
+    renderDepth();
     renderAll(); save();
   });
   TikLive.on('share', function (ev) {
@@ -485,16 +799,18 @@
     setMoment('✨ ' + ev.viewer.name + ' shares and glows on the floor!');
     TikLive.audio.pop();
     addEnergy(SETTINGS.energyShare, 'shares');
+    awardXP(ev.viewer, 3); addCharge(5); // depth: shares charge bass
     renderAll();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     var d = joinFloor(ev, { front: true });
-    if (d) d.points += 5;
+    if (d) { d.points += 5; if (D.styleMode === 'mirror') d.glow = true; } // depth MIRROR: follows glow
     feed.push({ viewer: ev.viewer, text: '➕ followed — ⭐ front-row spot!' });
     setMoment('⭐ ' + ev.viewer.name + ' follows — front row!');
     TikLive.audio.chaChing();
     addEnergy(SETTINGS.energyFollow, 'follows');
+    awardXP(ev.viewer, 5); addCharge(5); // depth: follows charge bass
     renderAll();
   });
   TikLive.on('join', function (ev) {
@@ -576,7 +892,8 @@
         drops: state.drops,
         dancers: state.dancerOrder.map(function (n) {
           var d = state.dancers[n];
-          return { name: n, seat: d.seat, glow: d.glow, bot: d.bot,
+          return { name: n, seat: d.seat, glow: d.glow, bot: d.bot, y: d.y,
+            move: d.move, danceRemainingMs: Math.max(0, d.danceUntil - Date.now()),
             points: d.points, giftCoins: d.giftCoins };
         }),
         king: state.king,
@@ -587,7 +904,25 @@
         waiters: state.waiters.map(function (w) { return w.forName; }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        charge: D.charge, soloClaims: D.soloClaims, overflows: D.overflows,
+        laserVotes: D.laserVotes, mirrorVotes: D.mirrorVotes, styleMode: D.styleMode,
+        styleRemainingMs: D.styleMode ? Math.max(0, D.styleUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        flickerReset: D.flickerReset ? D.flickerReset.count : null,
+        resetWins: D.resetWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        flickerVotes: D.flickerVotes,
+        lift: D.lift ? D.lift.count : null, liftTarget: D.liftTarget,
+        liftWins: D.liftWins, liftUsed: D.liftUsed,
+        goldenPending: D.goldenPending, ballClaims: D.ballClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })(),
+        rankUps: D.rankUps
       };
     },
     reset: function () {
@@ -597,6 +932,7 @@
       $('bd-drop').classList.add('hidden');
       $('bd-last').textContent = '🪩 The floor is warming up — likes and gifts raise the energy!';
       store.clear();
+      resetDepthAll();
       setMoment('🪩 Type DANCE and your voxel dancer hits the glowing floor!');
       renderAll();
     }
@@ -1163,7 +1499,7 @@
    animation, attract teaching, recap toast, tiered synth SFX + mute. */
 (function () {
   'use strict';
-  var C = {"scene": "bd-scene", "cta": "bd-cta", "board": "bd-leaderboard", "colors": ["#e879f9", "#22d3ee", "#fde047", "#f472b6", "#a3e635"], "shape": "note", "scale": 494, "combo": "🪩 DANCE STREAK", "prompt": "💬 Type <b>DANCE</b> to join the floor — comments bust a move!<small>🎁 gifts buy seats up to the 👑 THRONE · fill energy for 💥 THE DROP</small>", "teach": ["💬 Type <b>DANCE</b> — your dancer hits the floor", "🪩 Comments make your dancer bust a move", "🎁 Large gift takes the 👑 THRONE — fill energy for THE DROP!"], "giftText": {"small": "⭐ {name} moves up a seat!", "medium": "🛋️ {name} takes a VIP seat!", "large": "👑 {name} CLAIMS THE THRONE!!"}, "socialText": {"share": "🪩 {name} brought friends to the party!", "follow": "✨ {name} joins the floor glowing!"},hero:function(s){return ['⚡ ENERGY TO THE DROP',Math.max(0,s.energyTarget-s.energy),'','🪩 '+s.dancers.length+' dancers · drops so far: '+s.drops+(s.king?' · 👑 '+s.king.name:'')]},tension:function(s){var pct=s.energy/s.energyTarget;if(s.phase!=='drop'&&pct>=0.85)return '💥 THE DROP IS COMING — KEEP CHATTING!';if(s.challengers.length&&s.king)return '👑 THRONE CHALLENGE: '+s.challengers[0].name+' vs '+s.king.name+'!';return null},recap:function(p,s){if(p.drops<s.drops)return '💥 RECAP: THE DROP #'+s.drops+'! '+s.dancers.length+' dancers went wild'+(s.king?' · 👑 '+s.king.name+' holds the throne':'');if(p.king&&s.king&&p.king.name!==s.king.name)return '👑 RECAP: '+s.king.name+' dethroned '+p.king.name+'! Throne changes: '+s.throneChanges;return null}};
+  var C = {"scene": "bd-scene", "cta": "bd-cta", "board": "bd-leaderboard", "colors": ["#e879f9", "#22d3ee", "#fde047", "#f472b6", "#a3e635"], "shape": "note", "scale": 494, "combo": "🪩 DANCE STREAK", "prompt": "💬 Type <b>DANCE</b> to join the floor — comments bust a move!<small>🔦 SOLO at bass 60-99 = spotlight solo · ⚡ RESET x3 vs power flicker · 🪩 BALL claims the golden disco ball!</small>", "teach": ["💬 Type <b>DANCE</b> — your dancer hits the floor", "🪩 Comments make your dancer bust a move", "🔦 SOLO at bass 60-99 — spotlight solo, +15 energy toward THE DROP!"], "giftText": {"small": "⭐ {name} moves up a seat!", "medium": "🛋️ {name} takes a VIP seat!", "large": "👑 {name} CLAIMS THE THRONE!!"}, "socialText": {"share": "🪩 {name} brought friends to the party!", "follow": "✨ {name} joins the floor glowing!"},hero:function(s){return ['⚡ ENERGY TO THE DROP',Math.max(0,s.energyTarget-s.energy),'','🪩 '+s.dancers.length+' dancers · drops so far: '+s.drops+(s.king?' · 👑 '+s.king.name:'')]},tension:function(s){var pct=s.energy/s.energyTarget;if(s.phase!=='drop'&&pct>=0.85)return '💥 THE DROP IS COMING — KEEP CHATTING!';if(s.challengers.length&&s.king)return '👑 THRONE CHALLENGE: '+s.challengers[0].name+' vs '+s.king.name+'!';return null},recap:function(p,s){if(p.drops<s.drops)return '💥 RECAP: THE DROP #'+s.drops+'! '+s.dancers.length+' dancers went wild'+(s.king?' · 👑 '+s.king.name+' holds the throne':'');if(p.king&&s.king&&p.king.name!==s.king.name)return '👑 RECAP: '+s.king.name+' dethroned '+p.king.name+'! Throne changes: '+s.throneChanges;return null}};
   var stage = document.getElementById('stage');
   var scene = document.getElementById(C.scene);
   if (!stage || !scene) return;

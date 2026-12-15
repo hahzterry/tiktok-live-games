@@ -207,6 +207,7 @@
     if (state.phase !== 'journey') return 0;
     if (now < state.stoppedUntil) return 0;
     var f = 1 + state.heat * SETTINGS.heatSpeedBonus;
+    if (typeof D !== 'undefined' && D && D.mode === 'express') f *= 1.2; // depth: EXPRESS mode
     if (now < state.freezeUntil) f *= state.freezeFactor;
     return f;
   }
@@ -406,10 +407,11 @@
     };
     state = freshState(run, wins);
     Object.keys(totals).forEach(function (k) { state[k] = totals[k]; });
+    resetRunDepth(); // depth: fresh steam/vote/blizzard/heave/spike each run (crew XP persists)
     $('de-results').classList.add('hidden');
     setMoment('🚉 Run ' + run + ' boarding — comment PROTECT or SABOTAGE!');
     feed.push({ viewer: null, text: '🚂 Run ' + run + ' — sides reset, pick yours!' });
-    renderAll(); save();
+    renderAll(); renderDepth(); save();
   }
 
   // ------------------------------------------------------------ rendering
@@ -531,6 +533,261 @@
       ' km, condition ' + Math.round(state.condition) + '%!' });
   }
 
+  /* ---- DEPTH PASS (bespoke doomsday express): BOILER STEAM — STOKE
+     stokes the boiler (+6 steam, 5s per-viewer, joins the smaller side
+     if new) and normal chat/likes/gifts/shares/follows also charge it;
+     at 60-99 STOKE spends the pressure for your side (protector: +6
+     condition, +2 heat; saboteur: vents her, -6 condition, -2 heat;
+     either way +15 pts), at 100 unspent the BOILER BURSTS (-8
+     condition, heat dumped). EXPRESS vs ARMORED vote, first to 3,
+     switchable, 45s (express: +20% speed; armored: sabotage damage
+     halved, rounded up). Periodic BLIZZARD (also chat-spotted with
+     BLIZZARD once 3+ real crew stand) vs LANTERN x3 distinct in 8s
+     (+10 steam) or the whiteout costs -6 condition and freezes the
+     train 3s. HEAVE x3 comeback: once a side trails by 30+ total
+     points, its top member is heaved +25 pts and condition swings 5
+     toward the trailing side, once per run. A GOLDEN SPIKE to claim
+     (SPIKE: +20 pts, joins the smaller side if new, shield vs the
+     next burst/blizzard penalty) every 5 gifts. Rail Crew XP ranks
+     persisted in localStorage. All depth words exact-match (never
+     PROTECT/SABOTAGE/1/2), no-op during results. ---- */
+  var CREW_KEY = '063-doomsday-express-crew';
+  var D = { steam: 0, stokes: 0, bursts: 0, burstUntil: 0,
+    expressVotes: 0, armoredVotes: 0, mode: null, modeUntil: 0, voters: {},
+    blizzards: 0, lastBlizzardAt: 0, hazardUntil: 0, lantern: null,
+    lanternWins: 0, blizzardWins: 0,
+    nextBlizzardAt: Date.now() + 50000, blizzardCallers: {},
+    comeback: null, comebackWins: 0, comebackUsed: false,
+    goldenPending: 0, spikeClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, stokeAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Porter', 'Brakeman', 'Fireman', 'Engineer', 'Master Engineer'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' in the Rail Crew.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function depthActive() { return state.phase !== 'results'; }
+  function depthDamage(n) { return D.mode === 'armored' ? Math.ceil(n / 2) : n; }
+  function consumeDepthShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '✨ The golden spike shields the express from the ' + reason + ' — she rolls on.' });
+    renderDepth();
+    return true;
+  }
+  function addSteam(n) {
+    if (!depthActive() || n <= 0) return;
+    if (D.steam + n >= 100) {
+      D.steam = 0; D.bursts++; D.burstUntil = Date.now() + 8000;
+      state.heat = 0;
+      feed.push({ viewer: null, text: '💥 Boiler steam hit 100 unspent — the boiler BURSTS, heat dumped!' });
+      setMoment('💥 BOILER BURST! STOKE at 60-99 next time!');
+      if (!consumeDepthShield('boiler burst')) changeCondition(-8);
+    } else D.steam += n;
+    renderDepth();
+  }
+  function sidePoints(side) {
+    return sideMembers(side).filter(function (n) { return !state.viewers[n].bot; })
+      .reduce(function (sum, n) { return sum + state.viewers[n].points; }, 0);
+  }
+  function checkComeback() {
+    if (typeof D === 'undefined' || !D) return;
+    if (!depthActive() || D.comeback || D.comebackUsed) return;
+    if (!topOfSide('protect') || !topOfSide('sabotage')) return;
+    var pp = sidePoints('protect'), sp = sidePoints('sabotage');
+    if (Math.abs(pp - sp) < 30) return;
+    var trailing = pp < sp ? 'protect' : 'sabotage';
+    D.comeback = { by: {}, count: 0, side: trailing };
+    feed.push({ viewer: null, text: '💪 ' + sideLabel(trailing) + ' trail by ' +
+      Math.abs(pp - sp) + ' pts — chat: HEAVE x3 to lift their top member +25!' });
+    renderDepth();
+  }
+  function startBlizzard(caller) {
+    var now = Date.now();
+    D.lastBlizzardAt = now; D.hazardUntil = now + 8000; D.blizzards++;
+    D.nextBlizzardAt = now + 60000;
+    D.lantern = { by: {}, count: 0 };
+    if (caller) D.blizzardCallers[caller] = (D.blizzardCallers[caller] || 0) + 1;
+    feed.push({ viewer: null, text: '🌨️ A BLIZZARD whites out the line' +
+      (caller ? ' (spotted by ' + caller + ')' : '') +
+      ' — chat: LANTERN x3 in 8s or she freezes on the rails!' });
+    setMoment('🌨️ BLIZZARD! Comment LANTERN x3!');
+    renderDepth();
+  }
+  function resetRunDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    D.steam = 0; D.burstUntil = 0;
+    D.expressVotes = 0; D.armoredVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazardUntil = 0; D.lantern = null; D.nextBlizzardAt = Date.now() + 50000;
+    D.comeback = null; D.comebackUsed = false;
+    D.goldenPending = 0; D.giftsSeen = 0; D.shield = false;
+    D.chargeAt = {}; D.stokeAt = {};
+  }
+  function resetDepthAll() {
+    resetRunDepth();
+    D.stokes = 0; D.bursts = 0;
+    D.blizzards = 0; D.lastBlizzardAt = 0; D.lanternWins = 0; D.blizzardWins = 0;
+    D.blizzardCallers = {};
+    D.comebackWins = 0; D.spikeClaims = 0; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0;
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+  }
+  var dEls = { steam: document.getElementById('d-steam'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.burstUntil) set(dEls.steam, '💥 BOILER BURST!', 'd-bad');
+    else set(dEls.steam, D.steam >= 60 ? '🔥 STOKE ' + D.steam + '!' : '💨 steam ' + D.steam + '/60',
+      D.steam >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🚄EXPRESS ' + D.expressVotes + '·🛡️ARMORED ' + D.armoredVotes +
+      (D.mode === 'express' ? ' 🚄' : D.mode === 'armored' ? ' 🛡️' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌨️ LANTERN ' + (D.lantern ? D.lantern.count : 0) + '/3', 'd-bad');
+    else if (D.comeback) set(dEls.context, '💪 HEAVE ' +
+      (D.comeback.side === 'protect' ? '🛡️' : '🧨') + ' ' + D.comeback.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '✨ SPIKE ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '✨ spike shield up', 'd-ready');
+    else set(dEls.context, '✨ spike ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Rail Crew XP', '');
+  }
+  // Depth words are exact-match only ("stoke please" stays normal chat).
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    if (!depthActive()) { feed.push({ viewer: ev.viewer, text: '🏁 the run is over — hold that word for the next departure.' }); return; }
+    if (word === 'STOKE') {
+      if (D.steam >= 60) {
+        D.steam = 0; D.stokes++; awardXP(ev.viewer, 10);
+        var v = joinViewer(ev, null);
+        addPoints(name, 15);
+        if (v.side === 'protect') {
+          state.heat = Math.min(SETTINGS.maxHeat, state.heat + 2);
+          feed.push({ viewer: null, text: '🔥 STOKE — ' + name + ' spends the boiler steam: +6 condition, +2 heat, +15 pts!' });
+          setMoment('🔥 ' + name + ' STOKES the boiler — full steam!');
+          TikLive.audio.beep(880, 300);
+          changeCondition(6);
+        } else {
+          state.heat = Math.max(0, state.heat - 2);
+          feed.push({ viewer: null, text: '🔥 STOKE — ' + name + ' vents the boiler steam: -6 condition, -2 heat, +15 pts!' });
+          setMoment('💨 ' + name + ' vents the boiler — pressure gone!');
+          TikLive.audio.beep(220, 300);
+          changeCondition(-6);
+        }
+        checkComeback();
+      } else if (Date.now() - (D.stokeAt[name] || 0) >= 5000) {
+        D.stokeAt[name] = Date.now();
+        joinViewer(ev, null);
+        feed.push({ viewer: ev.viewer, text: '🔥 stokes the boiler — steam ' + (D.steam + 6) + '/60 (STOKE spends at 60-99).' });
+        addSteam(6);
+      }
+    } else if (word === 'EXPRESS' || word === 'ARMORED') {
+      var mode = word === 'EXPRESS' ? 'express' : 'armored';
+      var prev = D.voters[name];
+      if (prev !== mode) {
+        if (prev === 'express') D.expressVotes--; else if (prev === 'armored') D.armoredVotes--;
+        D.voters[name] = mode;
+        if (mode === 'express') D.expressVotes++; else D.armoredVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (mode === 'express' ? '🚄 EXPRESS' : '🛡️ ARMORED') +
+          ' — EXPRESS ' + D.expressVotes + ' · ARMORED ' + D.armoredVotes + ' (first to 3 sets the run).' });
+        if (D.expressVotes >= 3 || D.armoredVotes >= 3) {
+          D.mode = D.expressVotes >= 3 ? 'express' : 'armored';
+          D.modeUntil = Date.now() + 45000;
+          D.expressVotes = 0; D.armoredVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'express'
+            ? '🚄 EXPRESS for 45s — the express runs +20% faster!'
+            : '🛡️ ARMORED for 45s — sabotage damage is halved!' });
+          setMoment(D.mode === 'express' ? '🚄 EXPRESS mode — +20% speed!' : '🛡️ ARMORED mode — sabotage halved!');
+        }
+      }
+    } else if (word === 'BLIZZARD') {
+      if (realViewers().length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌨️ the sky is clear — gather 3 real crew first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastBlizzardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌨️ the whiteout has passed — the line clears.' });
+      else startBlizzard(name);
+    } else if (word === 'LANTERN') {
+      if (Date.now() < D.hazardUntil && D.lantern && !D.lantern.by[name]) {
+        D.lantern.by[name] = 1; D.lantern.count++;
+        awardXP(ev.viewer, 5);
+        if (D.lantern.count >= 3) {
+          D.hazardUntil = 0; D.lantern = null; D.lanternWins++;
+          feed.push({ viewer: null, text: '🏮 LANTERN — lanterns guide her through the whiteout, +10 steam!' });
+          setMoment('🏮 Lanterns lit — through the blizzard!');
+          addSteam(10);
+        } else feed.push({ viewer: ev.viewer, text: '🏮 LANTERN ' + D.lantern.count + '/3 — light the line!' });
+      }
+    } else if (word === 'HEAVE') {
+      if (D.comeback && !D.comeback.by[name]) {
+        D.comeback.by[name] = 1; D.comeback.count++;
+        awardXP(ev.viewer, 10);
+        if (D.comeback.count >= 3) {
+          var cbSide = D.comeback.side;
+          D.comeback = null; D.comebackUsed = true; D.comebackWins++;
+          var lifted = topOfSide(cbSide);
+          if (lifted) addPoints(lifted, 25);
+          feed.push({ viewer: null, text: '💪 HEAVE — the crew heaves ' + (lifted || sideLabel(cbSide)) +
+            ' (' + sideLabel(cbSide) + ') +25 pts, condition swings their way!' });
+          setMoment('💪 HEAVE! ' + sideLabel(cbSide) + ' surge back!');
+          changeCondition(cbSide === 'protect' ? 5 : -5);
+        } else feed.push({ viewer: ev.viewer, text: '💪 HEAVE ' + D.comeback.count + '/3 — heave together!' });
+      }
+    } else if (word === 'SPIKE') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.spikeClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        var sv = joinViewer(ev, null);
+        addPoints(name, 20);
+        feed.push({ viewer: null, text: '✨ ' + name + ' drives the GOLDEN SPIKE for ' +
+          sideLabel(sv.side) + ' — +20 pts, and its shine shields the express from the next burst or blizzard.' });
+        setMoment('✨ ' + name + ' claims the GOLDEN SPIKE!');
+        checkComeback();
+      }
+    }
+    renderDepth(); renderAll(); save();
+  }
+  // Depth tick: periodic blizzard, hazard expiry, mode expiry, comeback watch.
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (depthActive() && realViewers().length >= 3 &&
+        now >= D.nextBlizzardAt && now >= D.hazardUntil &&
+        now - D.lastBlizzardAt >= 20000) startBlizzard(null);
+    if (D.lantern && now >= D.hazardUntil && state.phase !== 'results') {
+      D.lantern = null; D.blizzardWins++;
+      feed.push({ viewer: null, text: '🌨️ The blizzard buries the line — condition -6, frozen 3s.' });
+      setMoment('🌨️ Blizzard wins — she freezes on the rails!');
+      if (!consumeDepthShield('blizzard')) {
+        state.freezeUntil = Math.max(state.freezeUntil, now + 3000);
+        state.freezeFactor = Math.min(state.freezeFactor, 0.35);
+        changeCondition(-6);
+      }
+      checkComeback(); save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkComeback();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   function parseSide(text) {
     var upper = ' ' + String(text || '').toUpperCase().replace(/[^A-Z]+/g, ' ') + ' ';
@@ -547,6 +804,13 @@
     state.totalComments++;
     var name = ev.viewer.name;
     var text = String(ev.text || '').trim();
+    var depthWord = text.toUpperCase();
+    if (['STOKE', 'EXPRESS', 'ARMORED', 'BLIZZARD', 'LANTERN', 'HEAVE', 'SPIKE'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); return;
+    }
+    if (depthActive() && Date.now() - (D.chargeAt[name] || 0) >= 5000) {
+      D.chargeAt[name] = Date.now(); awardXP(ev.viewer, 1); addSteam(3); // depth: chat charges boiler steam
+    }
     // Crisis votes: "1" / "2" (accepted from telegraph through the window).
     if ((text === '1' || text === '2') && state.crisis && state.phase === 'journey') {
       var option = Number(text);
@@ -577,6 +841,7 @@
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
+    if (depthActive()) addSteam(Math.min(10, Math.floor(n / 20))); // depth: likes charge boiler steam
     var name = ev.viewer.name;
     state.likeRemainder[name] = (state.likeRemainder[name] || 0) + n;
     var batches = Math.floor(state.likeRemainder[name] / SETTINGS.likesPerHeat);
@@ -601,6 +866,17 @@
     queueFx.push({
       run: function () {
         var tier = TikLive.tier(ev.coins);
+        if (depthActive()) { // depth: gifts charge steam, earn XP, raise golden spikes
+          if (tier === 'large') { awardXP(ev.viewer, 20); addSteam(14); }
+          else if (tier === 'medium') { awardXP(ev.viewer, 8); addSteam(10); }
+          else { awardXP(ev.viewer, 5); addSteam(6); }
+          D.giftsSeen++;
+          if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+            D.goldenPending++;
+            feed.push({ viewer: null, text: '✨ Every 5th gift raises a GOLDEN SPIKE — first SPIKE drives it home (+20 pts + shield).' });
+          }
+          renderDepth();
+        }
         addPoints(ev.viewer.name, SETTINGS.giftPoints[tier]);
         var P = SETTINGS.protector, S = SETTINGS.saboteur;
         if (v.side === 'protect') {
@@ -634,20 +910,22 @@
           } else if (tier === 'medium') {
             if (!sabotageBlocked('brake sabotage')) {
               state.stoppedUntil = Date.now() + S.brakeStopMs;
+              var brakeDmg = depthDamage(S.brakeMediumDamage); // depth: ARMORED halves sabotage
               setMoment('🛑 ' + ev.viewer.name + ' slams the brakes — train stopped!');
               feed.push({ viewer: ev.viewer, text: '🎁 brake sabotage -' +
-                S.brakeMediumDamage + ' condition, stopped!' });
+                brakeDmg + ' condition, stopped!' });
               TikLive.audio.thud();
-              changeCondition(-S.brakeMediumDamage);
+              changeCondition(-brakeDmg);
             }
           } else {
             if (!sabotageBlocked('explosion')) {
               explosionFx();
+              var boomDmg = depthDamage(S.explosionLargeDamage); // depth: ARMORED halves sabotage
               setMoment('💥 ' + ev.viewer.name + ' EXPLODES the express -' +
-                S.explosionLargeDamage + ' condition!');
+                boomDmg + ' condition!');
               feed.push({ viewer: ev.viewer, text: '🎁 explosion -' +
-                S.explosionLargeDamage + ' condition!' });
-              changeCondition(-S.explosionLargeDamage);
+                boomDmg + ' condition!' });
+              changeCondition(-boomDmg);
             }
           }
         }
@@ -658,6 +936,7 @@
   TikLive.on('share', function (ev) {
     if (!state.cooldowns.check('share:' + ev.viewer.name, SETTINGS.shareCooldownMs)) return;
     state.totalShares++;
+    if (depthActive()) { awardXP(ev.viewer, 3); addSteam(5); } // depth: shares charge boiler steam
     var v = state.viewers[ev.viewer.name] || joinViewer(ev, null);
     addPoints(ev.viewer.name, SETTINGS.sharePoints);
     if (v.side === 'protect') {
@@ -665,14 +944,15 @@
       TikLive.audio.pop();
       addDistance(SETTINGS.shareProtectBoostKm);
     } else {
-      feed.push({ viewer: ev.viewer, text: '🔁 shared — sabotage -' + SETTINGS.shareSabotageDamage + ' condition!' });
+      feed.push({ viewer: ev.viewer, text: '🔁 shared — sabotage -' + depthDamage(SETTINGS.shareSabotageDamage) + ' condition!' });
       TikLive.audio.thud();
-      changeCondition(-SETTINGS.shareSabotageDamage);
+      changeCondition(-depthDamage(SETTINGS.shareSabotageDamage));
     }
     renderAll(); save();
   });
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
+    if (depthActive()) { awardXP(ev.viewer, 5); addSteam(5); } // depth: follows charge boiler steam
     var v = state.viewers[ev.viewer.name] || joinViewer(ev, null);
     addPoints(ev.viewer.name, SETTINGS.followPoints);
     if (v.side === 'protect') {
@@ -1343,6 +1623,43 @@
     }
   }
 
+  function deDrawDepth(t, now) {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.shield) { // golden-spike shield: cyan arc inside the gift shield
+      deX.strokeStyle = 'rgba(125,211,252,.75)'; deX.lineWidth = 5;
+      deX.setLineDash([16, 12]);
+      deX.beginPath(); deX.ellipse(508, 516, 468, 172, 0, Math.PI * 1.04, Math.PI * 1.96); deX.stroke();
+      deX.setLineDash([]);
+    }
+    if (D.steam >= 60 && state.phase !== 'results') { // boiler glowing, ready to stoke
+      var bg = deX.createRadialGradient(884, 509, 6, 884, 509, 120);
+      bg.addColorStop(0, 'rgba(251,146,60,.55)'); bg.addColorStop(1, 'rgba(251,146,60,0)');
+      deX.fillStyle = bg; deX.beginPath(); deX.arc(884, 509, 120, 0, 7); deX.fill();
+      dePill(800, 330, '🔥 STOKE ' + D.steam + '!', '#fb923c');
+    }
+    if (now < D.hazardUntil) { // blizzard whiteout streaks
+      deX.strokeStyle = 'rgba(248,250,252,.65)'; deX.lineWidth = 4; deX.lineCap = 'round';
+      for (var bi = 0; bi < 42; bi++) {
+        var bx = ((bi * 173 + t * 0.55) % (DEW + 240)) - 120;
+        var by = (bi * 97 + t * 0.22) % DEH;
+        deX.beginPath(); deX.moveTo(bx, by); deX.lineTo(bx - 64, by + 30); deX.stroke();
+      }
+      deX.fillStyle = 'rgba(224,242,254,.16)'; deX.fillRect(0, 0, DEW, DEH);
+      dePill(250, 330, '🌨️ LANTERN ' + (D.lantern ? D.lantern.count : 0) + '/3', '#7dd3fc');
+    }
+    if (D.goldenPending > 0) { // golden spike waiting by the milepost
+      var sg = deX.createRadialGradient(516, 770, 4, 516, 770, 74);
+      sg.addColorStop(0, 'rgba(251,191,36,.65)'); sg.addColorStop(1, 'rgba(251,191,36,0)');
+      deX.fillStyle = sg; deX.beginPath(); deX.arc(516, 770, 74, 0, 7); deX.fill();
+      deX.fillStyle = '#f59e0b'; deX.beginPath();
+      deX.moveTo(504, 744); deX.lineTo(528, 744); deX.lineTo(522, 782);
+      deX.lineTo(516, 798); deX.lineTo(510, 782); deX.closePath(); deX.fill();
+      deX.strokeStyle = '#fde68a'; deX.lineWidth = 3; deX.stroke();
+      deEll(516, 742, 17, 7, '#fbbf24');
+      dePill(516, 716, '✨ SPIKE!', '#fbbf24');
+    }
+  }
+
   function deCrew(side) {
     var real = sideMembers(side).filter(function (n) { return !state.viewers[n].bot; });
     var names = real.length ? real : sideMembers(side);
@@ -1592,6 +1909,8 @@
       }
     });
 
+    deDrawDepth(t, now); // depth visuals: blizzard, golden spike, stoke-ready, spike shield
+
     // ---- particles ----
     deParts = deParts.filter(function (p) { return p.life > 0; });
     deParts.forEach(function (p) {
@@ -1648,7 +1967,7 @@
 
   // ------------------------------------------------------------ boot
   restore();
-  renderAll();
+  renderAll(); renderDepth();
   feed.push({ viewer: null, text: '🚂 Comment PROTECT or SABOTAGE — crisis votes are 1 / 2!' });
 
   window.__tikliveDemoSequence = [
@@ -1864,7 +2183,30 @@
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
         totalFollows: state.totalFollows, totalJoins: state.totalJoins,
-        totalVotes: state.totalVotes
+        totalVotes: state.totalVotes,
+        viewers: (function () { var o = {}; state.viewerOrder.forEach(function (n) {
+          var v = state.viewers[n];
+          o[n] = { side: v.side, points: v.points, bot: v.bot };
+        }); return o; })(),
+        steam: D.steam, stokes: D.stokes, bursts: D.bursts,
+        expressVotes: D.expressVotes, armoredVotes: D.armoredVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        blizzards: D.blizzards, blizzardActive: Date.now() < D.hazardUntil,
+        lantern: D.lantern ? D.lantern.count : null,
+        lanternWins: D.lanternWins, blizzardWins: D.blizzardWins,
+        blizzardInMs: Math.max(0, D.nextBlizzardAt - Date.now()),
+        topBlizzardCaller: (function () { var t = topOf(D.blizzardCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        comeback: D.comeback ? D.comeback.count : null,
+        comebackSide: D.comeback ? D.comeback.side : null,
+        comebackWins: D.comebackWins, comebackUsed: D.comebackUsed,
+        goldenPending: D.goldenPending, spikeClaims: D.spikeClaims,
+        giftsSeen: D.giftsSeen, depthShield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topRailCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
@@ -1872,8 +2214,9 @@
       $('de-results').classList.add('hidden');
       $('de-crisis').classList.add('hidden');
       store.clear();
+      resetDepthAll();
       setMoment('🚉 The express idles at the station — comment PROTECT or SABOTAGE!');
-      renderAll();
+      renderAll(); renderDepth();
     }
   });
 })();

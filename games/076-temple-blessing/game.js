@@ -212,6 +212,9 @@ release:function(id){if(id&&api())api().release(id);}};})();
       ? names.filter(function (n) { return state.roundGifts[n] === best; })
       : [];
     state.patrons = winners; // tie: both patrons shown
+    if (typeof D !== 'undefined' && D) { // depth: KINDLE re-arms each round
+      D.kindle = null; D.kindleTarget = null; D.kindleUsed = false; renderDepth();
+    }
     state.round++;
     state.roundGifts = {};
     state.roundEndsAt = Date.now() + armRoundMs();
@@ -339,9 +342,271 @@ release:function(id){if(id&&api())api().release(id);}};})();
     });
   }
 
+
+  /* ---- DEPTH PASS (bespoke temple-blessing): lamp-GLOW charge — GLOW
+     tends the altar lamps (+6 glow, 5s per-viewer) and plain/prayer
+     chat, likes, gifts, shares and follows also charge it; at 60-99
+     GLOW claims the RADIANT BLESSING for the claimer (+4 devotion to
+     the meter and their figure, a step lamp lit, personal banner), at
+     100 unspent the glow FLARES (-3 devotion, a lamp snuffed). DAWN
+     vs DUSK rite vote, first to 3, switchable, 45s (dawn: shares/
+     follows charge glow double; dusk: likes charge glow double).
+     GUST hazard (periodic, also chat-spotted GUST once 3+ temple
+     keepers stand) vs SHELTER x3 distinct in 8s (+10 glow) or the
+     gust snuffs up to 2 step lamps and -2 devotion. KINDLE x3
+     comeback: once a patron contender trails the round leader by
+     500+ coins, chat kindles for them (front row, +3 devotion to
+     meter and their figure), once per blessing round. A GOLDEN
+     LOTUS to claim (LOTUS: claimer takes the front row, a lotus
+     blooms in the pond + shield vs the next flare/gust) every 5
+     gifts. Temple Keeper XP ranks persisted in localStorage. All
+     depth words exact-match (none contain a prayer word, so bless/
+     pray/peace/merit comments keep their petal); the hall is always
+     open (endless, no fail state), so depth is always live; a new
+     blessing round re-arms KINDLE only, keepers persist. ---- */
+  var CREW_KEY = '076-temple-blessing-crew';
+  var D = { glow: 0, glowClaims: 0, overflows: 0, overflowUntil: 0,
+    dawnVotes: 0, duskVotes: 0, mode: null, modeUntil: 0, voters: {},
+    hazards: 0, lastHazardAt: 0, hazardUntil: 0, shelter: null, shelterWins: 0, hazardWins: 0,
+    nextHazardAt: Date.now() + 50000, gustCallers: {}, snuffed: 0,
+    kindle: null, kindleTarget: null, kindleWins: 0, kindleUsed: false,
+    goldenPending: 0, lotusClaims: 0, giftsSeen: 0,
+    shield: false, shieldedPenalties: 0,
+    crew: {}, rankUps: 0, chargeAt: {}, glowAt: {} };
+  try { var savedCrew = JSON.parse(localStorage.getItem(CREW_KEY) || '{}');
+    if (savedCrew && typeof savedCrew === 'object') D.crew = savedCrew; } catch (e) { D.crew = {}; }
+  var RANK_XP = [0, 10, 25, 50, 100];
+  var RANK_NAMES = ['Novice', 'Lamp Keeper', 'Bell Ringer', 'Lotus Guardian', 'Temple Elder'];
+  function saveCrew() { try { localStorage.setItem(CREW_KEY, JSON.stringify(D.crew)); } catch (e) {} }
+  function awardXP(viewer, amt) {
+    if (!viewer || !viewer.name) return;
+    var b = D.crew[viewer.name] || (D.crew[viewer.name] = { xp: 0, rank: 0 });
+    var before = b.rank; b.xp += amt;
+    while (b.rank < RANK_XP.length - 1 && b.xp >= RANK_XP[b.rank + 1]) b.rank++;
+    if (b.rank > before) { D.rankUps += b.rank - before;
+      feed.push({ viewer: null, text: '🌟 ' + viewer.name + ' rises to ' + RANK_NAMES[b.rank] + ' among the Temple Keepers.' }); }
+    saveCrew();
+  }
+  function topOf(map, withRank) {
+    var best = null;
+    for (var n in map) { var v = withRank ? map[n].xp : map[n];
+      if (!best || v > best.v) best = { name: n, v: v, rank: withRank ? RANK_NAMES[map[n].rank] : null }; }
+    return best;
+  }
+  function loseDevotion(n) { state.devotion = Math.max(0, state.devotion - n); }
+  function consumeShield(reason) {
+    if (!D.shield) return false;
+    D.shield = false; D.shieldedPenalties++;
+    feed.push({ viewer: null, text: '🪷 The golden lotus shields the altar from the ' + reason + ' — the lamps hold.' });
+    renderDepth();
+    return true;
+  }
+  function addGlow(n) {
+    if (n <= 0) return;
+    if (D.glow + n >= 100) {
+      D.glow = 0; D.overflows++; D.overflowUntil = Date.now() + 8000;
+      feed.push({ viewer: null, text: '🔥 The lamp glow hit 100 unspent — it FLARES across the altar!' });
+      if (!consumeShield('glow flare')) {
+        loseDevotion(3);
+        if (state.lamps > 0) { state.lamps--; D.snuffed++; }
+        setMoment('🔥 Glow flare! -3 devotion, a lamp snuffed — claim GLOW at 60-99!');
+        feed.push({ viewer: null, text: '🔥 Flare! -3 devotion and a step lamp goes dark.' });
+        TikLive.audio.sad();
+        renderAll(); save();
+      }
+    } else D.glow += n;
+    renderDepth();
+  }
+  function checkKindle() {
+    if (typeof D === 'undefined' || !D) return;
+    if (D.kindle || D.kindleUsed) return;
+    var names = Object.keys(state.roundGifts);
+    if (names.length < 2) return;
+    var leader = null, trailer = null;
+    names.forEach(function (n) {
+      if (!leader || state.roundGifts[n] > state.roundGifts[leader]) leader = n;
+      if (!trailer || state.roundGifts[n] < state.roundGifts[trailer]) trailer = n;
+    });
+    if (state.roundGifts[leader] - state.roundGifts[trailer] < 500) return;
+    D.kindle = { by: {}, count: 0 };
+    D.kindleTarget = trailer;
+    feed.push({ viewer: null, text: '🔥 ' + trailer + ' trails ' + leader +
+      ' in the patron race — chat: KINDLE x3 to lift them to the front row!' });
+    renderDepth();
+  }
+  function startGust(caller) {
+    var now = Date.now();
+    D.lastHazardAt = now; D.hazardUntil = now + 8000; D.hazards++;
+    D.nextHazardAt = now + 60000;
+    D.shelter = { by: {}, count: 0 };
+    if (caller) D.gustCallers[caller] = (D.gustCallers[caller] || 0) + 1;
+    setMoment('🌬️ GUST through the hall — chat SHELTER x3 in 8s!');
+    feed.push({ viewer: null, text: '🌬️ A GUST rattles the lanterns and bends every candle flame' +
+      (caller ? ' (spotted by ' + caller + ')' : '') + ' — chat: SHELTER x3 in 8s or the step lamps snuff out!' });
+    renderDepth();
+  }
+  function resetDepthAll() {
+    D.glow = 0; D.glowClaims = 0; D.overflows = 0; D.overflowUntil = 0;
+    D.dawnVotes = 0; D.duskVotes = 0; D.mode = null; D.modeUntil = 0; D.voters = {};
+    D.hazards = 0; D.lastHazardAt = 0; D.hazardUntil = 0; D.shelter = null;
+    D.shelterWins = 0; D.hazardWins = 0; D.nextHazardAt = Date.now() + 50000;
+    D.gustCallers = {}; D.snuffed = 0;
+    D.kindle = null; D.kindleTarget = null; D.kindleWins = 0; D.kindleUsed = false;
+    D.goldenPending = 0; D.lotusClaims = 0; D.giftsSeen = 0;
+    D.shield = false; D.shieldedPenalties = 0;
+    D.crew = {}; D.rankUps = 0; D.chargeAt = {}; D.glowAt = {};
+    try { localStorage.removeItem(CREW_KEY); } catch (e) {}
+    renderDepth();
+  }
+  var dEls = { glow: document.getElementById('d-glow'), vote: document.getElementById('d-vote'),
+    context: document.getElementById('d-context'), rank: document.getElementById('d-rank') };
+  function renderDepth() {
+    if (typeof D === 'undefined' || !D) return;
+    var set = function (el, txt, cls) { if (!el) return;
+      if (el.textContent !== txt) el.textContent = txt;
+      el.className = 'd-chip' + (cls ? ' ' + cls : ''); };
+    if (Date.now() < D.overflowUntil) set(dEls.glow, '🔥 GLOW FLARED!', 'd-bad');
+    else set(dEls.glow, D.glow >= 60 ? '🪔 GLOW ' + D.glow + '!' : '🪔 glow ' + D.glow + '/60',
+      D.glow >= 60 ? 'd-ready' : '');
+    set(dEls.vote, '🌅DAWN ' + D.dawnVotes + '·🌙DUSK ' + D.duskVotes +
+      (D.mode === 'dawn' ? ' 🌅' : D.mode === 'dusk' ? ' 🌙' : ''), D.mode ? 'd-ready' : '');
+    if (Date.now() < D.hazardUntil) set(dEls.context,
+      '🌬️ SHELTER ' + (D.shelter ? D.shelter.count : 0) + '/3', 'd-bad');
+    else if (D.kindle) set(dEls.context, '🔥 KINDLE ' + D.kindle.count + '/3!', 'd-ready');
+    else if (D.goldenPending > 0) set(dEls.context, '🪷 LOTUS ×' + D.goldenPending + '!', 'd-ready');
+    else if (D.shield) set(dEls.context, '🪷 golden shield up', 'd-ready');
+    else set(dEls.context, '🪷 lotus ' + (D.giftsSeen % 5) + '/5 gifts', '');
+    var top = topOf(D.crew, true);
+    set(dEls.rank, top ? '🏆' + top.name.slice(0, 8) + '·' + top.rank + '·' + top.v + 'XP'
+      : '🏆 Temple Keeper XP', '');
+  }
+  function handleDepthWord(ev, word) {
+    var name = ev.viewer.name;
+    ensureFigure(ev).bowUntil = Date.now() + 1200; // joining is automatic
+    if (word === 'GLOW') {
+      if (D.glow >= 60) {
+        D.glow = 0; D.glowClaims++; awardXP(ev.viewer, 10);
+        var f = ensureFigure(ev);
+        f.devotion += 4;
+        state.lamps++;
+        petals(6);
+        queueBanner(ev.viewer, '🪔 Radiant blessing for ' + name + ' — the altar lamps glow brighter. 🙏');
+        setMoment('🪔 RADIANT BLESSING! ' + name + ' claims the glow: +4 devotion, lamp lit!');
+        feed.push({ viewer: null, text: '🪔 GLOW — ' + name +
+          ' claims the RADIANT BLESSING: +4 devotion and a step lamp lights for them!' });
+        TikLive.audio.chaChing();
+        addDevotion(4);
+        renderAll(); save();
+      } else if (Date.now() - (D.glowAt[name] || 0) >= 5000) {
+        D.glowAt[name] = Date.now();
+        feed.push({ viewer: ev.viewer, text: '🪔 tends the altar lamps — glow ' + (D.glow + 6) + '/60 (GLOW claims at 60-99).' });
+        addGlow(6);
+      }
+    } else if (word === 'DAWN' || word === 'DUSK') {
+      var side = word === 'DAWN' ? 'dawn' : 'dusk';
+      var prev = D.voters[name];
+      if (prev !== side) {
+        if (prev === 'dawn') D.dawnVotes--; else if (prev === 'dusk') D.duskVotes--;
+        D.voters[name] = side;
+        if (side === 'dawn') D.dawnVotes++; else D.duskVotes++;
+        if (!prev) awardXP(ev.viewer, 2);
+        feed.push({ viewer: ev.viewer, text: (side === 'dawn' ? '🌅 DAWN' : '🌙 DUSK') +
+          ' — DAWN ' + D.dawnVotes + ' · DUSK ' + D.duskVotes + ' (first to 3 sets the rite).' });
+        if (D.dawnVotes >= 3 || D.duskVotes >= 3) {
+          D.mode = D.dawnVotes >= 3 ? 'dawn' : 'dusk';
+          D.modeUntil = Date.now() + 45000;
+          D.dawnVotes = 0; D.duskVotes = 0; D.voters = {};
+          feed.push({ viewer: null, text: D.mode === 'dawn'
+            ? '🌅 DAWN rite for 45s — every share/follow charges glow double, lanterns rising.'
+            : '🌙 DUSK rite for 45s — every like charges glow double, incense thickening.' });
+        }
+      }
+    } else if (word === 'GUST') {
+      if (Object.keys(D.crew).length < 3)
+        feed.push({ viewer: ev.viewer, text: '🌬️ the air is still — gather 3 temple keepers first.' });
+      else if (Date.now() < D.hazardUntil || Date.now() - D.lastHazardAt < 20000)
+        feed.push({ viewer: ev.viewer, text: '🌬️ the lanterns sway gently — no gust right now.' });
+      else startGust(name);
+    } else if (word === 'SHELTER') {
+      if (Date.now() < D.hazardUntil && D.shelter && !D.shelter.by[name]) {
+        D.shelter.by[name] = 1; D.shelter.count++;
+        awardXP(ev.viewer, 5);
+        if (D.shelter.count >= 3) {
+          D.hazardUntil = 0; D.shelter = null; D.shelterWins++;
+          setMoment('🕯️ Flames sheltered — the lamps hold, keep praying!');
+          feed.push({ viewer: null, text: '🕯️ SHELTER — keepers cup the candle flames, the gust passes, +10 glow.' });
+          addGlow(10);
+        } else feed.push({ viewer: ev.viewer, text: '🕯️ SHELTER ' + D.shelter.count + '/3 — shelter the flames!' });
+      }
+    } else if (word === 'KINDLE') {
+      if (D.kindle && !D.kindle.by[name]) {
+        D.kindle.by[name] = 1; D.kindle.count++;
+        awardXP(ev.viewer, 10);
+        if (D.kindle.count >= 3) {
+          var target = D.kindleTarget;
+          D.kindle = null; D.kindleTarget = null; D.kindleUsed = true; D.kindleWins++;
+          var tf = state.figures[target];
+          if (tf) { tf.front = true; tf.devotion += 3; tf.bowUntil = Date.now() + 1200; }
+          petals(6);
+          queueBanner({ name: target, photoUrl: tf ? tf.photoUrl : '' },
+            '🔥 The hall kindles for ' + target + ' — front row, and the patron race is alive. 🙏');
+          setMoment('🔥 KINDLE! ' + target + ' lifted to the front row: +3 devotion!');
+          feed.push({ viewer: null, text: '🔥 KINDLE — chat lifts trailing ' + target +
+            ' to the front row with +3 devotion!' });
+          TikLive.audio.fanfare();
+          addDevotion(3);
+          renderAll(); save();
+        } else feed.push({ viewer: ev.viewer, text: '🔥 KINDLE ' + D.kindle.count + '/3 — kindle for ' + D.kindleTarget + '!' });
+      }
+    } else if (word === 'LOTUS') {
+      if (D.goldenPending > 0) {
+        D.goldenPending--; D.lotusClaims++; D.shield = true;
+        awardXP(ev.viewer, 15);
+        ensureFigure(ev, 'front');
+        state.lotus++;
+        petals(8);
+        feed.push({ viewer: null, text: '🪷 ' + name + ' claims the GOLDEN LOTUS — front row, a lotus blooms ' +
+          'in the pond, and its shine shields the altar from the next glow flare or gust.' });
+        setMoment('🪷 GOLDEN LOTUS! ' + name + ' takes the front row!');
+        TikLive.audio.fanfare();
+        renderAll(); save();
+      }
+    }
+    renderDepth();
+  }
+  renderDepth();
+  // depth: periodic gust, hazard expiry, rite expiry, kindle watch
+  setInterval(function () {
+    if (!TikLive.isConnected()) return;
+    var now = Date.now();
+    if (Object.keys(D.crew).length >= 3 &&
+        now >= D.nextHazardAt && now >= D.hazardUntil && now - D.lastHazardAt >= 20000) startGust(null);
+    if (D.shelter && now >= D.hazardUntil) {
+      D.shelter = null; D.hazardWins++;
+      if (!consumeShield('gust')) {
+        var snuff = Math.min(2, state.lamps);
+        state.lamps -= snuff; D.snuffed += snuff;
+        loseDevotion(2);
+        setMoment('🌬️ The gust snuffs ' + snuff + ' lamp' + (snuff === 1 ? '' : 's') + ' — devotion -2!');
+        feed.push({ viewer: null, text: '🌬️ The gust tears through — ' + snuff +
+          ' step lamp' + (snuff === 1 ? '' : 's') + ' snuffed, devotion -2!' });
+        TikLive.audio.sad();
+        renderAll();
+      }
+      save();
+    }
+    if (D.mode && now >= D.modeUntil) { D.mode = null; D.modeUntil = 0; }
+    checkKindle();
+    renderDepth();
+  }, 250);
+
   // ------------------------------------------------------------ events
   TikLive.on('comment', function (ev) {
     state.totalComments++;
+    var depthWord = String(ev.text || '').trim().toUpperCase();
+    if (['GLOW', 'DAWN', 'DUSK', 'GUST', 'SHELTER', 'KINDLE', 'LOTUS'].indexOf(depthWord) >= 0) {
+      handleDepthWord(ev, depthWord); renderAll(); return;
+    }
     var f = ensureFigure(ev);
     f.bowUntil = Date.now() + 1200; // figure bows once
     var lower = String(ev.text || '').toLowerCase();
@@ -355,12 +620,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
     } else {
       feed.push({ viewer: ev.viewer, text: '🧎 bows in the hall. (comment “bless” for a petal 🌸)' });
     }
+    if (Date.now() - (D.chargeAt[ev.viewer.name] || 0) >= 5000) {
+      D.chargeAt[ev.viewer.name] = Date.now(); awardXP(ev.viewer, 1); addGlow(3); // depth: chat charges glow
+    }
     renderAll();
   });
   TikLive.on('like', function (ev) {
     var n = ev.count || 1;
     state.totalLikes += n;
     ensureFigure(ev);
+    addGlow(Math.min(D.mode === 'dusk' ? 20 : 10,
+      Math.floor(n / 20) * (D.mode === 'dusk' ? 2 : 1))); // depth: likes charge glow (DUSK doubles)
     state.likeRemainder += n;
     var batches = Math.floor(state.likeRemainder / SETTINGS.likesPerSmoke);
     if (batches > 0) {
@@ -384,6 +654,17 @@ release:function(id){if(id&&api())api().release(id);}};})();
     state.offerings++;
     state.sessionOfferings++;
     state.roundGifts[ev.viewer.name] = (state.roundGifts[ev.viewer.name] || 0) + (ev.coins || 0);
+    // depth: gifts charge glow, earn XP, drop golden lotuses
+    if (tier === 'large') { awardXP(ev.viewer, 20); addGlow(14); }
+    else if (tier === 'medium') { awardXP(ev.viewer, 8); addGlow(10); }
+    else { awardXP(ev.viewer, 5); addGlow(6); }
+    D.giftsSeen++;
+    if (D.giftsSeen % 5 === 0 && D.goldenPending < 3) {
+      D.goldenPending++;
+      feed.push({ viewer: null, text: '🪷 Every 5th gift blooms a GOLDEN LOTUS — first LOTUS takes it (front row + shield).' });
+    }
+    checkKindle();
+    renderDepth();
     if (tier === 'small') {
       state.incense++;
       smoke();
@@ -411,6 +692,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
     if (!state.cooldowns.check('share:' + ev.viewer.name, 10000)) return;
     state.totalShares++;
     ensureFigure(ev);
+    awardXP(ev.viewer, 3); addGlow(D.mode === 'dawn' ? 10 : 5); // depth: shares charge glow (DAWN doubles)
     state.lanterns++;
     fxSpan('tb-rise', '🏮', 18 + Math.random() * 64, 78, 64);
     addDevotion(1);
@@ -422,6 +704,7 @@ release:function(id){if(id&&api())api().release(id);}};})();
   TikLive.on('follow', function (ev) {
     state.totalFollows++;
     ensureFigure(ev, 'front');
+    awardXP(ev.viewer, 5); addGlow(D.mode === 'dawn' ? 10 : 5); // depth: follows charge glow (DAWN doubles)
     addDevotion(1);
     feed.push({ viewer: ev.viewer, text: '➕ joined the front row — welcome. 🙏' });
     setMoment('🧎 ' + ev.viewer.name + ' takes a front-row place. Welcome!');
@@ -829,11 +1112,34 @@ release:function(id){if(id&&api())api().release(id);}};})();
         }),
         totalLikes: state.totalLikes, totalGifts: state.totalGifts,
         totalComments: state.totalComments, totalShares: state.totalShares,
-        totalFollows: state.totalFollows, totalJoins: state.totalJoins
+        totalFollows: state.totalFollows, totalJoins: state.totalJoins,
+        roundRemainingMs: Math.max(0, state.roundEndsAt - Date.now()),
+        frontNames: state.figureOrder.filter(function (n) { return state.figures[n].front; }),
+        roundGifts: Object.assign({}, state.roundGifts),
+        glow: D.glow, glowClaims: D.glowClaims, overflows: D.overflows,
+        dawnVotes: D.dawnVotes, duskVotes: D.duskVotes, mode: D.mode,
+        modeRemainingMs: D.mode ? Math.max(0, D.modeUntil - Date.now()) : 0,
+        hazards: D.hazards, hazardActive: Date.now() < D.hazardUntil,
+        shelter: D.shelter ? D.shelter.count : null,
+        shelterWins: D.shelterWins, hazardWins: D.hazardWins,
+        hazardInMs: Math.max(0, D.nextHazardAt - Date.now()),
+        topGustCaller: (function () { var t = topOf(D.gustCallers, false);
+          return t ? { name: t.name, count: t.v } : null; })(),
+        snuffed: D.snuffed,
+        kindle: D.kindle ? D.kindle.count : null, kindleTarget: D.kindleTarget,
+        kindleWins: D.kindleWins, kindleUsed: D.kindleUsed,
+        goldenPending: D.goldenPending, lotusClaims: D.lotusClaims,
+        giftsSeen: D.giftsSeen, shield: D.shield,
+        shieldedPenalties: D.shieldedPenalties,
+        crew: (function () { var o = {}; for (var n in D.crew)
+          o[n] = { xp: D.crew[n].xp, rank: D.crew[n].rank }; return o; })(),
+        topCrew: (function () { var t = topOf(D.crew, true);
+          return t ? { name: t.name, xp: t.v, rank: t.rank } : null; })()
       };
     },
     reset: function () {
       state = freshState();
+      resetDepthAll();
       SETTINGS.ambientWorshippers.forEach(function (name) {
         ensureFigure({ viewer: { name: name, photoUrl: '' }, bot: true });
       });

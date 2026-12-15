@@ -29,6 +29,38 @@ No lose condition — it is a party/ambience game.
   wristband, +3% hype, +10 contribution points.
 - **Join** — walks into the crowd at the back (cosmetic).
 
+### Depth mechanics (exact-match words; `solo please` stays a normal comment)
+
+- **🎸 Amp charge / `SOLO`** — `SOLO` (+6, 5s per-viewer, joins the
+  crowd), normal comments (+3, 5s per-viewer), likes (+1 per 20, cap
+  +10), gifts (+6/+10/+14 by tier) and share/follow (+5) charge the amp.
+  At **60–99**, `SOLO` unleashes the guitar solo: **+8% hype, +15
+  contribution points, caller spotlit** for 6s. At **100 unspent** the
+  amps **FEEDBACK**: −6% hype (unless shielded).
+- **🕯️ `BALLAD` vs 📣 `ANTHEM` vote** — first to 3 distinct voters
+  (switchable) sets the vibe for 45s: BALLAD = share/follow **+5 bonus
+  points**; ANTHEM = gifts **+10 bonus points**.
+- **🌧️ Rain shower / `UMBRELLA` x3** — a shower sweeps in periodically
+  (~50s, then every ~60s) or when chat spots `RAIN` (3+ real fans,
+  20s cooldown). Three distinct `UMBRELLA` in 8s cover the crowd
+  (**+10 amp**); uncountered it costs **−6% hype and douses every
+  phone light** (unless shielded).
+- **🙌 `LIFT` x3 comeback** — once 6+ real fans stand, three distinct
+  `LIFT` lift the back 3 real fans to the front row with glowing
+  wristbands (**+4% hype**), once per set (re-arms each new set).
+- **✨ Golden pick / `PICK`** — every 5th gift the guitarist flicks a
+  golden pick into the crowd (max 3 pending); first `PICK` catches it:
+  front row + wristband + spotlight + a **shield** that absorbs the
+  next feedback or rain penalty.
+- **🏆 Pit Crew XP ranks** — comments +1, votes +2, share +3,
+  follow/umbrella +5, gifts +5/+8/+20, solo/lift +10, pick +15.
+  Ranks at 10/25/50/100 XP: Lightstick Regular → Front-Row Faithful →
+  Crowd-Surf Captain → Legend of the Pit. Persisted in localStorage
+  (`057-live-concert-pit-crew`); reset clears them.
+
+All of it lives in one 48px strip between the header and the venue
+(venue height unchanged at 1006px).
+
 ## The loop
 
 Song plays (fans jump in sync, hype moves, crowd surfs fire from the
@@ -74,6 +106,7 @@ streamer); the engine's synth covers pops, pyro thuds and fanfares.
 
 ```bash
 bash tests/run-all.sh 057-live-concert
+node tests/depth-057.mjs   # depth-mechanics proof + screenshots
 ```
 
 Or open `http://127.0.0.1:8901/games/057-live-concert/?sim=1` and use

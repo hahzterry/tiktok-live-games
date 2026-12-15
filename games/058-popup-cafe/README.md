@@ -141,3 +141,41 @@ hearts and backflip tricks. Growth stages visibly redecorate the room
 neon paw). No external assets, works fully offline. Gentle café music
 is left to the streamer's own audio; the engine synth covers the
 counter bell, serve chime and purrs.
+
+## Depth pass (2026-12-15)
+
+One compact 48px depth strip between header and café scene (scene
+906px, unchanged). Depth words are exact-match only (`steam please`
+stays a normal comment); STEAM and GOLDEN seat the viewer, the
+vote/hazard/refill words are chat-crew actions.
+
+- **♨️ STEAM meter** — `STEAM` works the milk wand (+6 steam, 5s
+  per-viewer, seats you); normal comments (+3, 5s per-viewer), likes
+  (+1 per 20, cap +10), gifts (+6/+10/+14 by tier), shares and follows
+  (+5) also charge it. At **60–99**, `STEAM` froths the milk: cozy
+  +10, rating +0.1, and the caller's latte jumps the rail as a
+  priority order. At **100 unspent** the kettle **boils over**: cozy
+  −12, rating −0.2.
+- **☀️ SUNNY vs 😴 NAP vote** — first to 3 distinct voters (switchable,
+  duplicate votes ignored) sets the café mood for 45s. SUNNY: counter
+  25% faster and +$2 tip on every serve. NAP: order patience +30s and
+  cozy decay paused.
+- **🐶 Stray dog** — a dog noses the door every ~50s once 3+ real
+  customers are seated (or chat spots it with `DOG`, 20s cooldown).
+  `SHOO` ×3 distinct viewers in 8s sends it off (+10 steam); expiry
+  scatters the cats (cozy −10, rating −0.2).
+- **☕ REFILL comeback** — once 4+ orders crowd the ticket rail,
+  `REFILL` ×3 distinct viewers tops everyone up: every waiting
+  order's patience refreshes and cozy +8. Re-arms when the rail
+  drains under 2 orders.
+- **🏆 GOLDEN saucer** — every 5 gifts sets one out (max 3 pending);
+  first `GOLDEN` claims it: front table, cat on lap, cozy +5, and a
+  shield that absorbs the next boil-over or dog penalty.
+- **🏆 Café Regular XP** — comments +1, votes +2, SHOO +5, STEAM froth
+  and REFILL +10, GOLDEN +15, gifts +5/+8/+20, share +3, follow +5.
+  Ranks Guest → Regular (10) → Cat Friend (25) → Barista (50) → Café
+  Legend (100), persisted in localStorage
+  (`058-popup-cafe-regulars`), cleared on reset.
+
+Proof: `node tests/depth-058.mjs`, screenshots
+`tests/screenshots/depth/058-*.png`.
