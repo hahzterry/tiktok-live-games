@@ -31,6 +31,7 @@ try{
   await p.fill('#channel','https://www.tiktok.com/@example.live/live');
   await p.click('#connect');
   await p.waitForFunction(()=>document.querySelector('#roomStatus').textContent.includes('@example.live'));
+  await p.waitForFunction(()=>document.querySelector('#stage').contentWindow.location.search.includes('studioRoom=live-example.live'));
   assert.equal(app.live.handle,'example.live');
   const games=await p.evaluate(()=>window.TL_CATALOGUE);
   let count=0;
@@ -38,7 +39,12 @@ try{
     if(process.argv[2] && !process.argv.slice(2).includes(String(num)))continue;
     g=slug;
     try{
-      await p.evaluate(id=>window.__tlPanel.loadGame(id),slug);
+      // Selecting the running game again would reload it. A readiness check
+      // could then see the outgoing document during the switch.
+      if(await p.evaluate(id=>window.__tlPanel.current()?.slug!==id,slug)){
+        await p.evaluate(id=>window.__tlPanel.loadGame(id),slug);
+        await p.click('#confirmButton');
+      }
       await ready(slug);
       const state=()=>p.evaluate(()=>JSON.stringify(document.querySelector('#stage').contentWindow.__tiklive.state()));
       const before=await state();

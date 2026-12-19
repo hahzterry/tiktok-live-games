@@ -31,6 +31,7 @@
     var t = tl(), p = pub(), out = { gameId: p ? p.gameId : null, version: t ? t.version : null };
     try { out.config = t ? t.config.get() : null; } catch (e) { out.config = null; }
     try { out.paused = t ? t.host.isPaused() : null; } catch (e) { out.paused = null; }
+    try { out.muted = t.audio.isMuted(); } catch (e) { out.muted = null; }
     try { out.multiplier = t ? t.multiplier() : null; } catch (e) { out.multiplier = null; }
     try { out.tts = t && t.tts ? t.tts.isEnabled() : null; } catch (e) { out.tts = null; }
     try { out.connected = t ? t.isConnected() : null; } catch (e) { out.connected = null; }
@@ -74,6 +75,11 @@
     },
     pause: function () { return tl().host.pause(); },
     resume: function () { return tl().host.resume(); },
+    mute: function (pl) {
+      var audio = tl().audio;
+      audio.setMuted(!!pl.on);
+      return audio.isMuted();
+    },
     multiplier: function (pl) { return tl().host.multiplier(pl && pl.value); },
     tts: function (pl) {
       var on = !!(pl && pl.on);

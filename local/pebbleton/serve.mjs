@@ -5,18 +5,17 @@ import {execFile} from 'node:child_process';
 import {join} from 'node:path';
 import {WebSocketServer} from 'ws';
 import {Live} from './live.js';
-import {Announcer,getRouterKey,getSpeechKey} from './voice.mjs';
+import {getRouterKey,getSpeechKey} from './voice.mjs';
 import {Voices} from './audio.mjs';
 import {Clerk,clean} from './host.mjs';
 import {command} from '../../engine/town-commands.js';
-import {spokenRule} from '../../engine/ordinance.js';
-import {applicant} from './reader.mjs';
+import {hearing} from './hearing.mjs';
 
 const port=Number(process.env.PEBBLE_PORT||8767);
 const home=port===8767&&process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'Pebbleton'):null;
 const config=home&&join(home,'controls.json');
 const settings={voice:true,practice:false,host:true,comments:true,routerChat:true,fishAudio:true,fallback:false,
-  joins:true,gifts:true,likes:true,speed:1.15,gap:1.6};
+  joins:true,gifts:true,likes:true,speed:1.30,gap:1.2};
 function set(data){
   for(const k of Object.keys(settings)){
     const v=data?.[k];
@@ -32,7 +31,7 @@ const voices=new Voices(key,kyla,home),clerk=new Clerk(key);
 await voices.load();
 const base='http://127.0.0.1:'+port, game='/games/121-pebbleton/';
 const okHost=h=>h==='127.0.0.1:'+port||h==='localhost:'+port;
-const mime={html:'text/html',css:'text/css',js:'text/javascript',woff2:'font/woff2',png:'image/png'};
+const mime={html:'text/html',css:'text/css',js:'text/javascript',woff2:'font/woff2',png:'image/png',webp:'image/webp'};
 const server=createServer(async(req,res)=>{
   if(!okHost(req.headers.host))return res.writeHead(403).end();
   const path=req.url.split('?')[0];
@@ -57,56 +56,18 @@ function publish(type,data,studio=true){
   for(const p of sockets.clients)if(p.studio===studio&&p.bufferedAmount<240000)send(p,type,data);
 }
 let owner,frame,sequence=0,savedAt=0,played=0,quiet=0,previewAt=0,lastProvider='',lastVerdict='';
-const pending=new Map(),seen=new Set(),reviews=new Set();
+const pending=new Map(),seen=new Set();
 const isReady=()=>!!(key&&settings.fishAudio||kyla||process.platform==='win32');
 const onAir=()=>settings.voice&&owner&&!owner.blocked&&isReady()&&(live.status==='Live'||live.status==='Local'&&settings.practice);
-const speaker=new Announcer(async(text,item,signal)=>{
-  if(item.kind==='read'){
-    try{item.line=text;item.source='Applicant · David';return await applicant(text,signal)}
-    catch{signal.throwIfAborted();item.pitch=true}
-  }
-  if(item.idle)text=await clerk.idle(frame?.stats||{},settings.routerChat,signal);
-  return voices.render(text,item,signal,settings);
-},clip=>{
-  const item=speaker.current;
-  lastProvider=item.source;
-  send(owner,'speech',{...clip,line:item.line,turn:item.turn,pitch:item.pitch,kind:item.kind||'host',speed:item.kind==='read'?(item.pitch?1.2:1.05):item.idle?Math.min(settings.speed,1.13):Math.min(1.55,settings.speed+clip.boost)});
-});
-function pause(ms=2000){
-  quiet=Math.max(quiet,Date.now()+ms);
-  if(speaker.interruptIdle())send(owner,'silence');
-}
+const desk=hearing({clerk,voices,settings,enabled:onAir,send:(type,data)=>{
+  if(type==='ruling')lastVerdict=data.line;
+  send(owner,type,data);
+},stats:()=>frame?.stats,onLine:item=>lastProvider=item.source,
+  quiet:ms=>quiet=Math.max(quiet,Date.now()+ms)});
+const {speaker,announce,pause}=desk;
 function clear(room=false){
-  speaker.clear(room);clerk.reset();quiet=Date.now()+2300;
-  send(owner,'silence');
-  if(room){played=0;lastProvider='';lastVerdict='';reviews.clear()}
-}
-function announce(data){
-  if(!data||!['read','verdict','storm','coffee','filed'].includes(data.kind))return;
-  const kind=data.kind,id=data.id;
-  const tag=kind+'-'+id;
-  if(reviews.has(tag))return;
-  reviews.add(tag);if(reviews.size>1000)reviews.delete(reviews.values().next().value);
-  pause(2200);
-  if(!onAir())return;
-  if(kind==='storm'||kind==='coffee'||kind==='filed'){
-    speaker.enqueue(kind==='storm'?'Paperwork everywhere! Three different people type file, quick!':
-      kind==='filed'?'Desk cleared! You saved my coffee.':'Coffee time! My approval odds just went up!',2,{kind});
-    return;
-  }
-  if(!settings.comments)return;
-  if(kind==='read'){
-    const rule=clean(spokenRule(data.rule),92);
-    if(!rule||command(rule))return;
-    clerk.prepare(id,rule,settings.routerChat);
-    speaker.beginHearing();send(owner,'silence');
-    speaker.enqueue(rule,4,{kind,turn:id});
-  }else if(['approved','denied','jail','visitor','hold'].includes(data.result)){
-    lastVerdict=clerk.verdict(id,data.result,data.gold,Number(data.yes),Number(data.no));
-    speaker.beginHearing();send(owner,'silence');
-    send(owner,'ruling',{turn:id,line:lastVerdict});
-    speaker.enqueue(lastVerdict,4,{kind,turn:id});
-  }
+  desk.clear(room);quiet=Date.now()+2300;
+  if(room){played=0;lastProvider='';lastVerdict=''}
 }
 function interact(e){
   if(e.type==='comment'){
@@ -120,6 +81,11 @@ function interact(e){
     speaker.ingest(e,settings,!!onAir());
   }
   const seq=++sequence;
+  if(pending.size>=1200){
+    const old=Array.from(pending).find(([,item])=>item.type!=='gift');
+    if(!old&&e.type!=='gift')return;
+    pending.delete(old?.[0]??pending.keys().next().value);
+  }
   pending.set(seq,e);
   send(owner,'event',{seq,e});publish('activity',e);
 }
@@ -132,7 +98,7 @@ const live=new Live(e=>{
 function status(){
   return {status:live.status,error:live.error||'',handle:live.handle,settings,playing:!!owner,ready:isReady(),
     router:!!key,kyla:!!kyla,windows:process.platform==='win32',queue:speaker.count,played,line:speaker.current?.line||'',provider:lastProvider,
-    voiceError:owner?.blocked?'Click once inside the game window to enable audio.':speaker.error,paused:Date.now()<voices.retry,chatPaused:Date.now()<clerk.retry,aiLines:clerk.fresh,
+    voiceError:owner?.blocked?'Click once inside the game window to enable audio.':speaker.error,paused:Date.now()<voices.retry,chatPaused:Date.now()<clerk.retry,aiLines:clerk.fresh,roles:clerk.used,
     stats:frame?.stats||null};
 }
 let prior='';
@@ -190,7 +156,7 @@ sockets.on('connection',(p,r)=>{
       else if(type==='spoken' && speaker.current && data?.id===speaker.current.id){
         if(!data.failed&&!data.skipped){played++;if(speaker.current.idle)voices.note(speaker.current.line)}
         quiet=Date.now()+settings.gap*1000;
-        speaker.done(data.id,data.failed?'Click inside the game once to enable audio.':'');
+        speaker.done(data.id,data.failed?'Voice clip skipped.':'');
       }
       return;
     }

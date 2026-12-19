@@ -8,10 +8,15 @@
 <link rel="stylesheet" href="../../engine/tiklive.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="fair.css">
+<link rel="stylesheet" href="cinema.css">
+<link rel="stylesheet" href="mystery.css">
+<link rel="stylesheet" href="gazette.css">
+<link rel="preload" href="desk.webp" as="image">
+<link rel="preload" href="office.webp" as="image">
 </head>
 <body>
 <main id="stage">
-  <div id="camera"><canvas id="pb-canvas" width="1080" height="1920"></canvas></div>
+  <div id="camera"><div id="plate"></div><canvas id="pb-canvas" width="1080" height="1920"></canvas></div>
   <img class="logo" src="logo.png" alt="Pebbleton">
   <div class="meters">
     <div class="meter"><i class="people"></i>Waiting <b id="pb-queue-n">0</b></div>
@@ -19,6 +24,15 @@
     <div class="meter"><i class="ribbon">★</i>Citizens <b id="pb-citizens">0</b></div>
   </div>
   <section id="idle"><div><span>★</span> IN THIS TOWN… <span>★</span></div><p id="idle-rule">Every dog gets a day off</p></section>
+  <section id="gazette" hidden aria-label="The Pebbleton Post">
+    <div id="paperPanel">
+      <header><span>THE PEBBLETON POST</span><span id="paperStars" aria-hidden="true"><i></i><i></i><i></i></span><small id="issue"></small></header>
+      <strong id="headline"></strong>
+      <div id="pressVotes"><button id="keep" type="button"></button><button id="scrap" type="button"></button></div>
+      <div id="paperResult" hidden></div>
+    </div>
+    <canvas width="286" height="355" id="postie"></canvas>
+  </section>
   <section id="pb-form" class="pass hidden">
     <header><span>Town entry pass</span><b id="pb-form-no"></b></header>
     <div class="fields"><div><div id="pb-form-face"></div><small id="visits"></small></div>
@@ -37,6 +51,11 @@
   <div id="caption">What’s the one law this town needs? Give me your best idea!</div></section>
   <div id="poll" hidden><b>YES <em id="yes">0</em></b><span id="review">Vote in chat</span><b>NO <em id="no">0</em></b></div>
   <div id="prompt">Comment your town rule!</div>
+  <div id="jury" hidden><i></i></div>
+  <div id="bench" hidden><span>PEBBLETON</span>OFFICE OF TOWN RECORDS</div>
+  <canvas id="press" hidden width="1080" height="1140"></canvas>
+  <div id="parade" hidden><div id="ribbonText"></div><div id="paradeGoal"></div>
+    <div id="lanterns"><i></i><i></i><i></i></div></div>
   <section id="campaign" aria-label="Town mayor vote">
     <div class="campaign-box">
       <div class="split"><span id="split-left"></span></div>
@@ -51,6 +70,21 @@
   </section>
   <div class="bulletin"><span id="ink-wrap">Ink <b id="ink">0</b></span><b id="hint">Likes fill the coffee cup</b></div>
   <div id="mode" hidden></div>
+  <section id="mystery" hidden aria-label="The night watch">
+    <canvas width="1080" height="1410" id="lineup"></canvas>
+    <div id="caseNumber"></div>
+    <div id="caseTitle"></div>
+    <div id="timebar"><i></i></div>
+    <div id="suspects"></div>
+    <div id="evidence"><div><small>CLUE ONE</small><b></b></div><div><small>CLUE TWO</small><b></b></div></div>
+    <div id="caseCard">
+      <span id="caseTime"></span>
+      <strong id="caseAction"></strong>
+      <div id="caseHint"></div>
+    </div>
+    <div id="caseTip"></div>
+    <button id="replayCase" hidden>New case</button>
+  </section>
   <button type="button" id="unlock" hidden>Click to enable live audio</button>
   <div hidden>
     <b id="pb-approved"></b><b id="pb-denied"></b><div id="pb-mood"><b id="pb-mood-secs"></b></div>

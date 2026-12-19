@@ -1219,6 +1219,7 @@
   };
   var audio = {
     say: say,
+    note: tone, // Frequency, duration, waveform, gain and start delay for game-specific cues.
     beep: function (freq, dur) { tone(freq || 660, dur || 120, 'sine', 0.06); },
     pop: function () { tone(520, 90, 'triangle', 0.08); tone(780, 110, 'triangle', 0.06, 60); },
     thud: function () { tone(120, 160, 'sine', 0.12); },
@@ -1820,7 +1821,7 @@
     var p4 = document.createElement('link');
     p4.rel = 'stylesheet'; p4.href = '../../engine/pass4.css';
     document.head.appendChild(p4);
-    if (!document.documentElement.matches('[data-reef-live],[data-town-live]')) {
+    if (!document.documentElement.matches('[data-reef-live],[data-town-live],[data-manor]')) {
       var challenges = document.createElement('script');
       challenges.src = '../../engine/shows.js';
       document.head.appendChild(challenges);
@@ -1828,7 +1829,7 @@
     // Pass-11 features UI (legend/MVP strip/host panel): stylesheet then
     // script, after pass4 so it can override. Async by nature — the UI
     // self-initialises against window.TikLive when it executes.
-    if (!document.querySelector('[data-reef-live],[data-town-hud],[data-arena],meta[name="reef-hud"]')) {
+    if (!document.querySelector('[data-reef-live],[data-town-hud],[data-arena],[data-manor],meta[name="reef-hud"]')) {
       var fuiCss = document.createElement('link');
       fuiCss.rel = 'stylesheet'; fuiCss.href = '../../engine/features-ui.css';
       document.head.appendChild(fuiCss);

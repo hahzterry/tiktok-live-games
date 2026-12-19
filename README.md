@@ -10,6 +10,7 @@ Play a portrait game in your browser. Send a test comment, drop 100 likes, or tr
 
 | Demo | Your first move |
 | --- | --- |
+| [Midnight Manor](games/046-midnight-manor/README.md) | Hide in door `1`, `2` or `3`. Tap for a clue and type `SAVE` to rescue a ghost. Local Studio includes an optional AI host. |
 | [Pebbleton](https://instafire.github.io/tiktok-live-games/?play=121) | Propose a law to Officer Stamps. Vote `DUCK` or `CAT` to elect a mascot. |
 | [Reef Rush](https://instafire.github.io/tiktok-live-games/?play=111) | Type `FISH` to join, send 100 likes to feed the tank, then try `COLOR rainbow`. |
 | [Mya’s Ice Cream Cart](https://instafire.github.io/tiktok-live-games/?play=119) | Order `mango` and share to start a combo. |

@@ -1,153 +1,52 @@
-# Midnight Manor — TikTok LIVE Game
+# Midnight Manor
 
-A haunted-manor survival game: the chat's survivors light the
-Great Lamps and escape before the Night Warden catches them all.
+Pick a door before the Warden pounces. If half the ghosts escape or get rescued, the room earns a key. Take three keys in five hunts to win the night.
 
-## How to play (viewers)
+### Start a show
 
-- **💬 Any comment** — joins you as a survivor in the manor hall
-  on your first comment, with your name and photo. Further
-  comments cheer (3-second per-viewer cooldown). If the streamer
-  sets a `joinWord` (e.g. `JOIN` or `ME`), only comments with that
-  word join you.
-- **❤️ Likes** — 10 likes = +1% of the current lamp (batched, so
-  floods land as one tick), with a visible spark burst every 50
-  likes.
-- **🎁 Small gift** — +5% lamp.
-- **🎁 Medium gift** — +15% lamp and a speed boost for every
-  survivor (10 s; boosted survivors dodge the Warden's catch).
-- **🎁 Large gift** — instantly lights one Great Lamp.
-- **🔁 Share** — +10% move speed for 10 s for your survivor
-  (max one active boost; you dodge a catch while boosted).
-- **➕ Follow** — you spawn holding a lit candle and start ahead:
-  +5% lamp the moment you arrive.
-- **Join (room entry)** — your ghostly face appears at a manor
-  window (cosmetic only).
+1. Follow the [Studio setup](../../local/studio/README.md), then open [game 046 in the local dashboard](http://127.0.0.1:8768/#046-midnight-manor). Select **Demo** to see a practice crowd. If a studio is already open, select 046 there.
+2. Add [the game output](http://127.0.0.1:8768/play) to OBS as a 1080 × 1920 browser source with audio. Keep the control panel private. Open the output before connecting since a handoff restarts the hunt.
+3. Start a public TikTok LIVE, enter the channel in the panel, and select **Connect**. For a voiced game, select **Enable AI host** after connecting. The button also works in practice. It consumes provider credits where applicable.
+4. Pin a simple introduction like “Hide behind 1, 2 or 3! Tap for a clue. Type SAVE when the cat strikes.”
 
-### Depth systems (exact-word chat commands)
+You can also [play on this computer](http://127.0.0.1:8768/games/046-midnight-manor/) without broadcasting. Tap a door or use keys 1–3. To play the original game, open [Classic](classic.html) and see the [lamp rules](Classic.md).
 
-- **🌙 MOONLIGHT / `FLARE`** — comments (+3, 5 s per viewer), likes
-  (+1 per 10), gifts (+8/+12/+18), shares and follows charge the
-  moonlight meter. At 60–99, `FLARE` spends it: +10% lamp and the
-  Warden is blinded (next catch delayed). Hitting 100 unspent is a
-  **BLACKOUT**: −8% lamp and the Warden hastens.
-- **🐌 `SNEAK` / 🔥 `BLAZE` vote** — first to 3 (switchable) sets
-  the pace for 45 s: SNEAK slows catches ×1.5 but halves lamp
-  gains; BLAZE multiplies lamp gains ×1.5 but catches come ×0.65.
-- **🦇 `BATS` / `HUSH`** — a bat swarm strikes periodically (and
-  can be chat-summoned with `BATS`, 16 s cooldown, round only).
-  `HUSH` ×3 distinct viewers scatters it (+5% lamp); if it expires
-  (12 s) a lamp dims −10% and the Warden hastens.
-- **🕯️ `REVIVE` comeback** — once per round, when a survivor is
-  caught or the lamps slump 8%+ below their peak, `REVIVE` ×3
-  distinct viewers returns a caught survivor (+5% lamp) or relights
-  the lamps (+10%).
-- **🔑 `KEY`** — every 5th gift drops a Golden Key; first `KEY`
-  claims +8% lamp and +10 s on the round clock.
-- **🏆 Lamp Crew XP** — comments, votes, gifts and depth plays earn
-  XP across 5 ranks (Candlebearer → Dawn Keeper), persisted in
-  `localStorage` (`046-midnight-manor-lamp-crew`); reset clears it.
-  Lamp bonuses earned during results bank into the next round.
+### What viewers can do
 
-## The loop
+| In chat | Result |
+| --- | --- |
+| `1`, `2`, `3` | Pick the heart, moon or clover door. Red, blue and green also work. Change your mind until the lock. |
+| `ME` | Choose a random door. |
+| `1 WIZARD`, `2 CROWN`, `3 RANGER` | Add a costume to any door number. Your ghost keeps it when you switch doors during the hunt. |
+| `LOCK 2` | Commit before the clue. Escape unaided for three stars. A normal escape or a rescue earns one. |
+| `SCORE` | See this night’s stars and your best survival streak for the session. |
+| `BOO` | Send bats flying and add 10 light once each hunt. The third distinct player hiding adds 20 light. |
+| Likes | Each like adds one light. The first 100 reveal a safe door. Each further 100 grants a rescue charm. |
+| Share or follow | Add 25 light once per viewer per action each hunt. |
+| Gifts | Small gifts rescue one ghost, medium gifts rescue three, and large gifts save the room. Charms can protect the current hunt or free ghosts after a reveal. |
+| `SAVE` or `SAVE Luna` | Free a ghost, even yourself, during the eight-second rescue window. One rescue command per viewer. |
+| Ask a question | With the host enabled, Nell can answer filtered chat while the room plays. |
 
-Lobby (viewers join, 3 s in the test default; 30 s on a real
-stream) → the round starts once at least one survivor is in →
-survivors light 3–5 Great Lamps (3 in the test default) through
-likes and gifts while the Night Warden patrols → all lamps lit,
-the escape door opens and the survivors escape (win) → results
-screen showing survivors vs caught → next round (caught survivors
-return, lamps reset).
+Each hunt gives viewers 22 seconds to hide, followed by a short lock and reveal, then eight seconds for rescues. A new pick after the lock queues for the next hunt. The round control can set a hiding time between 12 and 90 seconds. Results name the night’s top star earner. The three unnamed house ghosts in the empty room never add players, points or keys.
 
-**Lose conditions:** the Warden catches every survivor, or the
-round timer expires with lamps unlit (60 s in the test default;
-3–5 minutes on a real stream). The Warden's catch rate scales up
-as lamps light (catch interval × (1 − 0.12 × lamps lit)), so late
-rounds stay tense.
+The Warden uses earlier door counts to weight his next hunt and never checks the same door three times in a row. The target is set before the first pick. Popular doors can become risky. Neither a gift nor an AI reply can change the target.
 
-**Tie:** if the last lamp lights at the same moment as the last
-catch, it counts as an escape win — lamp lighting resolves
-immediately, before any catch timer runs, and the win is checked
-before catches every tick.
+### The treasure vault
 
-## Edge cases
+Earn three keys by the end of hunt five to unlock a 23-second memory game. Watch and listen to the three flashes. Send the digits in order in one comment, such as `231` if the moon, clover and heart flashed in that order. Single digits and taps also work. Each viewer has a separate entry. Early guesses wait until the first sequence finishes. After a miss, try again in 1.8 seconds.
 
-- **Empty room** — ambient mode: lamps light slowly on their own
-  (1%/s) while nobody is in, so the scene never looks dead. The
-  round only starts once ≥ 1 survivor joins, and the lobby clock
-  starts when the first survivor arrives.
-- **Sabotage gifts** — off by default (`sabotageEnabled: false`).
-  When the streamer enables them, a gift at or above
-  `sabotageGiftCoins` (2000) dims the current lamp by 10% and
-  summons the Warden closer (next catch comes sooner).
-- **Caught survivors** — removed from the hall and shown on the
-  caught list; they return next round.
-- **Spam** — per-viewer 3 s cheer cooldown and like batching keep
-  floods readable; survivor chips cap at 50 visible with the rest
-  counted as "+N in the hall".
-- **Disconnect** — state freezes and the round resumes on
-  reconnect; it never resets mid-round.
+The lights repeat once after 12 seconds. Fill the replay meter with 50 likes or a gift to hear the melody again sooner. The first correct answer opens the chest and starts a seven-second finale. Everyone who solves earns five stars once. Missing the code still counts as escaping the manor.
 
-## Streamer controls
+Try [the vault by itself](http://127.0.0.1:8768/games/046-midnight-manor/?vault=1) or select **Practice treasure vault** in Studio while disconnected. This resets the practice hunt and runs an unscored bonus. On devices without WebGL 2 the show uses a lightweight version automatically. You can also [force lightweight mode](http://127.0.0.1:8768/games/046-midnight-manor/?quality=lite).
 
-Edit the `SETTINGS` object at the top of `game.js`: number of
-Great Lamps (3–5), lobby / round / results lengths, likes per
-percent and spark-burst size, the gift→lamp mapping, follow candle
-boost, share speed boost, sabotage on/off + threshold, Warden
-catch interval and scaling, join word (`null` = any comment),
-comment cooldown, ambient lamp rate, survivor cap, leaderboard
-size (top 3).
+### Nell, the night clerk
 
-## How to test
+The optional host uses the local Studio server. It reads `OPENROUTER_API_KEY` and `ASSEMBLYAI_API_KEY` from the process environment or the existing Windows user’s encrypted Reef Rush credentials. Keep secrets outside this folder. They stay out of the browser and OBS. The public demo runs the game without those services.
 
-```bash
-bash tests/run-all.sh 046-midnight-manor
-```
+OpenRouter’s free chat router receives filtered viewer questions and a limited summary of the hunt. AssemblyAI voices approved lines using Kyla, including short filtered player names on personal replies. Commands bypass the language model. Automated filtering can miss things. Use **Stop AI host** for manual commentary. Switching games or channels turns the host off. Avoid capturing audio twice.
 
-Depth proof: `node tests/depth-046.mjs` (35 checks, screenshots in
-`tests/screenshots/depth/046-*.png`).
+Nell chooses one optional bonus per hunt. **Ember** raises BOO to 25 light. **Glow** adds 30 light. **Echo** frees two ghosts per SAVE. Local code enforces the rules. If a service is unavailable, the game can continue with scripted responses, captions and browser speech where supported. The dashboard shows the current provider status. When OBS blocks audio, try **Open output** in Chrome with audio allowed and capture that window instead.
 
-Or open `http://127.0.0.1:8901/games/046-midnight-manor/?sim=1` and
-use the simulator panel.
+### Checks
 
-## Test sequence (`tests/sequences/046-midnight-manor.json`)
-
-Covers: three viewers joining as survivors by comment (including
-a `join` word), likes (100 → +10% lamp), small / medium / large
-gifts (+5%, +15% + speed, instantly light a lamp), share (speed
-boost for a survivor), follow (candle spawn + lamp boost), a join
-event (ghost face at the window), two more large gifts to light
-the remaining lamps and open the escape door, a survivor cheer,
-and 50 more likes for the spark burst. The harness sees all three
-lamps lit, the door open, and the escape result.
-
-## Judgment calls
-
-- **Test defaults are faster than a real stream** so the harness
-  can see a round end: lobby 3 s (real 30 s), round 60 s (real
-  3–5 min), results 8 s (real 15 s), 3 lamps (real 3–5), Warden
-  catch every 9 s (real 20 s, scaling with lamps lit).
-- **Any-comment join is the default** (`joinWord: null`); the
-  join-keyword alternative is one setting away.
-- **Follow "starts ahead"** is implemented as a lit candle badge
-  plus +5% lamp progress on arrival.
-- **Speed boosts matter**: a boosted survivor (share or medium
-  gift) dodges the Warden's catch, so the boost is a real
-  mechanic, not just a badge.
-
-## Deviation from the prompt
-
-The prompt recommends Unity/Godot for a stylised-realistic 3D
-manor. This build is a **full canvas scene** (original art, no
-external assets, works fully offline): a gothic hall with stone
-walls, arched moon windows (ghost faces of joining viewers appear
-in them), banners, cobwebs, checkered floor and rug, mist and bats.
-The Great Lamps hang as chained lanterns whose candle flames and
-glow grow with progress; the escape door is chained and padlocked
-until it swings open onto dawn light rays. Survivors are detailed
-characters (varied hair/outfits/scarves, scared/happy/excited
-expressions, candle holders for followers, speed lines when
-boosted, cheer speech bubbles, caught survivors as framed ghosts),
-and the Night Warden looms at right — high collar, cape, cravat,
-medallion, claw hands, lantern, red eyes and fangs — lunging on
-catches and recoiling in shock when the survivors escape.
+Run `npm test` from `local/studio`. From the repository root with Playwright available, run `node tests/manor.mjs` for simulated Studio and OBS checks and `node tests/depth-046.mjs` for Classic. The [art notes](Art.md) include instructions for building the Blender models and the prompts for the three illustrations.

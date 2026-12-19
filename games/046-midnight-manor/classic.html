@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Midnight Manor — TikTok LIVE Game</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../../engine/tiklive.css">
+<link rel="stylesheet" href="../../engine/scenes.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <div id="mm-header">
+    <div id="mm-title">🌙 MIDNIGHT MANOR 🌙</div>
+    <div id="mm-lamps"></div>
+    <div id="mm-hud">
+      <div class="mm-hud-box"><span class="mm-hud-k">⏱️ ROUND</span><span id="mm-timer" class="mm-hud-v">—</span></div>
+      <div class="mm-hud-box"><span class="mm-hud-k">🚪 ESCAPE DOOR</span><span id="mm-door" class="mm-hud-v">LOCKED</span></div>
+      <div class="mm-hud-box"><span class="mm-hud-k">👥 SURVIVORS</span><span id="mm-survivors" class="mm-hud-v">0</span></div>
+      <div class="mm-hud-box"><span class="mm-hud-k">😱 CAUGHT</span><span id="mm-caught" class="mm-hud-v">0</span></div>
+    </div>
+    <div id="mm-threat-wrap"><span id="mm-threat-k">👁️ WARDEN THREAT</span><div id="mm-threat-bar"><span id="mm-threat-fill"></span></div></div>
+    <div id="mm-status">💬 Comment anything to join as a survivor — light the Great Lamps and escape!</div>
+  </div>
+  <div id="depth-strip"><span class="d-chip" id="d-moon"></span><span class="d-chip" id="d-vote"></span><span class="d-chip" id="d-context"></span><span class="d-chip" id="d-rank"></span></div>
+  <div id="mm-scene">
+    <canvas id="mm-canvas" width="1080" height="960"></canvas>
+    <div id="mm-windows"></div>
+    <div id="mm-warden">🧛</div>
+    <div id="mm-door-big">🚪</div>
+    <div id="mm-hall-title">🕯️ SURVIVORS IN THE HALL</div>
+    <div id="mm-hall"></div>
+    <div id="mm-caught-list"></div>
+    <div id="mm-results" class="hidden">
+      <div id="mm-results-emoji">🚪✨</div>
+      <div id="mm-results-title">ESCAPE!</div>
+      <div id="mm-results-sub"></div>
+    </div>
+    <div id="mm-fx"></div>
+  </div>
+  <div id="mm-mid">
+    <div id="mm-top-title">🏆 TOP LAMP-LIGHTERS</div>
+    <div id="mm-top"></div>
+    <div id="mm-feed"></div>
+  </div>
+  <div id="mm-bottom">
+    <div id="mm-cta">💬 Comment = join survivor &nbsp;•&nbsp; ❤️ 10 likes = +1% lamp &nbsp;•&nbsp; 🎁 Gifts light lamps &nbsp;•&nbsp; 🌙 FLARE at 60 &nbsp;•&nbsp; 🐌 SNEAK / 🔥 BLAZE vote &nbsp;•&nbsp; 🦇 BATS → HUSH x3 &nbsp;•&nbsp; 🔑 KEY every 5 gifts &nbsp;•&nbsp; REVIVE x3</div>
+  </div>
+</div>
+<script src="../../engine/tiklive.js"></script>
+<script src="game.js"></script>
+<script src="pass2.js"></script>
+<script src="../../engine/scene-profiles.js"></script>
+<script src="../../engine/scenes.js"></script>
+<script>window.Mascot3DConfig={species:'ghost',body:'#e8e6ff',belly:'#ffffff',accent:'#8b5cf6',hat:'halo',prop:'star',side:'left',size:0.38,bottom:0.2};</script>
+<script type="module" src="../../engine/mascot3d.js"></script>
+</body>
+</html>

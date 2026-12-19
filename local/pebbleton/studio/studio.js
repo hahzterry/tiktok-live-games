@@ -22,7 +22,8 @@ function render(d){
  $('hint').textContent=!local?'Practice is disabled while connected.':d.playing?'Use a different name to add a second player.':'Open the game to start a practice round.';
  for(const id of ['queue','people','gifts'])$(id).textContent=s[id]||0;
  $('name').textContent=s.name||'No applicant yet';
- $('current').textContent=s.rule?'“'+s.rule+'” · '+(s.verdict||s.phase)+' · '+s.yes+' yes, '+s.no+' no':'A viewer’s comment becomes a town rule.';
+ $('current').textContent=s.phase==='mystery'?'Night Watch · Pick 1, 2 or 3 to solve the case.':
+   s.rule?'“'+s.rule+'” · '+(s.verdict||s.phase)+' · '+s.yes+' yes, '+s.no+' no':'A viewer’s comment becomes a town rule.';
  $('waiting').textContent=s.waiting?.length?'Next up · '+s.waiting.join(', '):'';
  const f=s.fair||{},law=f.law;
  $('term').textContent=(f.joint?'Joint mayors · ':f.mayor?(f.mayor==='duck'?'Mayor Pip':'Mayor Mochi')+' · ':'')+(f.remaining?f.remaining+'s':'Waiting for votes');
@@ -36,7 +37,7 @@ function render(d){
  for(const id of ['gap','speed'])if(document.activeElement!==$(id))$(id).value=o[id];
  $('rate').textContent=$('speed').value+'×';$('wait').textContent=$('gap').value+' s';
  const officer=o.fishAudio&&d.router?'Fish S3 Pro':d.kyla&&(!o.fishAudio||o.fallback)?'Kyla':'Zira';
- $('providers').textContent=d.ready?'Applicant · '+(d.windows?'David':'Pitched voice')+'    /    Officer · '+officer:'No voice keys available';
+ $('providers').textContent=d.ready?'Advocate · '+(!o.fishAudio&&d.kyla?'Audrey':d.windows?'David':'Pitched voice')+'    /    Officer · '+officer:'No voice keys available';
  option('routerChat').disabled=option('fishAudio').disabled=!d.router;
  option('fallback').disabled=!d.kyla||!o.fishAudio;
  $('listen').disabled=!d.ready;

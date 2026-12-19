@@ -1,58 +1,65 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-manor>
 <head>
 <meta charset="utf-8">
-<title>Midnight Manor — TikTok LIVE Game</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midnight Manor · Hide from the Warden</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../../engine/tiklive.css">
-<link rel="stylesheet" href="../../engine/scenes.css">
-<link rel="stylesheet" href="style.css">
+<link rel="preload" href="hall.webp" as="image">
+<link rel="preload" href="doors.webp" as="image">
+<link rel="stylesheet" href="manor.css">
 </head>
 <body>
-<div id="stage">
-  <div id="mm-header">
-    <div id="mm-title">🌙 MIDNIGHT MANOR 🌙</div>
-    <div id="mm-lamps"></div>
-    <div id="mm-hud">
-      <div class="mm-hud-box"><span class="mm-hud-k">⏱️ ROUND</span><span id="mm-timer" class="mm-hud-v">—</span></div>
-      <div class="mm-hud-box"><span class="mm-hud-k">🚪 ESCAPE DOOR</span><span id="mm-door" class="mm-hud-v">LOCKED</span></div>
-      <div class="mm-hud-box"><span class="mm-hud-k">👥 SURVIVORS</span><span id="mm-survivors" class="mm-hud-v">0</span></div>
-      <div class="mm-hud-box"><span class="mm-hud-k">😱 CAUGHT</span><span id="mm-caught" class="mm-hud-v">0</span></div>
+<main id="stage" data-phase="hide">
+  <div id="room">
+    <div class="moonbeams"></div>
+    <div id="treasure" hidden><div id="aura"></div><div id="boxShadow"></div>
+      <div id="liteChest"><div class="stash"><i>★</i></div><div class="cap"></div><div class="lock">◆</div></div>
     </div>
-    <div id="mm-threat-wrap"><span id="mm-threat-k">👁️ WARDEN THREAT</span><div id="mm-threat-bar"><span id="mm-threat-fill"></span></div></div>
-    <div id="mm-status">💬 Comment anything to join as a survivor — light the Great Lamps and escape!</div>
+    <div id="lanes"></div>
+    <div id="hunter"><img src="warden.webp" alt="The Warden, a mischievous ghost cat"><i></i></div>
+    <canvas id="lights" width="1080" height="1920"></canvas>
   </div>
-  <div id="depth-strip"><span class="d-chip" id="d-moon"></span><span class="d-chip" id="d-vote"></span><span class="d-chip" id="d-context"></span><span class="d-chip" id="d-rank"></span></div>
-  <div id="mm-scene">
-    <canvas id="mm-canvas" width="1080" height="960"></canvas>
-    <div id="mm-windows"></div>
-    <div id="mm-warden">🧛</div>
-    <div id="mm-door-big">🚪</div>
-    <div id="mm-hall-title">🕯️ SURVIVORS IN THE HALL</div>
-    <div id="mm-hall"></div>
-    <div id="mm-caught-list"></div>
-    <div id="mm-results" class="hidden">
-      <div id="mm-results-emoji">🚪✨</div>
-      <div id="mm-results-title">ESCAPE!</div>
-      <div id="mm-results-sub"></div>
-    </div>
-    <div id="mm-fx"></div>
-  </div>
-  <div id="mm-mid">
-    <div id="mm-top-title">🏆 TOP LAMP-LIGHTERS</div>
-    <div id="mm-top"></div>
-    <div id="mm-feed"></div>
-  </div>
-  <div id="mm-bottom">
-    <div id="mm-cta">💬 Comment = join survivor &nbsp;•&nbsp; ❤️ 10 likes = +1% lamp &nbsp;•&nbsp; 🎁 Gifts light lamps &nbsp;•&nbsp; 🌙 FLARE at 60 &nbsp;•&nbsp; 🐌 SNEAK / 🔥 BLAZE vote &nbsp;•&nbsp; 🦇 BATS → HUSH x3 &nbsp;•&nbsp; 🔑 KEY every 5 gifts &nbsp;•&nbsp; REVIVE x3</div>
-  </div>
-</div>
+  <header>
+    <div class="chapter"><span id="round">Hunt 1 of 5</span></div>
+    <h1>Midnight Manor</h1>
+  </header>
+  <div id="watch"><div><b id="clock">22</b><small id="beat">HIDE</small></div></div>
+  <div id="keys"><div id="keyRow"></div><small id="keyLabel">0/3 KEYS</small></div>
+  <div id="codeLights" hidden><b></b><b></b><b></b></div>
+  <div id="notice" hidden></div>
+  <section id="instructions" aria-live="polite">
+    <h2 id="action">Type 1, 2 or 3 to hide</h2>
+    <p id="detail">One door opens. Don't let the cat find you!</p>
+  </section>
+  <div id="meter"><span id="meterIcon"></span><div><div id="fuel"><b id="reward">Reveal a safe door</b><b id="points"></b></div><div class="track"><i></i></div></div></div>
+  <aside id="line" hidden></aside>
+  <nav id="localPlay" aria-label="Play without chat" hidden>
+    <button id="boo" type="button">BOO</button>
+    <button id="lock" type="button" aria-pressed="false">Lock pick</button>
+    <button id="save" type="button">SAVE</button>
+    <button id="score" type="button">Score</button>
+  </nav>
+  <button id="help" type="button" aria-label="How to play">?</button>
+  <section id="rulebook" hidden>
+    <h2>Midnight Manor</h2>
+    <p>Type <b>1</b>, <b>2</b> or <b>3</b> before the clock runs out. Your last choice counts. The cat hunts one door. Pick again each hunt.</p>
+    <p>Save half the players to earn a key. Win three keys in five hunts to escape. Our cat remembers popular doors from earlier hunts.</p>
+    <p>Type <b>BOO</b> for 10 light. Likes add light, too. Reach 100 to reveal a safe door. More light charges rescue charms.</p>
+    <p>Type <b>SAVE</b> or <b>SAVE Luna</b> after the reveal to free one ghost. Gifts rescue 1, 3 or a full room. Follows and shares add 25 light each.</p>
+    <p><b>LOCK 2</b> commits you before the clue. Escape unaided for three stars instead of one. <b>SCORE</b> shows your record.</p>
+    <p>Three keys open the bonus vault after hunt five. Watch the numbers light up, then send the three digits in order. Earn five extra stars.</p>
+    <p id="houseHint">Tap a door to play. The unnamed ghosts live here. They don’t count as players.</p>
+    <button id="back" type="button">Back to the hunt</button>
+    <a href="classic.html">Classic lamp game</a>
+    <a href="?vault=1">Practice the vault</a>
+  </section>
+</main>
 <script src="../../engine/tiklive.js"></script>
-<script src="game.js"></script>
-<script src="pass2.js"></script>
-<script src="../../engine/scene-profiles.js"></script>
-<script src="../../engine/scenes.js"></script>
-<script>window.Mascot3DConfig={species:'ghost',body:'#e8e6ff',belly:'#ffffff',accent:'#8b5cf6',hat:'halo',prop:'star',side:'left',size:0.38,bottom:0.2};</script>
-<script type="module" src="../../engine/mascot3d.js"></script>
+<script src="hunt.js"></script>
+<script src="theatre.js"></script>
+<script src="manor.js"></script>
+<script type="module" src="stage3d.js"></script>
 </body>
 </html>

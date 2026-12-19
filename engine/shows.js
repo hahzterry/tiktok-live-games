@@ -47,7 +47,7 @@
 43|NOVA,ORBIT,WARP|Star trail|🌟|Write a word for the galaxy. Vote ORBIT or WARP.
 44|TOWER,GOLD,BRICK|Tower rush|🧱|Add a block with a comment. Vote TOWER or GOLD and BRACE for quakes.
 45|HUNT,LOOT,DIG|Pirate bounty|🗝️|HUNT for treasure or choose LOOT. Try DIG for buried prizes.
-46|SNEAK,BLAZE,FLARE|Moonlight|🦇|Vote SNEAK or BLAZE. Type HUSH when bats arrive.
+46|1,2,3|Ghost hunt|🗝️|Hide behind 1, 2 or 3. BOO adds light. At 100, a safe door glows. SAVE frees a ghost after the cat strikes. Save half for a key. Earn 3 keys in 5 hunts to unlock the memory vault.
 47|JOIN,SHIELD,RALLY|Castle cheers|🏰|Enter with JOIN. Support your team with SHIELD or RALLY.
 48|RESCUE,SABOTAGE,WINGS|Sky parade|🪽|Choose RESCUE or SABOTAGE, then help the group with WINGS.
 49|DRUM,LANTERN,GARLAND|Festival lights|🏮|Vote LANTERN or GARLAND. Try UMBRELLA in the rain.
@@ -122,7 +122,7 @@
 118|DASH,CREEP,CLUCK|Chicken sprint|🐔|Try GO and vote DASH or CREEP. Use HONK at rush hour.
 119|SUNNY,SHADE,CHURN|Sprinkle party|🍦|Order mango or mint, then vote SUNNY or SHADE. Share to sell a scoop.
 120|GENTLE,STRICT,STAMP|License day|🚗|Write a driving rule. Vote GENTLE or STRICT and try RETEST.
-121|DUCK,CAT,ENCORE|Coffee break|☕|Submit a town rule or vote DUCK or CAT. Three voters add 30 coffee.
+121|DUCK,CAT,ENCORE|Coffee break|☕|Comment “In this town…” with a rule. Vote YES or NO. FACT opens the Post. Vote KEEP or SCRAP. Type MYSTERY for a case, then 1, 2 or 3. Gifts or 100 likes start a parade. Three viewers type WAVE for fireworks.
 122|SONG,DANCE,FORTUNE|Star party|⭐|Ask Gigi for a SONG, DANCE or FORTUNE.
 `.trim().split('\n');
   const shows = new Map();
@@ -135,7 +135,10 @@
   const slug=window.__tiklive?.gameId;
   const stage=document.getElementById('stage');
   if(!slug || !stage || new URLSearchParams(location.search).get('classic')==='1')return;
-  const n=Number(slug.slice(0,3)),show=shows.get(n);
+  const n=Number(slug.slice(0,3));
+  const show=n===46&&location.pathname.endsWith('/classic.html')
+    ? {title:'Moonlight',icon:'🦇',words:['SNEAK','BLAZE','FLARE'],cue:'Vote SNEAK or BLAZE. Type HUSH when bats arrive.'}
+    : shows.get(n);
   if(!show)return;
   const panel=document.createElement('aside');
   panel.id='crowdGoal';
