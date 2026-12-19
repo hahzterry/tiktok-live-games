@@ -17,7 +17,7 @@ const mime={html:'text/html',js:'text/javascript',css:'text/css',webp:'image/web
 const local=new Set(['client.js','output.js','studio.css','play.html']);
 const staticFile=/^((gallery|engine|games|tests\/sequences)\/[a-zA-Z0-9./_-]+|panel\.(html|css|js)|index\.html|catalogue\.js)$/;
 const hooks='<link rel="stylesheet" href="/studio.css"><script src="/client.js"></script>';
-export async function start({port=8768,connector=Live,manorServices,townServices}={}) {
+export async function start({port=8768,connector=Live,manorServices,townServices,resumeTown}={}) {
   const base='http://127.0.0.1:'+port;
   const hostOK=h=>h==='127.0.0.1:'+port || h==='localhost:'+port;
   const server=createServer(async(req,res)=>{
@@ -48,6 +48,7 @@ export async function start({port=8768,connector=Live,manorServices,townServices
   const isManor=()=>slug==='046-midnight-manor';
   const isTown=()=>slug==='121-pebbleton';
   const cast=new Town(data=>send(active(),'townLine',data),townServices);
+  let resumeAudio=false;
   let steady=false;
   const host=new Warden(data=>send(active(),'narration',data),manorServices);
   const live=new connector(raw=>session.accept(raw),()=>{});
@@ -86,6 +87,7 @@ export async function start({port=8768,connector=Live,manorServices,townServices
     update(true);
   }
   function room(name) {
+    resumeAudio=false;
     host.clear();
     cast.clear();
     session=new Session();
@@ -144,6 +146,9 @@ export async function start({port=8768,connector=Live,manorServices,townServices
       if(isTown()&&p===panel&&type==='townDemo'&&sceneReady&&!live.handle){
         send(active(),'townLine',{type:'caseDemo'});return;
       }
+      if(isTown()&&p===panel&&type==='townMarket'&&sceneReady&&['CUPS','BAKE'].includes(data)){
+        send(active(),'townLine',{type:'market',data});return;
+      }
       if(isTown()&&p===panel&&type==='townToggle'&&sceneReady){
         cast.enable(data===true);update(true);return;
       }
@@ -165,6 +170,10 @@ export async function start({port=8768,connector=Live,manorServices,townServices
       if(p===active() && type==='ready') {
         if(data?.payload?.gameId!==slug)return;
         sceneReady=true;lastReady=data;
+        if(isTown()&&resumeAudio){
+          resumeAudio=false;
+          cast.enable(true);
+        }
         if(output)send(panel,'reply',data);
         update(true);
         return;
@@ -205,6 +214,14 @@ export async function start({port=8768,connector=Live,manorServices,townServices
     server.once('error',reject);
     server.listen(port,'127.0.0.1',resolve);
   }).catch(error=>{clearInterval(clock);clearInterval(ticker);throw error});
+  // Only an explicit, one-time handover may restart an existing room. A normal
+  // launch stays in practice with all paid speech off.
+  if(resumeTown){
+    slug='121-pebbleton';selected=true;steady=resumeTown.steady===true;
+    if(Number.isFinite(resumeTown.speed))cast.settings.speed=Math.min(1.6,Math.max(1,resumeTown.speed));
+    const handle=channel(resumeTown.handle);
+    if(handle){room(handle);resumeAudio=resumeTown.voices===true}
+  }
   return {base,live,server,close(){for(const p of sockets.clients)p.terminate();server.close()}};
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

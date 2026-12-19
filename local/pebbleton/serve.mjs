@@ -156,7 +156,7 @@ sockets.on('connection',(p,r)=>{
       else if(type==='spoken' && speaker.current && data?.id===speaker.current.id){
         if(!data.failed&&!data.skipped){played++;if(speaker.current.idle)voices.note(speaker.current.line)}
         quiet=Date.now()+settings.gap*1000;
-        speaker.done(data.id,data.failed?'Voice clip skipped.':'');
+        speaker.done(data.id,data.failed?'Voice clip skipped.':'',data.skipped);
       }
       return;
     }

@@ -314,6 +314,17 @@
       $('btnMute').setAttribute('aria-pressed',String(muted));
     }
     $('btnMute').disabled=st.muted==null;
+    if(atTown()){
+      const s=st.state||{},g=s.market,next=s.marketQueued,cool=s.marketCooldown;
+      $('marketStatus').textContent=g?`${g.game==='CUPS'?'Star Shuffle':'Cake Club'} · ${g.players} playing · ${g.remaining}s`:
+        next?`${next} queued`:cool?`Next game in ${cool}s`:'Start a chat game';
+      for(const button of $('marketTools').querySelectorAll('button'))button.disabled=!room?.ready||!!(g||next||cool);
+      $('marketPicks').hidden=!!room?.channel||!g;
+      if(g&&!room?.channel)Array.from($('marketPicks').children).forEach((b,i)=>{
+        b.textContent=(g.game==='CUPS'?['RED','BLUE','GREEN']:['BERRY','STIR','CHOCO'])[i];
+        b.disabled=!['pick','mix'].includes(g.stage);
+      });
+    }
     if(atTown()&&!room?.channel){
       const c=st.state?.mystery,queued=st.state?.caseQueued;
       const btn=$('caseDemo');
@@ -506,7 +517,7 @@
       <div id="voiceSlot"></div>
       <div id="townSettings" hidden>
         <button type="button" class="voiceToggle" id="cast" aria-pressed="false" aria-label="Enable both AI voices">
-          <i>${icon('audio-lines',21)}</i><span><b>AI voices</b><small>Advocate &amp; Officer Stamps</small></span><em></em>
+          <i>${icon('audio-lines',21)}</i><span><b>AI voices</b><small>Two hosts &amp; three chat voices</small></span><em></em>
         </button>
         <p id="castStatus" role="status"></p>
         <label class="voiceRate">Voice speed
@@ -515,7 +526,10 @@
         </label>
         <div id="voiceQueue" hidden></div>
         <label class="cameraOption">${icon('camera',18)}Fixed camera <input type="checkbox" id="steady"></label>
-        <small>OpenRouter uses filtered rules. AssemblyAI reads lines and short names. Uses API credits.</small>
+        <small>Try “Pip: hello”, “Mochi: who is mayor?” or “Bolt: beep boop”. Filtered rules and questions can go to OpenRouter. AssemblyAI reads short names and lines using API credits.</small>
+        <p id="marketStatus">Start a chat game</p>
+        <div id="marketTools"><button class="btn" data-market="CUPS">Star Shuffle</button><button class="btn" data-market="BAKE">Cake Club</button></div>
+        <div id="marketPicks" hidden><button class="btn"></button><button class="btn"></button><button class="btn"></button></div>
       </div>
       <div id="manorSettings" hidden>
         <button type="button" class="voiceToggle" id="talk" aria-pressed="false" aria-label="Enable AI host">
@@ -588,6 +602,8 @@
       send('vote',[$('firstPick').value,$('secondPick').value]);
     };
     const viewer=()=>({name:$('guest').value.trim() || ['Kai','Mia','Luna','Sam','Amir'][seq++%5]});
+    for(const button of $('marketTools').children)button.onclick=()=>send('townMarket',button.dataset.market);
+    for(const button of $('marketPicks').children)button.onclick=()=>studio.sample({type:'comment',viewer:viewer(),text:button.textContent});
     for(const button of $('newsTools').querySelectorAll('button')){
       button.onclick=()=>studio.sample({type:'comment',viewer:viewer(),text:button.dataset.vote?.toUpperCase()||'FACT'});
     }
@@ -634,7 +650,7 @@
       $('factDemo').disabled=!room.ready||$('factDemo').dataset.active==='true';
       for(const button of $('caseTools').querySelectorAll('button'))button.disabled=!room.ready||button.dataset.active==='true';
       $('castStatus').textContent=!c.on?'':!c.ready?'Connecting voices…':
-        c.blocked?'Allow audio in the game output, then click inside it.':c.muted?'Muted in game':c.paused?'Paused':
+        c.blocked?'Audio blocked. Click “Enable live audio” in '+(room.output?'the broadcast window.':'the game preview.'):c.muted?'Muted in game':c.paused?'Paused':
         c.error||[c.router,c.role,c.voice,c.playing?'Speaking':'Ready'].filter(Boolean).join(' · ');
       $('voiceSlot').hidden=true;
     }else if(atManor()&&room.manor){

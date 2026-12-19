@@ -122,7 +122,7 @@
 118|DASH,CREEP,CLUCK|Chicken sprint|🐔|Try GO and vote DASH or CREEP. Use HONK at rush hour.
 119|SUNNY,SHADE,CHURN|Sprinkle party|🍦|Order mango or mint, then vote SUNNY or SHADE. Share to sell a scoop.
 120|GENTLE,STRICT,STAMP|License day|🚗|Write a driving rule. Vote GENTLE or STRICT and try RETEST.
-121|DUCK,CAT,ENCORE|Coffee break|☕|Comment “In this town…” with a rule. Vote YES or NO. FACT opens the Post. Vote KEEP or SCRAP. Type MYSTERY for a case, then 1, 2 or 3. Gifts or 100 likes start a parade. Three viewers type WAVE for fireworks.
+121|DUCK,CAT,ENCORE|Coffee break|☕|Comment “In this town…” with a rule. Vote YES or NO. CUPS starts Star Shuffle. BAKE opens Cake Club. FACT opens the Post. Type MYSTERY to solve a case. Three viewers type WAVE during a parade for fireworks.
 122|SONG,DANCE,FORTUNE|Star party|⭐|Ask Gigi for a SONG, DANCE or FORTUNE.
 `.trim().split('\n');
   const shows = new Map();

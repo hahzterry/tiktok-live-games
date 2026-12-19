@@ -2,7 +2,10 @@ import {Announcer,speech} from './voice.mjs';
 import {applicant} from './reader.mjs';
 import {clean} from './host.mjs';
 import {command} from '../../engine/town-commands.js';
-import {spokenRule} from '../../engine/ordinance.js';
+import {spokenRule,stripped} from '../../engine/ordinance.js';
+import {parseChat,cast} from '../../engine/town-chat.js';
+import {actorFor,character} from './characters.mjs';
+import {marketLine} from '../../games/121-pebbleton/market.js';
 import {caseLine} from '../../games/121-pebbleton/casebook.js';
 import {paperLine} from '../../games/121-pebbleton/gazette.js';
 
@@ -13,6 +16,8 @@ export function hearing({clerk,voices,settings,enabled,send,stats,onLine=()=>{},
   // Only stock newspaper dialogue is eligible. Never retain viewer speech.
   const pressAudio=new Map();
   const speaker=new Announcer(async(text,item,signal)=>{
+    if(item.actor)return character(text,item,signal,voices,settings);
+    if(item.reply){text=await item.reply;signal.throwIfAborted()}
     const stock=item.gazette&&!settings.fishAudio&&voices.kyla;
     const key=stock&&item.kind+' '+text;
     if(stock&&pressAudio.has(key)){
@@ -43,8 +48,29 @@ export function hearing({clerk,voices,settings,enabled,send,stats,onLine=()=>{},
     const item=speaker.current;
     onLine(item);
     const speed=Math.min(1.6,settings.speed+(item.idle?0:clip.boost));
-    send('speech',{...clip,line:item.line,turn:item.turn,caseId:item.caseId,paperId:item.gazette,pitch:item.pitch,kind:item.kind||'host',speed});
+    send('speech',{...clip,line:item.line,turn:item.turn,caseId:item.caseId,paperId:item.gazette,marketId:item.marketId,actor:cast[item.actor],viewer:item.viewer,pitch:item.pitch,kind:item.kind||'host',speed});
   });
+  const shortName=s=>clean(s,18).replace(/\d{3,}/g,'').replace(/[.!?]+/g,' ').trim().split(' ')[0]||'Neighbor';
+  // Conversation is separate from the rule queue. Respond only after the
+  // listener heard the question. Late answers expire instead of talking over a case.
+  function chat(data){
+    if(!settings.comments||!data.viewer||!clean(data.rule,120))return;
+    const {kind,text,actor}=parseChat(data.rule);
+    const name=shortName(data.viewer),key=String(data.viewer).toLowerCase();
+    const line=clean(spokenRule(text,17),120);
+    if(kind==='law'||!line||command(text)||command(line)||!/\p{L}/u.test(line))return;
+    if(!speaker.unique('message:'+key,4200)||!speaker.unique('repeat:'+key+line.toLowerCase(),23000))return;
+    const snapshot={...stats(),xp:Math.min(999999,Math.max(0,Number(data.xp)||0))};
+    const meta={kind:'comment',actor:actorFor(actor,name),viewer:name,lifetime:17500};
+    if(kind!=='chat'){
+      const session=clerk.controller.signal;
+      const answer=clerk.response(kind,line,snapshot,settings.routerChat,session);
+      meta.after=()=>{
+        if(!session.aborted&&enabled()&&!speaker.hearing)speaker.enqueue('',3,{kind:'answer',reply:answer,lifetime:5400});
+      };
+    }
+    speaker.enqueue(name+' says, '+line,1,meta);
+  }
   function clear(room=false){
     speaker.clear(room);clerk.reset();reviews.clear();send('silence');
   }
@@ -53,13 +79,20 @@ export function hearing({clerk,voices,settings,enabled,send,stats,onLine=()=>{},
     speaker.interruptIdle();
   }
   function announce(data){
-    if(!enabled()||!data||!['prepare','read','verdict','storm','coffee','filed','parade','caseStart','evidence','lastCall','solved','resume','gazette','editor','poll','extra'].includes(data.kind))return;
+    if(!enabled()||!data||!['prepare','read','verdict','storm','coffee','filed','parade','caseStart','evidence','lastCall','solved','resume','gazette','editor','poll','extra','chat','start','action','last','result'].includes(data.kind))return;
     const {kind,id}=data;
     if(!Number.isSafeInteger(id)||id<=0)return;
     const tag=kind+'-'+id;
     if(reviews.has(tag))return;
     reviews.add(tag);if(reviews.size>1000)reviews.delete(reviews.values().next().value);
     pause(2200);
+    if(kind==='chat'){chat(data);return}
+    if(['start','action','last','result'].includes(kind)){
+      const line=marketLine(kind,{...data,first:data.first?shortName(data.first):''});
+      speaker.discard(x=>x.marketId);
+      if(line)speaker.enqueue(line,3,{kind,marketId:id,lifetime:kind==='last'?1900:kind==='result'?3100:4300});
+      return;
+    }
     if(['gazette','editor','poll','extra'].includes(kind)){
       const text=paperLine(kind,data);
       if(text){
@@ -87,14 +120,19 @@ export function hearing({clerk,voices,settings,enabled,send,stats,onLine=()=>{},
     }
     if(!settings.comments)return;
     if(kind==='read'||kind==='prepare'){
-      const rule=clean(spokenRule(data.rule),92);
-      if(!rule||command(rule)||!clean(data.rule,92))return;
+      const rule=clean(spokenRule(stripped(data.rule),17),120);
+      if(!rule||command(rule)||!clean(data.rule,120)||!/\p{L}/u.test(rule))return;
       if(kind==='read'){
         send('readDue',{turn:id});
         if(speaker.openTurn(id))return;
       }
       const turn=clerk.prepare(id,rule,settings.routerChat);
       speaker.beginHearing();
+      if(kind==='prepare'&&data.viewer&&!data.repeat){
+        const name=shortName(data.viewer);
+        turn.reader=true;
+        speaker.enqueue(name+' says, '+rule,5,{kind:'guest',turn:id,actor:actorFor(data.actor,name),viewer:name,lifetime:2600});
+      }
       speaker.enqueue(rule,4,{kind:'read',turn:id,case:turn,held:kind==='prepare'});
     }else if(['approved','denied','jail','visitor','hold'].includes(data.result)){
       const ruling=(data.jury===true?'Unanimous! ':'')+clerk.verdict(id,data.result,data.gold===true);

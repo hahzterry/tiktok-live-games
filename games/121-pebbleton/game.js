@@ -3,6 +3,9 @@ import {newBook,requestCase,openCase,guess,hurry,tickCase,caseView} from './case
 import {mysteryStage} from './mystery.js';
 import {newGazette,orderPaper,paperTick,paperView,paperVote,paperLine,pollLead,stories} from './gazette.js';
 import {newsDesk} from './news-art.js';
+import * as fairground from './market.js';
+import {booth as marketBooth,drawSpeaker} from './booth.js';
+import {parseChat,chatAnswer} from '../../engine/town-chat.js';
 import {openParade,waveAt,paradeStats,sparkles} from './parade.js';
 import {townArt} from './art.js';
 import {campaignArt} from './mascots.js';
@@ -222,6 +225,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   const sim=!document.documentElement.hasAttribute("data-town-live") || /[?&](sim|offline)=1/.test(location.search);
   let owner=sim, room='',seq=0,link,lastSent=0,playing=false,caption='',voiceKind='',blocked=false;
   const speaker=createSpeaker();
+  let actor='',chatSerial=Date.now(),chatAside=null;
   const studio=sim&&parent!==window&&new URLSearchParams(location.search).has('studioRoom');
   let voiced=false,steady=false,muted=false,paused=false,lastBeat=0;
   const syncControls=()=>{
@@ -232,6 +236,10 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   if(studio)window.addEventListener('message',ev=>{
     if(ev.source!==parent||ev.origin!==location.origin||ev.data?.townHost!==1)return;
     const {type,data}=ev.data;
+    if(type==='market'&&owner){
+      if(fairground.request(state.market,data,Date.now())){updateMarket();refreshHud()}
+      return;
+    }
     if(type==='caseDemo'&&new URLSearchParams(location.search).get('studioRoom')==='practice'){
       summon(true);return;
     }
@@ -253,6 +261,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   var saved = store.load() || {};
   var state = {
     book:newBook(),
+    market:fairground.market(Date.now()),
     paper:newGazette(Date.now()),
     formNo: Number(saved.formNo) || 646,
     citizenNo: Number(saved.citizenNo) || 3003,
@@ -269,7 +278,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   // full remaining time while the camera is away from town hall.
   function townNow(){
     const book=state.book;
-    return (book.active?.start??Date.now())-book.offset;
+    return (book.active?.start??state.market?.active?.start??Date.now())-book.offset;
   }
   function persist() {
     store.save({ formNo: state.formNo, citizenNo: state.citizenNo,
@@ -519,6 +528,32 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   }
 
   const solo=sim&&!studio&&parent===window&&!new URLSearchParams(location.search).has('clean');
+  const stall=marketBooth(solo,word=>TikLive.emit({type:'comment',viewer:{name:'You',id:'solo'},text:word}));
+  function updateMarket(){
+    const m=state.market,t=Date.now(),g=m.active;
+    if(!g){
+      if(!m.waiting&&t<m.next)return;
+      if(queue[0]?.gold)return;
+      if(current||state.book.active||state.book.pending||townNow()<D.hazardUntil)return;
+      if(!m.waiting&&(queue.length||state.paper.active||state.paper.waiting||playing||paradeStats(state.parade,townNow())||state.fair.effect?.until>townNow()))return;
+      const next=fairground.openMarket(m,t,rng);
+      phase='market';phaseAt=now();
+      if(!sim||voiced)send('announce',{kind:'start',...fairground.view(m,t),id:next.id});
+      TikLive.audio.note(587,170,'sine',.04);TikLive.audio.note(880,210,'sine',.045,130);
+      refreshHud();return;
+    }
+    const kind=fairground.tick(m,t,(name,xp)=>awardXP({name},xp));
+    if(!kind)return;
+    if(kind==='return'){
+      state.book.offset+=t-g.start;
+      phase='idle';phaseAt=now();startNext();
+    }else{
+      if(!sim||voiced)send('announce',{kind,...fairground.view(m,t),id:g.id});
+      if(kind==='result'&&g.winners){pourCoffee(15);TikLive.audio.fanfare()}
+      else TikLive.audio.pop();
+    }
+    refreshHud();
+  }
   const night=mysteryStage(solo,n=>takeGuess({name:'You',id:'solo'},n),()=>{
     if(!queue.length&&state.book.active?.closed)state.book.replay=true;
   });
@@ -565,12 +600,12 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   }
   function currentPaper(){
     const p=state.paper.active;
-    return p&&!p.paused&&!current&&!state.book.active?p:null;
+    return p&&!p.paused&&!current&&!state.book.active&&!state.market.active?p:null;
   }
   function updatePaper(){
     const g=state.paper,t=townNow();
     if(!g.active&&!g.waiting&&t<g.next)return;
-    const available=!current&&!queue.length&&!state.book.active&&!state.book.pending&&
+    const available=!current&&!queue.length&&!state.book.active&&!state.book.pending&&!state.market.active&&
       t>=D.hazardUntil&&!(state.fair.effect?.until>t)&&!paradeStats(state.parade,t);
     const kind=paperTick(g,t,available&&(!!g.active||!playing||g.waiting));
     if(!kind)return;
@@ -585,7 +620,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     refreshHud();
   }
   function startNext() {
-    if(state.book.active)return;
+    if(state.book.active||state.market.active)return;
     if (typeof D !== 'undefined' && D && townNow() < D.hazardUntil) {
       phase = current ? phase : 'idle'; return; // depth FORMSTORM: gate paused
     }
@@ -597,6 +632,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       TikLive.audio.note(587,640,'triangle',.06,175);
       return;
     }
+    if(!current&&state.market.waiting&&!queue[0]?.gold){updateMarket();return}
     if (current || !queue.length) { phase = current ? phase : 'idle'; return; }
     current = queue.shift();
     phase = 'walkin'; phaseAt = now();
@@ -606,7 +642,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     current.visits=state.visits[v]=(state.visits[v]||0)+1;
     current.repeat=state.previous===current.raw?(state.repeats||1)+1:1;
     state.previous=current.raw;state.repeats=current.repeat;
-    current.spoken=current.repeat>=3?'The town echo strikes again!':spokenRule(current.raw);
+    current.spoken=current.repeat>=3?'The town echo strikes again!':spokenRule(current.rule,17);
     showForm(current);
     announce('prepare',current);
     subtitle(current.viewer.name,current.spoken,null);
@@ -703,7 +739,8 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       e.y = e.fromY + (DESK.y - e.fromY) * ease;
       e.h = e.fromH + (DESK.h - e.fromH) * ease;
       e.walk += 0.22;
-      if (k >= 1 && (!playing||dt>=4300)) {
+      const waitGuest=(voiced||!sim)&&!e.heardGuest&&!e.synthetic&&dt<2500&&e.repeat<3;
+      if (k >= 1 && ((!playing&&!waitGuest)||dt>=7100)) {
         setPhase('read');
         announce('read',e);
         subtitle(e.viewer.name, e.spoken, null);
@@ -1103,7 +1140,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   renderDepth();
   // depth: periodic formstorm, hazard expiry, gate-vote expiry, comeback watch
   setInterval(function () {
-    if(!owner||state.book.active)return;
+    if(!owner||state.book.active||state.market.active)return;
     var t = townNow();
     if (t >= D.nextHazardAt && t >= D.hazardUntil && t - D.lastHazardAt >= 15000) {
       if (queue.length || current) startHazard(null);
@@ -1156,6 +1193,15 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     // depth words exact-match, intercepted BEFORE rule enqueue/cooldown/
     // already-in-line — any other comment is a rule, these never are
     const depthWord=command(text);
+    if(fairground.festivalWords.includes(depthWord)){
+      const t=Date.now(),m=state.market;
+      if(fairground.request(m,depthWord,t)){updateMarket();refreshHud()}
+      else if(fairground.participate(m.active,ev.viewer,depthWord,t)){
+        if(t-(m.chime||0)>180){m.chime=t;TikLive.audio.note(depthWord==='STIR'?784:620,125,'sine',.043)}
+        refreshHud();
+      }
+      return;
+    }
     if(depthWord==='FACT'){orderPaper(state.paper,townNow());return}
     if(depthWord==='KEEP'||depthWord==='SCRAP'){
       const changed=currentPaper()&&paperVote(state.paper,ev.viewer,depthWord,townNow());
@@ -1192,6 +1238,18 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     }
     if (!text || text.charAt(0) === '!') return;
     var viewer = viewerOf(ev);
+    const parsed=parseChat(text);
+    if(parsed.kind!=='law'){
+      if(!owner||command(parsed.text)||!cooldowns.check('chat:'+viewer.name.toLowerCase(),4000))return;
+      const xp=D.fans[viewer.name]?.xp||0;
+      if(!sim||voiced)send('announce',{kind:'chat',id:++chatSerial,viewer:viewer.name,rule:text.slice(0,120),xp});
+      else{
+        const answer=chatAnswer(parsed.kind,{...snapshotStats(),xp},parsed.text);
+        if(answer)chatAside={text:answer,until:Date.now()+4800};
+      }
+      refreshHud();return;
+    }
+    text=parsed.text;
     if (!cooldowns.check('rule:' + viewer.name.toLowerCase(),
         SETTINGS.commentCooldownMs)) return;
     if (findEntry(viewer.name)) {
@@ -1204,6 +1262,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       return;
     }
     var entry = makeEntry(viewer, text);
+    entry.actor=parsed.actor;
     entry.x = -140; entry.y = 1010; entry.h = 252;
     if (banked) {
       if (banked.guaranteed) entry.guaranteed = true;
@@ -1267,6 +1326,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     updateHud();
   }
   TikLive.on('like', function (ev) {
+    fairground.whisk(state.market.active,ev.rawCount||ev.count||1);
     hurry(state.book.active,Date.now(),ev.rawCount||ev.count||1);
     const time=townNow(),f=state.fair,count=ev.count||1;
     checkMayor(time);
@@ -1281,6 +1341,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   });
 
   TikLive.on('gift', function (ev) {
+    fairground.whisk(state.market.active,20);
     var viewer = viewerOf(ev);
     if(state.book.active){
       hurry(state.book.active,Date.now(),50);
@@ -1297,6 +1358,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       entry = makeEntry(viewer,
         'the town throws a parade for every visitor',
         { skip: true, gold: true, guaranteed: true });
+      entry.synthetic=true;
       entry.x = -140; entry.y = 1010; entry.h = 252;
       if(!enqueue(entry,true)){pourCoffee(12);TikLive.audio.chaChing();return}
     } else {
@@ -1375,6 +1437,8 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   }
   function refreshHud(){
     const t=townNow(), remaining=Math.ceil((D.hazardUntil-t)/1000);
+    const g=state.market.active,play=g&&fairground.view(state.market,Date.now());
+    $('stage').classList.toggle('market',!!g);
     const race=renderRace(t),law=race.law;
     const voting=current&&!current.decision&&!current.guaranteed;
     const coffee=coffeeActive();
@@ -1403,7 +1467,10 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       current?.jury?'Jury ruling  ·  '+current.yes+' YES   '+current.no+' NO':
       current?.gold?'Gold pass  •  Priority entry':D.comeback?'Type APPEAL to help  ·  '+D.comeback.count+'/3':
       D.goldenPending?'Type GOLDKEY for a gold pass':'Comment your town rule!';
-    put('prompt',line);
+    const action=g?(g.closed?g.winners?'Team bonus  ·  +15 coffee':'Next round soon':
+      g.game==='BAKE'?'STIR  ·  BERRY or CHOCO':
+      play.stage==='pick'?'Type RED, BLUE or GREEN':'Watch first, then vote!'):'';
+    put('prompt',action||line);
     let small=coffee?'Coffee time!  '+Math.ceil((state.coffeeUntil-t)/1000)+'s':
       D.mode&&D.modeUntil>t?'Gate '+D.mode+'  •  '+Math.ceil((D.modeUntil-t)/1000)+'s':
       D.charge>=60?'Type SEAL to claim a gold ID':D.chantVotes?'FORMSTORM  •  '+D.chantVotes+'/3 votes':
@@ -1431,6 +1498,10 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       paper.KEEP+paper.SCRAP<3?'3 voters earn the town 15 coffee':'Team bonus unlocked  ·  +15 coffee';
     else if(!current&&!parade&&!law&&!remaining&&t>=(state.paper.cooldown||0)&&t%19000<4200)
       small='Type FACT for a town headline';
+    if(g)small=g.closed?(g.first?Array.from(g.first).slice(0,15).join('')+' first!  +15 XP':g.winners?'Winners earn 10 XP':'Thanks for playing!'):
+      Date.now()-g.lastAt<1600?g.last:g.game==='BAKE'?'20 likes add a stir  ·  Up to 3':play.stage==='pick'?g.players+' guesses  ·  Fastest earns 15 XP':'Remember the cup with the star';
+    else if(state.market.waiting)small=state.market.waiting==='CUPS'?'Star Shuffle is next!':'Cake Club is next!';
+    else if(!paper&&!current&&!parade&&!law&&Date.now()>state.market.cooldown&&t%19000>9300)small='Type CUPS or BAKE for a game';
     put('hint',small);
     const pitch=law?law.title+' by '+Array.from(law.author).slice(0,16).join('')+'! '+(law.encores<2?'Type ENCORE to add four seconds.':'That was a double encore!'):
       race.joint?'Two mayors! You get double coffee from likes and better approval odds.':
@@ -1445,8 +1516,13 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     const isViewer=playing?voiceKind==='read':phase==='walkin'||phase==='read';
     const editor=playing?voiceKind==='editor':paper?.reply&&!paper.poll&&!paper.result;
     put('speakerName',editor?'Town Advocate':isViewer?(current?.pitch&&current.pitch!==current.spoken?'Advocate for ':'')+(current?.viewer.name||'Applicant'):'Officer Stamps');
-    $('dialogue').classList.toggle('reader',isViewer);
-    const script=caption||fallback;
+    if(playing&&actor){
+      put('speakerName',actor+'  ·  Chat');
+      $('dialogue').dataset.actor=actor;drawSpeaker(actor,t,steady);
+    }else delete $('dialogue').dataset.actor;
+    $('dialogue').classList.toggle('reader',isViewer||editor);
+    const aside=!current&&chatAside?.until>Date.now()?chatAside.text:'';
+    const script=caption||aside||(g?fairground.marketLine(g.closed?'result':g.final?'last':g.cue?'action':'start',play):fallback);
     let visible=script;
     if(!owner&&mirror)visible=mirror.text;
     else if(playing||phase==='decision'){
@@ -1470,11 +1546,13 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   function announce(kind,e){
     if(!owner||(sim&&!voiced)||state.book.active)return;
     send('announce',{kind,id:e?.id||townNow(),rule:e?.spoken,gold:e?.gold,jury:e?.jury,
+      viewer:e?.synthetic?'':e?.viewer?.name,actor:e?.actor,repeat:e?.repeat>=3,
       result:e?.decision,yes:e?.yes,no:e?.no});
   }
   function snapshotStats(){
     return {phase,fair:fairStats(state.fair,townNow()),queue:queue.length,people:state.citizens,denied:state.denied,jailed:state.jailed,coffee:Math.round(state.coffee),
-      likes:state.likes,gifts:state.gifts,ink:D.charge,busy:!!(currentPaper()||state.book.active||current||queue.length||D.hazardUntil>townNow()),
+      activity:state.market.active?.game.toLowerCase(),lastVerdict:state.lastVerdict,
+      likes:state.likes,gifts:state.gifts,ink:D.charge,busy:!!(currentPaper()||state.market.active||state.book.active||current||queue.length||D.hazardUntil>townNow()),
       caseReady:!state.book.active&&!state.book.pending&&Date.now()>=state.book.next,
       name:current?.viewer.name,rule:current?.rule,yes:current?.yes,no:current?.no,job:current?.job,verdict:current?.verdict,
       active:coffeeActive(),storm:!!D.file,waiting:queue.slice(0,5).map(q=>q.viewer.name)};
@@ -1484,12 +1562,14 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     if(link?.readyState!==1||!owner||link.bufferedAmount>140000)return;
     send('snapshot',{room,seq,state,queue,current,phase,elapsed:now()-phaseAt,stats:snapshotStats(),D,rngState,
       wanderers,sub:el.subText.textContent,who:el.subWho.textContent,window:TikLive.commentWindow(),
-      dialogue:{text:$('caption').textContent,playing,caption,voiceKind}});
+      dialogue:{text:$('caption').textContent,playing,caption,voiceKind,actor}});
   }
   function restore(f){
     if(!f||f.room!==room)return;
     seq=f.seq;state=f.state;state.fair||=newFair();D=f.D;queue=f.queue;current=f.current;phase=f.phase;phaseAt=now()-f.elapsed;
     state.book||=newBook();
+    state.market||=fairground.market(Date.now());
+    actor=f.dialogue?.actor||'';
     state.paper||=newGazette(townNow());
     rngState=f.rngState;wanderers=f.wanderers;TikLive.restoreCommentWindow(f.window);
     for(const k of ['fans','banked','sealAt','chantBy','voters'])D[k]=Object.assign(Object.create(null),D[k]);
@@ -1555,6 +1635,9 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
         current.law=data.line;current.waitingVoice=true;
       }else if(type==='speech'&&owner){
         const c=state.book.active;
+        if((data.marketId&&data.marketId!==state.market.active?.id)||(data.kind==='guest'&&phase!=='walkin')){
+          send('spoken',{id:data.id,skipped:true});return;
+        }
         if(data.paperId&&(currentPaper()?.id!==data.paperId||
           data.kind==='poll'&&currentPaper().poll!==pollLead(currentPaper()))){
           send('spoken',{id:data.id,skipped:true});return;
@@ -1569,7 +1652,8 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
         if(studio&&(muted||paused)){send('spoken',{id:data.id,skipped:true});return}
         if(data.kind==='read'&&current)current.pitch=data.line;
         if(data.kind==='verdict'){current.law=data.line;current.voiced=true}
-        playing=true;caption=data.line;voiceKind=data.kind;refreshHud();
+        if(data.kind==='guest'&&current)current.heardGuest=true;
+        playing=true;caption=data.line;voiceKind=data.kind;actor=data.actor||'';refreshHud();
         speaker.play(data,(failed,locked)=>{
           blocked=!!locked;playing=false;caption='';refreshHud();send('spoken',{id:data.id,failed,blocked});
           if(blocked)send('audioLock',true);
@@ -1673,16 +1757,20 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     if(state.pendingLikes && townNow()>=state.likeAt){
       addLikes(state.pendingLikes);state.pendingLikes=state.likeAt=0;
     }
-    if(state.book.active)advanceCase();else updateFlow(t);
+    if(state.book.active)advanceCase();
+    else{
+      updateMarket();
+      if(!state.market.active)updateFlow(t);
+    }
     updatePaper();
     if(!sim && t-lastSent>=215)publish();
     if(studio&&voiced){
       if(muted!==TikLive.audio.isMuted()||paused!==(TikLive.host.isPaused()||!TikLive.isConnected()))syncControls();
       if(t-lastBeat>300){
         lastBeat=t;
-        const {phase,busy,coffee,fair,caseReady}=snapshotStats();
+        const {phase,busy,coffee,fair,caseReady,activity,lastVerdict,active}=snapshotStats();
         if(fair.law)delete fair.law.author;
-        send('beat',{phase,busy,coffee,fair,caseReady});
+        send('beat',{phase,busy,coffee,fair,caseReady,activity,lastVerdict,active});
       }
     }
   }
@@ -1698,7 +1786,8 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     night.hide();
     const elapsed=Math.max(0,t-phaseAt);
     const paper=currentPaper();
-    const angle=rig.choose(t,phase,elapsed,current,steady,playing&&voiceKind!=='read',!!paper||!!state.book.active);
+    stall.draw(state.market.active,Date.now(),steady);
+    const angle=rig.choose(t,phase,elapsed,current,steady,playing&&voiceKind!=='read',!!paper||!!state.market.active||!!(playing&&actor));
     if(t-lastUI>160){lastUI=t;refreshHud()}
 
     updateWanderers(t);
@@ -1748,7 +1837,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
       ctx.restore();
     }
     officer.mood=current?.verdict;
-    art.officer(t,phase,officer,coffeeActive(),playing&&!['read','editor'].includes(voiceKind),phase==='stamp',D.hazardUntil>townNow());
+    art.officer(t,phase,officer,coffeeActive(),playing&&!actor&&!['read','editor'].includes(voiceKind),phase==='stamp',D.hazardUntil>townNow());
     if(paper)news.paint(paper,t,stamp,playing&&voiceKind==='editor',steady);
     show.foreground(fair,t,stamp);
     }
@@ -1785,6 +1874,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
   var params = new URLSearchParams(window.location.search);
   if(solo&&params.get('mystery')==='1')summon(true);
   if(solo&&params.get('fact')==='1')orderPaper(state.paper,townNow());
+  if(solo&&params.get('market'))fairground.request(state.market,params.get('market').toUpperCase(),Date.now());
   if (params.get('sim') === '1') {
     var simIdx = 0;
     var simRule = function () {
@@ -1825,6 +1915,8 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     getState: function () {
       return {
         game: SETTINGS.gameId,fair:fairStats(state.fair,townNow()),
+        market:fairground.view(state.market,Date.now()),marketQueued:state.market.waiting,marketWins:state.market.won,
+        marketCooldown:Math.max(0,Math.ceil((state.market.cooldown-Date.now())/1000)),
         phase: phase,shot:state.book.active?'mystery':$('stage').dataset.shot,jury:!!current?.jury,
         mystery:caseView(state.book,Date.now()),caseQueued:state.book.pending,caseWins:state.book.wins,
         gazette:paperView(state.paper,townNow()),printed:state.paper.printed,paperQueued:state.paper.waiting,
@@ -1883,6 +1975,7 @@ import {ordinance,spokenRule,ruling} from '../../engine/ordinance.js';
     reset: function () {
       if(voiced){send('reset');stopVoice()}
       queue = []; current = null; phase = 'idle';state.fair=newFair();
+      state.market=fairground.market(Date.now());chatAside=null;
       state.book=newBook();state.paper=newGazette(townNow());night.hide();
       state.pendingCoffee=state.likeAt=state.pendingLikes=0;state.parade=null;
       particles=[];floats=[];cooldowns.reset();

@@ -35,7 +35,7 @@ export class Announcer {
   // Preserve the line already on air and the viewer acknowledgements. Only
   // obsolete, unplayed dialogue belongs to the previous scene.
   beginHearing(){
-    this.discard(x=>x.turn||x.idle||x.gazette);
+    this.discard(x=>x.turn||x.idle||x.gazette||x.marketId||x.kind==='answer');
     this.hearing=true;
   }
   openTurn(id){
@@ -168,11 +168,13 @@ export class Announcer {
     }
     this.pump();
   }
-  done(id,error=''){
+  done(id,error='',skipped=false){
     if(this.current?.id!==id)return;
     clearTimeout(this.timer);
+    const ended=this.current;
     this.current=null;
     this.error=error;
+    if(!error&&!skipped)ended.after?.();
     this.pump();
   }
 }

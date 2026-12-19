@@ -29,7 +29,7 @@ npm start
 
 ## Run a show
 
-For [Pebbleton](../pebbleton/README.md), open [game 121](http://127.0.0.1:8768/#121-pebbleton) and turn on **AI voices** after connecting. **Run demo** runs a jury hearing and parade in practice. **Start mystery** rehearses Night Watch. **Fixed camera** keeps the entire scene on screen. OpenRouter receives filtered proposals and the advocate's argument. AssemblyAI voices the characters and may use paid credits. Game and channel changes stop the voices.
+For [Pebbleton](../pebbleton/README.md), open [game 121](http://127.0.0.1:8768/#121-pebbleton) and turn on **AI voices** after connecting. **Run demo** runs a jury hearing and parade in practice. **Start mystery** rehearses Night Watch. **Star Shuffle** and **Cake Club** start [market games](../../games/121-pebbleton/README.md#market-games). **Fixed camera** keeps the entire scene on screen. OpenRouter can receive filtered proposals, the advocate's argument and short open-ended questions. AssemblyAI speaks host and guest lines including filtered viewer comments and names. These can use paid credits. Game and channel changes stop the voices.
 
 Use **Voice speed** to adjust both speakers. Playback starts at 1.30× and speeds up slightly when several messages are waiting. The audio queue shows how many lines are ready to play. In practice, choose **Town Post** and vote **Keep** or **Scrap**. Leave the viewer name blank to rotate sample voters.
 

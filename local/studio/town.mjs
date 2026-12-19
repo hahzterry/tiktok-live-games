@@ -32,7 +32,7 @@ export class Town {
     this.desk=hearing({
       clerk:this.clerk,voices:this.voices,settings:this.settings,enabled:()=>this.active,
       stats:()=>this.stats,quiet:ms=>this.quiet=Math.max(this.quiet,Date.now()+ms),
-      onLine:item=>{this.lastAudio=item.source;this.lastRole=['read','caseStart','lastCall','editor'].includes(item.kind)?'Advocate':'Officer'},
+      onLine:item=>{this.lastAudio=item.source;this.lastRole=item.actor?'Chat':['read','caseStart','lastCall','editor'].includes(item.kind)?'Advocate':'Officer'},
       send:(type,data)=>{if(active===this.generation)this.deliver({type,data})}
     });
     this.quiet=Date.now()+1300;
@@ -64,7 +64,7 @@ export class Town {
       if(!data.failed&&!data.skipped)this.heard++;
       this.quiet=Date.now()+1600;
       if(data.blocked){this.blocked=true;this.desk.clear();return}
-      speaker.done(data.id,data.failed?'Skipped damaged audio. Retrying on the next line.':'');
+      speaker.done(data.id,data.failed?'Skipped damaged audio. Retrying on the next line.':'',data.skipped);
     }
     if(type==='beat'&&data){
       this.stats=data;

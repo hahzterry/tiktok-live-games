@@ -173,14 +173,16 @@ test('the officer can deliver every local decision with an on-topic joke',()=>{
   assert.equal(Object.keys(ruling).length,5);
   for(const [result,phrase] of Object.entries(ruling)){
     const speech=ordinance('Make pizza free',8,result,false);
-    assert.match(speech,/Pizza night\? Town law! Every slice needs/);
+    assert.doesNotMatch(speech,/Town law!|backup banana|Every slice needs/);
+    if(result==='approved')assert.match(speech,/bakery|pizza/i);
+    if(result==='denied')assert.match(speech,/paying the pizza chef/);
     assert.ok(speech.endsWith(phrase));
   }
   assert.match(ordinance('Free coffee',99,'approved',true),/Gold pass approved!/);
 });
 test('off-topic AI law and a verdict invented by the model are discarded',async t=>{
   const clerk=new Clerk('mock');
-  for(const [line,expected] of [['Hats must sing to the moon.',''],['Cats are approved!',''],['Cats must carry tiny drums.','Cats must carry tiny drums.']]){
+  for(const [line,expected] of [['Hats must sing to the moon.',''],['Cats are approved!',''],['Cats must carry tiny drums.',''],['Cats collect their pizza at noon.','Cats collect their pizza at noon.']]){
     t.mock.method(globalThis,'fetch',async()=>({ok:true,json:async()=>({choices:[{message:{content:line}}]})}));
     assert.equal(await clerk.line({rule:'Every cat gets free pizza'},new AbortController().signal),expected);
     t.mock.restoreAll();
@@ -288,7 +290,8 @@ test('two role prompts share the accepted argument and never set the ruling',asy
   assert.equal(calls.length,2);
   assert.match(calls[0][0].content,/advocate/);assert.match(calls[1][0].content,/Officer Stamps/);
   assert.equal(JSON.parse(calls[1][1].content).pitch,pitch);
-  assert.match(c.verdict(7,'denied',false),/fold its umbrella indoors. Denied!/);
+  assert.match(c.verdict(7,'approved',false),/fold its umbrella indoors. Approved!/);
+  assert.match(c.verdict(7,'denied',false),/pizza boxes. Denied!/);
   assert.deepEqual(c.used,{advocate:1,officer:1});
 });
 

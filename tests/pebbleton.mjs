@@ -21,7 +21,7 @@ global.fetch=async (url,req)=>{
     const [role,text]=body.messages;
     const {rule,pitch}=JSON.parse(text.content);
     requests.push({rule,pitch,role:role.content});
-    const content=pitch?'Every pizza must register its umbrella.':'Pizza needs protection from the rain!';
+    const content=pitch?'Every pizza must fold its umbrella indoors.':'A pizza umbrella gives protection from the rain!';
     return Response.json({choices:[{message:{content}}]});
   }
   if(url==='https://tts.us.assemblyai.com/v1/speech'){clips.push(body);return new Response(wav)}
@@ -65,8 +65,10 @@ try{
   assert.equal((await state()).jury,true);assert.equal((await state()).lastVerdict,'approved');
   assert.equal(requests.length,2);assert.ok(requests[1].pitch.includes('protection'));
   assert.ok(requests[0].role.includes('advocate'));assert.ok(requests[1].role.includes('Officer Stamps'));
-  assert.deepEqual(clips.map(c=>c.voice_id),['aai-audrey','aai-kyla']);
-  assert.match(clips[1].text,/Unanimous!.*Approved!/);
+  assert.match(clips[0].text,/Mango says, Every pizza gets an umbrella/);
+  assert.match(clips[0].voice_id,/^aai-(eve|buford|george)$/);
+  assert.deepEqual(clips.slice(1).map(c=>c.voice_id),['aai-audrey','aai-kyla']);
+  assert.match(clips[2].text,/Unanimous!.*fold its umbrella indoors.*Approved!/);
   await panel.check('#steady');await shot('square');
   await panel.click('#caseDemo');
   const caseWait=fn=>frame().waitForFunction(fn,null,{timeout:26000});
@@ -91,7 +93,9 @@ try{
   assert.equal(requests.length,2);
   await caseWait(()=>__tiklive.state().current==='Kai');
   // Gift thanks can be synthesized during the mystery but can only air after it.
-  const aired=await frame().evaluate(()=>window.aired.slice(0,6));
+  const first=await frame().evaluate(()=>window.aired[0]);
+  assert.equal(first.kind,'guest');
+  const aired=await frame().evaluate(()=>window.aired.slice(1,7));
   assert.deepEqual(aired.map(a=>a.kind),['read','verdict','caseStart','evidence','lastCall','solved']);
   assert.ok(aired.every(a=>a.speed>=1.4&&a.speed<=1.6));
   assert.deepEqual(aired.slice(2).map(a=>clips.find(c=>c.text===a.line)?.voice_id),['aai-audrey','aai-kyla','aai-audrey','aai-kyla']);

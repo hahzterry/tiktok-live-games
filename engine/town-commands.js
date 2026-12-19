@@ -1,4 +1,4 @@
-const words=new Set(['SEAL','OPEN','CLOSED','FORMSTORM','FILE','APPEAL','GOLDKEY','HELP','YES','NO','DUCK','CAT','ENCORE','WAVE','MYSTERY','1','2','3','FACT','KEEP','SCRAP']);
+const words=new Set(['SEAL','OPEN','CLOSED','FORMSTORM','FILE','APPEAL','GOLDKEY','HELP','YES','NO','DUCK','CAT','ENCORE','WAVE','MYSTERY','1','2','3','FACT','KEEP','SCRAP','BAKE','STIR','BERRY','CHOCO','CUPS','RED','BLUE','GREEN']);
 export function command(text){
   const str=String(text||'').normalize('NFKC').replace(/[\p{Cf}\uFE0F]/gu,'').trim();
   if(/^🦆{1,3}$/u.test(str))return 'DUCK';

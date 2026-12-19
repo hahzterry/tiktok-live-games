@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="cinema.css">
 <link rel="stylesheet" href="mystery.css">
 <link rel="stylesheet" href="gazette.css">
+<link rel="stylesheet" href="market.css">
 <link rel="preload" href="desk.webp" as="image">
 <link rel="preload" href="office.webp" as="image">
 </head>
@@ -47,7 +48,12 @@
     <div class="idLine">ID № <b id="pb-id-no"></b></div></div></div>
     <div class="barcode"></div><div class="seal">★</div>
   </section>
-  <section id="dialogue"><div id="speakerName">Officer Stamps</div>
+  <section id="stall" hidden aria-label="Market square">
+    <div id="marketTitle"></div><div id="marketTime"></div><div id="marketTask"></div>
+    <canvas width="900" height="520" id="marketArt"></canvas>
+    <div id="marketButtons"><button></button><button></button><button></button></div>
+  </section>
+  <section id="dialogue"><canvas id="actorFace" width="138" height="132"></canvas><div id="speakerName">Officer Stamps</div>
   <div id="caption">What’s the one law this town needs? Give me your best idea!</div></section>
   <div id="poll" hidden><b>YES <em id="yes">0</em></b><span id="review">Vote in chat</span><b>NO <em id="no">0</em></b></div>
   <div id="prompt">Comment your town rule!</div>
