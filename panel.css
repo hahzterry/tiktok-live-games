@@ -1,183 +1,2121 @@
-/* United control panel (pass 22). Desktop: browser | stage | manage/status.
-   Phone (<=900px): stage first screen, then Games/Manage/Status tabs. */
-:root{--bg:#0e0e14;--panel:#171722;--panel2:#1f1f2e;--text:#f2f2f7;--muted:#a7a7ba;
-  --accent:#fe2c55;--accent2:#25f4ee;--border:#2a2a3d;--ok:#22c55e;--warn:#f59e0b}
-*{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--text);
-  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-button,input,select{font:inherit;color:var(--text)}
-input,select{background:var(--panel2);border:1px solid var(--border);
-  border-radius:.55rem;padding:.5rem .6rem;min-width:0}
-input:focus,select:focus{outline:2px solid var(--accent2);outline-offset:1px}
-h2{font-size:1.05rem;margin:1rem 0 .5rem} h3{font-size:.9rem;margin:1rem 0 .4rem;color:var(--accent2)}
-.muted{color:var(--muted)} .small{font-size:.85rem}
-.row{display:flex;gap:.5rem;align-items:center;margin:.45rem 0}
-.row.wrap{flex-wrap:wrap}.row>*{flex:1}.row label{flex:none}
-.btn{color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:.55rem;
-  padding:.5rem .7rem;cursor:pointer;font-weight:600;text-decoration:none;text-align:center}
-.btn:hover{border-color:var(--accent2)} .btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn-accent{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn-danger{border-color:#7f1d1d;color:#fca5a5}.btn-ghost{background:transparent}
-.pill{white-space:nowrap;font-size:.8rem;font-weight:700;border-radius:2rem;padding:.25rem .7rem;border:1px solid var(--border)}
-.pill-ok{color:var(--ok);border-color:var(--ok)} .pill-wait{color:var(--warn);border-color:var(--warn)}
-.pill-err{color:#fca5a5;border-color:#7f1d1d}
-#topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;
-  padding:.7rem 1rem;border-bottom:1px solid var(--border);background:var(--panel)}
-.brand{font-weight:800;font-size:1.15rem}.brand .pink{color:var(--accent)}.brand .cyan{color:var(--accent2)}
-.brand-sub{font-size:.7rem;letter-spacing:.2em;color:var(--muted);margin-left:.4rem}
-.top-actions{display:flex;gap:.6rem;align-items:center}
 
-#layout{display:grid;grid-template-columns:20rem minmax(0,1fr) 22rem;gap:0;
-  height:calc(100dvh - 3.4rem)}
-.col{overflow-y:auto;padding:0 1rem 2rem;border-right:1px solid var(--border)}
-#gamesCol{order:1}#stageCol{order:2}#manageCol{order:3;border-right:none}
-#statusCol{order:4;display:none}
-#tabs{display:none}
+/* ==========================================================
+   LIVEMINI.GAMES — CREATOR STUDIO V3
+   Premium gaming broadcast dashboard
+   Desktop · Laptop · Tablet · Mobile
+========================================================== */
 
-/* stage */
-#stageCol{display:flex;flex-direction:column;padding:.6rem 1rem;min-width:0;overflow:hidden}
-#stageBar{display:flex;align-items:center;gap:.6rem}
-#nowPlaying{flex:1;min-width:0;text-align:center}
-#nowTitle{font-weight:800;font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#nowMeta{color:var(--muted);font-size:.82rem}
-#btnFav{font-size:1.2rem;line-height:1}
-#btnShuffle{font-size:1.05rem;line-height:1;padding:.5rem .55rem}
-#btnFav.on{color:#facc15;border-color:#facc15;background:var(--panel2)}
-#stageWrap{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
-  background:#050508;border:1px solid var(--border);border-radius:.8rem;margin:.6rem 0;overflow:hidden}
-#stageWrap:fullscreen{border:none;border-radius:0}
-#stageScale{position:relative;flex:none}
-#stage{border:0;display:block;transform-origin:top left;background:#000}
-#stageOverlay{position:absolute;inset:0;display:flex;flex-direction:column;gap:1rem;
-  align-items:center;justify-content:center;background:rgba(5,5,10,.82);text-align:center;padding:1rem}
-#stageOverlay[hidden]{display:none}
-#stageWrap.actual{overflow:auto;align-items:flex-start;justify-content:flex-start}
-/* One line always: nowrap + bridge ellipsizes, other segments fixed.
-   (Pass 21 wrapped '1×' onto a second line at 390px.) */
-#statusStrip{display:flex;gap:.35rem;flex-wrap:nowrap;overflow:hidden;
-  margin:0 0 .5rem;font-size:.78rem}
-#statusStrip span{background:var(--panel);border:1px solid var(--border);
-  border-radius:2rem;padding:.16rem .5rem;white-space:nowrap;flex:none}
-#statusStrip #stripBridge{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-#stripMult{font-weight:800;color:var(--accent2)}
-#stripBridge.ok{color:var(--ok);border-color:var(--ok)}
-#stripBridge.wait{color:var(--warn);border-color:var(--warn)}
-#stripBridge.err{color:#fca5a5;border-color:#7f1d1d}
-#stageActions{display:flex;gap:.45rem;flex-wrap:wrap}
-#stageActions .btn{flex:1 1 auto;white-space:nowrap;padding:.5rem .45rem;font-size:.9rem}
-#btnStageFit{flex:none;margin-left:auto;padding:.3rem .55rem;font-size:.85rem}
-#copyFallback{width:100%;margin-top:.4rem}
-
-/* browser */
-.search input{width:100%;padding:.7rem .9rem;margin-top:.8rem}
-.chips{display:flex;gap:.4rem;flex-wrap:wrap}
-.chip{background:var(--panel2);border:1px solid var(--border);border-radius:2rem;
-  padding:.3rem .7rem;cursor:pointer;font-size:.85rem}
-.chip:hover{border-color:var(--accent2)}
-#gameList{display:flex;flex-direction:column;gap:.35rem;padding-bottom:1rem}
-.game{display:flex;align-items:center;gap:.6rem;background:var(--panel);
-  border:1px solid var(--border);border-radius:.7rem;padding:.45rem .6rem;cursor:pointer;text-align:left;width:100%}
-.game:hover{border-color:var(--accent2)}
-.game.current{border-color:var(--accent);background:#24141d}
-.game .num{color:var(--accent2);font-weight:800;font-size:.8rem;letter-spacing:.08em}
-.game .gt{flex:1;min-width:0}
-.game .gt b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.95rem}
-.game .gt span{color:var(--muted);font-size:.78rem;text-transform:capitalize}
-.game .star{background:none;border:none;font-size:1.1rem;cursor:pointer;color:var(--muted);padding:.2rem}
-.game .star.on{color:#facc15}
-.game .ovr{font-size:.68rem;color:var(--warn);border:1px solid var(--warn);
-  border-radius:1rem;padding:.05rem .4rem;white-space:nowrap}
-
-/* manage */
-.segmented{display:flex;border:1px solid var(--border);border-radius:.6rem;overflow:hidden}
-.seg{flex:1;background:var(--panel2);border:none;padding:.55rem;cursor:pointer;font-weight:700}
-.seg.on{background:var(--accent);color:#fff}
-.field{display:flex;flex-direction:column;gap:.3rem;margin:.5rem 0;font-size:.9rem}
-.check{display:flex;gap:.5rem;align-items:center;margin:.5rem 0;font-size:.9rem;cursor:pointer}
-.badge{font-size:.68rem;color:var(--warn);border:1px solid var(--warn);
-  border-radius:1rem;padding:.02rem .4rem;vertical-align:middle}
-#presetSel{flex:1}#presetName{flex:1}
-
-/* status */
-#statusList{display:grid;grid-template-columns:auto 1fr;gap:.3rem .9rem;font-size:.9rem}
-#statusList dt{color:var(--muted)}#statusList dd{margin:0;word-break:break-word}
-#stateInfo{background:var(--panel);border:1px solid var(--border);border-radius:.6rem;
-  padding:.6rem;max-height:12rem;overflow:auto;white-space:pre-wrap;word-break:break-word}
-#eventLog{margin:.4rem 0;padding-left:1.4rem;display:flex;flex-direction:column;gap:.25rem}
-#eventLog li{word-break:break-word}
-#eventLog .et{color:var(--accent2);font-weight:700}
-.logfilter{padding:.4rem .3rem;font-size:.85rem}
-#logCount{margin:.2rem 0}
-
-/* empty filter state + keyboard help */
-#emptyState{text-align:center;padding:1.2rem .5rem 2rem}
-#emptyState[hidden]{display:none}
-#btnHelp{padding:.35rem .6rem;font-weight:800}
-#helpOverlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;
-  justify-content:center;background:rgba(5,5,10,.78);padding:1rem}
-#helpOverlay[hidden]{display:none}
-.help-card{background:var(--panel);border:1px solid var(--border);border-radius:.9rem;
-  padding:1rem 1.2rem;max-width:22rem;width:100%}
-.help-card h2{margin-top:0}
-.help-keys{display:grid;grid-template-columns:auto 1fr;gap:.45rem .9rem;margin:0 0 1rem}
-.help-keys dt{font-weight:800;color:var(--accent2);white-space:nowrap}
-.help-keys dd{margin:0}
-
-/* wide desktop: status as 4th column */
-@media (min-width:1500px){
-  #layout{grid-template-columns:20rem minmax(0,1fr) 22rem 20rem}
-  #statusCol{display:block;border-right:none}
-  #manageCol{border-right:1px solid var(--border)}
+@font-face {
+  font-family: DM;
+  src: url(engine/dm.woff2) format("woff2");
+  font-weight: 400;
+  font-display: swap;
 }
-/* phone / narrow: stage first, tabs below */
-@media (max-width:900px){
-  #layout{display:flex;flex-direction:column;height:auto;min-height:calc(100dvh - 3.4rem)}
-  #stageCol{order:1;padding:.5rem .6rem}
-  #stageWrap{flex:none;height:min(58dvh,150vw)}
-  #tabs{order:2;display:flex;border-top:1px solid var(--border);border-bottom:1px solid var(--border);
-    background:var(--panel);position:sticky;top:0;z-index:5}
-  .tab{flex:1;background:none;border:none;padding:.8rem;font-weight:800;cursor:pointer;color:var(--muted)}
-  .tab.on{color:var(--text);box-shadow:inset 0 -3px 0 var(--accent)}
-  .col{order:3;overflow:visible;border-right:none;display:none}
-  .col.tabpane.on{display:block}
-  #statusCol{display:none}#statusCol.tabpane.on{display:block}
-  #stageActions .btn{flex:1 1 30%}
-  .brand-sub{display:none}
-  #bridgeState{display:none} /* status strip under stage carries it; keeps Catalogue on-screen */
-  .brand{font-size:.95rem;white-space:nowrap}
-  #topbar{padding:.55rem .6rem}
-  /* strip stays one line at 390px: compact + drop paused (the Pause
-     button label already carries it); bridge ellipsizes if needed */
-  #statusStrip{font-size:.72rem;gap:.3rem}
-  #statusStrip span{padding:.14rem .42rem}
-  #stripPaused{display:none}
+
+@font-face {
+  font-family: DM;
+  src: url(engine/bold.woff2) format("woff2");
+  font-weight: 600 900;
+  font-display: swap;
 }
-/* mid widths: Manage/Status share the right column behind tabs */
-@media (min-width:901px) and (max-width:1499px){
-  #layout{grid-template-columns:18rem minmax(0,1fr) 20rem;grid-template-rows:auto minmax(0,1fr)}
-  #gamesCol{grid-column:1;grid-row:1/3}
-  #stageCol{grid-column:2;grid-row:1/3}
-  #tabs{grid-column:3;grid-row:1;display:flex;background:var(--panel);
-    border-bottom:1px solid var(--border)}
-  #tabs .tab[data-tab="games"]{display:none}
-  .tab{flex:1;background:none;border:none;padding:.7rem;font-weight:800;cursor:pointer;color:var(--muted)}
-  .tab.on{color:var(--text);box-shadow:inset 0 -3px 0 var(--accent)}
-  #manageCol,#statusCol{grid-column:3;grid-row:2;border-right:none}
-  #manageCol:not(.on),#statusCol:not(.on){display:none}
-  #statusCol.on{display:block}
+
+/* ==========================================================
+   01. DESIGN TOKENS
+========================================================== */
+
+:root {
+  color-scheme: dark;
+
+  --bg: #080810;
+  --panel: #11111d;
+  --panel2: #181826;
+  --panel3: #202033;
+  --input: #0c0c16;
+
+  --text: #f8f9ff;
+  --muted: #a6a7bb;
+
+  --accent: #865dff;
+  --accent-hover: #9d7dff;
+  --accent2: #00e5ff;
+
+  --pink: #ff3b91;
+  --ok: #43fba0;
+  --warn: #fbbf24;
+  --danger: #ff668c;
+
+  --border: rgba(255,255,255,.11);
+  --border-active: rgba(134,93,255,.65);
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+
+  --display: "Outfit", DM, system-ui, sans-serif;
+  --body: "Space Grotesk", DM, system-ui, sans-serif;
+
+  --shadow: 0 12px 40px rgba(0,0,0,.22);
+  --glow: 0 5px 24px rgba(134,93,255,.20);
+
+  --header-height: 76px;
+  --workspace-gap: 12px;
 }
-@font-face{font-family:DM;src:url(gallery/../engine/dm.woff2);font-weight:400}
-@font-face{font-family:DM;src:url(engine/bold.woff2);font-weight:600 900}
-body{font-family:DM,system-ui,sans-serif}
-#topbar .brand{display:flex;align-items:center;gap:4px;color:white;text-decoration:none;font-weight:800;letter-spacing:-.5px}
-#topbar .brand img{margin-right:6px}
-#topbar .brand-sub{letter-spacing:2px}
-#gameList .game{border-radius:12px;padding:8px;gap:9px}
-#gameList .coverThumb{width:61px;height:46px;object-fit:cover;border-radius:8px}
-#gameList .num{display:none}
-#gameList .game b{font-size:14px;line-height:1.4}
-#gameList .game .gt span{font-size:12px}
-#gameList .game:hover{background:#232538}
-#gameList .game.current{background:#341d30}
-#recent .chip{font-size:12px}
-@media(max-width:450px){.brand img{width:25px}.top-actions{gap:6px}.top-actions a{font-size:12px}}
+
+/* ==========================================================
+   02. GLOBAL RESET
+========================================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  margin: 0;
+  background: var(--bg);
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-width: 0;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+}
+
+button,
+a,
+input,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  max-width: 100%;
+}
+
+button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent2);
+  outline-offset: 3px;
+}
+
+::selection {
+  background: var(--accent);
+  color: white;
+}
+
+/* ==========================================================
+   03. TYPOGRAPHY
+========================================================== */
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--display);
+  color: var(--text);
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: clamp(26px, 3vw, 40px);
+  font-weight: 900;
+  letter-spacing: -1.3px;
+}
+
+h2 {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -.6px;
+  margin: 22px 0 12px;
+}
+
+h3 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -.2px;
+  margin: 24px 0 12px;
+}
+
+p {
+  line-height: 1.65;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.lm-section-kicker {
+  color: var(--accent2);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  margin: 0 0 8px;
+}
+
+.lm-column-heading {
+  font-family: var(--display);
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: -.9px;
+  line-height: 1.1;
+  margin: 0 0 8px;
+}
+
+.lm-column-copy {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0 0 16px;
+}
+
+.lm-section-head {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ==========================================================
+   04. FLEX UTILITIES
+========================================================== */
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  min-width: 0;
+}
+
+.row.wrap {
+  flex-wrap: wrap;
+}
+
+.row > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.row label {
+  flex: none;
+}
+
+/* ==========================================================
+   05. PREMIUM BUTTONS
+========================================================== */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+
+  min-height: 42px;
+  padding: 10px 13px;
+
+  background: var(--panel2);
+  color: var(--text);
+
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+
+  font-family: var(--body);
+  font-size: 12px;
+  font-weight: 700;
+
+  text-decoration: none;
+  text-align: center;
+
+  cursor: pointer;
+
+  transition:
+    background .18s ease,
+    border-color .18s ease,
+    color .18s ease,
+    box-shadow .18s ease;
+}
+
+.btn:hover {
+  background: var(--panel3);
+  border-color: var(--accent);
+  color: white;
+}
+
+.btn:active {
+  filter: brightness(.9);
+}
+
+.btn.on,
+.btn[aria-pressed="true"] {
+  color: var(--accent2);
+  background: rgba(0,229,255,.08);
+  border-color: rgba(0,229,255,.45);
+}
+
+.btn-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+  box-shadow: var(--glow);
+}
+
+.btn-accent:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--border);
+}
+
+.btn-danger {
+  color: var(--danger);
+  background: rgba(255,59,145,.05);
+  border-color: rgba(255,59,145,.30);
+}
+
+.btn-danger:hover {
+  background: rgba(255,59,145,.12);
+  border-color: var(--danger);
+}
+
+/* ==========================================================
+   06. CONNECTION INDICATORS
+========================================================== */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+
+  border-radius: 100px;
+  padding: 8px 12px;
+
+  background: var(--input);
+  border: 1px solid var(--border);
+}
+
+.pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.pill-ok {
+  color: var(--ok);
+  background: rgba(67,251,160,.06);
+  border-color: rgba(67,251,160,.35);
+}
+
+.pill-ok::before {
+  box-shadow: 0 0 10px var(--ok);
+}
+
+.pill-wait {
+  color: var(--warn);
+  background: rgba(251,191,36,.06);
+  border-color: rgba(251,191,36,.30);
+}
+
+.pill-err {
+  color: var(--danger);
+  background: rgba(255,59,145,.06);
+  border-color: rgba(255,59,145,.30);
+}
+
+/* ==========================================================
+   07. CREATOR STUDIO HEADER
+========================================================== */
+
+#topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+
+  min-height: var(--header-height);
+  gap: 16px;
+  padding: 14px 24px;
+
+  background: #0b0b14;
+  border-bottom: 1px solid var(--border);
+
+  position: relative;
+  z-index: 20;
+}
+
+#topbar .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  font-family: var(--display);
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: -1.5px;
+
+  color: white;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+#topbar .brand img {
+  width: 34px;
+  height: auto;
+  flex-shrink: 0;
+  margin-right: 3px;
+  filter: drop-shadow(0 0 9px #865dff66);
+}
+
+.brand .pink,
+.brand .cyan {
+  color: var(--accent2);
+}
+
+#topbar .brand-sub {
+  font-family: var(--body);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+
+  color: #c9baff;
+  background: rgba(134,93,255,.12);
+  border: 1px solid rgba(134,93,255,.30);
+
+  padding: 6px 9px;
+  border-radius: 7px;
+  margin-left: 4px;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#btnHelp {
+  width: 42px;
+  min-width: 42px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+#localGuide {
+  white-space: nowrap;
+}
+
+/* ==========================================================
+   08. ADAPTIVE WORKSPACE
+========================================================== */
+
+#layout {
+  display: grid;
+
+  grid-template-columns:
+    minmax(220px, 22%)
+    minmax(0, 1fr)
+    minmax(280px, 26%);
+
+  grid-template-rows:
+    auto minmax(0, 1fr);
+
+  gap: var(--workspace-gap);
+
+  height: calc(100dvh - var(--header-height));
+
+  min-height: 0;
+  padding: var(--workspace-gap);
+
+  background: var(--bg);
+}
+
+.col,
+#stageCol {
+  min-width: 0;
+  min-height: 0;
+
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.col {
+  overflow-y: auto;
+  overflow-x: hidden;
+
+  padding: 18px 16px 28px;
+  overscroll-behavior-y: contain;
+}
+
+#gamesCol {
+  order: 1;
+  grid-column: 1;
+  grid-row: 1 / 3;
+}
+
+#stageCol {
+  order: 2;
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+
+#manageCol {
+  order: 3;
+  grid-column: 3;
+  grid-row: 2;
+}
+
+#statusCol {
+  order: 4;
+  grid-column: 3;
+  grid-row: 2;
+  display: none;
+}
+
+/* ==========================================================
+   09. GAME STAGE
+========================================================== */
+
+#stageCol {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.lm-stage-heading {
+  flex-shrink: 0;
+
+  padding: 16px 18px;
+
+  background:
+    radial-gradient(
+      ellipse at top left,
+      rgba(134,93,255,.15),
+      transparent 75%
+    ),
+    var(--panel);
+
+  border-bottom: 1px solid var(--border);
+}
+
+.lm-stage-heading .lm-column-heading {
+  font-size: 25px;
+  margin: 0;
+}
+
+.lm-stage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.lm-tag {
+  display: inline-flex;
+  align-items: center;
+
+  padding: 5px 8px;
+
+  color: #c9baff;
+  background: rgba(134,93,255,.08);
+  border: 1px solid rgba(134,93,255,.22);
+  border-radius: 6px;
+
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .5px;
+}
+
+#stageBar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+
+  flex-shrink: 0;
+  padding: 12px;
+
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+#stageBar .btn {
+  flex-shrink: 0;
+  min-width: 38px;
+  padding: 8px 10px;
+}
+
+#nowPlaying {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+#nowTitle {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -.4px;
+
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#nowMeta {
+  color: var(--muted);
+  font-size: 11px;
+
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#btnFav {
+  font-size: 21px;
+  line-height: 1;
+}
+
+#btnShuffle {
+  font-size: 17px;
+  line-height: 1;
+}
+
+#btnFav.on,
+#btnFav[aria-pressed="true"] {
+  color: #ffda75;
+  border-color: rgba(255,218,117,.45);
+  background: rgba(255,218,117,.07);
+}
+
+/* Preserve JavaScript-controlled iframe scaling */
+
+#stageWrap {
+  position: relative;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  flex: 1 1 0;
+  min-height: 0;
+
+  margin: 12px;
+
+  background:
+    radial-gradient(
+      ellipse at center,
+      #211738,
+      #080810 75%
+    );
+
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  overflow: hidden;
+}
+
+#stageScale {
+  position: relative;
+  flex: none;
+}
+
+#stage {
+  display: block;
+  border: 0;
+  background: #000;
+
+  transform-origin: top left;
+}
+
+#stageWrap.actual {
+  overflow: auto;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+#stageWrap:fullscreen {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  background: #000;
+}
+
+#stageOverlay {
+  position: absolute;
+  inset: 0;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+
+  gap: 16px;
+  padding: 20px;
+
+  background: rgba(8,8,16,.88);
+  backdrop-filter: blur(10px);
+
+  text-align: center;
+  z-index: 5;
+}
+
+#stageOverlay[hidden] {
+  display: none;
+}
+
+#overlayMsg {
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 800;
+}
+
+/* ==========================================================
+   10. LIVE STATUS STRIP
+========================================================== */
+
+#statusStrip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+
+  flex-shrink: 0;
+
+  gap: 5px;
+  padding: 0 12px;
+  margin: 0 0 8px;
+
+  font-size: 11px;
+  overflow: hidden;
+}
+
+#statusStrip span {
+  flex: none;
+
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+
+  padding: 5px 8px;
+
+  white-space: nowrap;
+}
+
+#statusStrip #stripBridge {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#stripMult {
+  color: var(--accent2);
+  font-weight: 800;
+}
+
+#stripBridge.ok {
+  color: var(--ok);
+  border-color: rgba(67,251,160,.35);
+}
+
+#stripBridge.wait {
+  color: var(--warn);
+  border-color: rgba(251,191,36,.35);
+}
+
+#stripBridge.err {
+  color: var(--danger);
+  border-color: rgba(255,59,145,.35);
+}
+
+/* ==========================================================
+   11. BROADCAST CONTROLS
+========================================================== */
+
+#stageActions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+
+  gap: 7px;
+  padding: 10px 12px;
+}
+
+#stageActions .btn {
+  flex: 1 1 auto;
+
+  min-height: 40px;
+  padding: 9px 10px;
+
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#btnObsOpen {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+  font-weight: 800;
+}
+
+#btnObsOpen:hover {
+  background: var(--accent-hover);
+}
+
+#btnStageFit {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  min-height: 32px;
+  padding: 6px 9px;
+}
+
+.lm-stage-options {
+  flex-shrink: 0;
+
+  padding: 10px 12px;
+  margin: 0;
+
+  border-top: 1px solid var(--border);
+  background: var(--input);
+}
+
+.lm-stage-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#copyFallback {
+  width: calc(100% - 24px);
+  margin: 8px 12px;
+}
+
+#copyMsg {
+  color: var(--ok);
+  font-size: 11px;
+}
+
+/* ==========================================================
+   12. FORM INPUTS
+========================================================== */
+
+input:not([type="checkbox"]),
+select,
+textarea {
+  background: var(--input);
+  color: var(--text);
+
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+
+  padding: 11px 12px;
+  min-height: 42px;
+  min-width: 0;
+  max-width: 100%;
+
+  font-size: 13px;
+
+  transition:
+    border-color .18s ease,
+    box-shadow .18s ease;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #85859b;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(134,93,255,.15);
+}
+
+select {
+  cursor: pointer;
+}
+
+select option {
+  background: var(--panel2);
+  color: var(--text);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+/* ==========================================================
+   13. GAME LIBRARY
+========================================================== */
+
+.search {
+  margin: 0 0 12px;
+}
+
+.search input,
+#q {
+  width: 100%;
+  min-height: 48px;
+
+  font-size: 14px;
+  padding: 12px 14px;
+
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+#familySel,
+#sortSel {
+  flex: 1;
+  width: 0;
+  font-size: 11px;
+}
+
+#count {
+  color: var(--accent2);
+  font-size: 12px;
+  font-weight: 700;
+  margin: 12px 0;
+}
+
+#gameList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  margin-top: 12px;
+  padding-bottom: 20px;
+}
+
+#gameList .game {
+  display: flex;
+  align-items: center;
+
+  width: 100%;
+  min-width: 0;
+
+  gap: 11px;
+  padding: 9px;
+
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  color: var(--text);
+  text-align: left;
+
+  cursor: pointer;
+
+  transition:
+    background .18s ease,
+    border-color .18s ease;
+}
+
+#gameList .game:hover {
+  background: var(--panel3);
+  border-color: var(--accent);
+}
+
+#gameList .game.current,
+#gameList .game[aria-selected="true"] {
+  background: rgba(134,93,255,.13);
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+#gameList .coverThumb {
+  display: block;
+
+  width: 72px;
+  height: 55px;
+  flex-shrink: 0;
+
+  object-fit: cover;
+
+  background: var(--input);
+  border-radius: 8px;
+}
+
+.game .num {
+  display: none;
+}
+
+.game .gt {
+  flex: 1;
+  min-width: 0;
+}
+
+#gameList .game .gt b {
+  display: block;
+
+  color: var(--text);
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#gameList .game .gt span {
+  display: block;
+
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: capitalize;
+
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game .star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 28px;
+  height: 34px;
+  flex-shrink: 0;
+
+  padding: 0;
+  background: transparent;
+  border: none;
+
+  color: var(--muted);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.game .star:hover,
+.game .star.on {
+  color: #ffda75;
+}
+
+.game .ovr {
+  color: var(--warn);
+  border: 1px solid rgba(251,191,36,.30);
+  border-radius: 5px;
+
+  font-size: 9px;
+  padding: 2px 5px;
+  white-space: nowrap;
+}
+
+/* ==========================================================
+   14. RECENT GAMES
+========================================================== */
+
+#recentWrap {
+  margin: 12px 0 16px;
+  padding: 12px;
+
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+#recentWrap h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  background: var(--panel2);
+  color: var(--text);
+
+  border: 1px solid var(--border);
+  border-radius: 7px;
+
+  padding: 7px 10px;
+
+  font-size: 11px;
+  font-weight: 600;
+
+  cursor: pointer;
+}
+
+.chip:hover {
+  color: var(--accent2);
+  border-color: var(--accent);
+}
+
+#recent .chip {
+  font-size: 11px;
+}
+
+#emptyState {
+  text-align: center;
+  padding: 28px 12px;
+}
+
+#emptyState[hidden] {
+  display: none;
+}
+
+/* ==========================================================
+   15. CREATOR SETTINGS
+========================================================== */
+
+.segmented {
+  display: flex;
+  gap: 4px;
+
+  padding: 4px;
+
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  overflow: hidden;
+}
+
+.seg {
+  flex: 1;
+
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+
+  padding: 10px 8px;
+  min-height: 38px;
+
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+
+  cursor: pointer;
+}
+
+.seg:hover {
+  color: white;
+}
+
+.seg.on {
+  background: var(--accent);
+  color: white;
+}
+
+.lm-settings-block {
+  padding: 4px 0 18px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lm-settings-block h3 {
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+
+  margin: 13px 0;
+
+  color: #d7d7e7;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  width: 100%;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  margin: 12px 0;
+
+  color: #d7d7e7;
+  font-size: 13px;
+  line-height: 1.5;
+
+  cursor: pointer;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+
+  padding: 3px 6px;
+
+  color: #c9baff;
+  background: rgba(134,93,255,.10);
+  border: 1px solid rgba(134,93,255,.30);
+  border-radius: 5px;
+
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.mult {
+  min-width: 42px;
+}
+
+#presetSel,
+#presetName {
+  flex: 1;
+  width: 0;
+}
+
+#settingsMsg {
+  color: var(--ok);
+}
+
+/* ==========================================================
+   16. PRACTICE MODE
+========================================================== */
+
+.lm-simulator {
+  margin-top: 24px;
+  padding: 15px;
+
+  background:
+    radial-gradient(
+      ellipse at top right,
+      rgba(134,93,255,.12),
+      transparent 70%
+    ),
+    #151321;
+
+  border: 1px solid rgba(134,93,255,.30);
+  border-radius: var(--radius-lg);
+}
+
+.lm-sim-label {
+  color: #c9baff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.3px;
+}
+
+.lm-simulator h2 {
+  margin: 8px 0 12px;
+}
+
+.lm-simulator h3 {
+  font-size: 15px;
+}
+
+.lm-sim-notice {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.lm-simulator .btn {
+  flex: 1 1 auto;
+}
+
+#simName,
+#simText {
+  width: 0;
+}
+
+.sim {
+  font-size: 11px;
+}
+
+#simMsg {
+  color: var(--accent2);
+}
+
+/* ==========================================================
+   17. LIVE MONITOR
+========================================================== */
+
+#statusList {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 10px 12px;
+
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  padding: 14px;
+
+  font-size: 12px;
+}
+
+#statusList dt {
+  color: var(--muted);
+}
+
+#statusList dd {
+  margin: 0;
+
+  color: var(--accent2);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+#collectionInfo {
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  padding: 12px;
+
+  color: var(--muted);
+}
+
+#stateInfo {
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+
+  padding: 12px;
+  max-height: 220px;
+
+  color: #c9baff;
+  font-size: 11px;
+  line-height: 1.7;
+
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#eventLog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  margin: 10px 0;
+  padding-left: 22px;
+
+  color: #d4d4e5;
+}
+
+#eventLog li {
+  padding: 10px 3px;
+  border-bottom: 1px solid var(--border);
+
+  font-size: 12px;
+  line-height: 1.6;
+
+  overflow-wrap: anywhere;
+}
+
+#eventLog .et {
+  color: var(--accent2);
+  font-weight: 700;
+}
+
+.logfilter {
+  font-size: 11px;
+  min-height: 36px;
+  padding: 7px 9px;
+}
+
+#logCount {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ==========================================================
+   18. WORKSPACE NAVIGATION
+========================================================== */
+
+#tabs {
+  display: flex;
+
+  grid-column: 3;
+  grid-row: 1;
+
+  gap: 5px;
+  padding: 5px;
+
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tab {
+  flex: 1;
+
+  min-height: 42px;
+  padding: 9px;
+
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+
+  color: var(--muted);
+
+  font-family: var(--display);
+  font-size: 14px;
+  font-weight: 700;
+
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: white;
+  background: var(--panel2);
+}
+
+.tab.on {
+  background: var(--accent);
+  color: white;
+}
+
+#tabs .tab[data-tab="games"] {
+  display: none;
+}
+
+#manageCol:not(.on),
+#statusCol:not(.on) {
+  display: none;
+}
+
+#statusCol.on {
+  display: block;
+}
+
+/* ==========================================================
+   19. KEYBOARD SHORTCUTS
+========================================================== */
+
+#helpOverlay {
+  position: fixed;
+  inset: 0;
+
+  z-index: 100;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  padding: 20px;
+
+  background: rgba(0,0,0,.78);
+  backdrop-filter: blur(12px);
+}
+
+#helpOverlay[hidden] {
+  display: none;
+}
+
+.help-card {
+  width: 100%;
+  max-width: 440px;
+  max-height: 90dvh;
+
+  overflow-y: auto;
+
+  background: var(--panel);
+  border: 1px solid rgba(134,93,255,.40);
+  border-radius: var(--radius-xl);
+
+  padding: 26px;
+
+  box-shadow: var(--shadow);
+}
+
+.help-card h2 {
+  font-size: 30px;
+  font-weight: 900;
+  margin: 0 0 22px;
+}
+
+.help-keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+
+  gap: 12px 18px;
+  margin: 0 0 24px;
+}
+
+.help-keys dt {
+  color: var(--accent2);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.help-keys dd {
+  color: var(--muted);
+  margin: 0;
+  font-size: 13px;
+}
+
+#btnHelpClose {
+  width: 100%;
+}
+
+/* ==========================================================
+   20. SCROLLBARS
+========================================================== */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3c3c56 #0c0c16;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0c0c16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3c3c56;
+  border-radius: 20px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+/* ==========================================================
+   21. ULTRAWIDE DESKTOP
+   Four-column broadcast command center
+========================================================== */
+
+@media (min-width: 1700px) {
+
+  #layout {
+    grid-template-columns:
+      minmax(260px, 19%)
+      minmax(0, 1fr)
+      minmax(300px, 22%)
+      minmax(240px, 17%);
+
+    grid-template-rows: minmax(0,1fr);
+  }
+
+  #gamesCol {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  #stageCol {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  #manageCol {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  #statusCol {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  #manageCol,
+  #statusCol,
+  #manageCol:not(.on),
+  #statusCol:not(.on) {
+    display: block;
+  }
+
+  #tabs {
+    display: none;
+  }
+
+}
+
+/* ==========================================================
+   22. LAPTOP OPTIMIZATION
+========================================================== */
+
+@media (min-width: 901px) and (max-width: 1200px) {
+
+  :root {
+    --workspace-gap: 8px;
+  }
+
+  #layout {
+    grid-template-columns:
+      minmax(185px, 21%)
+      minmax(0, 1fr)
+      minmax(235px, 28%);
+  }
+
+  #topbar {
+    padding: 12px 18px;
+  }
+
+  .col {
+    padding: 14px 12px 24px;
+  }
+
+  .lm-column-heading {
+    font-size: 24px;
+  }
+
+  #gameList .coverThumb {
+    width: 50px;
+    height: 44px;
+  }
+
+  #gameList .game {
+    padding: 7px;
+    gap: 7px;
+  }
+
+  #gameList .game .gt b {
+    font-size: 13px;
+  }
+
+  .game .star {
+    width: 22px;
+  }
+
+  #stageBar {
+    padding: 8px;
+    gap: 5px;
+  }
+
+  #stageBar .btn {
+    min-width: 32px;
+    padding: 7px;
+  }
+
+  #nowTitle {
+    font-size: 16px;
+  }
+
+  #stageWrap {
+    margin: 8px;
+  }
+
+  #stageActions {
+    padding: 8px;
+  }
+
+  #stageActions .btn {
+    font-size: 11px;
+    padding: 8px;
+  }
+
+}
+
+/* ==========================================================
+   23. SHORT DESKTOP SCREENS
+   Preserve usable vertical game preview
+========================================================== */
+
+@media (min-width: 901px) and (max-height: 800px) {
+
+  .lm-stage-heading {
+    padding: 10px 12px;
+  }
+
+  .lm-stage-heading .lm-column-heading {
+    font-size: 20px;
+  }
+
+  .lm-stage-heading .lm-section-kicker {
+    margin-bottom: 4px;
+  }
+
+  .lm-stage-meta {
+    margin-top: 6px;
+  }
+
+  .lm-tag {
+    font-size: 9px;
+    padding: 3px 6px;
+  }
+
+  #stageBar {
+    padding: 8px;
+  }
+
+  #stageActions .btn {
+    min-height: 34px;
+    padding: 7px 9px;
+  }
+
+  #stageActions {
+    padding: 7px 10px;
+  }
+
+  .lm-stage-options {
+    padding: 7px 10px;
+  }
+
+}
+
+/* ==========================================================
+   24. TABLET AND MOBILE
+   Stage first · Touch navigation below
+========================================================== */
+
+@media (max-width: 900px) {
+
+  :root {
+    --workspace-gap: 10px;
+  }
+
+  html,
+  body {
+    height: auto;
+    overflow: visible;
+  }
+
+  #topbar {
+    min-height: 64px;
+    padding: 12px 16px;
+  }
+
+  #topbar .brand {
+    font-size: 24px;
+  }
+
+  #topbar .brand-sub {
+    display: none;
+  }
+
+  #layout {
+    display: flex;
+    flex-direction: column;
+
+    height: auto;
+    min-height: calc(100dvh - 64px);
+
+    gap: 10px;
+    padding: 10px;
+  }
+
+  #stageCol {
+    order: 1;
+    flex: none;
+    width: 100%;
+  }
+
+  #stageWrap {
+    flex: none;
+
+    height: min(58dvh, 150vw);
+    min-height: 240px;
+
+    margin: 10px;
+  }
+
+  #tabs {
+    display: flex;
+    order: 2;
+
+    position: sticky;
+    top: 0;
+    z-index: 15;
+
+    padding: 5px;
+    gap: 5px;
+
+    background: #11111df5;
+    backdrop-filter: blur(16px);
+  }
+
+  #tabs .tab[data-tab="games"] {
+    display: block;
+  }
+
+  #tabs .tab {
+    min-height: 48px;
+    font-size: 15px;
+  }
+
+  .col {
+    order: 3;
+    width: 100%;
+
+    overflow: visible;
+    display: none;
+
+    padding: 20px 16px 28px;
+  }
+
+  .col.tabpane.on {
+    display: block;
+  }
+
+  #gamesCol:not(.on),
+  #manageCol:not(.on),
+  #statusCol:not(.on) {
+    display: none;
+  }
+
+  #statusCol.tabpane.on {
+    display: block;
+  }
+
+  #stageActions .btn {
+    flex: 1 1 28%;
+    min-height: 44px;
+  }
+
+  #btnObsOpen {
+    flex-basis: 100%;
+  }
+
+  #gameList .coverThumb {
+    width: 86px;
+    height: 64px;
+  }
+
+  #gameList .game {
+    padding: 10px;
+    gap: 12px;
+  }
+
+  #gameList .game .gt b {
+    font-size: 16px;
+  }
+
+  #gameList .game .gt span {
+    font-size: 12px;
+  }
+
+  .game .star {
+    width: 44px;
+    height: 44px;
+    font-size: 23px;
+  }
+
+  #familySel,
+  #sortSel {
+    font-size: 14px;
+  }
+
+  .field {
+    font-size: 14px;
+  }
+
+  .check {
+    font-size: 14px;
+  }
+
+  #statusStrip {
+    font-size: 10px;
+    gap: 5px;
+  }
+
+  #statusStrip span {
+    padding: 5px 7px;
+  }
+
+  #stripPaused {
+    display: none;
+  }
+
+}
+
+/* ==========================================================
+   25. MOBILE PHONE EXPERIENCE
+========================================================== */
+
+@media (max-width: 600px) {
+
+  #topbar {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  #topbar .brand {
+    font-size: 25px;
+    letter-spacing: -1px;
+  }
+
+  #topbar .brand img {
+    width: 28px;
+  }
+
+  .top-actions {
+    width: 100%;
+    gap: 7px;
+  }
+
+  #bridgeState {
+    flex: 1;
+    justify-content: center;
+
+    font-size: 10px;
+    padding: 8px;
+  }
+
+  #localGuide {
+    font-size: 11px;
+  }
+
+  #layout {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  #stageCol,
+  .col {
+    border-radius: 14px;
+  }
+
+  .lm-stage-heading {
+    padding: 15px;
+  }
+
+  .lm-stage-heading .lm-column-heading {
+    font-size: 26px;
+  }
+
+  .lm-stage-meta {
+    gap: 5px;
+  }
+
+  .lm-tag {
+    font-size: 9px;
+    padding: 4px 7px;
+  }
+
+  #stageBar {
+    padding: 8px;
+    gap: 5px;
+  }
+
+  #stageBar .btn {
+    min-width: 35px;
+    min-height: 40px;
+    padding: 7px;
+  }
+
+  #nowTitle {
+    font-size: 17px;
+  }
+
+  #nowMeta {
+    font-size: 10px;
+  }
+
+  #stageWrap {
+    margin: 8px;
+    height: min(58dvh, 145vw);
+    min-height: 220px;
+  }
+
+  #stageActions {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  #stageActions .btn {
+    min-height: 46px;
+    font-size: 12px;
+  }
+
+  #stageActions #btnObsOpen {
+    min-height: 50px;
+    font-size: 15px;
+  }
+
+  .lm-stage-options {
+    padding: 10px;
+    font-size: 11px;
+  }
+
+  #statusStrip {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 10px;
+  }
+
+  #statusStrip span {
+    padding: 5px 6px;
+  }
+
+  input:not([type="checkbox"]),
+  select,
+  textarea {
+    font-size: 16px;
+    min-height: 46px;
+  }
+
+  .col {
+    padding: 18px 14px 24px;
+  }
+
+  .lm-column-heading {
+    font-size: 28px;
+  }
+
+  #gameList .coverThumb {
+    width: 78px;
+    height: 58px;
+  }
+
+  #gameList .game .gt b {
+    font-size: 15px;
+  }
+
+  .lm-simulator {
+    padding: 13px;
+  }
+
+  .lm-simulator .btn {
+    min-height: 44px;
+  }
+
+  .help-card {
+    padding: 22px;
+  }
+
+}
+
+/* ==========================================================
+   26. SMALL PHONES
+========================================================== */
+
+@media (max-width: 360px) {
+
+  #topbar .brand {
+    font-size: 22px;
+  }
+
+  #stageBar {
+    gap: 4px;
+  }
+
+  #stageBar .btn {
+    min-width: 30px;
+    padding: 5px;
+  }
+
+  #nowTitle {
+    font-size: 14px;
+  }
+
+  #gameList .coverThumb {
+    width: 60px;
+    height: 48px;
+  }
+
+  #gameList .game {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  #gameList .game .gt b {
+    font-size: 14px;
+  }
+
+  .game .star {
+    width: 30px;
+  }
+
+}
+
+/* ==========================================================
+   27. ACCESSIBILITY
+========================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+}
+
+/* ==========================================================
+   28. MOBILE SAFE AREAS
+========================================================== */
+
+@supports (padding: env(safe-area-inset-bottom)) {
+
+  @media (max-width: 900px) {
+
+    #layout {
+      padding-bottom:
+        calc(16px + env(safe-area-inset-bottom));
+    }
+
+  }
+
+}
+
+/* ==========================================================
+   END — LIVEMINI.GAMES CREATOR STUDIO V3
+========================================================== */
