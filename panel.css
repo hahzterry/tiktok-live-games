@@ -2119,3 +2119,208 @@ input[type="checkbox"] {
 /* ==========================================================
    END — LIVEMINI.GAMES CREATOR STUDIO V3
 ========================================================== */
+
+/* ==============================================
+   LIVEMINI INTELLIGENCE — ANALYTICS V4
+============================================== */
+
+#lmAnalytics {
+  padding-bottom: 24px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lm-analytics-header {
+  margin-bottom: 16px;
+}
+
+.lm-analytics-header h2 {
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: -1px;
+  line-height: 1.1;
+  margin: 8px 0;
+}
+
+.lm-analytics-description {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.lm-session-state {
+  background: #865dff15;
+  border: 1px solid #865dff55;
+  border-radius: 9px;
+  color: #c9baff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 10px 12px;
+  margin: 12px 0;
+}
+
+.lm-analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.lm-metric {
+  min-width: 0;
+  background: var(--input, #0c0c16);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 10px;
+}
+
+.lm-metric span {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+
+.lm-metric strong {
+  display: block;
+  color: #ffffff;
+  font-size: clamp(18px, 1.5vw, 26px);
+  font-weight: 900;
+  letter-spacing: -.8px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+#lmCoins {
+  color: var(--accent2);
+}
+
+#lmGifts {
+  color: #c9baff;
+}
+
+#lmDuration {
+  font-size: 17px;
+}
+
+.lm-ranking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.lm-rank-number {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.lm-rank-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.lm-rank-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.lm-rank-line strong {
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lm-rank-line span {
+  color: var(--accent2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.lm-rank-track {
+  height: 5px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--panel3, #202033);
+}
+
+.lm-rank-fill {
+  height: 100%;
+  border-radius: 20px;
+  background: linear-gradient(
+    90deg,
+    #865dff,
+    #00e5ff
+  );
+  transition: width .3s ease;
+}
+
+.lm-report-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.lm-report-actions .btn {
+  min-height: 44px;
+  font-size: 11px;
+}
+
+#lmNewLive,
+#lmExportJSON {
+  grid-column: 1 / -1;
+}
+
+.lm-report-notice {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  margin-top: 16px;
+}
+
+@media (max-width: 900px) {
+
+  .lm-metric {
+    padding: 18px 14px;
+  }
+
+  .lm-metric span {
+    font-size: 12px;
+  }
+
+  .lm-metric strong {
+    font-size: 28px;
+  }
+
+  #lmDuration {
+    font-size: 23px;
+  }
+
+  .lm-rank-line strong {
+    font-size: 15px;
+  }
+
+  .lm-rank-line span {
+    font-size: 12px;
+  }
+
+  .lm-report-actions .btn {
+    min-height: 48px;
+    font-size: 13px;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-rank-fill {
+    transition: none;
+  }
+}

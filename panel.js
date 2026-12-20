@@ -7,6 +7,8 @@
   var CAT = window.TL_CATALOGUE || [];
   var FAMILIES = window.TL_FAMILIES || {};
   var STORE_KEY = 'tiklive:panel:v1';
+  var LM_VERSION = '4.0.0';
+  var LM_BRAND = 'LiveMini.games';
   var $ = function (id) { return document.getElementById(id); };
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
@@ -103,7 +105,25 @@
       if (studio && !studio.remote && d.payload?.gameId === current?.slug) studio.send('ready',d);
       onReady(d.payload);
     }
-    else if (d.event === 'gameEvent') {logEvent(d.payload);studio?.activity(d.payload);}
+    else if (d.event === 'gameEvent') {
+  if (!d.payload || typeof d.payload !== 'object') {
+    return;
+  }
+
+  logEvent(d.payload);
+  studio?.activity(d.payload);
+
+  window.dispatchEvent(
+    new CustomEvent('livemini:game-event', {
+      detail: {
+        event: d.payload,
+        game: current ? current.slug : null,
+        gameTitle: current ? current.title : null,
+        timestamp: Date.now()
+      }
+    })
+  );
+  }
     else if (d.event === 'config') { /* in-game host panel changed config; status poll reflects it */ }
   }
 
@@ -161,21 +181,26 @@
     }), location.href).href;
   }
   function loadGame(g, keepHash, scene) {
-    if (studio && !scene) return studio.select(g);
-    if (studio) {
-      for (const id of Object.keys(pending)) {
-        clearTimeout(pending[id].timer);
-        pending[id].reject(new Error('Game switched'));
-        delete pending[id];
-      }
-    }
+  if (!g) return;
+
+  if (studio && !scene) {
+    return studio.select(g);
+  }
+
+  for (const id of Object.keys(pending)) {
+    clearTimeout(pending[id].timer);
+    pending[id].reject(new Error('Game switched'));
+    delete pending[id];
+  }
+
     current = g;
     bridgeReady = false;
     store.last = g.slug;
     store.recent = [g.slug].concat(store.recent.filter(function (s) { return s !== g.slug; })).slice(0, 8);
     save();
     if (!keepHash) history.replaceState(null, '', '#' + g.slug);
-    document.title = g.title + ' — Control Panel';
+    document.title =
+    g.title + ' | LiveMini.games Creator Studio';
     $('nowTitle').textContent = studio ? studio.title(g.slug) : String(g.num).padStart(3, '0') + ' · ' + g.title;
     $('nowTitle').title = g.title;
     syncNowMeta();
@@ -635,6 +660,15 @@
     return { name: name, photoUrl: '' };
   }
   function inject(ev) {
+    window.dispatchEvent(
+  new CustomEvent('livemini:practice-event', {
+    detail: {
+      event: ev,
+      game: current ? current.slug : null,
+      timestamp: Date.now()
+    }
+    })
+  );
     if (studio) return Promise.resolve(studio.sample(ev));
     return bridge('inject', { event: ev }).then(function (ok) {
       $('simMsg').textContent = ok === false

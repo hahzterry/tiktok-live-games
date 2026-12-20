@@ -1,8 +1,42 @@
-/* TikLive shared stage + HUD styles. Games add their own style.css on top. */
+/* LiveMini.games shared stage + HUD — compatible with TikLive games.
+   Stage geometry and per-game CSS overrides are intentionally preserved.
+   pass4.css still controls production overlay visibility. */
+:root {
+  color-scheme: dark;
+  --lm-bg: #080810;
+  --lm-panel: #151522;
+  --lm-panel-raised: #202033;
+  --lm-text: #f8f9ff;
+  --lm-muted: #b8bad0;
+  --lm-primary: #754de4;
+  --lm-purple: #a68aff;
+  --lm-cyan: #00e5ff;
+  --lm-green: #43fba0;
+  --lm-pink: #ff3b91;
+  --lm-gold: #ffd166;
+  --lm-border: rgba(255,255,255,.15);
+}
+@font-face {
+  font-family: LMEngine;
+  src: url("dm.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: LMEngine;
+  src: url("bold.woff2") format("woff2");
+  font-weight: 600 900;
+  font-display: swap;
+}
 * { margin: 0; padding: 0; box-sizing: border-box; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a12; }
-body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; }
-
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: var(--lm-bg);
+}
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--lm-text);
+}
 #stage {
   position: absolute;
   left: 50%; top: 50%;
@@ -12,40 +46,156 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; co
   overflow: hidden;
   background: #111;
 }
-
-/* --- HUD primitives --- */
-.tl-bar { margin: 8px 0; }
-.tl-bar-label { font-size: 28px; font-weight: 700; letter-spacing: 1px; margin-bottom: 6px; }
-.tl-bar-track { height: 26px; background: rgba(255,255,255,.18); border-radius: 13px; overflow: hidden; }
-.tl-bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22d3ee, #34d399); border-radius: 13px; transition: width .25s ease; }
-.tl-bar-value { font-size: 30px; font-weight: 700; margin-top: 4px; }
-
-.tl-leaderboard { display: flex; flex-direction: column; gap: 8px; }
-.tl-lb-row { display: flex; align-items: center; gap: 10px; font-size: 28px; background: rgba(255,255,255,.08); border-radius: 12px; padding: 8px 12px; }
-.tl-lb-rank { font-weight: 800; width: 34px; text-align: center; color: #fbbf24; }
-.tl-lb-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-lb-value { font-weight: 800; }
-.tl-lb-empty { font-size: 26px; opacity: .6; padding: 8px; }
-
-.tl-feed { display: flex; flex-direction: column; gap: 6px; }
-.tl-feed-row { display: flex; align-items: center; gap: 8px; font-size: 26px; background: rgba(0,0,0,.35); border-radius: 10px; padding: 6px 10px; }
-.tl-feed-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* --- reconnect banner --- */
-#tl-reconnect-banner {
-  position: fixed; left: 50%; top: 24px; transform: translateX(-50%);
-  background: #b91c1c; color: #fff; font-size: 20px; font-weight: 700;
-  padding: 10px 22px; border-radius: 999px; z-index: 9999; box-shadow: 0 4px 24px rgba(0,0,0,.5);
+/* Progress and scoring: retain baseline heights and spacing. */
+.tl-bar { font-family: LMEngine, system-ui, sans-serif; margin: 8px 0; min-width: 0; }
+.tl-bar-label {
+  font-size: 28px; font-weight: 800; letter-spacing: .5px;
+  line-height: 1.2; margin-bottom: 6px;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 6px #0009;
 }
-
-/* --- simulator dev panel (?sim=1 only) --- */
-#tl-sim-panel {
-  position: fixed; right: 12px; bottom: 12px; width: 340px; z-index: 9998;
-  background: rgba(10,10,20,.92); border: 1px solid #444; border-radius: 12px;
-  padding: 10px; font-size: 14px;
+.tl-bar-track {
+  height: 26px; background: rgba(8,8,16,.68);
+  border: 1px solid rgba(255,255,255,.24);
+  border-radius: 13px; overflow: hidden;
 }
-.tl-sim-title { font-weight: 800; letter-spacing: 1px; margin-bottom: 8px; }
-.tl-sim-row { display: flex; gap: 6px; margin-bottom: 6px; }
-.tl-sim-row input { flex: 1; min-width: 0; padding: 6px; border-radius: 6px; border: 1px solid #555; background: #1a1a2e; color: #fff; }
-.tl-sim-row button { flex: 1; padding: 7px 4px; border-radius: 6px; border: 1px solid #555; background: #2a2a44; color: #fff; cursor: pointer; font-size: 13px; }
-.tl-sim-row button:hover { background: #3a3a5c; }
+.tl-bar-fill {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--lm-primary), var(--lm-cyan));
+  border-radius: 13px;
+  transition: width .25s ease;
+  box-shadow: inset 0 1px 0 #ffffff40;
+}
+.tl-bar-value {
+  font-size: 30px; font-weight: 800; margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2; text-shadow: 0 2px 8px #000b;
+}
+/* Fills do not control the show layout: pass4 retains its visibility rules. */
+.tl-leaderboard { font-family: LMEngine, system-ui, sans-serif; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tl-lb-row {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 28px; line-height: 1.2; min-width: 0;
+  color: var(--lm-text);
+  background: rgba(13,13,24,.76);
+  border: 1px solid var(--lm-border);
+  border-radius: 12px; padding: 8px 12px;
+}
+.tl-lb-row:first-child {
+  border-color: rgba(255,209,102,.55);
+  background: linear-gradient(105deg,#322719e8,#151522e8);
+}
+.tl-lb-rank {
+  flex: 0 0 34px; width: 34px; text-align: center;
+  font-weight: 800; color: var(--lm-gold);
+  font-variant-numeric: tabular-nums;
+}
+.tl-lb-name {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tl-lb-value {
+  flex: 0 0 auto; max-width: 48%;
+  font-weight: 800; color: var(--lm-cyan);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tl-lb-empty { font-size: 26px; color: var(--lm-muted); padding: 8px; }
+.tl-feed { font-family: LMEngine, system-ui, sans-serif; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.tl-feed-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-size: 26px; line-height: 1.2;
+  background: rgba(8,8,16,.72); border: 1px solid var(--lm-border);
+  border-radius: 10px; padding: 6px 10px;
+}
+.tl-feed-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Engine input state (not a claim about TikTok's network status). */
+body #tl-reconnect-banner {
+  position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top));
+  transform: translateX(-50%); z-index: 9999;
+  width: max-content; max-width: calc(100vw - 24px);
+  background: #281526; color: #fff;
+  border: 1px solid #ff789f; border-radius: 12px;
+  font-size: clamp(13px, 2.5vw, 20px); font-weight: 700;
+  line-height: 1.4; text-align: center;
+  padding: 10px 16px; box-shadow: 0 8px 26px #0009;
+  pointer-events: none;
+}
+/* Practice controls are viewport-sized, never stage-scaled.
+   Higher specificity keeps pass4's transform rule from clipping the controls. */
+body #tl-sim-panel {
+  position: fixed; z-index: 9998;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  width: min(390px, calc(100vw - 24px));
+  max-height: min(70vh, calc(100vh - 80px));
+  max-height: min(70dvh, calc(100dvh - 80px));
+  overflow: auto; overscroll-behavior: contain;
+  transform: none; transition: none;
+  background: #11111df5; color: var(--lm-text);
+  border: 1px solid #a68aff70;
+  border-radius: 18px; padding: 14px;
+  box-shadow: 0 12px 40px #0009;
+  font: 14px/1.4 LMEngine, system-ui, sans-serif;
+  display: none;
+}
+body #tl-sim-panel.open { display: block; transform: none; }
+body #tl-sim-panel[hidden] { display: none; }
+body #tl-sim-toggle {
+  position: fixed; z-index: 9999;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  min-height: 44px; padding: 10px 18px;
+  color: #fff; background: var(--lm-primary);
+  border: 1px solid #b7a3ff; border-radius: 999px;
+  box-shadow: 0 8px 24px #0008;
+  font: 800 13px/1.2 LMEngine, system-ui, sans-serif;
+  cursor: pointer; touch-action: manipulation;
+}
+body #tl-sim-toggle[aria-expanded="true"] { background: #29253e; }
+.tl-sim-title {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px;
+  font-weight: 900; font-size: 15px;
+  letter-spacing: .3px; margin-bottom: 10px;
+}
+#tl-sim-conn {
+  color: var(--lm-green); font-size: 11px;
+  border: 1px solid #43fba050; border-radius: 999px;
+  padding: 3px 7px; white-space: nowrap;
+}
+body.tl-disconnected #tl-sim-conn { color: #ff95ac; border-color: #ff95ac70; }
+.tl-sim-notice { color: var(--lm-muted); font-size: 12px; margin: 0 0 12px; }
+.tl-sim-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.tl-sim-row:last-child { margin-bottom: 0; }
+.tl-sim-row input {
+  flex: 1 1 120px; min-width: 0; max-width: 100%;
+  padding: 9px 10px; min-height: 44px;
+  border-radius: 9px; border: 1px solid var(--lm-border);
+  background: #080810; color: var(--lm-text); font: inherit;
+}
+.tl-sim-row button {
+  flex: 1 1 82px; min-width: 0; min-height: 44px;
+  padding: 8px 5px; border-radius: 9px;
+  background: var(--lm-panel-raised); color: var(--lm-text);
+  border: 1px solid var(--lm-border);
+  font: 700 12px/1.3 LMEngine, system-ui, sans-serif;
+  cursor: pointer; touch-action: manipulation;
+}
+.tl-sim-row button[data-sim^="gift-"] { border-color: #a68aff77; color: #e3d9ff; }
+.tl-sim-row button[data-sim="demo"] { background: var(--lm-primary); border-color: #a68aff; color: #fff; }
+.tl-sim-row button[data-sim="reset"] { color: #ffabbf; }
+@media (hover:hover) {
+  .tl-sim-row button:hover, body #tl-sim-toggle:hover { background: #44327a; border-color: var(--lm-cyan); }
+}
+.tl-sim-row button:disabled { opacity: .5; cursor: not-allowed; }
+body #tl-sim-toggle:focus-visible, #tl-sim-panel :focus-visible {
+  outline: 2px solid var(--lm-cyan); outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  body #tl-sim-panel { padding: 12px; }
+  .tl-sim-row input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-bar-fill, body #tl-sim-panel { transition: none; }
+}

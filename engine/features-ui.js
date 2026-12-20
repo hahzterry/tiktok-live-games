@@ -1,3 +1,6 @@
+/* LiveMini.games Features UI v23 — host workflow, accurate settings,
+   practice collection isolation and safer HUD updates. Preserves original
+   game-specific themes, CSS hooks, layout arbitration and bridge probes. */
 /* Pass-11 features UI (Worker B): action legend, MVP strip, safe-zone
    guide, host panel. Pass-12 adds layout arbitration: bottom prompt/CTA
    lifted clear of the TikTok chat inset, legend/MVP stack shifted below
@@ -31,6 +34,11 @@
   global.__tlFeaturesUI = true;
 
   var params = new URLSearchParams(global.location.search);
+  // The gallery opens its demos in a clean iframe. Do not mix that
+  // collection with a standalone stream or an explicit studio room.
+  var practice = params.get('practice') === '1' || params.get('sim') === '1' ||
+    (params.get('clean') === '1' && global.parent !== global && !params.has('studioRoom'));
+  var pendingHost = null, pendingSafe = null, hostReturnFocus = null;
   var TIERS = ['small', 'medium', 'large'];
   var TIER_ICON = { small: '🌹', medium: '🎁', large: '🦁' };
   var TIER_WORD = { small: 'Small', medium: 'Medium', large: 'Large' };
@@ -44,7 +52,19 @@
   // ------------------------------------------------------------ helpers
   function TL() { return global.TikLive || null; }
   function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
-  function num(v) { var n = Number(v); return isFinite(n) ? n : null; }
+  function num(v) {
+    if (typeof v !== 'number' && typeof v !== 'string') return null;
+    if (typeof v === 'string' && !v.trim()) return null;
+    var n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function whole(v, lo, hi) {
+    var n = num(v);
+    return n !== null && Number.isSafeInteger(n) && n >= lo && n <= hi ? n : null;
+  }
+  function optionalWhole(v, hi) {
+    return String(v == null ? '' : v).trim() === '' ? 0 : whole(v, 0, hi);
+  }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function esc(s) {
     var tl = TL();
@@ -119,9 +139,10 @@
     if (c && typeof c.set === 'function') {
       try { if (c.set(obj) !== false) return true; } catch (e) { /* per-key */ }
     }
-    var ok = false;
-    Object.keys(obj).forEach(function (k) { if (cfgSet(k, obj[k])) ok = true; });
-    return ok;
+    // Partial application is not a successful multi-setting update.
+    var keys = Object.keys(obj);
+    var results = keys.map(function (k) { return cfgSet(k, obj[k]); });
+    return results.length > 0 && results.every(Boolean);
   }
   function presetsApi() {
     var c = cfg(); if (!c) return null;
@@ -139,7 +160,7 @@
     if (!Array.isArray(raw)) return [];
     return raw.map(function (r) {
       return typeof r === 'string' ? r : String((r && (r.name || r.id)) || '');
-    }).filter(Boolean);
+    }).filter(Boolean).filter(function (name, i, all) { return all.indexOf(name) === i; });
   }
   function presetCall(verb, name) {
     var p = presetsApi(), c = cfg();
@@ -297,10 +318,9 @@
     var medium = num(isObj(t) ? (t.mediumMax != null ? t.mediumMax : t.medium) : null);
     if (small === null) small = num(cfgGet('smallMax'));
     if (medium === null) medium = num(cfgGet('mediumMax'));
-    return {
-      smallMax: small > 0 ? small : 99,
-      mediumMax: medium > 0 ? medium : 499
-    };
+    small = whole(small, 1, Number.MAX_SAFE_INTEGER - 1) || 99;
+    medium = whole(medium, 2, Number.MAX_SAFE_INTEGER) || 499;
+    return { smallMax: small, mediumMax: Math.max(small, medium) };
   }
 
   // ------------------------------------------------------------ legend
@@ -399,6 +419,7 @@
         name: String(r.name || v.name || r.handle || r.user || 'Viewer'),
         photoUrl: r.photoUrl || v.photoUrl || r.avatar || '',
         color: r.color || v.color || '',
+        platform: r.platform || v.platform || '',
         coins: coins || 0,
         streak: streak || 0
       };
@@ -421,12 +442,16 @@
       p22PlaceMood(); return; }
     var tl = TL();
     mvpEl.innerHTML = '';
-    mvpEl.appendChild(mk('span', 'tl-fu-mvp-h', '👑 MVP'));
+    var heading = mk('span', 'tl-fu-mvp-h', practice ? '👑 TEST MVP' : '👑 MVP');
+    heading.title = 'Game score, not verified revenue. May include test events and multipliers.';
+    mvpEl.setAttribute('aria-label', practice
+      ? 'Practice top game scores' : 'Top game scores, not verified gift revenue');
+    mvpEl.appendChild(heading);
     rows.forEach(function (r) {
       var row = mk('span', 'tl-fu-mvp-row');
       if (tl && typeof tl.avatarHTML === 'function') {
         row.innerHTML = tl.avatarHTML(
-          { name: r.name, photoUrl: r.photoUrl, color: r.color }, 40);
+          { name: r.name, photoUrl: r.photoUrl, color: r.color, platform: r.platform }, 40);
       }
       row.appendChild(mk('span', 'tl-fu-mvp-name', esc(trunc(r.name, 13))));
       row.appendChild(mk('span', 'tl-fu-mvp-coins', '🪙' + esc(fmt(r.coins))));
@@ -1025,12 +1050,13 @@
     return top;
   }
   function layout() {
+    if (!root || !legendEl || !mvpEl) return;
     lastLayoutAt = Date.now();
     position();
     layoutPrompts();
   }
   function queueLayout() {
-    if (layoutQueued) return;
+    if (!root || layoutQueued) return;
     // pass-15: 150 -> 60ms; a re-shown footer (019 vote) sat unlifted
     // in the chat zone for the throttle window at flood peak
     var wait = 60 - (Date.now() - lastLayoutAt);
@@ -1041,12 +1067,14 @@
       return;
     }
     layoutQueued = true;
-    requestAnimationFrame(function () {
+    var frame = global.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+    frame.call(global, function () {
       layoutQueued = false;
       try { layout(); } catch (e) { /* layout must never break a game */ }
     });
   }
   function layoutProbe() {
+    if (!root || !legendEl || !mvpEl) return null;
     var top = parseFloat(legendEl.style.top) || 0;
     var rect = stackRect(top);
     var liftables = collectLiftables(CHAT_TOP);
@@ -1129,16 +1157,25 @@
   }
   function cooldownsOf() {
     var c = cfgGet('cooldowns');
-    function pick(msKey, flatKey) {
-      var v = isObj(c) ? num(c[msKey] != null ? c[msKey] : c[msKey.replace(/Ms$/, '')]) : null;
-      if (v === null) v = num(cfgGet(flatKey));
-      if (v === null) return null;
-      return v > 0 && v <= 60 ? v * 1000 : v; // bare seconds tolerated
+    // Explicit *Ms keys are always milliseconds, even 1-60ms.
+    // Only the old unit-less aliases are treated as seconds.
+    function pick(msKeys, secondsKey, flatKey) {
+      var i, v;
+      if (isObj(c)) {
+        for (i = 0; i < msKeys.length; i++) {
+          v = num(c[msKeys[i]]);
+          if (v !== null) return Math.max(0, v);
+        }
+      }
+      v = num(cfgGet(flatKey));
+      if (v !== null) return Math.max(0, v);
+      v = isObj(c) ? num(c[secondsKey]) : null;
+      return v === null ? null : Math.max(0, v * 1000);
     }
     return {
-      commentMs: pick('commentMs', 'commentCooldownMs'),
-      giftMs: pick('giftMs', 'giftCooldownMs'),
-      likeMs: pick('likeMs', 'likeCooldownMs')
+      commentMs: pick(['commentDedupeMs', 'commentMs'], 'comment', 'commentCooldownMs'),
+      giftMs: pick(['giftMs'], 'gift', 'giftCooldownMs'),
+      likeMs: pick(['likeMs'], 'like', 'likeCooldownMs')
     };
   }
   function setField(input, value) {
@@ -1146,7 +1183,7 @@
       input.value = value == null ? '' : String(value);
     }
   }
-  function fillHost() {
+  function fillHost(forcePresets) {
     var th = thresholdsOf(), remap = remapOf(), cd = cooldownsOf();
     setField(fields.smallMax, th.smallMax);
     setField(fields.mediumMax, th.mediumMax);
@@ -1175,26 +1212,33 @@
     var mult = num(cfgGet('multiplier'));
     if (mult > 0) multLocal = mult;
     syncHostButtons();
-    refreshPresets(true);
+    refreshPresets(!!forcePresets);
   }
   function syncHostButtons() {
     var h = hostApi();
     if (h && typeof h.isPaused === 'function') {
       try { pausedLocal = !!h.isPaused(); } catch (e) { /* keep */ }
     } else if (h && typeof h.paused === 'boolean') pausedLocal = h.paused;
+    var configuredMult = num(cfgGet('multiplier'));
+    if (configuredMult > 0) multLocal = configuredMult;
     if (fields.pause) {
-      fields.pause.textContent = pausedLocal ? '▶ Resume' : '⏸ Pause';
+      var label = pausedLocal ? '▶ Resume' : '⏸ Pause';
+      if (fields.pause.textContent !== label) fields.pause.textContent = label;
       fields.pause.classList.toggle('tl-fu-on', pausedLocal);
+      fields.pause.setAttribute('aria-pressed', String(pausedLocal));
     }
     [1, 2, 3].forEach(function (m) {
       var b = fields['mult_' + m];
-      if (b) b.classList.toggle('tl-fu-on', multLocal === m);
+      if (b) {
+        b.classList.toggle('tl-fu-on', multLocal === m);
+        b.setAttribute('aria-pressed', String(multLocal === m));
+      }
     });
   }
   function refreshPresets(force) {
     if (!fields.preset) return;
     var names = presetList();
-    var sig = names.join('|');
+    var sig = JSON.stringify(names);
     if (!force && sig === presetSig) return;
     presetSig = sig;
     var cur = fields.preset.value;
@@ -1213,33 +1257,46 @@
   }
 
   function applyThresholds() {
-    var small = num(fields.smallMax.value), medium = num(fields.mediumMax.value);
-    if (!(small > 0) || !(medium > small)) {
-      status('Thresholds need 0 < small < medium.', true); return;
+    var small = whole(fields.smallMax.value, 1, 1000000000);
+    var medium = whole(fields.mediumMax.value, 2, 1000000000);
+    if (small === null || medium === null || medium <= small) {
+      status('Gift thresholds need whole coins: 0 < small < medium (max 1 billion).', true); return;
     }
     var ok = cfgSetMany({
       tierThresholds: { smallMax: small, mediumMax: medium },
       smallMax: small, mediumMax: medium
     });
     var tl = TL();
-    if (tl && typeof tl.setTierThresholds === 'function') {
-      try { tl.setTierThresholds(small, medium); ok = true; } catch (e) { /* cfg only */ }
+    if (!ok && tl && typeof tl.setTierThresholds === 'function') {
+      try { ok = tl.setTierThresholds(small, medium) !== false; } catch (e) { /* cfg only */ }
     }
     status(ok ? 'Gift tiers: small ≤' + small + ', medium ≤' + medium + ', large above.'
               : 'TikLive.config not ready — thresholds not saved.', !ok);
   }
   function applyRemap() {
-    var remap = {}, inverse = {};
-    TIERS.forEach(function (t) {
-      var name = fields['remap_' + t].value.trim();
-      if (name) { remap[t] = name; inverse[name] = t; }
-    });
+    var remap = Object.create(null), inverse = Object.create(null);
+    var used = new Set();
+    for (var i = 0; i < TIERS.length; i++) {
+      var t = TIERS[i], name = fields['remap_' + t].value.trim();
+      if (!name) continue;
+      var normalized = name.toLowerCase();
+      if (name.length > 100 || ['__proto__', 'prototype', 'constructor'].indexOf(normalized) !== -1) {
+        status('Use a valid gift name (max 100 characters).', true); return;
+      }
+      if (used.has(normalized)) {
+        status('Each gift name must map to only one tier.', true); return;
+      }
+      used.add(normalized); remap[t] = name; inverse[name] = t;
+    }
     var ok = cfgSetMany({ giftRemap: remap, giftNameTiers: inverse });
     legendSig = ''; renderLegend();
-    status(ok ? 'Gift-name remap saved.' : 'TikLive.config not ready — remap not saved.', !ok);
+    status(ok ? 'Gift-name mapping saved.' : 'Gift-name mapping could not be saved.', !ok);
   }
   function applyKeyword() {
     var kw = fields.keyword.value.trim();
+    if (kw.length > 24 || (kw && kw.split(/\s+/).length > 2)) {
+      status('Keyword: use up to 24 characters and two words.', true); return;
+    }
     var ok = cfgSetMany({ keyword: kw, joinKeyword: kw });
     legendSig = ''; renderLegend();
     status(ok ? (kw ? 'Keyword: ' + kw.toUpperCase() : 'Keyword cleared.')
@@ -1247,55 +1304,58 @@
   }
   function applyCooldowns() {
     function secs(input) {
+      if (!String(input.value).trim()) return 0;
       var v = num(input.value);
-      return v === null || v < 0 ? null : Math.round(v * 1000);
+      if (v === null || v < 0 || !Number.isSafeInteger(Math.round(v * 1000))) return null;
+      return Math.round(v * 1000);
+    }
+    var comment = secs(fields.cdComment), gift = secs(fields.cdGift), like = secs(fields.cdLike);
+    if (comment === null || gift === null || like === null) {
+      status('Enter valid non-negative cooldowns in seconds (blank = off).', true); return;
     }
     var cd = {
-      commentMs: secs(fields.cdComment),
-      giftMs: secs(fields.cdGift),
-      likeMs: secs(fields.cdLike)
+      commentDedupeMs: comment, commentMs: comment,
+      giftMs: gift, likeMs: like
     };
     var ok = cfgSetMany({
-      cooldowns: cd,
-      commentCooldownMs: cd.commentMs,
-      giftCooldownMs: cd.giftMs,
-      likeCooldownMs: cd.likeMs
+      cooldowns: cd, commentCooldownMs: comment,
+      giftCooldownMs: gift, likeCooldownMs: like
     });
-    status(ok ? 'Cooldowns saved.' : 'TikLive.config not ready — cooldowns not saved.', !ok);
+    status(ok ? 'Cooldowns saved.' : 'Cooldowns could not be saved.', !ok);
   }
   function applyRound() {
-    var v = num(fields.roundSecs.value);
-    var secs = v === null || v <= 0 ? 0 : Math.min(3600, Math.round(v));
+    var secs = optionalWhole(fields.roundSecs.value, 3600);
+    if (secs === null) {
+      status('Round length must be a whole number from 0 to 3600 seconds.', true); return;
+    }
     var ok = cfgSet('roundSeconds', secs);
-    status(ok ? (secs ? 'Round length override: ' + secs + 's (games that read it apply next round).'
+    status(ok ? (secs ? 'Round length: ' + secs + 's (supported games apply next round).'
                       : 'Round length: game default.')
-              : 'TikLive.config not ready — round length not saved.', !ok);
+              : 'Round length could not be saved.', !ok);
   }
   function applyGoal() {
-    // Pass-15: "100,300,600" = explicit milestone list (goalTargets,
-    // goal-array games via TikLive.goalScale); a single number keeps
-    // pass-14 semantics (goalTarget, first-positive-milestone scale).
     var raw = String(fields.goalTarget.value || '').trim();
     if (raw.indexOf(',') !== -1) {
-      var list = raw.split(',').map(function (x) { return num(x.trim()); })
-        .filter(function (x) { return x !== null && x >= 0; })
-        .map(function (x) { return Math.min(1000000000, Math.round(x)); });
-      var inc = list.every(function (x, i) { return i === 0 || x > list[i - 1]; });
-      if (!list.length || !inc) {
-        status('Goal list needs increasing numbers, e.g. 100,300,600.', true); return;
+      var list = raw.split(',').map(function (x) { return whole(x.trim(), 0, 1000000000); });
+      var valid = list.length <= 32 && list.every(function (x, i) {
+        return x !== null && (i === 0 || x > list[i - 1]);
+      });
+      if (!valid) {
+        status('Use up to 32 strictly increasing whole goals, e.g. 100,300,600.', true); return;
       }
       var okList = cfgSetMany({ goalTargets: list, goalTarget: 0 });
-      status(okList ? 'Goal list override: ' + list.join(',') +
-                        ' (goal-array games apply via TikLive.goalScale() at next goal reset; no-op elsewhere).'
-                    : 'TikLive.config not ready — goal list not saved.', !okList);
+      status(okList ? 'Goal list saved: ' + list.join(',') + ' (supported games apply at next goal reset).'
+                    : 'Goal list could not be saved.', !okList);
       return;
     }
-    var v = num(raw);
-    var target = v === null || v <= 0 ? 0 : Math.min(1000000000, Math.round(v));
+    var target = optionalWhole(raw, 1000000000);
+    if (target === null) {
+      status('Enter a whole-number goal from 0 to 1 billion, or a milestone list.', true); return;
+    }
     var ok = cfgSetMany({ goalTarget: target, goalTargets: [] });
-    status(ok ? (target ? 'Goal target override: ' + target + ' (games that read TikLive.goalTarget()/goalScale() apply at next goal reset; no-op elsewhere).'
+    status(ok ? (target ? 'Goal target: ' + target + ' (supported games apply at next goal reset).'
                         : 'Goal target: game default.')
-              : 'TikLive.config not ready — goal target not saved.', !ok);
+              : 'Goal target could not be saved.', !ok);
   }
   function applyTts() {
     var on = fields.tts.checked;
@@ -1332,32 +1392,58 @@
       } catch (e) { ok = false; }
     }
     if (cfgSet('multiplier', m)) ok = true;
-    multLocal = m;
+    if (ok) multLocal = m;
     syncHostButtons();
     status(ok ? (m === 3 ? '⚡ Sudden death — 3× multiplier.' : 'Multiplier ' + m + '×.')
               : 'TikLive.host multiplier not ready.', !ok);
   }
-  function trigger(kind, tier) {
-    var th = thresholdsOf();
-    var coins = tier === 'small' ? clamp(10, 1, th.smallMax)
-      : tier === 'medium' ? clamp(th.smallMax + 100, th.smallMax + 1, th.mediumMax)
-      : th.mediumMax + 500;
+  // Host trigger gift tiers must agree with the active engine multiplier.
+  // A configured gift-name remap pins the tier regardless of the coin score.
+  function testGift(tier) {
+    var th = thresholdsOf(), mapped = remapOf()[tier] || '';
+    var multiplier = num(cfgGet('multiplier')) || 1;
+    if (!(multiplier > 0)) multiplier = 1;
+    var lo = tier === 'small' ? 1 : tier === 'medium' ? th.smallMax + 1 : th.mediumMax + 1;
+    var hi = tier === 'small' ? th.smallMax : tier === 'medium' ? th.mediumMax : Infinity;
+    var target = tier === 'small' ? Math.min(10, hi)
+      : tier === 'medium' ? Math.min(th.smallMax + 100, hi) : th.mediumMax + 500;
+    var base = Math.max(1, Math.round(target / multiplier));
+    if (!Number.isSafeInteger(base)) return null;
+    if (!mapped) {
+      var scaled = Math.round(base * multiplier);
+      if (scaled < lo || scaled > hi) base = Math.max(1, Math.ceil((lo - 0.5) / multiplier));
+      scaled = Math.round(base * multiplier);
+      if (!Number.isSafeInteger(base) || scaled < lo || scaled > hi) return null;
+    }
+    return { coins: base, giftName: mapped };
+  }
+  function trigger(kind, tier, count) {
+    if (['gift','like','comment','join','follow','share'].indexOf(kind) === -1) return;
+    var gift = kind === 'gift' ? testGift(tier) : null;
+    if (kind === 'gift' && (!gift || TIERS.indexOf(tier) === -1)) {
+      status('This tier cannot be reached at the current multiplier. Adjust the thresholds or gift mapping.', true);
+      return;
+    }
     var kw = keywordOf(gameSettings()) || 'JOIN';
+    var customText = fields.testText ? fields.testText.value.trim() : '';
+    var customName = fields.testName ? fields.testName.value.trim() : '';
     var opts = {
       tier: tier || undefined,
-      coins: kind === 'gift' ? coins : undefined,
-      count: kind === 'like' ? 10 : 1,
-      text: kind === 'comment' ? kw : '',
-      viewer: { name: 'Host', photoUrl: '' }
+      coins: gift ? gift.coins : 0,
+      giftName: gift ? gift.giftName : '',
+      count: kind === 'like' && count === 100 ? 100 : kind === 'like' ? 10 : 1,
+      text: kind === 'comment' ? (customText || kw).slice(0, 100) : '',
+      platform: 'host',
+      viewer: { name: (customName || 'Host').slice(0, 32), photoUrl: '', platform: 'host' }
     };
     var h = hostApi(), ok = false, triedHost = false;
     if (h && typeof h.trigger === 'function') {
       triedHost = true;
       try { ok = h.trigger(kind, opts) !== false; } catch (e) { ok = false; }
     }
-    if (!ok && !triedHost) { // engine event bus fallback (pre-existing API)
-      var ev = { type: kind, viewer: opts.viewer, text: opts.text,
-        coins: opts.coins || 0, count: opts.count };
+    if (!ok && !triedHost) {
+      var ev = { type: kind, viewer: opts.viewer, platform: 'host', text: opts.text,
+        coins: opts.coins, count: opts.count, giftName: opts.giftName, tier: tier };
       var tl = TL();
       try {
         if (tl && typeof tl.emit === 'function') ok = tl.emit(ev) !== false;
@@ -1366,8 +1452,8 @@
         }
       } catch (e) { ok = false; }
     }
-    status(ok ? 'Sent: ' + kind + (tier ? ' (' + tier + ')' : '') + '.'
-              : 'Trigger failed — engine not ready.', !ok);
+    status(ok ? 'Test event: ' + kind + (tier ? ' (' + tier + ')' : '') + '. No real gift sent.'
+              : 'Test event not accepted (held, suppressed or engine unavailable).', !ok);
   }
   function presetName() {
     return (fields.presetName.value.trim() || fields.preset.value || '').trim();
@@ -1375,6 +1461,12 @@
   function applyPreset(verb) {
     var name = presetName();
     if (!name) { status('Name the preset first.', true); return; }
+    if (name.length > 64 || ['__proto__', 'constructor', 'prototype'].indexOf(name.toLowerCase()) !== -1) {
+      status('Use a valid preset name of up to 64 characters.', true); return;
+    }
+    if (verb !== 'save' && presetList().indexOf(name) === -1) {
+      status('Select an existing preset.', true); return;
+    }
     var ok = presetCall(verb, name);
     if (ok && verb === 'load') {
       legendSig = ''; renderLegend(); fillHost();
@@ -1390,16 +1482,18 @@
   function buildHost() {
     hostEl = mk('section');
     hostEl.id = 'tl-fu-host';
+    hostEl.setAttribute('role', 'region');
+    hostEl.setAttribute('aria-label', 'LiveMini Creator Studio host controls');
     hostEl.hidden = true;
     hostEl.innerHTML =
-      '<h2>HOST <button type="button" class="tl-fu-x" data-fu="close" ' +
+      '<h2>CREATOR STUDIO <button type="button" class="tl-fu-x" data-fu="close" ' +
         'aria-label="Close host panel">✕</button></h2>' +
-      '<div class="tl-fu-note">Hidden from OBS unless ?host=1. Press H to toggle.</div>' +
+      '<div class="tl-fu-note">Host controls · H to toggle · Esc to close. Keep closed in your OBS output.</div>' +
 
       '<h3>ROUND</h3>' +
       '<div class="tl-fu-row"><button type="button" data-fu="pause">⏸ Pause</button></div>' +
       '<div class="tl-fu-row"><label for="tl-fu-roundsecs">⏱ Round secs</label>' +
-        '<input id="tl-fu-roundsecs" type="number" min="0" step="5" ' +
+        '<input id="tl-fu-roundsecs" type="number" min="0" max="3600" step="1" ' +
         'placeholder="0 = game default"></div>' +
       '<div class="tl-fu-row"><label class="tl-fu-wide" for="tl-fu-goaltarget">' +
         '🎯 Goal target (0=game default)</label>' +
@@ -1413,10 +1507,18 @@
         '<button type="button" data-fu="mult" data-m="2">2×</button>' +
         '<button type="button" data-fu="mult" data-m="3">3× ⚡ sudden death</button></div>' +
 
-      '<h3>MANUAL TRIGGER</h3>' +
+      '<h3>PRACTICE EVENTS</h3>' +
+      '<div class="tl-fu-note">Test events affect the game, not actual gifts or creator earnings.</div>' +
+      '<div class="tl-fu-row"><label for="tl-fu-test-name">Test viewer</label>' +
+        '<input id="tl-fu-test-name" type="text" maxlength="32" placeholder="Host"></div>' +
+      '<div class="tl-fu-row"><label for="tl-fu-test-text">Test comment</label>' +
+        '<input id="tl-fu-test-text" type="text" maxlength="100" placeholder="Game keyword"></div>' +
       '<div class="tl-fu-row">' +
         '<button type="button" data-fu="trig" data-k="like">❤️ Like ×10</button>' +
-        '<button type="button" data-fu="trig" data-k="comment">💬 Comment</button></div>' +
+        '<button type="button" data-fu="trig" data-k="like" data-count="100">❤️ Like ×100</button></div>' +
+      '<div class="tl-fu-row">' +
+        '<button type="button" data-fu="trig" data-k="comment">💬 Comment</button>' +
+        '<button type="button" data-fu="trig" data-k="join">Join</button></div>' +
       '<div class="tl-fu-row">' +
         '<button type="button" data-fu="trig" data-k="gift" data-t="small">🌹 Small</button>' +
         '<button type="button" data-fu="trig" data-k="gift" data-t="medium">🎁 Medium</button>' +
@@ -1445,11 +1547,11 @@
 
       '<h3>COOLDOWNS (SECONDS)</h3>' +
       '<div class="tl-fu-row"><label for="tl-fu-cd-comment">💬 Comment</label>' +
-        '<input id="tl-fu-cd-comment" type="number" min="0" step="0.5" placeholder="off"></div>' +
+        '<input id="tl-fu-cd-comment" type="number" min="0" step="0.001" placeholder="off"></div>' +
       '<div class="tl-fu-row"><label for="tl-fu-cd-gift">🎁 Gift</label>' +
-        '<input id="tl-fu-cd-gift" type="number" min="0" step="0.5" placeholder="off"></div>' +
+        '<input id="tl-fu-cd-gift" type="number" min="0" step="0.001" placeholder="off"></div>' +
       '<div class="tl-fu-row"><label for="tl-fu-cd-like">❤️ Like</label>' +
-        '<input id="tl-fu-cd-like" type="number" min="0" step="0.5" placeholder="off"></div>' +
+        '<input id="tl-fu-cd-like" type="number" min="0" step="0.001" placeholder="off"></div>' +
 
       '<h3>PRESETS</h3>' +
       '<div class="tl-fu-row"><select id="tl-fu-preset" aria-label="Preset"></select></div>' +
@@ -1477,7 +1579,8 @@
       cdLike: q('tl-fu-cd-like'), roundSecs: q('tl-fu-roundsecs'),
       goalTarget: q('tl-fu-goaltarget'),
       preset: q('tl-fu-preset'),
-      presetName: q('tl-fu-preset-name'), tts: q('tl-fu-tts'),
+      presetName: q('tl-fu-preset-name'),
+      testName: q('tl-fu-test-name'), testText: q('tl-fu-test-text'), tts: q('tl-fu-tts'),
       safe: q('tl-fu-safeguide'),
       pause: hostEl.querySelector('[data-fu="pause"]')
     };
@@ -1494,7 +1597,7 @@
       if (act === 'close') toggleHost(false);
       else if (act === 'pause') applyPause();
       else if (act === 'mult') applyMultiplier(num(b.getAttribute('data-m')) || 1);
-      else if (act === 'trig') trigger(b.getAttribute('data-k'), b.getAttribute('data-t'));
+      else if (act === 'trig') trigger(b.getAttribute('data-k'), b.getAttribute('data-t'), num(b.getAttribute('data-count')));
       else if (act === 'preset') applyPreset(b.getAttribute('data-v'));
     });
     fields.smallMax.addEventListener('change', applyThresholds);
@@ -1510,15 +1613,23 @@
     fields.goalTarget.addEventListener('change', applyGoal);
     fields.tts.addEventListener('change', applyTts);
     fields.safe.addEventListener('change', function () {
-      safeEl.hidden = !fields.safe.checked;
-      document.body.classList.toggle('tl-fu-safe-on', fields.safe.checked);
+      api.showSafe(fields.safe.checked);
     });
     return hostEl;
   }
   function toggleHost(force) {
+    if (!hostEl) {
+      pendingHost = typeof force === 'boolean' ? force : !(pendingHost !== null ? pendingHost : params.get('host') === '1');
+      return pendingHost;
+    }
     var open = typeof force === 'boolean' ? force : hostEl.hidden;
+    if (open && hostEl.hidden) hostReturnFocus = document.activeElement;
+    var restore = !open && !hostEl.hidden && hostEl.contains(document.activeElement);
     hostEl.hidden = !open;
-    if (open) fillHost();
+    if (open) fillHost(true);
+    else if (restore && hostReturnFocus && hostReturnFocus.isConnected &&
+             typeof hostReturnFocus.focus === 'function') hostReturnFocus.focus();
+    if (!open) hostReturnFocus = null;
     return open;
   }
 
@@ -1838,13 +1949,23 @@
     } catch (e) { /* visual only */ }
   }
   var p16 = null; // {ceremony, collect, queue, speech, strip, state, ...}
-  function p16Key() { return global.TikLive.roomKey('tl16:' + global.location.pathname); }
+  function p16Key() {
+    var key = (practice ? 'tl16:practice:' : 'tl16:') + global.location.pathname;
+    var tl = TL();
+    if (tl && typeof tl.roomKey === 'function') return tl.roomKey(key);
+    var room = params.get('studioRoom');
+    return room ? 'studio:' + room + ':' + key : key;
+  }
   function p16Load() {
     try {
       var raw = global.localStorage.getItem(p16Key());
       var s = raw ? JSON.parse(raw) : null;
       if (s && typeof s === 'object') {
-        return { no: Number(s.no) || 0, roles: Array.isArray(s.roles) ? s.roles : [] };
+        var no = whole(s.no, 0, Number.MAX_SAFE_INTEGER) || 0;
+        var roles = Array.isArray(s.roles) ? s.roles.filter(function (r) {
+          return typeof r === 'string';
+        }) : [];
+        return { no: no, roles: Array.from(new Set(roles)).slice(0, 12) };
       }
     } catch (e) { /* storage unavailable: session-only */ }
     return { no: 0, roles: [] };
@@ -1918,13 +2039,23 @@
       p16ShowCeremony(p16.cerQueue.shift());
     }
   }
+  function giftTier(ev) {
+    // The engine has already applied named mappings and custom thresholds.
+    if (TIERS.indexOf(ev.tier) !== -1) return ev.tier;
+    var tl = TL();
+    if (tl && typeof tl.tier === 'function') {
+      try { var t = tl.tier(ev); if (TIERS.indexOf(t) !== -1) return t; } catch (e) { /* fallback */ }
+    }
+    var th = thresholdsOf(), coins = num(ev.coins) || 0;
+    return coins <= th.smallMax ? 'small' : coins <= th.mediumMax ? 'medium' : 'large';
+  }
   function p16ShowCeremony(ev) {
     p16.cerShowing = true;
     var tl = TL();
-    var tier = ev.tier || 'large';
+    var tier = giftTier(ev);
     var name = (ev.viewer && ev.viewer.name) || 'Viewer';
     var role = p16Role(tier, name);
-    p16.state.no += 1;
+    p16.state.no = Math.min(Number.MAX_SAFE_INTEGER, p16.state.no + 1);
     if (p16.state.roles.indexOf(role) < 0) p16.state.roles.push(role);
     p16Save();
     p16RenderCollect();
@@ -1938,8 +2069,8 @@
       '<div class="tl-fu-cer-name">' + esc(trunc(name, 18)) + '</div>' +
       '<div class="tl-fu-cer-role">' + esc(role) + '</div>' +
       '<div class="tl-fu-cer-sub">' +
-      esc(ev.giftName || (tier === 'large' ? 'Lion' : 'Gift')) +
-      ' · ' + fmt(ev.coins || 0) + ' coins</div></div>' +
+      esc(ev.giftName || 'Gift') +
+      ' · ' + fmt(ev.coins || 0) + (practice || ev.platform === 'host' ? ' test coins' : ' game coins') + '</div></div>' +
       '<div class="tl-fu-cer-stamp">' + esc(P17.icon) + '<br>' + esc(P17.stamp) + '</div></div>';
     // Pass-21 compact when queued behind / shown into a flood.
     p16.cerCompact = (p16.cerQueue && p16.cerQueue.length > 0) || p21Flood();
@@ -2129,7 +2260,9 @@
   }
   function p21MoodLike(count) {
     if (p16.moodHigh) return;
-    p16.mood = Math.min(100, p16.mood + (count || 1) * P21_MOOD_PER_LIKE);
+    var likes = num(count);
+    if (likes === null || likes <= 0) return;
+    p16.mood = Math.min(100, p16.mood + likes * P21_MOOD_PER_LIKE);
     if (p16.mood >= 100) {
       p16.moodHigh = true;
       p16.moodUntil = Date.now() + P21_MOOD_HIGH_MS;
@@ -2157,13 +2290,16 @@
     try {
       if (!p16 || !ev || P17_SUPPRESSED) return;
       var weight = ev.type === 'gift' ? 2
-        : ev.type === 'like' ? Math.min(4, Math.ceil((ev.count || 1) / 50))
+        : ev.type === 'like' ? Math.min(4, Math.max(1, Math.ceil((num(ev.count) || 1) / 50)))
         : 1;
       p16.recent.push({ t: Date.now(), w: weight });
+      // Bound the short flood window; enough for flood detection even on a busy LIVE.
+      if (p16.recent.length > 256) p16.recent.splice(0, p16.recent.length - 256);
       p21RecentWeight();
       p22FloodDim();
       if (ev.type === 'gift') {
-        var large = ev.tier === 'large' || (ev.coins || 0) >= 500;
+        var resolvedTier = giftTier(ev);
+        var large = resolvedTier === 'large';
         p16Walker(ev, { skip: large });
         p21MascotHop();
         if (large) {
@@ -2187,10 +2323,10 @@
               { lock: true, speechKind: 'skip' });
           }
           p22FloodDim();
-        } else if (ev.tier === 'medium') {
+        } else if (resolvedTier === 'medium') {
           // medium gifts still enrol: role + counter, no card
           var role = p16Role('medium', ev.viewer && ev.viewer.name);
-          p16.state.no += 1;
+          p16.state.no = Math.min(Number.MAX_SAFE_INTEGER, p16.state.no + 1);
           if (p16.state.roles.indexOf(role) < 0) p16.state.roles.push(role);
           p16Save(); p16RenderCollect();
         }
@@ -2275,6 +2411,7 @@
     if (!p16) return null;
     return {
       no: p16.state.no,
+      practice: practice,
       rolesSeen: p16.state.roles.length,
       rolesTotal: P16_TOTAL,
       ceremonyVisible: !p16.ceremony.hidden,
@@ -2339,13 +2476,15 @@
 
   // ------------------------------------------------------------ boot
   function build() {
+    if (root) return;
     root = mk('div');
     root.id = 'tl-fu-root';
+    root.setAttribute('data-lm-mode', practice ? 'practice' : 'game');
     legendEl = mk('div'); legendEl.id = 'tl-fu-legend';
     legendEl.setAttribute('aria-label', 'How to play');
     mvpEl = mk('div'); mvpEl.id = 'tl-fu-mvp'; mvpEl.hidden = true;
     safeEl = mk('div'); safeEl.id = 'tl-fu-safe';
-    safeEl.hidden = params.get('safe') !== '1';
+    safeEl.hidden = !(pendingSafe !== null ? pendingSafe : params.get('safe') === '1');
     safeEl.innerHTML =
       '<div class="tl-fu-zone tl-fu-zone-top"><b>HEADER</b></div>' +
       '<div class="tl-fu-zone tl-fu-zone-a"><b>CHAT</b></div>' +
@@ -2371,14 +2510,28 @@
     }
 
     document.addEventListener('keydown', function (e) {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.defaultPrevented) return;
+      if (e.key === 'Escape' && hostEl && !hostEl.hidden) {
+        e.preventDefault(); toggleHost(false); return;
+      }
       if (!e.key || e.key.toLowerCase() !== 'h') return;
       var t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
           t.tagName === 'SELECT' || t.isContentEditable)) return;
-      toggleHost();
+      e.preventDefault();
+      var open = toggleHost();
+      if (open) {
+        var close = hostEl.querySelector('[data-fu="close"]');
+        if (close && typeof close.focus === 'function') close.focus();
+      }
     });
 
+    // The control panel and engine can update settings from outside this
+    // host UI. Re-read only on changes; setField preserves focused editors.
+    document.addEventListener('tiklive:config', function () {
+      if (!hostEl || hostEl.hidden) return;
+      try { fillHost(); } catch (e) { /* config may not be ready yet */ }
+    });
     document.body.classList.toggle('tl-fu-safe-on', !safeEl.hidden);
     // Pass-12: re-anchor on round/resize/DOM changes, throttled + rAF
     // coalesced. Mutations inside our own root, and our own prompt-lift
@@ -2415,7 +2568,13 @@
       });
     } catch (e) { /* 1s refresh poll below still re-anchors */ }
     global.addEventListener('resize', queueLayout);
-    if (params.get('host') === '1') toggleHost(true);
+    if (pendingHost !== null ? pendingHost : params.get('host') === '1') toggleHost(true);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        if (!root) return;
+        legendSig = ''; mvpSig = ''; refresh();
+      }).catch(function () {});
+    }
     refresh();
     // game script may register SETTINGS just after boot; catch it early,
     // then settle into the 1s poll (MVP cadence + API arrival).
@@ -2424,19 +2583,21 @@
     setInterval(refresh, 1000);
   }
   function refresh() {
-    try {
-      var tl = TL();
-      if (tl && !tl.featuresUI) tl.featuresUI = api;
-      renderLegend();
-      renderMvp();
-      p16Hook();
-      layout();
-      if (!hostEl.hidden) { refreshPresets(false); syncHostButtons(); }
-    } catch (e) { /* features UI must never break a game */ }
+    if (!root || !hostEl) return;
+    // Keep independent UI regions alive if one optional engine API throws.
+    try { var tl = TL(); if (tl && !tl.featuresUI) tl.featuresUI = api; } catch (e) {}
+    [renderLegend, renderMvp, p16Hook, layout].forEach(function (task) {
+      try { task(); } catch (e) { /* features UI must never break a game */ }
+    });
+    if (!hostEl.hidden) {
+      try { refreshPresets(false); syncHostButtons(); } catch (e) {}
+    }
   }
   var api = {
     toggleHost: function (force) { return toggleHost(force); },
     showSafe: function (on) {
+      pendingSafe = !!on;
+      if (!safeEl) return;
       safeEl.hidden = !on;
       document.body.classList.toggle('tl-fu-safe-on', !!on);
       if (fields.safe) fields.safe.checked = !!on;
@@ -2447,6 +2608,8 @@
     pass16Probe: p16Probe,
     refresh: refresh
   };
+  api.version = '23.0-livemini';
+  api.isPractice = function () { return practice; };
   global.TikLiveFeaturesUI = api;
 
   if (document.readyState === 'loading') {

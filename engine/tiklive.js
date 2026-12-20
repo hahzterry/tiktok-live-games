@@ -8,7 +8,20 @@
 (function (global) {
   'use strict';
 
-  var VERSION = '1.5.0'; // pass-16: PFP-head bodies, ceremony/collection/queue/speech/strip
+  var VERSION = '1.6.0'; // LiveMini.games: compatible engine upgrade
+  var BRAND = 'LiveMini.games';
+  // These labels distinguish the built-in simulator and host controls from
+  // other observed inputs. A browser label is never proof of paid gifts.
+  function eventSource(value) {
+    return value === 'practice' || value === 'host' ? value : 'unverified';
+  }
+  function safeNumber(value, fallback) {
+    var n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  }
+  function safeKey(k) {
+    return k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
+  }
 
   // ---------------------------------------------------------- host config
   // TikLive.config — host overrides applied LIVE (no restart) and persisted
@@ -59,6 +72,7 @@
   function mergeConfig(base, over) {
     if (!over || typeof over !== 'object') return base;
     Object.keys(over).forEach(function (k) {
+      if (!safeKey(k)) return;
       if (over[k] && typeof over[k] === 'object' && !Array.isArray(over[k]) &&
           base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) {
         mergeConfig(base[k], over[k]);
@@ -165,6 +179,7 @@
       return clone(cfg);
     }
     var parts = String(key).split('.'), cur = cfg;
+    if (!parts.every(safeKey)) throw new Error('Invalid configuration key');
     for (var i = 0; i < parts.length - 1; i++) {
       if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
       cur = cur[parts[i]];
@@ -385,7 +400,7 @@
   //  viewer:{name, photoUrl, platform}, text, coins, count, at,
   //  giftName:'' , giftId:'', platform:'tiktok',   // v2, defaulted
   //  tier, baseCoins, multiplier}                  // gifts, engine-filled
-  var handlers = {};
+  var handlers = Object.create(null);
   var eventLog = [];
   var MAX_LOG = 500;
   var connected = true; // simulated connection state; false = frozen
@@ -466,6 +481,9 @@
     ev = normalise(ev);
     if (!ev) return false;
     var hostBypass = !!(opts && opts.host);
+    ev.eventSource = eventSource(hostBypass ? 'host' :
+      (opts && opts.eventSource) || ev.eventSource);
+    // Queued events retain their label when replayed by flushHeld().
     if (!connected || (cfg.paused && !hostBypass)) {
       frozenQueue.push(ev);
       gateStats.held++;
@@ -546,14 +564,17 @@
     return true;
   }
   function normalise(ev) {
-    if (!ev || typeof ev.type !== 'string') return null;
-    ev.viewer = ev.viewer || {};
+    if (!ev || typeof ev.type !== 'string' || !ev.type) return null;
+    // Preserve existing event identity and mechanics; tolerate missing or
+    // malformed viewer values without crashing the shared event bus.
+    if (typeof ev.viewer === 'string') ev.viewer = { name: ev.viewer };
+    else if (!ev.viewer || typeof ev.viewer !== 'object') ev.viewer = {};
     ev.viewer.name = String(ev.viewer.name || 'Viewer');
     ev.viewer.photoUrl = ev.viewer.photoUrl || '';
     ev.text = typeof ev.text === 'string' ? ev.text : '';
-    ev.coins = Number(ev.coins) || 0;
-    ev.count = Number(ev.count) || 1;
-    ev.at = ev.at || Date.now();
+    ev.coins = safeNumber(ev.coins, 0);
+    ev.count = safeNumber(ev.count, 1) || 1;
+    ev.at = safeNumber(ev.at, Date.now()) || Date.now();
     // v2 defaults (adapters may omit; games may always read them)
     ev.giftName = ev.giftName != null ? String(ev.giftName) : '';
     ev.giftId = ev.giftId != null ? String(ev.giftId) : '';
@@ -577,6 +598,15 @@
   // a >60s gap, resets it to 1). Coins are post-multiplier, as dispatched.
   var tallyMap = {};
   var tallyTotalCoins = 0, tallyTotalGifts = 0;
+  function newSourceTallies() {
+    return {
+      practice: { gifts: 0, baseCoins: 0, gameCoins: 0 },
+      host: { gifts: 0, baseCoins: 0, gameCoins: 0 },
+      unverified: { gifts: 0, baseCoins: 0, gameCoins: 0 }
+    };
+  }
+  var tallySources = newSourceTallies();
+  var tallyBaseCoins = 0;
   var streakKey = null, streakCount = 0, streakAt = 0;
   function recordGift(ev) {
     var key = viewerKey(ev);
@@ -598,6 +628,12 @@
     if (streakCount > row.bestStreak) row.bestStreak = streakCount;
     tallyTotalCoins += ev.coins;
     tallyTotalGifts += 1;
+    var base = safeNumber(ev.baseCoins, 0);
+    tallyBaseCoins += base;
+    var bucket = tallySources[eventSource(ev.eventSource)];
+    bucket.gifts++;
+    bucket.baseCoins += base;
+    bucket.gameCoins += ev.coins;
   }
   function tally(n) {
     var rows = Object.keys(tallyMap).map(function (k) { return clone(tallyMap[k]); });
@@ -613,11 +649,16 @@
       mvp: top[0] || null,
       streak: streakRow,
       totalCoins: tallyTotalCoins,
-      totalGifts: tallyTotalGifts
+      totalGifts: tallyTotalGifts,
+      // Old fields remain gameplay values (including all sources).
+      // Added counters are observed event values, not verified payouts.
+      totalBaseCoins: tallyBaseCoins,
+      bySource: clone(tallySources)
     };
   }
   tally.reset = function () {
     tallyMap = {}; tallyTotalCoins = 0; tallyTotalGifts = 0;
+    tallyBaseCoins = 0; tallySources = newSourceTallies();
     streakKey = null; streakCount = 0; streakAt = 0;
   };
 
@@ -689,14 +730,16 @@
   // A small platform badge sits bottom-right when platformBadge() applies.
   function avatarHTML(viewer, size) {
     viewer = resolveViewer(viewer);
-    size = size || 48;
+    size = Math.max(1, Math.min(2000, safeNumber(size, 48) || 48));
     var name = (viewer && viewer.name) || 'Viewer';
-    var color = (viewer && viewer.color) || colorFor(name);
+    var color = String((viewer && viewer.color) || colorFor(name));
+    // A color may be CSS text, but not HTML/attribute markup.
+    if (!/^[#(),.% a-zA-Z0-9+-]+$/.test(color)) color = colorFor(name);
     var init = initialOf(name);
     var style = 'width:' + size + 'px;height:' + size + 'px;border-radius:50%;flex:0 0 auto;';
     var inner;
     if (viewer && viewer.photoUrl) {
-      var url = String(viewer.photoUrl).replace(/"/g, '%22');
+      var url = escapeHtml(String(viewer.photoUrl));
       inner = '<span class="tl-avatar" style="display:block;' + style + 'overflow:hidden;">' +
         '<img src="' + url + '" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" ' +
         'onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\';">' +
@@ -729,7 +772,7 @@
   // crossOrigin='anonymous' keeps the canvas untainted when the CDN sends
   // CORS headers; when it doesn't, the load fails cleanly to initials
   // instead of tainting the canvas.
-  var avatarCache = {}; // url -> {img, failed}
+  var avatarCache = Object.create(null); // url -> {img, failed}
   var avatarCacheOrder = [];
   function avatarImage(viewer) {
     viewer = resolveViewer(viewer);
@@ -908,6 +951,11 @@
     var root = el('div', 'tl-bar');
     var lab = el('div', 'tl-bar-label', escapeHtml(label || ''));
     var track = el('div', 'tl-bar-track');
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', String(label || 'Progress'));
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    track.setAttribute('aria-valuenow', '0');
     var fill = el('div', 'tl-bar-fill');
     var val = el('div', 'tl-bar-value', '');
     track.appendChild(fill);
@@ -917,11 +965,14 @@
     return {
       root: root,
       set: function (value, max) {
-        var pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+        var v = Number(value), m = Number(max);
+        var pct = Number.isFinite(v) && Number.isFinite(m) && m > 0
+          ? Math.max(0, Math.min(100, (v / m) * 100)) : 0;
         fill.style.width = pct + '%';
+        track.setAttribute('aria-valuenow', String(Math.round(pct)));
         val.textContent = fmtNum(value) + ' / ' + fmtNum(max);
       },
-      setLabel: function (t) { lab.textContent = t; },
+      setLabel: function (t) { lab.textContent = t; track.setAttribute('aria-label', String(t || 'Progress')); },
       setValueText: function (t) { val.textContent = t; }
     };
   }
@@ -1262,7 +1313,7 @@
       var item = list[i++];
       var delay = item.delayMs != null ? item.delayMs : stepMs;
       setTimeout(function () {
-        emit(item.event || item);
+        emit(item.event || item, { eventSource: 'practice' });
         next();
       }, delay);
     }
@@ -1322,7 +1373,10 @@
     return {
       version: VERSION,
       gameId: registered ? registered.id : null,
-      inject: emit,
+      inject: function (event, opts) {
+        // Public inject() is documented as the simulator hook.
+        return emit(event, Object.assign({}, opts || {}, { eventSource: 'practice' }));
+      },
       runSequence: runSequence,
       state: snapshotState,
       settings: registered ? registered.settings : {},
@@ -1352,9 +1406,10 @@
     var panel = document.createElement('div');
     panel.id = 'tl-sim-panel';
     panel.innerHTML =
-      '<div class="tl-sim-title">SIMULATOR <span id="tl-sim-conn">LIVE</span></div>' +
-      '<div class="tl-sim-row"><input id="tl-sim-name" placeholder="viewer name" value="Ava">' +
-      '<input id="tl-sim-text" placeholder="comment text" value="A"></div>' +
+      '<div class="tl-sim-title">LIVE MINI PRACTICE <span id="tl-sim-conn">READY</span></div>' +
+      '<p class="tl-sim-notice">Simulated audience actions. No real gifts or revenue.</p>' +
+      '<div class="tl-sim-row"><input id="tl-sim-name" aria-label="Practice viewer name" placeholder="Viewer name" value="Ava">' +
+      '<input id="tl-sim-text" aria-label="Practice comment" placeholder="Comment text" value="A"></div>' +
       '<div class="tl-sim-row">' +
       '<button data-sim="comment">Comment</button>' +
       '<button data-sim="like">Like x10</button>' +
@@ -1373,9 +1428,34 @@
       '<div class="tl-sim-row"><button data-sim="demo" style="flex:1">Run demo sequence</button></div>';
     document.body.appendChild(panel);
     var tog = document.createElement('button');
-    tog.id = 'tl-sim-toggle'; tog.textContent = 'SIM';
-    tog.addEventListener('click', function () { panel.classList.toggle('open'); });
+    tog.id = 'tl-sim-toggle'; tog.type = 'button'; tog.textContent = 'Practice tools';
+    tog.setAttribute('aria-expanded', 'false');
+    tog.setAttribute('aria-controls', panel.id);
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'LiveMini.games practice tools');
+    panel.hidden = true;
+    tog.addEventListener('click', function () {
+      var open = !panel.classList.contains('open');
+      panel.classList.toggle('open', open);
+      panel.hidden = !open;
+      tog.setAttribute('aria-expanded', String(open));
+      tog.textContent = open ? 'Close practice' : 'Practice tools';
+    });
+    panel.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { tog.click(); tog.focus(); }
+    });
     document.body.appendChild(tog);
+    function syncPracticeState() {
+      var label = document.getElementById('tl-sim-conn');
+      if (label) label.textContent = !connected ? 'OFFLINE' : cfg.paused ? 'PAUSED' : 'READY';
+    }
+    syncPracticeState();
+    configApi.onChange(syncPracticeState);
+    new MutationObserver(syncPracticeState).observe(document.body,
+      { attributes: true, attributeFilter: ['class'] });
+    function practice(ev) { return emit(ev, { eventSource: 'practice' }); }
+    var muteBtn = panel.querySelector('[data-sim="mute"]');
+    muteBtn.textContent = audio.isMuted() ? 'Unmute' : 'Mute';
     function name() {
       var v = document.getElementById('tl-sim-name').value.trim();
       return v || 'Ava';
@@ -1385,17 +1465,17 @@
       if (!kind) return;
       var viewer = viewerFrom(name());
       var text = document.getElementById('tl-sim-text').value;
-      if (kind === 'comment') emit({ type: 'comment', viewer: viewer, text: text });
-      else if (kind === 'like') emit({ type: 'like', viewer: viewer, count: 10 });
-      else if (kind === 'follow') emit({ type: 'follow', viewer: viewer });
-      else if (kind === 'share') emit({ type: 'share', viewer: viewer });
-      else if (kind === 'join') emit({ type: 'join', viewer: viewer });
-      else if (kind === 'gift-small') emit({ type: 'gift', viewer: viewer, coins: 10 });
-      else if (kind === 'gift-medium') emit({ type: 'gift', viewer: viewer, coins: 199 });
-      else if (kind === 'gift-large') emit({ type: 'gift', viewer: viewer, coins: 999 });
+      if (kind === 'comment') practice({ type: 'comment', viewer: viewer, text: text });
+      else if (kind === 'like') practice({ type: 'like', viewer: viewer, count: 10 });
+      else if (kind === 'follow') practice({ type: 'follow', viewer: viewer });
+      else if (kind === 'share') practice({ type: 'share', viewer: viewer });
+      else if (kind === 'join') practice({ type: 'join', viewer: viewer });
+      else if (kind === 'gift-small') practice({ type: 'gift', viewer: viewer, coins: 10 });
+      else if (kind === 'gift-medium') practice({ type: 'gift', viewer: viewer, coins: 199 });
+      else if (kind === 'gift-large') practice({ type: 'gift', viewer: viewer, coins: 999 });
       else if (kind === 'mute') { audio.setMuted(!audio.isMuted()); e.target.textContent = audio.isMuted() ? 'Unmute' : 'Mute'; }
       else if (kind === 'disconnect') { disconnect(); document.getElementById('tl-sim-conn').textContent = 'OFFLINE'; }
-      else if (kind === 'reconnect') { reconnect(); document.getElementById('tl-sim-conn').textContent = 'LIVE'; }
+      else if (kind === 'reconnect') { reconnect(); syncPracticeState(); }
       else if (kind === 'reset') { if (registered && registered.reset) registered.reset(); }
       else if (kind === 'demo') {
         var seq = window.__tikliveDemoSequence;
@@ -1853,7 +1933,8 @@
     // Reconnect banner element (hidden unless disconnected).
     var banner = document.createElement('div');
     banner.id = 'tl-reconnect-banner';
-    banner.textContent = 'RECONNECTING — game frozen, state saved';
+    banner.textContent = 'EVENTS ON HOLD — resume connection to continue';
+    banner.setAttribute('role', 'status');
     banner.style.display = 'none';
     document.body.appendChild(banner);
     var obs = new MutationObserver(function () {
@@ -1870,6 +1951,7 @@
   global.TikLive = {
     roomKey: roomKey,
     version: VERSION,
+    brand: BRAND,
     tier: tier,
     setTierThresholds: setTierThresholds,
     on: on,

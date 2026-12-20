@@ -16,10 +16,10 @@
     try { global.parent.postMessage(msg, origin === 'null' ? '*' : origin); } catch (e) { /* parent gone */ }
   }
   function send(event, payload) {
-    // Unsolicited events go to the parent; origin is pinned by the first
-    // accepted command, '*' only until then (payload carries no secrets:
-    // game id, public events, host config the panel itself set).
-    reply(knownOrigin || '*', { tlPanel: 1, event: event, payload: payload });
+    // Restrict unsolicited network-page events to the same-origin parent,
+    // even before the first command; file:// retains legacy local support.
+    var target = knownOrigin || (global.location.protocol === 'file:' ? '*' : global.location.origin);
+    reply(target, { tlPanel: 1, event: event, payload: payload });
   }
   var knownOrigin = null;
 
@@ -100,9 +100,9 @@
   global.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || d.tlPanel !== 1 || typeof d.cmd !== 'string') return;
-    if (!originOk(e.origin)) return;
+    if (!originOk(e.origin) || e.source !== global.parent) return;
     knownOrigin = e.origin;
-    var fn = COMMANDS[d.cmd];
+    var fn = Object.prototype.hasOwnProperty.call(COMMANDS, d.cmd) ? COMMANDS[d.cmd] : null;
     if (!fn) {
       reply(e.origin, { tlPanel: 1, id: d.id, ok: false, error: 'unknown command ' + d.cmd });
       return;
@@ -121,6 +121,14 @@
     t.on('*', function (ev) {
       send('gameEvent', {
         type: ev.type, text: ev.text || '', coins: ev.coins || 0,
+        // Additive v1 fields. coins is the gameplay-scaled amount;
+        // baseCoins is the amount reported before the multiplier.
+        baseCoins: ev.type === 'gift' && Number.isFinite(ev.baseCoins) ? ev.baseCoins : null,
+        multiplier: ev.type === 'gift' ? ev.multiplier || 1 : 1,
+        eventSource: ev.eventSource === 'practice' || ev.eventSource === 'host'
+          ? ev.eventSource : 'unverified',
+        gameId: pub() ? pub().gameId : null,
+        viewerId: ev.viewer && ev.viewer.id != null ? String(ev.viewer.id) : null,
         count: ev.count || 1, tier: ev.tier || null,
         giftName: ev.giftName || '', platform: ev.platform || 'tiktok',
         viewer: ev.viewer ? ev.viewer.name : '', at: ev.at || Date.now()
