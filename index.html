@@ -1,74 +1,1599 @@
+l
 <!doctype html>
 <html lang="en">
 <head>
+
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TikTok LIVE Games · Interactive game library</title>
-  <meta name="description" content="Discover and play interactive TikTok LIVE games. Try simulated chat, likes and gifts in your browser, then set up a local stream.">
-  <meta name="theme-color" content="#0b0c12">
-  <meta property="og:title" content="TikTok LIVE Games">
-  <meta property="og:image" content="https://instafire.github.io/tiktok-live-games/gallery/reef.webp">
-  <link rel="icon" href="gallery/pad.svg">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+  <!-- PRIMARY SEO -->
+  <title>LiveMini.games | Interactive TikTok LIVE Games for Creators</title>
+
+  <meta name="description" content="Discover 122 interactive TikTok LIVE games on LiveMini.games. Turn livestream comments, likes and gifts into playable experiences. Explore free demos, OBS streaming games and creator tools.">
+
+  <meta name="keywords" content="TikTok LIVE games, TikTok interactive games, TikTok gift games, TikTok livestream games, OBS games, TikTok LIVE Studio games, live shopping games, TikTok Shop gamification, interactive streaming games, LiveMini games">
+
+  <meta name="author" content="LiveMini.games">
+  <meta name="application-name" content="LiveMini.games">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="theme-color" content="#080810">
+  <meta name="color-scheme" content="dark">
+
+  <link rel="canonical" href="https://livemini.games/">
+
+  <!-- OPEN GRAPH -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="LiveMini.games">
+  <meta property="og:title" content="LiveMini.games — Don't Just Go LIVE. Make It Playable.">
+  <meta property="og:description" content="122 interactive livestream games. Turn comments, likes and gifts into gaming experiences for your audience.">
+  <meta property="og:url" content="https://livemini.games/">
+  <meta property="og:image" content="https://livemini.games/gallery/reef.webp">
+  <meta property="og:locale" content="en_US">
+
+  <!-- SOCIAL SHARING -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LiveMini.games | Make Your LIVE Playable">
+  <meta name="twitter:description" content="Interactive livestream games built for the creator economy. Explore 122 games.">
+  <meta name="twitter:image" content="https://livemini.games/gallery/reef.webp">
+
+  <!-- PERFORMANCE -->
+  <link rel="icon" href="gallery/pad.svg" type="image/svg+xml">
   <link rel="preload" href="gallery/reef.webp" as="image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+  <!-- ORIGINAL GAME LIBRARY -->
   <link rel="stylesheet" href="gallery/library.css">
+
+  <!-- GOOGLE TAG MANAGER -->
+  <script>
+  (function(w,d,s,l,i){
+    w[l]=w[l]||[];
+    w[l].push({
+      'gtm.start':new Date().getTime(),
+      event:'gtm.js'
+    });
+    var f=d.getElementsByTagName(s)[0],
+        j=d.createElement(s),
+        dl=l!='dataLayer'?'&l='+l:'';
+    j.async=true;
+    j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;
+    f.parentNode.insertBefore(j,f);
+  })(window,document,'script','dataLayer','GTM-M7MK57ZW');
+  </script>
+
+  <!-- STRUCTURED DATA -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://livemini.games/#organization",
+        "name": "LiveMini.games",
+        "url": "https://livemini.games/",
+        "logo": "https://livemini.games/gallery/pad.svg",
+        "description": "Interactive livestream gaming platform for content creators and brands."
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://livemini.games/#website",
+        "name": "LiveMini.games",
+        "url": "https://livemini.games/",
+        "publisher": {
+          "@id": "https://livemini.games/#organization"
+        },
+        "inLanguage": "en-US"
+      },
+      {
+        "@type": "WebApplication",
+        "name": "LiveMini.games",
+        "url": "https://livemini.games/",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Web Browser",
+        "description": "Interactive livestream game library with simulated chat, likes and gifts, creator controls and local livestream setup tools.",
+        "featureList": [
+          "Interactive livestream games",
+          "Browser game demos",
+          "Simulated gift interactions",
+          "Simulated chat interactions",
+          "Vertical livestream gameplay",
+          "Creator control panel",
+          "Game favorites",
+          "Local streaming setup"
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <!-- LIVEMINI PREMIUM DESIGN -->
+  <style>
+
+  :root {
+    --lm-bg: #080810;
+    --lm-surface: #11111d;
+    --lm-purple: #865dff;
+    --lm-cyan: #00e5ff;
+    --lm-pink: #ff3b91;
+    --lm-green: #43fba0;
+    --lm-white: #f8f9ff;
+    --lm-muted: #a6a7bb;
+    --lm-border: rgba(255,255,255,.10);
+    --lm-display: 'Outfit', sans-serif;
+    --lm-body: 'Space Grotesk', sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 110px;
+  }
+
+  body {
+    margin: 0;
+    background: var(--lm-bg);
+    color: var(--lm-white);
+    font-family: var(--lm-body);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select {
+    font-family: inherit;
+  }
+
+  body .wrap {
+    width: min(1440px, 94%);
+    margin-inline: auto;
+  }
+
+  a {
+    text-decoration: none;
+  }
+
+  /* HEADER */
+
+  body > header {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(8,8,16,.94);
+    border-bottom: 1px solid var(--lm-border);
+    backdrop-filter: blur(24px);
+  }
+
+  .navbar {
+    min-height: 80px;
+    gap: 24px;
+  }
+
+  .navbar .brand {
+    font-family: var(--lm-display);
+    font-size: 29px;
+    font-weight: 900;
+    letter-spacing: -1.7px;
+    color: white;
+    white-space: nowrap;
+  }
+
+  .brand b {
+    color: var(--lm-cyan);
+  }
+
+  .brand img {
+    filter: drop-shadow(0 0 12px #865dff88);
+  }
+
+  .navbar nav button {
+    font-size: 14px;
+    font-weight: 700;
+    color: #c2c2d5;
+    border-radius: 12px;
+  }
+
+  .navbar nav button[aria-pressed="true"] {
+    color: white;
+    background: #865dff22;
+  }
+
+  .navbar nav button:hover {
+    color: var(--lm-cyan);
+  }
+
+  .navbar .panel {
+    background: var(--lm-purple);
+    color: white;
+    border: 0;
+    font-weight: 800;
+    border-radius: 12px;
+    padding: 14px 20px;
+  }
+
+  /* ANNOUNCEMENT */
+
+  .lm-announcement {
+    padding: 11px 16px;
+    background: #161027;
+    border-bottom: 1px solid #865dff33;
+    text-align: center;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .5px;
+    color: #dcd1ff;
+  }
+
+  .lm-announcement strong {
+    color: var(--lm-cyan);
+  }
+
+  /* MAIN MARKETING HERO */
+
+  .lm-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    margin-top: 26px;
+    border: 1px solid var(--lm-border);
+    border-radius: 30px;
+    min-height: 540px;
+    display: flex;
+    align-items: center;
+    padding: clamp(30px,6vw,90px);
+    background:
+      linear-gradient(
+        90deg,
+        #080810 0%,
+        #080810f5 30%,
+        #08081099 62%,
+        #08081022 100%
+      ),
+      url('gallery/reef.webp') center right / cover no-repeat;
+  }
+
+  .lm-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        ellipse at 15% 80%,
+        #865dff25,
+        transparent 60%
+      );
+  }
+
+  .lm-hero-content {
+    position: relative;
+    max-width: 850px;
+  }
+
+  .lm-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--lm-green);
+    padding: 9px 14px;
+    border: 1px solid #43fba044;
+    background: #43fba00b;
+    border-radius: 100px;
+  }
+
+  .lm-live-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    background: var(--lm-green);
+    border-radius: 50%;
+    box-shadow: 0 0 14px var(--lm-green);
+  }
+
+  .lm-hero h1 {
+    font-family: var(--lm-display);
+    font-size: clamp(50px,7.5vw,112px);
+    font-weight: 900;
+    line-height: .95;
+    letter-spacing: -.065em;
+    margin: 26px 0;
+    color: white;
+  }
+
+  .lm-hero h1 span {
+    display: block;
+    background: linear-gradient(
+      100deg,
+      #00e5ff,
+      #a18aff 60%,
+      #ff6eb5
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .lm-hero p {
+    max-width: 630px;
+    font-size: clamp(16px,2vw,21px);
+    line-height: 1.65;
+    color: #d1d1df;
+    margin: 0 0 30px;
+  }
+
+  .lm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .lm-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 56px;
+    padding: 16px 25px;
+    border-radius: 13px;
+    font-size: 15px;
+    font-weight: 800;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: transform .2s, background .2s;
+  }
+
+  .lm-btn:hover {
+    transform: translateY(-3px);
+  }
+
+  .lm-btn-primary {
+    background: var(--lm-purple);
+    color: white;
+    box-shadow: 0 8px 32px #865dff44;
+  }
+
+  .lm-btn-secondary {
+    color: white;
+    background: #ffffff0c;
+    border-color: #ffffff33;
+    backdrop-filter: blur(12px);
+  }
+
+  .lm-trust {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    margin-top: 24px;
+    color: #b4b4c7;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .lm-trust span::before {
+    content: "✓";
+    color: var(--lm-green);
+    margin-right: 6px;
+  }
+
+  /* PLATFORM STATS */
+
+  .lm-stats {
+    display: grid;
+    grid-template-columns: repeat(4,1fr);
+    gap: 1px;
+    margin: 24px 0 60px;
+    background: var(--lm-border);
+    border: 1px solid var(--lm-border);
+    border-radius: 20px;
+    overflow: hidden;
+  }
+
+  .lm-stat {
+    background: var(--lm-surface);
+    padding: 28px 18px;
+    text-align: center;
+  }
+
+  .lm-stat strong {
+    display: block;
+    font-family: var(--lm-display);
+    font-size: clamp(30px,4vw,52px);
+    font-weight: 900;
+    letter-spacing: -2px;
+    color: var(--lm-cyan);
+  }
+
+  .lm-stat span {
+    font-size: 12px;
+    color: var(--lm-muted);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  /* SECTION HEADINGS */
+
+  .lm-section-label {
+    color: var(--lm-purple);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+
+  .lm-section-title {
+    font-family: var(--lm-display);
+    font-size: clamp(32px,5vw,60px);
+    font-weight: 900;
+    letter-spacing: -.045em;
+    line-height: 1.05;
+    margin: 0 0 14px;
+    color: white;
+  }
+
+  .lm-section-copy {
+    font-size: 16px;
+    color: var(--lm-muted);
+    line-height: 1.7;
+    max-width: 720px;
+  }
+
+  /* ORIGINAL FEATURED GAME CAROUSEL */
+
+  #hero {
+    border-radius: 24px;
+    border: 1px solid var(--lm-border);
+    overflow: hidden;
+    margin-top: 24px;
+    margin-bottom: 50px;
+  }
+
+  #hero #title {
+    font-family: var(--lm-display);
+    font-weight: 900;
+    letter-spacing: -.04em;
+  }
+
+  #hero .eyebrow {
+    color: var(--lm-cyan);
+  }
+
+  #hero .primary {
+    background: var(--lm-purple);
+    color: white;
+    border: 0;
+    font-weight: 800;
+  }
+
+  /* ORIGINAL GAME LIBRARY */
+
+  #library {
+    margin-bottom: 70px;
+    scroll-margin-top: 110px;
+  }
+
+  #library .heading h2 {
+    font-family: var(--lm-display);
+    font-weight: 900;
+    font-size: clamp(26px,4vw,44px);
+    letter-spacing: -.04em;
+  }
+
+  #library .field {
+    border-radius: 12px;
+    background: #11111d;
+    border-color: var(--lm-border);
+  }
+
+  #filters button {
+    border-radius: 10px;
+    font-weight: 700;
+  }
+
+  #filters button[aria-pressed="true"] {
+    background: var(--lm-purple);
+    color: white;
+    border-color: var(--lm-purple);
+  }
+
+  #grid > * {
+    transition: transform .2s, border-color .2s;
+  }
+
+  #grid > *:hover {
+    transform: translateY(-4px);
+    border-color: var(--lm-purple);
+  }
+
+  #more {
+    border-radius: 12px;
+    font-weight: 700;
+  }
+
+  /* CREATOR FEATURES */
+
+  .lm-features {
+    margin: 80px 0;
+  }
+
+  .lm-feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3,1fr);
+    gap: 16px;
+    margin-top: 30px;
+  }
+
+  .lm-feature {
+    padding: 30px;
+    border: 1px solid var(--lm-border);
+    background: linear-gradient(
+      145deg,
+      #171725,
+      #101019
+    );
+    border-radius: 20px;
+  }
+
+  .lm-feature-number {
+    font-family: var(--lm-display);
+    font-size: 14px;
+    color: var(--lm-cyan);
+    font-weight: 800;
+    letter-spacing: 2px;
+  }
+
+  .lm-feature h3 {
+    font-family: var(--lm-display);
+    font-size: 25px;
+    font-weight: 800;
+    letter-spacing: -.6px;
+    margin: 22px 0 12px;
+    color: white;
+  }
+
+  .lm-feature p {
+    color: var(--lm-muted);
+    font-size: 14px;
+    line-height: 1.75;
+    margin: 0;
+  }
+
+  /* COMMERCIAL POSITIONING */
+
+  .lm-commerce {
+    position: relative;
+    overflow: hidden;
+    padding: clamp(30px,6vw,75px);
+    margin: 80px 0;
+    border-radius: 26px;
+    border: 1px solid #865dff55;
+    background:
+      radial-gradient(
+        ellipse at top right,
+        #865dff30,
+        transparent 65%
+      ),
+      #11101e;
+  }
+
+  .lm-commerce .lm-section-title {
+    max-width: 850px;
+  }
+
+  .lm-commerce-grid {
+    display: grid;
+    grid-template-columns: repeat(2,1fr);
+    gap: 14px;
+    margin: 28px 0;
+  }
+
+  .lm-commerce-item {
+    padding: 22px;
+    border: 1px solid var(--lm-border);
+    background: #ffffff05;
+    border-radius: 14px;
+  }
+
+  .lm-commerce-item strong {
+    display: block;
+    font-size: 18px;
+    color: white;
+    margin-bottom: 7px;
+  }
+
+  .lm-commerce-item p {
+    color: var(--lm-muted);
+    font-size: 14px;
+    line-height: 1.6;
+    margin: 0;
+  }
+
+  .lm-roadmap {
+    color: var(--lm-muted);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  /* FAQ */
+
+  .lm-faq {
+    max-width: 1000px;
+    margin: 80px auto;
+  }
+
+  .lm-faq details {
+    padding: 23px;
+    background: var(--lm-surface);
+    border: 1px solid var(--lm-border);
+    border-radius: 14px;
+    margin-bottom: 12px;
+  }
+
+  .lm-faq summary {
+    cursor: pointer;
+    font-family: var(--lm-display);
+    font-size: 18px;
+    font-weight: 700;
+    color: white;
+  }
+
+  .lm-faq details p {
+    font-size: 15px;
+    color: var(--lm-muted);
+    line-height: 1.8;
+    margin: 16px 0 0;
+  }
+
+  /* FOOTER */
+
+  body > footer.lm-footer {
+    display: block;
+    width: 100%;
+    max-width: none;
+    background: #06060c;
+    border-top: 1px solid var(--lm-border);
+    padding: 50px 0 25px;
+  }
+
+  .lm-footer-grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr;
+    gap: 40px;
+  }
+
+  .lm-footer-logo {
+    font-family: var(--lm-display);
+    font-size: 34px;
+    font-weight: 900;
+    letter-spacing: -2px;
+    color: white;
+  }
+
+  .lm-footer-logo b {
+    color: var(--lm-cyan);
+  }
+
+  .lm-footer p {
+    color: var(--lm-muted);
+    line-height: 1.7;
+    font-size: 14px;
+    max-width: 420px;
+  }
+
+  .lm-footer h3 {
+    font-family: var(--lm-display);
+    color: white;
+    font-size: 17px;
+    margin: 0 0 18px;
+  }
+
+  .lm-footer a,
+  .lm-footer button {
+    display: block;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin-bottom: 13px;
+    color: #b7b7ca;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .lm-footer a:hover,
+  .lm-footer button:hover {
+    color: var(--lm-cyan);
+  }
+
+  .lm-footer-bottom {
+    margin-top: 35px;
+    padding-top: 24px;
+    border-top: 1px solid var(--lm-border);
+    color: #9292a8;
+    font-size: 12px;
+    line-height: 1.8;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--lm-cyan);
+    outline-offset: 4px;
+  }
+
+  /* MOBILE EXPERIENCE */
+
+  @media(max-width:900px) {
+
+    .navbar {
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 0;
+    }
+
+    .navbar .brand {
+      font-size: 24px;
+    }
+
+    .navbar nav {
+      order: 3;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      overflow-x: auto;
+    }
+
+    .navbar nav button {
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+
+    .navbar .tools {
+      margin-left: auto;
+    }
+
+    .navbar .panel {
+      padding: 11px 14px;
+      font-size: 12px;
+    }
+
+    .lm-hero {
+      min-height: 510px;
+      background:
+        linear-gradient(
+          0deg,
+          #080810 0%,
+          #080810dd 45%,
+          #08081044 100%
+        ),
+        url('gallery/reef.webp') center / cover;
+      align-items: flex-end;
+    }
+
+    .lm-feature-grid {
+      grid-template-columns: repeat(2,1fr);
+    }
+
+    .lm-footer-grid {
+      grid-template-columns: repeat(2,1fr);
+    }
+
+    .lm-footer-grid > :first-child {
+      grid-column: 1 / -1;
+    }
+
+  }
+
+  @media(max-width:600px) {
+
+    body .wrap {
+      width: 94%;
+    }
+
+    .navbar .github {
+      display: none;
+    }
+
+    .navbar .brand img {
+      width: 30px;
+      height: 30px;
+    }
+
+    .lm-announcement {
+      font-size: 10px;
+      letter-spacing: 0;
+    }
+
+    .lm-hero {
+      margin-top: 15px;
+      min-height: 500px;
+      border-radius: 20px;
+      padding: 24px;
+    }
+
+    .lm-hero h1 {
+      font-size: clamp(44px,11vw,68px);
+    }
+
+    .lm-hero p {
+      font-size: 16px;
+    }
+
+    .lm-actions {
+      flex-direction: column;
+    }
+
+    .lm-btn {
+      width: 100%;
+    }
+
+    .lm-stats {
+      grid-template-columns: repeat(2,1fr);
+      margin-bottom: 40px;
+    }
+
+    .lm-stat {
+      padding: 22px 10px;
+    }
+
+    .lm-trust {
+      gap: 8px 12px;
+      font-size: 11px;
+    }
+
+    .lm-feature-grid,
+    .lm-commerce-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .lm-feature {
+      padding: 24px;
+    }
+
+    .lm-features,
+    .lm-commerce,
+    .lm-faq {
+      margin: 50px 0;
+    }
+
+    .lm-commerce {
+      padding: 25px;
+    }
+
+    .lm-footer-grid {
+      gap: 25px;
+    }
+
+  }
+
+  @media(prefers-reduced-motion:reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: .01ms !important;
+      transition-duration: .01ms !important;
+    }
+  }
+
+  </style>
+
+  <!-- PRESERVE ORIGINAL GAME ENGINE -->
   <script defer src="catalogue.js"></script>
   <script defer src="engine/shows.js"></script>
   <script defer src="gallery/library.js"></script>
+
 </head>
+
 <body>
+
+  <!-- GTM NOSCRIPT -->
+  <noscript>
+    <iframe
+      src="https://www.googletagmanager.com/ns.html?id=GTM-M7MK57ZW"
+      height="0"
+      width="0"
+      style="display:none;visibility:hidden">
+    </iframe>
+  </noscript>
+
   <a class="skip" href="#library">Skip to games</a>
+
+  <div class="lm-announcement">
+    BUILT FOR THE CREATOR ECONOMY
+    &nbsp;·&nbsp;
+    <strong>122 INTERACTIVE LIVE GAMES</strong>
+  </div>
+
+  <!-- NAVIGATION -->
+
   <header>
     <div class="wrap navbar">
-      <a class="brand" href="./"><img src="gallery/pad.svg" alt="" width="40" height="34">TikTok <b>LIVE</b> Games</a>
-      <nav aria-label="Library">
-        <button id="discover" aria-pressed="true"><svg><use href="gallery/icons.svg#layout-grid"/></svg>Discover</button>
-        <button id="favorites" aria-pressed="false"><svg><use href="gallery/icons.svg#heart"/></svg>Favorites <span id="savedCount" hidden></span></button>
-        <button id="setup"><svg><use href="gallery/icons.svg#book-open"/></svg>Setup guide</button>
+
+      <a class="brand" href="./" aria-label="LiveMini.games homepage">
+        <img src="gallery/pad.svg" alt="" width="40" height="34">
+        LiveMini<b>.games</b>
+      </a>
+
+      <nav aria-label="Main navigation">
+
+        <button id="discover" aria-pressed="true">
+          <svg>
+            <use href="gallery/icons.svg#layout-grid"/>
+          </svg>
+          Discover
+        </button>
+
+        <button id="favorites" aria-pressed="false">
+          <svg>
+            <use href="gallery/icons.svg#heart"/>
+          </svg>
+          Favorites
+          <span id="savedCount" hidden></span>
+        </button>
+
+        <button id="setup">
+          <svg>
+            <use href="gallery/icons.svg#book-open"/>
+          </svg>
+          Setup guide
+        </button>
+
       </nav>
+
       <div class="tools">
-        <a href="https://github.com/instafire/tiktok-live-games" class="github" aria-label="GitHub repository" title="GitHub repository">
-          <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 0a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.23c-3.34.72-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.09-.73.09-.73 1.2.08 1.84 1.23 1.84 1.23 1.08 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.23-3.22-.12-.3-.53-1.52.12-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18a4.6 4.6 0 0 1 1.23 3.22c0 4.6-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.23v3.3c0 .32.22.7.83.58A12 12 0 0 0 12 0Z"/></svg>
+
+        <a class="button panel"
+           href="panel.html"
+           aria-label="Open Creator Studio">
+
+          <svg>
+            <use href="gallery/icons.svg#sliders-horizontal"/>
+          </svg>
+
+          <span>Creator Studio</span>
+
         </a>
-        <a class="button panel" href="panel.html" aria-label="Control panel"><svg><use href="gallery/icons.svg#sliders-horizontal"/></svg><span>Control panel</span></a>
+
       </div>
+
     </div>
   </header>
+
   <main class="wrap">
-    <noscript>Enable JavaScript to browse and play, or <a href="https://github.com/instafire/tiktok-live-games#readme">read the setup guide</a>.</noscript>
-    <section id="hero" aria-label="Featured games" aria-roledescription="carousel" hidden>
-      <div class="banner" id="banner"></div>
-      <div class="intro">
-        <div class="eyebrow"><svg><use href="gallery/icons.svg#star"/></svg> Featured game</div>
-        <div aria-live="polite"><h1 id="title"></h1><p id="summary"></p></div>
-        <div class="actions">
-          <button class="button primary" id="play"><svg><use href="gallery/icons.svg#play"/></svg>Play demo</button>
-          <button class="button glass" id="help"><svg><use href="gallery/icons.svg#circle-help"/></svg>How to play</button>
+
+    <noscript>
+      Enable JavaScript to explore the interactive game library.
+      <a href="https://github.com/hahzterry/tiktok-live-games#readme">
+        Read the streaming setup guide.
+      </a>
+    </noscript>
+
+    <!-- COMMERCIAL HERO -->
+
+    <section class="lm-hero" aria-labelledby="main-title">
+
+      <div class="lm-hero-content">
+
+        <div class="lm-kicker">
+          <span class="lm-live-dot"></span>
+          Interactive livestream gaming
         </div>
+
+        <h1 id="main-title">
+          DON'T JUST<br>
+          GO LIVE.
+          <span>MAKE IT PLAYABLE.</span>
+        </h1>
+
+        <p>
+          Turn TikTok LIVE comments, likes and gifts into
+          interactive gaming experiences. Give your audience
+          a reason to play, participate and keep watching.
+        </p>
+
+        <div class="lm-actions">
+
+          <a class="lm-btn lm-btn-primary"
+             href="#library">
+            Explore 122 Games &nbsp; →
+          </a>
+
+          <a class="lm-btn lm-btn-secondary"
+             href="panel.html">
+            Open Creator Studio
+          </a>
+
+        </div>
+
+        <div class="lm-trust">
+          <span>Free browser demos</span>
+          <span>Vertical gameplay</span>
+          <span>OBS compatible setup</span>
+        </div>
+
       </div>
+
+    </section>
+
+    <!-- PLATFORM METRICS -->
+
+    <section class="lm-stats" aria-label="Platform features">
+
+      <div class="lm-stat">
+        <strong>122</strong>
+        <span>Interactive games</span>
+      </div>
+
+      <div class="lm-stat">
+        <strong>9:16</strong>
+        <span>Vertical gaming</span>
+      </div>
+
+      <div class="lm-stat">
+        <strong>1</strong>
+        <span>Creator studio</span>
+      </div>
+
+      <div class="lm-stat">
+        <strong>FREE</strong>
+        <span>Browser demos</span>
+      </div>
+
+    </section>
+
+    <!-- FEATURED GAMES -->
+
+    <section aria-label="Featured livestream games">
+
+      <div class="lm-section-label">
+        The spotlight
+      </div>
+
+      <h2 class="lm-section-title">
+        Your next viral LIVE starts here.
+      </h2>
+
+      <p class="lm-section-copy">
+        Discover interactive games designed to turn passive
+        viewers into active participants.
+      </p>
+
+    </section>
+
+    <!-- ORIGINAL CAROUSEL: KEEP ALL IDS -->
+
+    <section id="hero"
+             aria-label="Featured games"
+             aria-roledescription="carousel"
+             hidden>
+
+      <div class="banner" id="banner"></div>
+
+      <div class="intro">
+
+        <div class="eyebrow">
+          <svg>
+            <use href="gallery/icons.svg#star"/>
+          </svg>
+          Featured game
+        </div>
+
+        <div aria-live="polite">
+          <h2 id="title"></h2>
+          <p id="summary"></p>
+        </div>
+
+        <div class="actions">
+
+          <button class="button primary" id="play">
+            <svg>
+              <use href="gallery/icons.svg#play"/>
+            </svg>
+            Play free demo
+          </button>
+
+          <button class="button glass" id="help">
+            <svg>
+              <use href="gallery/icons.svg#circle-help"/>
+            </svg>
+            How to play
+          </button>
+
+        </div>
+
+      </div>
+
       <div id="dots"></div>
+
       <div class="arrows">
-        <button class="circle" id="previous" aria-label="Previous featured game"><svg><use href="gallery/icons.svg#chevron-left"/></svg></button>
-        <button class="circle" id="next" aria-label="Next featured game"><svg><use href="gallery/icons.svg#chevron-right"/></svg></button>
+
+        <button class="circle"
+                id="previous"
+                aria-label="Previous featured game">
+          <svg>
+            <use href="gallery/icons.svg#chevron-left"/>
+          </svg>
+        </button>
+
+        <button class="circle"
+                id="next"
+                aria-label="Next featured game">
+          <svg>
+            <use href="gallery/icons.svg#chevron-right"/>
+          </svg>
+        </button>
+
       </div>
+
     </section>
+
+    <!-- ORIGINAL GAME LIBRARY -->
+
     <section id="library" aria-labelledby="heading">
-      <div class="heading">
-        <h2 id="heading">Browse games</h2><span id="count" role="status"></span>
-        <label class="field search"><svg><use href="gallery/icons.svg#search"/></svg><input id="query" type="search" placeholder="Search games…" aria-label="Search games" autocomplete="off"><kbd>/</kbd></label>
-        <label class="field sort"><svg><use href="gallery/icons.svg#arrow-up-down"/></svg><span id="sortName">Recommended</span><svg><use href="gallery/icons.svg#chevron-down"/></svg>
-          <select id="sort" aria-label="Sort games"><option value="recommended">Recommended</option><option value="title">Name A–Z</option><option value="newest">Newest first</option><option value="number">Game number</option></select>
-        </label>
+
+      <div class="lm-section-label">
+        Find your next obsession
       </div>
-      <div id="filters" aria-label="Game categories" role="group"></div>
+
+      <div class="heading">
+
+        <h2 id="heading">Explore all games</h2>
+
+        <span id="count" role="status"></span>
+
+        <label class="field search">
+
+          <svg>
+            <use href="gallery/icons.svg#search"/>
+          </svg>
+
+          <input id="query"
+                 type="search"
+                 placeholder="Find your next game..."
+                 aria-label="Search interactive livestream games"
+                 autocomplete="off">
+
+          <kbd>/</kbd>
+
+        </label>
+
+        <label class="field sort">
+
+          <svg>
+            <use href="gallery/icons.svg#arrow-up-down"/>
+          </svg>
+
+          <span id="sortName">Recommended</span>
+
+          <svg>
+            <use href="gallery/icons.svg#chevron-down"/>
+          </svg>
+
+          <select id="sort" aria-label="Sort games">
+            <option value="recommended">Recommended</option>
+            <option value="title">Name A–Z</option>
+            <option value="newest">Newest first</option>
+            <option value="number">Game number</option>
+          </select>
+
+        </label>
+
+      </div>
+
+      <div id="filters"
+           aria-label="Game categories"
+           role="group">
+      </div>
+
       <div id="grid"></div>
-      <div id="empty" hidden><h3></h3><p></p><button id="reset" class="button">Show all games</button></div>
-      <button class="button more" id="more" hidden>Show more games <svg><use href="gallery/icons.svg#chevron-down"/></svg></button>
+
+      <div id="empty" hidden>
+        <h3></h3>
+        <p></p>
+        <button id="reset" class="button">
+          Show all games
+        </button>
+      </div>
+
+      <button class="button more" id="more" hidden>
+        Discover more games
+        <svg>
+          <use href="gallery/icons.svg#chevron-down"/>
+        </svg>
+      </button>
+
     </section>
+
+    <!-- CREATOR VALUE PROPOSITION -->
+
+    <section class="lm-features">
+
+      <div class="lm-section-label">
+        Built different
+      </div>
+
+      <h2 class="lm-section-title">
+        Your audience is the controller.
+      </h2>
+
+      <p class="lm-section-copy">
+        LiveMini.games transforms traditional livestreams
+        into interactive entertainment where audience
+        participation becomes part of the gameplay.
+      </p>
+
+      <div class="lm-feature-grid">
+
+        <article class="lm-feature">
+          <div class="lm-feature-number">01 / INTERACT</div>
+          <h3>Comments become commands.</h3>
+          <p>
+            Let viewers participate through chat-based
+            actions, team choices and interactive challenges
+            in supported games.
+          </p>
+        </article>
+
+        <article class="lm-feature">
+          <div class="lm-feature-number">02 / ENGAGE</div>
+          <h3>Likes become energy.</h3>
+          <p>
+            Make audience engagement part of the
+            experience with games that respond to
+            supported livestream interactions.
+          </p>
+        </article>
+
+        <article class="lm-feature">
+          <div class="lm-feature-number">03 / PLAY</div>
+          <h3>Gifts become gameplay.</h3>
+          <p>
+            Create interactive moments using supported
+            gift-triggered game events, subject to platform
+            rules and connector availability.
+          </p>
+        </article>
+
+        <article class="lm-feature">
+          <div class="lm-feature-number">04 / PRACTICE</div>
+          <h3>Practice before going LIVE.</h3>
+          <p>
+            Explore browser demos and simulate audience
+            interactions before introducing a game
+            to your livestream.
+          </p>
+        </article>
+
+        <article class="lm-feature">
+          <div class="lm-feature-number">05 / CONTROL</div>
+          <h3>One Creator Studio.</h3>
+          <p>
+            Discover games, configure experiences and
+            manage supported gameplay from a centralized
+            creator control panel.
+          </p>
+        </article>
+
+        <article class="lm-feature">
+          <div class="lm-feature-number">06 / STREAM</div>
+          <h3>Made for vertical LIVE.</h3>
+          <p>
+            Explore portrait-oriented gaming experiences
+            designed for mobile-first livestream audiences
+            and compatible streaming workflows.
+          </p>
+        </article>
+
+      </div>
+
+    </section>
+
+    <!-- BRAND AND LIVE SHOPPING POSITIONING -->
+
+    <section class="lm-commerce" id="brands">
+
+      <div class="lm-section-label">
+        The future of live commerce
+      </div>
+
+      <h2 class="lm-section-title">
+        What if shopping was a game?
+      </h2>
+
+      <p class="lm-section-copy">
+        LiveMini.games is developing interactive commerce
+        experiences designed to connect brands, creators,
+        products and livestream audiences through gaming.
+      </p>
+
+      <div class="lm-commerce-grid">
+
+        <div class="lm-commerce-item">
+          <strong>Sponsored Mini-Games</strong>
+          <p>
+            Branded interactive gaming experiences
+            for product launches and creator campaigns.
+          </p>
+        </div>
+
+        <div class="lm-commerce-item">
+          <strong>Creator Competitions</strong>
+          <p>
+            Competitive livestream formats designed
+            around measurable creator performance.
+          </p>
+        </div>
+
+        <div class="lm-commerce-item">
+          <strong>Live Shopping Leaderboards</strong>
+          <p>
+            Planned sales-driven competitions using
+            authorized commerce integrations.
+          </p>
+        </div>
+
+        <div class="lm-commerce-item">
+          <strong>Campaign Intelligence</strong>
+          <p>
+            Planned post-stream analytics designed to
+            help brands evaluate creator performance.
+          </p>
+        </div>
+
+      </div>
+
+      <p class="lm-roadmap">
+        Commerce integrations, verified sales leaderboards
+        and enterprise reporting are planned capabilities
+        and are not currently included in the game demos.
+      </p>
+
+    </section>
+
+    <!-- SEO FAQ CONTENT -->
+
+    <section class="lm-faq" id="faq">
+
+      <div class="lm-section-label">
+        Creator help center
+      </div>
+
+      <h2 class="lm-section-title">
+        Everything you need to go LIVE.
+      </h2>
+
+      <details>
+        <summary>What is LiveMini.games?</summary>
+        <p>
+          LiveMini.games is an interactive livestream gaming
+          platform featuring browser-based mini-games for
+          creators. Supported games can respond to audience
+          comments, likes and gifts through a compatible
+          livestream connector.
+        </p>
+      </details>
+
+      <details>
+        <summary>Can I play TikTok LIVE games for free?</summary>
+        <p>
+          Yes. You can explore and play browser-based game
+          demos without connecting a TikTok account.
+          Demo interactions are simulated.
+        </p>
+      </details>
+
+      <details>
+        <summary>How do interactive TikTok LIVE games work?</summary>
+        <p>
+          A compatible livestream connector receives
+          supported audience interactions and passes
+          events to the game. The game can then respond
+          to comments, likes or gifts according to
+          its individual gameplay rules.
+        </p>
+      </details>
+
+      <details>
+        <summary>Can I use LiveMini.games with OBS?</summary>
+        <p>
+          Supported games can be displayed through
+          compatible browser-source streaming workflows.
+          Live audience interactions require the appropriate
+          connector and setup configuration.
+        </p>
+      </details>
+
+      <details>
+        <summary>Do I need to be LIVE to practice?</summary>
+        <p>
+          No. Browser demos allow you to explore gameplay
+          and simulated audience interactions before
+          starting a livestream.
+        </p>
+      </details>
+
+      <details>
+        <summary>Does LiveMini.games support TikTok Shop?</summary>
+        <p>
+          TikTok Shop gamification is part of the planned
+          commercial roadmap. Verified sales attribution
+          and commerce integrations require authorized
+          access and additional development.
+        </p>
+      </details>
+
+      <details>
+        <summary>Is LiveMini.games affiliated with TikTok?</summary>
+        <p>
+          No. LiveMini.games is an independent gaming
+          platform and is not sponsored, endorsed or
+          operated by TikTok. Creators must follow
+          applicable livestream and monetization policies.
+        </p>
+      </details>
+
+    </section>
+
   </main>
-  <footer class="wrap"><span>Browser demos use simulated events.</span><button id="stream">Set up a TikTok LIVE <svg><use href="gallery/icons.svg#arrow-up-right"/></svg></button></footer>
+
+  <!-- PREMIUM FOOTER -->
+
+  <footer class="lm-footer">
+
+    <div class="wrap">
+
+      <div class="lm-footer-grid">
+
+        <div>
+
+          <div class="lm-footer-logo">
+            LiveMini<b>.games</b>
+          </div>
+
+          <p>
+            Don't just go LIVE. Make it playable.
+            Interactive livestream gaming built for
+            the creator economy.
+          </p>
+
+        </div>
+
+        <div>
+
+          <h3>Discover</h3>
+
+          <a href="#library">All interactive games</a>
+          <a href="#hero">Featured games</a>
+          <a href="panel.html">Creator Studio</a>
+          <a href="#brands">Brands & live commerce</a>
+
+        </div>
+
+        <div>
+
+          <h3>Creator resources</h3>
+
+          <button id="stream">
+            TikTok LIVE setup
+          </button>
+
+          <a href="#faq">Frequently asked questions</a>
+
+          <a href="https://github.com/hahzterry/tiktok-live-games"
+             target="_blank"
+             rel="noopener noreferrer">
+            Technical documentation
+          </a>
+
+          <a href="https://github.com/instafire/tiktok-live-games"
+             target="_blank"
+             rel="noopener noreferrer">
+            Open-source credits
+          </a>
+
+        </div>
+
+      </div>
+
+      <div class="lm-footer-bottom">
+
+        © 2026 LiveMini.games. All rights reserved
+        for original branding and content.
+
+        <p>
+          Browser demos use simulated events.
+          Live connections require compatible setup.
+          LiveMini.games is not affiliated with TikTok
+          or ByteDance. Third-party game code remains
+          subject to its applicable open-source licenses.
+        </p>
+
+      </div>
+
+    </div>
+
+  </footer>
+
+  <!-- ORIGINAL GAME DIALOG -->
+
   <dialog id="dialog" aria-labelledby="dialogTitle">
-    <button autofocus class="circle close" aria-label="Close"><svg><use href="gallery/icons.svg#x"/></svg></button>
+
+    <button autofocus
+            class="circle close"
+            aria-label="Close">
+
+      <svg>
+        <use href="gallery/icons.svg#x"/>
+      </svg>
+
+    </button>
+
     <div id="content"></div>
+
   </dialog>
+
+  <!-- CREATOR CONVERSION TRACKING -->
+
+  <script>
+
+    document.addEventListener('click', function(event) {
+
+      const link = event.target.closest('a, button');
+
+      if (!link) return;
+
+      window.dataLayer = window.dataLayer || [];
+
+      if (link.getAttribute('href') === 'panel.html') {
+
+        window.dataLayer.push({
+          event: 'creator_studio_open',
+          platform: 'livemini_games'
+        });
+
+      }
+
+      if (link.id === 'play') {
+
+        window.dataLayer.push({
+          event: 'game_demo_start',
+          game_name:
+            document.getElementById('title')?.textContent || ''
+        });
+
+      }
+
+      if (link.id === 'setup' || link.id === 'stream') {
+
+        window.dataLayer.push({
+          event: 'creator_setup_open'
+        });
+
+      }
+
+      if (link.getAttribute('href') === '#library') {
+
+        window.dataLayer.push({
+          event: 'game_library_open'
+        });
+
+      }
+
+    });
+
+  </script>
+
 </body>
 </html>
