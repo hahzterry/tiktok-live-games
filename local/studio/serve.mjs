@@ -6,6 +6,8 @@ import path from 'node:path';
 import {WebSocketServer} from 'ws';
 import {Live} from './live.js';
 import {Session,channel} from './session.mjs';
+import {Warden} from './warden.mjs';
+import {Town} from './town.mjs';
 
 const root=new URL('../../',import.meta.url);
 const titles=JSON.parse(await readFile(new URL('tools/game-titles.json',root),'utf8'));
@@ -15,7 +17,7 @@ const mime={html:'text/html',js:'text/javascript',css:'text/css',webp:'image/web
 const local=new Set(['client.js','output.js','studio.css','play.html']);
 const staticFile=/^((gallery|engine|games|tests\/sequences)\/[a-zA-Z0-9./_-]+|panel\.(html|css|js)|index\.html|catalogue\.js)$/;
 const hooks='<link rel="stylesheet" href="/studio.css"><script src="/client.js"></script>';
-export async function start({port=8768,connector=Live}={}) {
+export async function start({port=8768,connector=Live,manorServices,townServices,resumeTown}={}) {
   const base='http://127.0.0.1:'+port;
   const hostOK=h=>h==='127.0.0.1:'+port || h==='localhost:'+port;
   const server=createServer(async(req,res)=>{
@@ -43,6 +45,12 @@ export async function start({port=8768,connector=Live}={}) {
   let panel,output,slug=Object.keys(titles)[0],version=0,sceneReady=false,channelId=0;
   let session=new Session(),selected=false,notice='',last='',lastReady,config,hold=false,shark=true,threshold=1000;
   const active=()=>output || panel;
+  const isManor=()=>slug==='046-midnight-manor';
+  const isTown=()=>slug==='121-pebbleton';
+  const cast=new Town(data=>send(active(),'townLine',data),townServices);
+  let resumeAudio=false;
+  let steady=false;
+  const host=new Warden(data=>send(active(),'narration',data),manorServices);
   const live=new connector(raw=>session.accept(raw),()=>{});
   function send(p,type,data) {
     if(p?.readyState!==1)return;
@@ -51,7 +59,8 @@ export async function start({port=8768,connector=Live}={}) {
   const snapshot=()=>({
     slug,status:live.status,channel:live.handle,error:live.error || '',output:!!output,
     ready:sceneReady,hold,shark,threshold,stats:session.totals,leader:session.top?.name||'',points:session.top?.points||0,
-    people:session.scores.size,queued:session.pending.length,lost:session.dropped,vote:session.tally(),notice
+    people:session.scores.size,queued:session.pending.length,lost:session.dropped,vote:session.tally(),notice,
+    manor:isManor()?host.status:null,town:isTown()?{...cast.status,steady}:null
   });
   function update(force=false) {
     const state=snapshot(),key=JSON.stringify(state);
@@ -66,6 +75,8 @@ export async function start({port=8768,connector=Live}={}) {
   }
   function scene(next=slug) {
     if(!valid(next))return;
+    host.clear(next===slug&&isManor()&&!!active());
+    cast.clear(next===slug&&isTown()&&!!active());
     if(slug!==next){config=null;session.poll=null}
     slug=next;
     version++;
@@ -76,6 +87,9 @@ export async function start({port=8768,connector=Live}={}) {
     update(true);
   }
   function room(name) {
+    resumeAudio=false;
+    host.clear();
+    cast.clear();
     session=new Session();
     channelId++;hold=false;notice='';
     if(name)live.start(name);else live.stop();
@@ -106,7 +120,7 @@ export async function start({port=8768,connector=Live}={}) {
       if(p===output){output=null;scene()}
       if(p===panel){
         panel=null;
-        if(!output)sceneReady=false;
+        if(!output){sceneReady=false;host.clear();cast.clear()}
       }
     });
     if(broadcast || !output)scene();
@@ -125,9 +139,41 @@ export async function start({port=8768,connector=Live}={}) {
         return;
       }
       if(v!==version)return;
+      if(isTown()&&p===panel&&type==='townCamera'){steady=data===true;update(true);return}
+      if(isTown()&&p===panel&&type==='townSpeed'&&Number.isFinite(data)){
+        cast.settings.speed=Math.max(1,Math.min(1.6,Math.round(data*20)/20));update(true);return;
+      }
+      if(isTown()&&p===panel&&type==='townDemo'&&sceneReady&&!live.handle){
+        send(active(),'townLine',{type:'caseDemo'});return;
+      }
+      if(isTown()&&p===panel&&type==='townMarket'&&sceneReady&&['CUPS','BAKE'].includes(data)){
+        send(active(),'townLine',{type:'market',data});return;
+      }
+      if(isTown()&&p===panel&&type==='townToggle'&&sceneReady){
+        cast.enable(data===true);update(true);return;
+      }
+      if(isTown()&&p===active()&&sceneReady&&type==='townCue'){
+        if(data&&typeof data==='object')cast.receive(data);
+        return;
+      }
+      if(isManor()&&p===panel&&type==='manorDemo'&&sceneReady&&!live.handle){
+        send(active(),'manorDemo');return;
+      }
+      if(isManor()&&p===panel&&type==='manorToggle'){
+        host.enable(data===true);
+        update(true);return;
+      }
+      if(isManor()&&p===active()&&sceneReady){
+        if(type==='manorCue'){host.receive(data);return}
+        if(type==='manorDone'){host.done(data?.audioId,data?.failed);update();return}
+      }
       if(p===active() && type==='ready') {
         if(data?.payload?.gameId!==slug)return;
         sceneReady=true;lastReady=data;
+        if(isTown()&&resumeAudio){
+          resumeAudio=false;
+          cast.enable(true);
+        }
         if(output)send(panel,'reply',data);
         update(true);
         return;
@@ -163,11 +209,19 @@ export async function start({port=8768,connector=Live}={}) {
       if(type==='cancelVote'){session.poll=null;notice='Vote cancelled.';update(true)}
     });
   });
-  server.on('close',()=>{clearInterval(clock);clearInterval(ticker);live.stop()});
+  server.on('close',()=>{clearInterval(clock);clearInterval(ticker);host.clear();cast.clear();live.stop()});
   await new Promise((resolve,reject)=>{
     server.once('error',reject);
     server.listen(port,'127.0.0.1',resolve);
   }).catch(error=>{clearInterval(clock);clearInterval(ticker);throw error});
+  // Only an explicit, one-time handover may restart an existing room. A normal
+  // launch stays in practice with all paid speech off.
+  if(resumeTown){
+    slug='121-pebbleton';selected=true;steady=resumeTown.steady===true;
+    if(Number.isFinite(resumeTown.speed))cast.settings.speed=Math.min(1.6,Math.max(1,resumeTown.speed));
+    const handle=channel(resumeTown.handle);
+    if(handle){room(handle);resumeAudio=resumeTown.voices===true}
+  }
   return {base,live,server,close(){for(const p of sockets.clients)p.terminate();server.close()}};
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

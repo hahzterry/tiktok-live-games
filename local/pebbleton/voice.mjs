@@ -1,41 +1,7 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {existsSync} from 'node:fs';
-import {join} from 'node:path';
 import {silentCommand} from '../../engine/town-commands.js';
+import {safe} from '../speech.mjs';
+export {getSpeechKey,getRouterKey,speech,safe} from '../speech.mjs';
 
-// Never put credentials in the served tree, URL, logs, settings or a socket packet.
-export const getSpeechKey=()=>localKey('ASSEMBLYAI_API_KEY','voice.xml');
-export const getRouterKey=()=>localKey('OPENROUTER_API_KEY','router.xml');
-async function localKey(env,file) {
-  if (process.env[env]) return process.env[env].trim();
-  if (process.platform!=='win32' || !existsSync(join(process.env.LOCALAPPDATA,'ReefRush',file))) return '';
-  const command="$s=Import-Clixml -LiteralPath (Join-Path $env:LOCALAPPDATA 'ReefRush\\"+file+"'); [System.Net.NetworkCredential]::new('', $s).Password";
-  try {
-    const {stdout}=await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{windowsHide:true,timeout:8000});
-    return stdout.trim();
-  } catch {return ''}
-}
-
-export async function speech(key,text,signal) {
-  if(!key) throw Error('AssemblyAI key unavailable');
-  const response=await fetch('https://tts.us.assemblyai.com/v1/speech',{
-    method:'POST',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(6500)]):AbortSignal.timeout(6500),
-    headers:{Authorization:key,'Content-Type':'application/json'},
-    body:JSON.stringify({text,voice_id:'aai-kyla',model:'assemblyai-tts-1-1',container:'wav',stream:false})
-  });
-  if (!response.ok) throw Error('AssemblyAI returned '+response.status);
-  const audio=Buffer.from(await response.arrayBuffer());
-  if(audio.length<48 || audio.toString('ascii',0,4)!=='RIFF') throw Error('Invalid audio');
-  return audio.toString('base64');
-}
-
-// Drop links, contact details, common abuse and credential-like sequences.
-export function safe(raw,length) {
-  const s=String(raw||'').normalize('NFKC').replace(/[\p{Cf}\p{Cc}]/gu,' ');
-  if(/https?:|www\.|\w+@\w+|(?:\d[\s().+-]*){8}|[a-f\d]{24,}|(?:\.com|\.net|\.gg|\.org)\b|<[^>]*>|\b(?:fuck\w*|shit\w*|bitch\w*|cunt\w*|nigg\w*|fagg\w*|kys|password|api key)\b/i.test(s))return '';
-  return Array.from(s.replace(/[^\p{L}\p{M}\p{N} .,'!?-]/gu,' ').replace(/([!?.])\1+/g,'$1').replace(/\s+/g,' ').trim()).slice(0,length).join('');
-}
 function remember(map,key,value) {
   if(map.size>=10000)map.delete(map.keys().next().value);
   map.set(key,value);
@@ -50,39 +16,43 @@ export class Announcer {
     this.clear(true);
   }
   clear(room=false) {
-    this.pending?.controller?.abort();
+    for(const item of this.queue||[])item.controller?.abort();
+    clearTimeout(this.retryTimer);
     if(room){this.seen.clear();this.likes.clear()}
-    this.epoch=(this.epoch||0)+1;
     this.queue=[];this.welcome=[];this.hearing=false;
-    this.ready=this.current=this.pending=null;
+    this.current=null;
     this.error='';this.retry=0;
     clearTimeout(this.timer);clearTimeout(this.groupTimer);
   }
-  get count(){return this.queue.length+Number(!!this.pending)+Number(!!this.ready)+Number(!!this.current)+Number(!!this.welcome.length)}
-  // Keep acknowledgements queued until the officer finishes the ruling.
+  get count(){return this.queue.length+Number(!!this.current)+Number(!!this.welcome.length)}
+  get buffered(){return this.queue.filter(x=>x.audio).length}
+  discard(test){
+    this.queue=this.queue.filter(item=>{
+      if(!test(item))return true;
+      item.controller?.abort();return false;
+    });
+  }
+  // Preserve the line already on air and the viewer acknowledgements. Only
+  // obsolete, unplayed dialogue belongs to the previous scene.
   beginHearing(){
-    const queued=[...this.queue,this.pending,this.ready].filter(x=>x&&!x.turn&&!x.idle);
-    const welcome=this.welcome;
-    this.clear();
+    this.discard(x=>x.turn||x.idle||x.gazette||x.marketId||x.kind==='answer');
     this.hearing=true;
-    this.queue=queued;
-    this.welcome=welcome;
-    if(welcome.length)this.greet();
+  }
+  openTurn(id){
+    const line=this.queue.find(x=>x.turn===id&&x.held);
+    if(!line)return false;
+    line.held=false;
+    this.pump();
+    return true;
   }
   release(){
+    this.discard(x=>x.turn);
     this.hearing=false;
     this.pump();
   }
-  get hosting(){return !!(this.current?.idle || this.pending?.idle || this.ready?.idle)}
+  get hosting(){return this.queue.some(x=>x.idle)}
   interruptIdle() {
-    // Idle speech is admitted only into an empty pipeline. Remove just that
-    // job even if a group welcome or viewer clip has arrived in the meantime.
-    if(!this.hosting)return false;
-    const playing=!!this.current?.idle;
-    if(playing){clearTimeout(this.timer);this.current=null}
-    if(this.ready?.idle)this.ready=null;
-    if(this.pending?.idle){this.pending.controller.abort();this.pending=null}
-    return playing;
+    this.discard(x=>x.idle);
   }
   unique(key,ms) {
     if(Date.now()<(this.seen.get(key)||0))return false;
@@ -99,8 +69,13 @@ export class Announcer {
       remember(this.likes,id,total);
       ev.personLikes=total;
       ev.milestones=Math.floor(total/100)-Math.floor(previous/100);
-      if(active && settings.likes && ev.milestones)
-        this.enqueue('Thanks, '+name+', for '+(ev.milestones*100)+' likes!',3);
+      if(active && settings.likes && ev.milestones){
+        const existing=this.queue.find(x=>x.likeId===id&&!x.controller&&!x.audio);
+        const taps=(existing?.taps||0)+ev.milestones*100;
+        const text='Thanks, '+name+', for '+taps+' likes!';
+        if(existing){existing.text=text;existing.taps=taps}
+        else this.enqueue(text,3,{likeId:id,taps});
+      }
       return;
     }
     if(!active)return;
@@ -113,7 +88,11 @@ export class Announcer {
       if(this.welcome.length===1)this.groupTimer=setTimeout(()=>this.greet(),700);
       if(this.welcome.length>=5)this.greet();
     } else if(ev.type==='gift' && settings.gifts) {
-      this.enqueue('Thank you for the gift, '+name+'!',3);
+      const group=this.queue.find(x=>x.givers&&x.givers.length<3&&!x.controller&&!x.audio);
+      if(group){
+        if(!group.givers.includes(name))group.givers.push(name);
+        group.text='Thanks for the gifts, '+group.givers.join(', ')+'!';
+      }else this.enqueue('Thank you for the gift, '+name+'!',3,{givers:[name]});
     }
   }
   greet(){
@@ -124,60 +103,78 @@ export class Announcer {
     this.welcome=[];
   }
   enqueue(text,priority,meta={}) {
-    if(meta.idle && this.count)return;
-    if(Date.now()<this.retry)return;
-    const expires=Date.now()+(priority>=2?21000:15000);
-    this.queue.push({...meta,text,priority,expires,id:++this.serial});
+    if(meta.idle&&this.count)return;
+    if(!meta.idle)this.interruptIdle();
+    const lifetime=meta.lifetime??(meta.turn?11500:priority===3?45000:priority===0?30000:16500);
+    const item={...meta,text,priority,expires:Date.now()+lifetime,id:++this.serial};
+    this.queue.push(item);
     this.queue.sort((a,b)=>b.priority-a.priority||a.id-b.id);
-    if(this.queue.length>10){
+    if(this.queue.length>24){
       const lowest=this.queue.at(-1).priority;
-      this.queue.splice(this.queue.findIndex(e=>e.priority===lowest),1);
+      const drop=this.queue.find(x=>x.priority===lowest&&!x.audio&&!x.controller);
+      this.discard(x=>x===(drop||this.queue.at(-1)));
     }
     this.pump();
   }
-  // Only one clip playing and one synthesized ahead. Stale chat never builds
-  // a minutes-long backlog. A generation change invalidates in-flight audio.
-  pump() {
-    if(this.ready && Date.now()>this.ready.expires)this.ready=null;
-    if(!this.current && this.ready){
-      this.current=this.ready;
-      this.ready=null;
-      const id=this.current.id;
-      this.timer=setTimeout(()=>this.done(id,'Audio player timed out'),20000);
-      this.deliver({id,audio:this.current.audio,boost:Math.min(.31,this.queue.length*.065)});
+  // Synthesis can finish out of order. Only the first eligible clip can play,
+  // and its matching completion message is required before the next starts.
+  pump(){
+    const now=Date.now();
+    this.discard(x=>x.expires<=now);
+    const next=this.queue[0];
+    if(!this.current&&next?.audio&&!next.held&&(!this.hearing||next.turn)){
+      const item=this.current=this.queue.shift();
+      this.timer=setTimeout(()=>this.done(item.id,'Audio player timed out'),22000);
+      this.deliver({id:item.id,audio:item.audio,boost:Math.min(.14,this.queue.length*.035)});
     }
-    if(this.pending || this.ready)return;
-    this.queue=this.queue.filter(e=>e.expires>Date.now());
-    if(this.hearing&&!this.queue[0]?.turn)return;
-    const item=this.queue.shift();
-    if(!item)return;
-    const epoch=this.epoch;
-    this.pending=item;
-    item.controller=new AbortController();
-    this.synthesize(item.text,item,item.controller.signal).then(audio=>{
-      if(epoch!==this.epoch || this.pending!==item)return;
-      this.pending=null;
-      this.error='';
-      this.ready={...item,audio};
-      this.pump();
-    }).catch(e=>{
-      if(epoch!==this.epoch || this.pending!==item)return;
-      if(item.idle){
-        this.pending=null;this.error='Host voice unavailable. Retrying shortly.';
-        this.retry=Date.now()+4000;
-        return;
+    if(now<this.retry){
+      clearTimeout(this.retryTimer);
+      this.retryTimer=setTimeout(()=>this.pump(),this.retry-now+10);
+      this.retryTimer.unref?.();
+      return;
+    }
+    // Leave one slot for the next time-sensitive line during a hearing.
+    let running=this.queue.filter(x=>x.controller).length;
+    let loaded=running+this.buffered;
+    for(const item of this.queue.slice(0,3)){
+      if(item.controller||item.audio)continue;
+      if(!item.turn&&(running>=(this.hearing?1:2)||(loaded>=3&&item!==this.queue[0])))break;
+      if(item.turn&&running>=2){
+        const low=this.queue.find(x=>x.controller&&!x.turn);
+        if(!low)break;
+        low.controller.abort();delete low.controller;running--;loaded--;
       }
-      this.error=/^AssemblyAI /.test(e.message)?e.message:'Voice unavailable. Check connection.';
-      this.retry=Date.now()+10000;
-      this.queue=[];this.pending=null;
-    });
+      this.prepare(item);running++;loaded++;
+    }
   }
-  done(id,error='') {
+  async prepare(item){
+    const controller=item.controller=new AbortController();
+    const stale=()=>controller.signal.aborted||item.controller!==controller;
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]);
+    try{
+      const audio=await this.synthesize(item.text,item,signal);
+      if(stale())return;
+      if(!audio||signal.aborted)throw Error('No audio');
+      delete item.controller;
+      item.audio=audio;this.error='';
+    }catch(e){
+      if(stale())return;
+      delete item.controller;
+      if(item.turn||item.idle||item.retried||item.expires<Date.now()+3500)
+        this.discard(x=>x===item);
+      else item.retried=true;
+      this.error='A voice clip failed. Continuing with the next line.';
+      this.retry=Date.now()+(item.idle?2600:700);
+    }
+    this.pump();
+  }
+  done(id,error='',skipped=false){
     if(this.current?.id!==id)return;
     clearTimeout(this.timer);
+    const ended=this.current;
     this.current=null;
-    if(error) {this.clear();this.error=error;this.retry=Date.now()+6000;return}
-    this.error='';
+    this.error=error;
+    if(!error&&!skipped)ended.after?.();
     this.pump();
   }
 }

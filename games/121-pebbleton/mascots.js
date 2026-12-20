@@ -48,7 +48,7 @@ export function campaignArt(c){
     path('M-14 -31 Q-2 -39 10 -34',null,cat?'#64283e':'#b76821',4);
     end()
   }
-  function animal(which,x,y,k,t,cheer=0,won=false,portrait=false){
+  function animal(which,x,y,k,t,cheer=0,won=false,portrait=false,hat=null){
     const cat=which==='cat', a=cat?1:-1;
     const phase=t*.001+(cat?1.27:0),bounce=max(0,cheer);
     const hop=portrait?0:36*bounce, bob=3.6*sin(phase*3.2);
@@ -135,6 +135,7 @@ export function campaignArt(c){
       for(const s of [-1,1])oval(s*10,-4,3,2,'#a64a18');end()
     }
     if(won)crown(cat?-87:-103,phase);
+    if(hat)hat();
     end();end();
   }
   function booth(f,t,now,strength){
@@ -167,5 +168,5 @@ export function campaignArt(c){
     medallion('duck',f.unlocked||f.mayor==='duck'||f.mayor==='both',t,f.lastTeam==='duck'?bounce:0,102);
     medallion('cat',f.unlocked||f.mayor==='cat'||f.mayor==='both',t,f.lastTeam==='cat'?bounce:0,844);
   }
-  return {booth,ballot}
+  return {booth,ballot,animal}
 }

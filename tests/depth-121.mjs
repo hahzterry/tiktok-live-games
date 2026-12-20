@@ -101,20 +101,18 @@ const rects = await page.evaluate(() => {
   const r = sel => { const b = document.querySelector(sel).getBoundingClientRect();
     return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left),
       right: Math.round(b.right), height: Math.round(b.height) }; };
-  return { strip: r('#depth-strip'), header: r('#pb-header'), form: r('#pb-form'),
-    canvas: r('#pb-canvas'), subtitle: r('#pb-subtitle'), prompt: r('.pb-prompt'),
-    stripText: document.getElementById('depth-strip').textContent };
+  return { strip:r('.bulletin'), header:r('.meters'), form:r('#idle'),
+    canvas:r('#pb-canvas'),subtitle:r('#dialogue'),prompt:r('#prompt'),race:r('#campaign'),
+    stripText:document.querySelector('.bulletin').textContent,
+    generic:document.getElementById('crowdGoal')?.getBoundingClientRect().height||0 };
 });
-console.log('RECTS', JSON.stringify(rects));
-check('depth strip is ONE 48px row in sky below header, above form, clear of rail; canvas full 1920',
-  rects.strip.height === 48 && rects.strip.top >= rects.header.bottom && rects.strip.bottom <= 320 &&
-  rects.strip.right <= 864 && rects.canvas.height === 1920 &&
-  rects.prompt.bottom <= 1400,
-  JSON.stringify(rects));
-check('strip teaches SEAL/OPEN/CLOSED/FORMSTORM/FILE',
-  /SEAL/.test(rects.stripText) && /OPEN/.test(rects.stripText) && /CLOSED/.test(rects.stripText) &&
-  /FORMSTORM/.test(rects.stripText) && /FILE/.test(rects.stripText),
-  rects.stripText);
+check('the header, sign, captions, prompt, ballot and bulletin have separate bands on a portrait canvas',
+  rects.header.bottom < rects.form.top && rects.form.bottom < rects.subtitle.top &&
+  rects.canvas.height === 1920 && rects.subtitle.bottom < rects.prompt.top &&
+  rects.prompt.bottom <= rects.race.top && rects.race.bottom <= rects.strip.top + 2 &&
+  rects.strip.bottom < 1730 && rects.strip.left>=0 && rects.strip.right<=1080, JSON.stringify(rects));
+check('the town bulletin displays ink and an interaction hint without a second crowd meter',
+  /Ink/.test(rects.stripText) && rects.stripText.length>10 && !rects.generic,rects.stripText);
 await page.screenshot({ path: path.join(OUT, '121-idle.png') });
 
 // ---- 2) inactive depth words queue nobody; core rule/gift/etc unchanged ----
@@ -272,7 +270,8 @@ r = await emitAround(drain3); // 3 spills sync, coffee floored at 0
 s = r.after;
 check('ink-spill floor: 3 spills, coffee halved each time (36->18, 54->27, 63->31, floored), queue safe',
   s.overflows === 3 && s.charge === 0 && s.coffee === 31 &&
-  s.queue === 13 && s.giftsSeen === 9 && s.rulesReceived === 15,
+  s.queue === 15 && s.giftsSeen === 9 && s.rulesReceived === 15 &&
+  s.queueDetail.filter(e=>e.guaranteed).length===9,
   `overflows=${s.overflows} queue=${s.queue} coffee=${s.coffee}`);
 
 // ---- 5) FORMSTORM hazard: chant, file, cooldown, expiry ----
@@ -470,11 +469,14 @@ flood.push({ type: 'comment', name: 'Fan0', text: 'OPEN' },
   { type: 'share', name: 'Guard1' },
   { type: 'follow', name: 'Fan2' });
 await emit(flood);
-s = await pollUntil(st => st.charge === 96 && st.likes === 100, 40, 250);
-check('flood survived, depth state sane (ink 96, vote 1-1, chant 2/3, queue 13 + current, comeback open)',
-  s.charge === 96 && s.overflows === 0 && s.queue === 13 && s.current === 'Pilot0' &&
+// Only 12 accepted regular applications add ink. Eight overflow attempts
+// don't earn XP or ink. Gifts, likes, a share and a follow add 36 more.
+s = await pollUntil(st => st.charge === 72 && st.likes === 100, 40, 250);
+check('flood survived, depth state sane (ink 72, vote 1-1, chant 2/3, queue 13 + current, comeback open)',
+  s.charge === 72 && s.overflows === 0 && s.queue === 13 && s.current === 'Pilot0' &&
   s.openVotes === 1 && s.closedVotes === 1 && s.chantVotes === 2 && s.mode === null &&
-  s.giftsSeen === 2 && s.likes === 100 && s.comeback === 0 && s.rulesReceived === 22,
+  s.giftsSeen === 2 && s.likes === 100 && s.comeback === 0 && s.rulesReceived === 14 &&
+  !s.fanXP.Fan19 && s.queueDetail.filter(e=>!e.guaranteed).length===12,
   `charge=${s.charge} queue=${s.queue} current=${s.current} vote=${s.openVotes}-${s.closedVotes} chant=${s.chantVotes} gifts=${s.giftsSeen} likes=${s.likes} comeback=${s.comeback}`);
 await page.screenshot({ path: path.join(OUT, '121-flood.png') });
 await page.setViewportSize({ width: 390, height: 844 });

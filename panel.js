@@ -161,7 +161,7 @@
     }), location.href).href;
   }
   function loadGame(g, keepHash, scene) {
-    if (studio && !scene) return studio.send('select',g.slug);
+    if (studio && !scene) return studio.select(g);
     if (studio) {
       for (const id of Object.keys(pending)) {
         clearTimeout(pending[id].timer);
@@ -176,7 +176,8 @@
     save();
     if (!keepHash) history.replaceState(null, '', '#' + g.slug);
     document.title = g.title + ' — Control Panel';
-    $('nowTitle').textContent = String(g.num).padStart(3, '0') + ' · ' + g.title;
+    $('nowTitle').textContent = studio ? studio.title(g.slug) : String(g.num).padStart(3, '0') + ' · ' + g.title;
+    $('nowTitle').title = g.title;
     syncNowMeta();
     $('stripPaused').textContent = 'paused —';
     $('stripTally').textContent = 'tally —';
@@ -200,6 +201,11 @@
   }
   function syncNowMeta() {
     if (!current) return;
+    if (studio) {
+      $('nowMeta').textContent = '#' + String(current.num).padStart(3, '0') + '   ·   ' + current.family +
+        (hasOverrides(current.slug) ? '   ·   Custom settings' : '');
+      return;
+    }
     $('nowMeta').textContent = current.slug + ' · ' + current.family +
       (hasOverrides(current.slug) ? ' · has overrides' : '');
   }
@@ -251,7 +257,8 @@
     stage.style.transform = 'scale(' + s + ')';
   }
   function syncStageFitBtn() {
-    $('btnStageFit').textContent = stageMode === 'actual' ? 'Stage: actual ⤢' : 'Stage: fit';
+    if (studio) studio.fit(stageMode);
+    else $('btnStageFit').textContent = stageMode === 'actual' ? 'Stage: actual ⤢' : 'Stage: fit';
     $('btnStageFit').classList.toggle('on', stageMode === 'actual');
   }
   if (window.ResizeObserver) new ResizeObserver(fitStage).observe($('stageWrap'));
@@ -263,13 +270,14 @@
     var q = $('q').value.trim().toLowerCase();
     var fam = $('familySel').value;
     var list = CAT.filter(function (g) {
+      if (fam === 'recent' && store.recent.indexOf(g.slug) < 0) return false;
       if (fam === 'favorites' && store.favorites.indexOf(g.slug) < 0) return false;
-      if (fam !== 'all' && fam !== 'favorites' && g.family !== fam) return false;
+      if (!['all','favorites','recent'].includes(fam) && g.family !== fam) return false;
       if (!q) return true;
       return (String(g.num).padStart(3, '0') + ' ' + g.title + ' ' + g.slug + ' ' + g.family)
         .toLowerCase().indexOf(q) >= 0;
     });
-    var sort = $('sortSel').value;
+    var sort = fam === 'recent' ? 'recent' : $('sortSel').value;
     if (sort === 'title') list.sort(function (a, b) { return a.title.localeCompare(b.title); });
     else if (sort === 'fav') list.sort(function (a, b) {
       return (store.favorites.indexOf(b.slug) >= 0) - (store.favorites.indexOf(a.slug) >= 0) || a.num - b.num;
@@ -283,6 +291,7 @@
   }
   function renderList() {
     var list = filtered();
+    if (studio) studio.list(list,current);
     $('count').textContent = 'Showing ' + list.length + ' of ' + CAT.length + ' games';
     syncShuffleBtn(list.length);
     $('emptyState').hidden = list.length > 0;
@@ -300,7 +309,9 @@
         '<button class="star' + (fav ? ' on' : '') + '" aria-pressed="' + fav +
         '" aria-label="Favorite ' +
         g.title.replace(/"/g, '') + '">' + (fav ? '★' : '☆') + '</button>';
-      row.querySelector('b').textContent = g.title;
+      row.setAttribute('aria-selected',String(g.slug===current?.slug));
+      row.querySelector('b').textContent = studio ? studio.title(g.slug) : g.title;
+      if(studio)studio.row(row,g);
       var thumb = document.createElement('img');
       thumb.src = 'gallery/covers/' + g.num + '.webp';
       thumb.loading = 'lazy'; thumb.alt = ''; thumb.className = 'coverThumb';
@@ -339,7 +350,7 @@
     if (option) option.textContent = '★ Favorites (' + store.favorites.length + ')';
     if (!current) return;
     var fav = store.favorites.indexOf(current.slug) >= 0;
-    $('btnFav').textContent = fav ? '★' : '☆';
+    if (!studio) $('btnFav').textContent = fav ? '★' : '☆';
     $('btnFav').classList.toggle('on', fav);
     $('btnFav').setAttribute('aria-pressed', String(fav));
   }
@@ -496,19 +507,27 @@
   $('scopeGame').addEventListener('click', function () { scope = 'game'; renderFields(); });
   $('btnClearOverrides').addEventListener('click', function () {
     if (!current) return;
+    if(studio) return studio.confirmAction('Clear custom settings?',current.title+' will use the global settings.','Clear settings',clearOverrides);
+    clearOverrides();
+  });
+  function clearOverrides(){
     delete store.perGame[current.slug];
     save(); renderFields(); renderList();
     var eff = effective(current.slug);
     if (!!eff.sim !== (stage.src.indexOf('sim=1') >= 0)) loadGame(current);
     else applyEffective().catch(function () { /* queued */ });
     $('settingsMsg').textContent = 'Overrides cleared for ' + current.title + '.';
-  });
+  }
   $('btnResetGlobal').addEventListener('click', function () {
+    if(studio) return studio.confirmAction('Restore global settings?','This resets the shared settings for all games. Per-game changes are kept.','Restore defaults',resetGlobal);
+    resetGlobal();
+  });
+  function resetGlobal(){
     store.global = defaults();
     save(); renderFields();
     applyEffective().catch(function () { /* queued */ });
     $('settingsMsg').textContent = 'Global reset to engine defaults.';
-  });
+  }
 
   // presets (engine-owned; load target = global layer or this game's
   // override layer, chosen in the UI. Bridge preset load applies the
@@ -696,6 +715,11 @@
     li.innerHTML = '<span class="et"></span> ';
     li.querySelector('.et').textContent = ev.type;
     li.appendChild(document.createTextNode(bits.join(' ')));
+    if (studio) {
+      const clock=document.createElement('time');
+      clock.textContent=new Date(ev.at||Date.now()).toTimeString().slice(0,8);
+      li.prepend(clock);
+    }
     var log = $('eventLog');
     log.insertBefore(li, log.firstChild);
     while (log.children.length > 50) log.removeChild(log.lastChild);
@@ -715,7 +739,7 @@
         ['Multiplier', (st.multiplier || 1) + '×'],
         ['TTS', st.tts ? 'on' : 'off'],
         ['Safe guide', st.safe == null ? '—' : (st.safe ? 'on' : 'off')],
-        ['Connected', st.connected ? 'yes' : 'no'],
+        ['Game engine', st.connected ? 'connected' : 'disconnected'],
         ['Gifts', st.tally ? st.tally.totalGifts + ' · ' + st.tally.totalCoins + ' coins' : '—'],
         ['Top gifter', st.tally && st.tally.top && st.tally.top[0]
           ? st.tally.top[0].name + ' (' + st.tally.top[0].coins + ')' : '—'],
@@ -730,7 +754,8 @@
       Array.prototype.forEach.call($('statusList').querySelectorAll('dd'), function (dd, i) {
         dd.textContent = rows[i][1];
       });
-      $('btnPause').textContent = st.paused ? '▶ Resume' : '⏸ Pause';
+      if (studio) studio.playback(st);
+      else $('btnPause').textContent = st.paused ? '▶ Resume' : '⏸ Pause';
       $('stripPaused').textContent = st.paused ? 'paused yes' : 'paused no';
       $('stripTally').textContent = st.tally
         ? st.tally.totalGifts + (st.tally.totalGifts === 1 ? ' gift · ' : ' gifts · ') +
@@ -766,7 +791,8 @@
     }).then(refreshStatus).catch(function () { /* not ready */ });
   });
   $('btnReset').addEventListener('click', function () {
-    bridge('reset', {}).then(refreshStatus).catch(function () { /* not ready */ });
+    const reset=()=>bridge('reset', {}).then(refreshStatus).catch(function () { /* not ready */ });
+    if (studio) studio.reset(reset);else reset();
   });
   $('btnFull').addEventListener('click', function () {
     var wrap = $('stageWrap');
@@ -774,7 +800,9 @@
     else if (wrap.requestFullscreen) wrap.requestFullscreen();
   });
   $('btnObsOpen').addEventListener('click', function () {
-    if (current) window.open(obsUrl(current), '_blank', 'noopener');
+    if (!current) return;
+    const open=()=>window.open(obsUrl(current), '_blank', 'noopener');
+    if(studio)studio.openOutput(open);else open();
   });
   function copyLink(url, msg) {
     function fallback() {
@@ -816,18 +844,20 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !$('helpOverlay').hidden) { toggleHelp(false); return; }
+    if (!$('helpOverlay').hidden || document.querySelector('dialog[open]')) return;
     var t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'ArrowLeft') step(-1);
     else if (e.key === 'ArrowRight') step(1);
-    else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+    else if (e.key === '/') { e.preventDefault(); studio?.showLibrary(); $('q').focus(); }
     else if (e.key === '?') toggleHelp();
     else if (e.key.toLowerCase() === 'f') $('btnFull').click();
     else if (e.key.toLowerCase() === 'r') shuffle();
   });
   document.querySelectorAll('.tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
+      if(studio)return studio.tab(tab.dataset.tab);
       document.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x === tab); });
       ['games', 'manage', 'status'].forEach(function (name) {
         // Mid-width band tabs only switch Manage/Status; Games stays put.
@@ -849,6 +879,7 @@
     var famSel = $('familySel');
     var opts = [['all', 'All (' + CAT.length + ')'],
       ['favorites', '★ Favorites (' + store.favorites.length + ')']];
+    if (studio) opts.push(['recent','Recent']);
     Object.keys(FAMILIES).sort().forEach(function (f) {
       opts.push([f, f + ' (' + FAMILIES[f] + ')']);
     });

@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
-const URL1 = `http://127.0.0.1:${port}/games/046-midnight-manor/?sim=1`;
+const URL1 = `http://127.0.0.1:${port}/games/046-midnight-manor/classic.html?sim=1`;
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader'] });
 
 let pass = 0, fail = 0;

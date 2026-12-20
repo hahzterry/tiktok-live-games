@@ -16,19 +16,29 @@ function createSpeaker() {
     stop();
     busy=true;
     const id=generation;
-    const done=failed=>{
+    const done=(failed,blocked=false)=>{
       if(generation!==id)return;
       stop();
-      finish(failed);
+      finish(failed,blocked);
     };
     player.onended=()=>done(false);
-    player.preservesPitch=!clip.pitch;
-    if(clip.kind)limit=setTimeout(()=>done(false),clip.kind==='read'?5000:clip.kind==='verdict'?7600:12000);
+    player.preservesPitch=!!clip.kind||!clip.pitch;
+    // A fixed five-second cutoff split perfectly valid long utterances.
+    // Reset the watchdog while playback advances, even on a slow decoder.
+    if(clip.kind){
+      let position=-1;
+      const watch=()=>{
+        if(generation!==id)return;
+        if(player.currentTime===position)return done(true);
+        position=player.currentTime;limit=setTimeout(watch,4500);
+      };
+      watch();
+    }
     player.onerror=()=>done(true);
     const type=clip.audio.startsWith('UklG')?'wav':'mpeg';
     player.src='data:audio/'+type+';base64,'+clip.audio;
     player.defaultPlaybackRate=player.playbackRate=clip.speed;
-    player.play().catch(()=>done(true));
+    player.play().catch(error=>done(true,error.name==='NotAllowedError'));
   }
   // Check the exact media element that will play the host. This is a local
   // 50 ms silent mono WAV, so the check never spends API credit or goes on air.

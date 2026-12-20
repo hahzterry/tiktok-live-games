@@ -42,6 +42,11 @@ try{
   await command('configSet',{values:{roundSeconds:65}});
   assert.equal((await command('configGet')).roundSeconds,65);
   assert.equal((await command('status')).gameId,'001-team-clash');
+  await panel.click('#btnMute');
+  await obs.waitForFunction(()=>document.querySelector('#stage').contentWindow.TikLive.audio.isMuted());
+  await panel.waitForSelector('#btnMute[aria-pressed=true]');
+  await panel.click('#btnMute');
+  await obs.waitForFunction(()=>!document.querySelector('#stage').contentWindow.TikLive.audio.isMuted());
   console.log('PASS practice, hold, release, single output, remote controls');
   await panel.fill('#channel','@first.room');await panel.click('#connect');
   await panel.waitForFunction(()=>document.querySelector('#roomStatus').textContent==='@first.room · Live');
