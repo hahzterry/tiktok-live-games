@@ -64,7 +64,7 @@
   const genres = {battle:'Battle',treasure:'Treasure',sport:'Sports',art:'Creative',nature:'Nature',
     city:'City',sea:'Ocean',stage:'Show',food:'Food',arcade:'Arcade',holiday:'Holiday',space:'Space',
     romance:'Romance',spooky:'Spooky',fantasy:'Fantasy',town:'Town'};
-  const tags = {111:'Aquarium',121:'Town simulator',119:'Tycoon',101:'Racing',45:'Treasure hunt',122:'Virtual host',120:'Driving'};
+  const tags = {111:'Aquarium',121:'Town simulator',119:'Tycoon',101:'Racing',45:'Treasure hunt',122:'Virtual host',120:'Driving',123:'Collectible cards'};
   const image = id => `gallery/covers/${id}.webp`;
   const storageKey = 'tiklive:panel:v1'; // compatibility with Creator Studio
   const recentKey = 'livemini:gallery:recent:v1';
@@ -105,6 +105,7 @@
   const norm = text => String(text ?? '').toLowerCase().normalize('NFD')
     .replace(/[\u0300-\u036f’']/g,'').replace(/[-_]/g,' ').trim();
   const guideFor = g => {
+    if (g.num === 123) return {example:'BOLT',cue:'Type BOLT, ORBIT or WAVE to pick a crew. Gifts do not change votes.'};
     try { return typeof window.showGuide === 'function' ? (window.showGuide(g.num) || {}) : {}; }
     catch { return {}; }
   };
@@ -346,6 +347,7 @@
         <div id="lmRetry" hidden><button id="lmRetryButton" class="button">Retry preview</button></div>
         <a class="button primary" id="lmStudio" href="panel.html#${esc(g.slug)}">${icon('sliders-horizontal')} Open Creator Studio</a>
         <div class="row links">
+          ${g.num === 123 ? '<a href="collectibles/">Physical card shop ↗</a>' : ''}
           <a href="${path}">Game only ↗</a><a href="${path}?sim=1">Simulator ↗</a>
           ${f ? '<button class="outline" id="how">How to play</button>' : `<a href="${repo}/tree/main/${path}">Guide ↗</a>`}
           <button class="outline" id="lmCopyGame" type="button">Copy game link</button>

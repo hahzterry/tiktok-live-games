@@ -1,0 +1,6 @@
+[
+  {"event":{"type":"comment","viewer":{"name":"Ava","photoUrl":""},"text":"BOLT"},"delayMs":100},
+  {"event":{"type":"comment","viewer":{"name":"Mika","photoUrl":""},"text":"WAVE"},"delayMs":100},
+  {"event":{"type":"comment","viewer":{"name":"Jules","photoUrl":""},"text":"ORBIT"},"delayMs":100},
+  {"event":{"type":"gift","viewer":{"name":"Ava","photoUrl":""},"coins":199},"delayMs":100}
+]

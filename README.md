@@ -2,7 +2,7 @@
 
 [![Open the interactive game library](gallery/preview.webp)](https://instafire.github.io/tiktok-live-games/)
 
-**[Browse 122 games](https://instafire.github.io/tiktok-live-games/)** · [Control panel](https://instafire.github.io/tiktok-live-games/panel.html) · [Download the project](https://github.com/instafire/tiktok-live-games/archive/refs/heads/main.zip)
+**[Browse 123 games](https://instafire.github.io/tiktok-live-games/)** · [Control panel](https://instafire.github.io/tiktok-live-games/panel.html) · [Download the project](https://github.com/instafire/tiktok-live-games/archive/refs/heads/main.zip)
 
 Play a portrait game in your browser. Send a test comment, drop 100 likes, or try a gift to see what the audience can do. Save favorites with the heart on a game card. The gallery and control panel share favorites in the same browser.
 
@@ -17,7 +17,7 @@ Play a portrait game in your browser. Send a test comment, drop 100 likes, or tr
 
 ## Local LIVE editions
 
-**[LIVE Studio](local/studio/README.md)** connects all 122 games to a running public TikTok LIVE. GitHub Pages simulates events.
+**[LIVE Studio](local/studio/README.md)** connects all 123 games to a running public TikTok LIVE. GitHub Pages simulates events.
 
 1. Install [Node.js](https://nodejs.org/) 22.13 or newer. Clone or extract the **entire repository** so each launcher can find the shared engine.
 2. On Windows, run `Start LIVE Studio.cmd` from the repository root. On other platforms, open a terminal in `local/studio` and run `npm ci --ignore-scripts` followed by `node serve.mjs`. Keep that process running.
@@ -57,12 +57,12 @@ games/          one folder per game: 001-team-clash, 002-vault-vacuum, ...
 tests/          Playwright harness (harness.mjs), run-all.sh, sequences,
                 screenshots/
 docs/           CONNECTOR.md — how a real TikTok LIVE connector plugs in
-PROGRESS.md     status table for all 122 games
+PROGRESS.md     status table for all 123 games
 ```
 
-## Control panel (all 122, one place)
+## Control panel (all 123, one place)
 
-Serve the root and open `panel.html`: browse/search/filter all 122 games,
+Serve the root and open `panel.html`: browse/search/filter all 123 games,
 run the selected game in the stage (1080×1920, scaled), switch with
 prev/next or arrow keys, favorites + recent, global vs per-game settings
 (gift tiers/remap, presets, roundSeconds, goal targets, multiplier,
@@ -137,3 +137,7 @@ after), and saves a screenshot to `tests/screenshots/<slug>.png`.
 - Every game loads with zero console errors and passes the harness.
 - Suggested defaults from prompts (where the source page didn't state a
   value) are implemented as editable settings at the top of `game.js`.
+
+## Card League & physical collectibles
+
+Game #123 is an original free crew-voting game. The independent physical-card shop, registry and admin workflow are documented in [CARD-COMMERCE.md](docs/CARD-COMMERCE.md). No Livecade assets or code are included. Production commerce is disabled until configured.

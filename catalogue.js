@@ -732,6 +732,12 @@ window.TL_CATALOGUE = [
   "slug": "122-starlight-cafe",
   "title": "Starlight Café — Gigi Live!",
   "family": "stage"
+ },
+ {
+  "num": 123,
+  "slug": "123-card-league",
+  "title": "Card League",
+  "family": "art"
  }
 ];
-window.TL_FAMILIES = {"battle":24,"treasure":6,"sport":13,"art":5,"nature":6,"city":17,"sea":7,"stage":14,"food":7,"arcade":3,"holiday":2,"space":5,"romance":3,"spooky":4,"fantasy":5,"town":1};
+window.TL_FAMILIES = {"battle":24,"treasure":6,"sport":13,"art":6,"nature":6,"city":17,"sea":7,"stage":14,"food":7,"arcade":3,"holiday":2,"space":5,"romance":3,"spooky":4,"fantasy":5,"town":1};

@@ -1,0 +1,9 @@
+# Set these in Vercel → Project → Settings → Environment Variables (server-side).
+CARD_COMMERCE_ENABLED=false
+CARD_PUBLIC_URL=https://livemini.games
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVER_ONLY_SERVICE_ROLE_KEY
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+CARD_ADMIN_KEY=GENERATE_A_RANDOM_32_BYTE_OR_LONGER_SECRET
+CARD_AUTOMATIC_TAX=false

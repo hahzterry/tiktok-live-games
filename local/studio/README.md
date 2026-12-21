@@ -1,6 +1,6 @@
 # TikTok LIVE Games Studio
 
-One room, one game and one stream output. Switch between all 122 games without changing the browser source. Viewers can vote on the next game.
+One room, one game and one stream output. Switch between all 123 games without changing the browser source. Viewers can vote on the next game.
 
 ## Start the studio
 

@@ -1,0 +1,3 @@
+import {$,api,status,token,detail} from './shared.mjs';
+async function check(){$('refresh').disabled=true;$('details').replaceChildren();status('Checking card registry…');try{const d=await api('verify',{token:token()});status(d.testMode?'Test registry entry found — not a commercial card.':'Active registered card link found.');$('status').classList.add('verified');$('details').append(detail('Serial',d.serial),detail('Crew',d.crew),detail('Edition',d.finish),detail('Activated',d.activatedAt?new Date(d.activatedAt).toLocaleDateString():'Unknown'));}catch(e){status(e.message,true);}finally{$('refresh').disabled=false;}}
+$('refresh').onclick=check;check();

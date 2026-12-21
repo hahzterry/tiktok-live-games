@@ -56,11 +56,11 @@ page.on('pageerror', (e) => errors.push(String(e)));
 await page.goto(base + '/panel.html#001-team-clash');
 await page.waitForFunction(() => window.__tlPanel && window.__tlPanel.bridgeReady(), null, { timeout: 15000 });
 const catLen = await page.evaluate(() => window.__tlPanel.catalogue.length);
-ok('catalogue enumerated', catLen === 122, String(catLen));
+ok('catalogue enumerated', catLen === 123, String(catLen));
 const countText = await page.textContent('#count');
-ok('browser count', countText.includes('122 of 122'), countText.trim());
+ok('browser count', countText.includes('123 of 123'), countText.trim());
 const rows = await page.locator('#gameList .game').count();
-ok('122 rows rendered', rows === 122, String(rows));
+ok('123 rows rendered', rows === 123, String(rows));
 
 // search + family filter counts
 await page.fill('#q', 'pebbleton');
@@ -376,8 +376,8 @@ const clearedFilter = await page.evaluate(() => ({
   fam: document.querySelector('#familySel').value,
   rows: document.querySelectorAll('#gameList .game').length,
   emptyHidden: document.querySelector('#emptyState').hidden }));
-ok('clear filters restores 122 rows',
-  clearedFilter.q === '' && clearedFilter.fam === 'all' && clearedFilter.rows === 122 &&
+ok('clear filters restores 123 rows',
+  clearedFilter.q === '' && clearedFilter.fam === 'all' && clearedFilter.rows === 123 &&
   clearedFilter.emptyHidden, JSON.stringify(clearedFilter));
 
 // keyboard ? help overlay, Esc closes (blur first: clear-filters left

@@ -1,0 +1,13 @@
+{
+  "name": "livemini-games",
+  "version": "2.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/commerce.test.cjs",
+    "build": "node tools/build-commercial.cjs",
+    "dev": "node tools/dev-commercial.cjs"
+  }
+}

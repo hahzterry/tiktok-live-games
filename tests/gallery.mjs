@@ -15,7 +15,7 @@ try {
   const count = () => page.textContent('#count').then(Number);
   const filter = key => page.click(`#filters [data-key="${key}"]`);
   const close = () => page.click('.close');
-  assert.equal(await count(),122);
+  assert.equal(await count(),123);
   await page.click('#next');
   assert.equal(await page.textContent('#title'),'Pebbleton');
   await page.click('#help');
@@ -57,15 +57,15 @@ try {
     await filter(key);
     total += await count();
   }
-  assert.equal(total,122);
+  assert.equal(total,123);
   await filter('all');
   while (await page.isVisible('#more')) await page.click('#more');
-  assert.equal(await page.locator('article').count(),122);
+  assert.equal(await page.locator('article').count(),123);
   await page.evaluate(() => Promise.all([...document.querySelectorAll('article img')].map(img => {
     img.loading = 'eager';
     return img.decode();
   })));
-  console.log('PASS search, categories, sorting, favorites, setup and 122 covers');
+  console.log('PASS search, categories, sorting, favorites, setup and 123 covers');
   for (const id of [111,119,121,1,101]) {
     await page.click(`[data-id="${id}"] .cover`);
     await page.waitForSelector('form button:enabled');

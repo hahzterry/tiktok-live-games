@@ -124,6 +124,7 @@
 120|GENTLE,STRICT,STAMP|License day|🚗|Write a driving rule. Vote GENTLE or STRICT and try RETEST.
 121|DUCK,CAT,ENCORE|Coffee break|☕|Comment “In this town…” with a rule. Vote YES or NO. CUPS starts Star Shuffle. BAKE opens Cake Club. FACT opens the Post. Type MYSTERY to solve a case. Three viewers type WAVE during a parade for fireworks.
 122|SONG,DANCE,FORTUNE|Star party|⭐|Ask Gigi for a SONG, DANCE or FORTUNE.
+123|BOLT,ORBIT,WAVE|Crew voting|★|Type BOLT, ORBIT or WAVE. One free vote per player each round; gifts do not affect votes.
 `.trim().split('\n');
   const shows = new Map();
   for(const line of records){

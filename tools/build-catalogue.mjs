@@ -20,6 +20,7 @@ const REQUIRED_FILES = ['index.html', 'game.js', 'style.css'];
 const FAMILY_OVERRIDES = new Map([
   [121, 'town'],
   [122, 'stage'],
+  [123, 'art'],
 ]);
 
 const HELP = `LiveMini.games catalogue builder

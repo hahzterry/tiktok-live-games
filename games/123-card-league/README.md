@@ -1,0 +1,2 @@
+# Card League — original LiveMini game
+Chat BOLT, ORBIT or WAVE to pick a team. One free vote for each display identity per round; the game shows a crew-themed visual player card. No gift or paid event changes scores, rarity, entitlement, or checkout. All visuals are previews, not persistent or verified achievements. The optional physical shop is independently ordered at /collectibles/. Use only authorized livestream integrations. Display names are local to the stage and not automatically uploaded.
