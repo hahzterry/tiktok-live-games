@@ -67,7 +67,7 @@ export function makeHandler(env=process.env,fetcher=fetch){
       const raw=await req.text();
       if(raw.length>1000000)err(413,'Request too large.');
       if(action==='webhook'){
-        if(!webhookValid(raw,req.headers.get('stripe-signature'),required(env,'STRIPE_WEBHOOK_SECRET')))err(400,'Invalid webhook signature.');
+        if(!webhookValid(raw,req.headers.get('stripe-signature'),required(env,'CARD_STRIPE_WEBHOOK_SECRET')))err(400,'Invalid webhook signature.');
         let e;try{e=JSON.parse(raw);}catch{err(400,'Invalid event.');}
         if(e.type==='checkout.session.completed'||e.type==='checkout.session.async_payment_succeeded'){
           // Retrieve canonical Stripe data rather than trusting browser or webhook fields alone.

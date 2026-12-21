@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {makeHandler,validateOrder,webhookValid} from '../server/card-commerce.mjs';
 const admin='x'.repeat(40), signing='test-signing-secret';
-const env={CARD_COMMERCE_ENABLED:'true',CARD_PUBLIC_URL:'https://livemini.games',STRIPE_SECRET_KEY:'sk_test_example',STRIPE_WEBHOOK_SECRET:signing,SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'server-key',CARD_ADMIN_KEY:admin};
+const env={CARD_COMMERCE_ENABLED:'true',CARD_PUBLIC_URL:'https://livemini.games',STRIPE_SECRET_KEY:'sk_test_example',CARD_STRIPE_WEBHOOK_SECRET:signing,SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'server-key',CARD_ADMIN_KEY:admin};
 const rows=[],sessions={},intents={};
 const respond=(x,status=200)=>Response.json(x,{status});
 let lastForm, lastCheckout;

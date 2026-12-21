@@ -141,3 +141,7 @@ after), and saves a screenshot to `tests/screenshots/<slug>.png`.
 ## Card League & physical collectibles
 
 Game #123 is an original free crew-voting game. The independent physical-card shop, registry and admin workflow are documented in [CARD-COMMERCE.md](docs/CARD-COMMERCE.md). No Livecade assets or code are included. Production commerce is disabled until configured.
+
+## Merged Creator Pro + Card League deployment
+
+See [COMMERCIAL-SETUP.md](COMMERCIAL-SETUP.md) and [Card League commerce setup](docs/CARD-COMMERCE.md). Run `npm install`, `npm test` and `npm run build` from the repository root. Vercel serves the generated `dist/` folder and deploys both root `api/` handlers separately. Configure both Stripe endpoint signing secrets (STRIPE_WEBHOOK_SECRET and CARD_STRIPE_WEBHOOK_SECRET). The original local Studio and its setup are unchanged.

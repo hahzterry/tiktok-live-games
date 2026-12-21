@@ -1,9 +1,16 @@
-
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": null,
-  "installCommand": null,
-  "outputDirectory": ".",
-  "cleanUrls": false
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "cleanUrls": false,
+  "functions": {
+    "api/platform.js": {
+      "maxDuration": 30
+    },
+    "api/cards.mjs": {
+      "maxDuration": 30
+    }
+  },
+  "installCommand": "npm install"
 }

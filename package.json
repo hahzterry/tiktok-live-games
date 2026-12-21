@@ -3,10 +3,10 @@
   "version": "2.0.0",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "scripts": {
-    "test": "node --test tests/commerce.test.cjs",
+    "test": "node --test tests/commerce.test.cjs tests/card-commerce.mjs tests/card-league-logic.mjs",
     "build": "node tools/build-commercial.cjs",
     "dev": "node tools/dev-commercial.cjs"
   }

@@ -894,6 +894,7 @@ l
   <script defer src="engine/shows.js"></script>
   <script defer src="gallery/library.js"></script>
 
+<link rel="stylesheet" href="commerce/commercial.css">
 </head>
 
 <body>
@@ -953,6 +954,7 @@ l
       </nav>
 
       <div class="tools">
+        <a class="button" href="#pricing">Pricing</a>
         <a class="button panel" href="collectibles/">Cards</a>
 
         <a class="button panel"
@@ -1363,7 +1365,18 @@ l
 
     </section>
 
-    <!-- SEO FAQ CONTENT -->
+    <section class="lm-billing" id="pricing" aria-labelledby="pricing-title">
+<h2 id="pricing-title">Big stream energy.<br><span style="color:#04e8f1">Small subscription price.</span></h2>
+<p class="intro">Start free. Upgrade when you're ready. One creator plan for all 123 games.</p>
+<div class="lm-price-grid">
+<article class="lm-price"><h3>Free</h3><div class="amount">$0 <small>/ month</small></div><ul><li>All 123 games in practice mode</li><li>Five connected LIVE hours per UTC month</li><li>Basic gift analytics</li><li>Audience leaderboard</li><li>LiveMini.games branding</li></ul><a class="lm-btn" href="commerce/account.html">Start free</a></article>
+<article class="lm-price pro"><h3>Creator Pro</h3><div class="amount">$4.99 <small>/ month</small></div><ul><li>All 123 LIVE games</li><li>No monthly LIVE-hour plan cap</li><li>Advanced verified session analytics</li><li>Creator billing and revenue tracking</li><li>Creator leaderboard and reports</li></ul><a class="lm-btn primary" href="commerce/account.html?plan=pro">Get Creator Pro</a></article>
+<article class="lm-price"><h3>Enterprise</h3><div class="amount">Custom pricing</div><ul><li>Branded interactive games</li><li>Multi-creator campaign management</li><li>Authorized TikTok Shop analytics*</li><li>Influencer sales leaderboards*</li><li>Post-campaign reporting</li><li>Dedicated support</li></ul><button class="lm-btn purple" type="button" data-enterprise>Contact Enterprise</button></article>
+</div><p class="intro">LIVE access requires an eligible, ownership-verified account and an authorized connector. *Commerce reporting requires an approved order feed. Practice remains free; TikTok virtual items are not collected as payment.</p>
+</section>
+<dialog id="lmEnterprise" class="lm-modal"><button class="close" type="button" aria-label="Close">×</button><h2>Let's build your LIVE campaign.</h2><p>Contact our enterprise team at <a href="mailto:hahz5d@pm.me" style="color:#04e8f1">hahz5d@pm.me</a>.</p><form><label>Name<input name="name" required autocomplete="name"></label><label>Company<input name="company" required autocomplete="organization"></label><label>Work email<input name="email" required type="email" autocomplete="email"></label><label>Tell us about your campaign<textarea name="message" rows="4" required></textarea></label><button class="lm-btn primary" type="submit">Open email draft</button></form></dialog>
+<script defer src="commerce/pricing.js"></script>
+<!-- SEO FAQ CONTENT -->
 
     <section class="lm-faq" id="faq">
 
@@ -1478,7 +1491,7 @@ l
           <a href="#library">All interactive games</a>
           <a href="#hero">Featured games</a>
           <a href="panel.html">Creator Studio</a>
-          <a href="#brands">Brands & live commerce</a>
+          <a href="#brands">Brands & live commerce</a><a href="#pricing">Pricing</a><a href="commerce/account.html">Creator account</a>
 
         </div>
 
